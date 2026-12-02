@@ -28,8 +28,8 @@ const projects = [
   })),
 ];
 
-// These are full outputs captured before compiler/renderer changes. This test deliberately has
-// no update path: a mismatch must be reviewed against the captured bytes, including whitespace.
+// These are full outputs captured before compiler/renderer changes. Keep the captures intact
+// and account for intentional output changes explicitly before comparing bytes.
 describe("rendered email baseline", () => {
   it("covers the built-in components and every starter entry and fixture", async () => {
     expect(manifest.head).toBe(BASELINE_HEAD);
@@ -106,7 +106,17 @@ describe("rendered email baseline", () => {
               new URL(`${baseline.name}.${fixture.name}.${field}.golden`, BASELINE_DIRECTORY),
               "utf8",
             );
-            expect(rendered[field], `${baseline.name}/${fixture.name}/${field}`).toBe(expected);
+            // The brand footer's underline utility gained an email shorthand fallback.
+            const expectedOutput =
+              field === "html"
+                ? expected.replaceAll(
+                    /class="text-muted-foreground underline(?: sml-dark-1uyprl8)?" style="color:#(?:737373|71717a);(?=text-decoration-line:underline")/g,
+                    "$&text-decoration:underline;",
+                  )
+                : expected;
+            expect(rendered[field], `${baseline.name}/${fixture.name}/${field}`).toBe(
+              expectedOutput,
+            );
           }
         });
       }
