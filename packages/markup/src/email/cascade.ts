@@ -148,6 +148,41 @@ const physicalPadding = (
   ];
 };
 
+const DECORATION_LINE =
+  /^(?:none|(?:underline|overline|line-through)(?:\s+(?:underline|overline|line-through))*)(?:!important)?$/i;
+
+/** Add the shorthand older clients read without resetting other decoration properties. */
+const withDecorationFallback = (
+  styles: readonly (readonly [string, string])[],
+): readonly (readonly [string, string])[] => {
+  const lineIndex = styles.findIndex(([property]) => property === "text-decoration-line");
+  const line = styles[lineIndex]?.[1];
+  if (line === undefined || !DECORATION_LINE.test(line)) return styles;
+  const allIndex = styles.findIndex(([property]) => property === "all");
+  const shorthandIndex = styles.findIndex(([property]) => property === "text-decoration");
+  if (allIndex >= lineIndex || shorthandIndex >= lineIndex) return styles;
+
+  const value = line.replace(/!important$/, "");
+  const fallback = [...styles];
+  if (shorthandIndex === -1) {
+    // Keep the original line's priority on the longhand alone so the fallback cannot
+    // promote a reset of color, style, or thickness.
+    const firstDecoration = styles.findIndex(
+      ([property], index) => index > allIndex && property.startsWith("text-decoration-"),
+    );
+    fallback.splice(firstDecoration, 0, ["text-decoration", value]);
+  } else {
+    const shorthand = styles[shorthandIndex]![1];
+    if (allIndex > shorthandIndex || !DECORATION_LINE.test(shorthand)) return styles;
+    // The Link default already resets the other longhands here. Change only its line.
+    fallback[shorthandIndex] = [
+      "text-decoration",
+      shorthand.endsWith("!important") ? `${value}!important` : value,
+    ];
+  }
+  return fallback;
+};
+
 export interface AppliedStyles {
   readonly tree: EmailNode;
   /** Rules that could not be inlined, ready for a `<style>` element in `<head>` after `darkRules`. */
@@ -745,13 +780,16 @@ export const applyStylesheet = (
         if (value !== finalizeValue(bgcolor, variables)) dark.push(["background-color", value]);
       }
     }
-    const darkClass = dark.length === 0 ? undefined : darkClassFor(dark);
+    const darkClass = dark.length === 0 ? undefined : darkClassFor(withDecorationFallback(dark));
     const lockClass = lockClassFor(locked);
     const themed = darkClass === undefined ? lightProps : withClass(lightProps, darkClass);
     const props = lockClass === undefined ? themed : withClass(themed, lockClass);
     return EmailNode.Element({
       ...element,
-      props: emitted.length === 0 ? props : { ...props, style: Object.fromEntries(physical) },
+      props:
+        emitted.length === 0
+          ? props
+          : { ...props, style: Object.fromEntries(withDecorationFallback([...physical])) },
       children: visitChildren(element.children, ancestry, variables, darkScope, writing),
     });
   };

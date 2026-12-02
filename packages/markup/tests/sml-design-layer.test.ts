@@ -50,6 +50,52 @@ const darkRule = (html: string, name: string): string =>
 const paragraph = (html: string, text: string): string =>
   new RegExp(`<p[^>]*>${text}</p>`).exec(html)?.[0] ?? "";
 
+describe("email link decoration", () => {
+  it.each([
+    ["no-underline", "none", ""],
+    ["underline", "underline", ""],
+    ["line-through", "line-through", ""],
+    ["overline", "overline", ""],
+    [
+      "no-underline decoration-red-500 decoration-dashed decoration-2",
+      "none",
+      ";text-decoration-color:#fb2c36;text-decoration-style:dashed;text-decoration-thickness:2px",
+    ],
+  ])(
+    "inlines %s with a shorthand fallback before any decoration longhands",
+    async (classes, line, other) => {
+      const { compiled, failures, render } = await build(
+        `() => <Email><Link href="https://example.com" className="${classes}">Read</Link></Email>`,
+      );
+      expect(failures).toEqual([]);
+      expect(render()).toContain(`text-decoration:${line};text-decoration-line:${line}${other}"`);
+      const web = renderTemplate(compiled.template!, compiled.fixtures.vip, { target: "web" });
+      expect(web.headHints.styles).toContain(
+        `.${classes.split(" ")[0]}{text-decoration-line:${line}}`,
+      );
+    },
+  );
+
+  it("keeps an earlier decoration color on a native link", async () => {
+    const { failures, render } = await build(
+      `() => <Email><a href="https://example.com" className="no-underline">Read</a></Email>`,
+      `@layer base { a { text-decoration-color: #00f; } }`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain(
+      'text-decoration:none;text-decoration-color:#00f;text-decoration-line:none"',
+    );
+  });
+
+  it("keeps an authored shorthand that overrides the utility", async () => {
+    const { failures, render } = await build(
+      `() => <Email><Link href="https://example.com" className="no-underline" style={{textDecoration: "underline dashed #f00"}}>Read</Link></Email>`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain('text-decoration-line:none;text-decoration:underline dashed #f00"');
+  });
+});
+
 describe("the default theme", () => {
   it("resolves the vocabulary's utilities with no theme.css", async () => {
     const { failures, render } = await build(

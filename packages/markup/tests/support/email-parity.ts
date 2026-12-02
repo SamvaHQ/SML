@@ -124,7 +124,7 @@ export default defineTemplate({
  */
 export const PARITY_DIGESTS = {
   subject: "57d08cb8284aa1a977674a5cbd235e563cfa08817ef31e71adf0b76301792a4d",
-  html: "86b17de0d557a26c9a8d3f6d6ed84609caa71410c033f9f3dae2332b58cf561c",
+  html: "f7244a3e89d123dd5842d327793e91852995da460b36e59b0b823239f17b9aa8",
   text: "8a0304bd19b9a76cf28124a215ce36643fa3e964135adfe988a7e01e0d47a051",
 } as const;
 
@@ -134,7 +134,7 @@ export const PARITY_DIGESTS = {
  * on one side.
  */
 export const PARITY_COMPILE_DIGEST =
-  "f3eb54b26f68c497088cd7238810da092982e71350ad09917052267431fd351a";
+  "fab87449820da0926770b623563bb6d2a5dd0f5cbb04f3ea6c35a145367e0476";
 
 const hex = (buffer: ArrayBuffer): string =>
   Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
