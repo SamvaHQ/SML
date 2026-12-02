@@ -50,6 +50,88 @@ const darkRule = (html: string, name: string): string =>
 const paragraph = (html: string, text: string): string =>
   new RegExp(`<p[^>]*>${text}</p>`).exec(html)?.[0] ?? "";
 
+describe("email link decoration", () => {
+  it.each([
+    ["no-underline", "none", ""],
+    ["underline", "underline", ""],
+    ["line-through", "line-through", ""],
+    ["overline", "overline", ""],
+    [
+      "no-underline decoration-red-500 decoration-dashed decoration-2",
+      "none",
+      ";text-decoration-color:#fb2c36;text-decoration-style:dashed;text-decoration-thickness:2px",
+    ],
+  ])(
+    "inlines %s with a shorthand fallback before any decoration longhands",
+    async (classes, line, other) => {
+      const { compiled, failures, render } = await build(
+        `() => <Email><Link href="https://example.com" className="${classes}">Read</Link></Email>`,
+      );
+      expect(failures).toEqual([]);
+      expect(render()).toContain(`text-decoration:${line};text-decoration-line:${line}${other}"`);
+      const web = renderTemplate(compiled.template!, compiled.fixtures.vip, { target: "web" });
+      expect(web.headHints.styles).toContain(
+        `.${classes.split(" ")[0]}{text-decoration-line:${line}}`,
+      );
+    },
+  );
+
+  it("keeps an earlier decoration color on a native link", async () => {
+    const { failures, render } = await build(
+      `() => <Email><a href="https://example.com" className="no-underline">Read</a></Email>`,
+      `@layer base { a { text-decoration-color: #00f; } }`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain(
+      'text-decoration:none;text-decoration-color:#00f;text-decoration-line:none"',
+    );
+  });
+
+  it("keeps an authored shorthand that overrides the utility", async () => {
+    const { failures, render } = await build(
+      `() => <Email><Link href="https://example.com" className="no-underline" style={{textDecoration: "underline dashed #f00"}}>Read</Link></Email>`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain('text-decoration-line:none;text-decoration:underline dashed #f00"');
+  });
+
+  it("keeps an earlier all:inherit reset in cascade order", async () => {
+    const { failures, render } = await build(
+      `() => <Email><a href="https://example.com" className="underline">Read</a></Email>`,
+      `@layer base { a { all: inherit; } }`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain(
+      'text-decoration:underline;all:inherit;text-decoration-line:underline"',
+    );
+  });
+
+  it("updates the line in a weaker shorthand while keeping its other components", async () => {
+    const { failures, render } = await build(
+      `() => <Email><Link href="https://example.com" className="no-underline">Read</Link></Email>`,
+      `@layer components { .sml-link { text-decoration: underline dashed #f00 2px; } }`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain('text-decoration:none dashed #f00 2px;text-decoration-line:none"');
+  });
+
+  it("keeps companion longhands when the line changes in dark mode", async () => {
+    const { failures, render } = await build(
+      `() => <Email><p><a href="https://example.com" className="[text-decoration-line:var(--line)] decoration-red-500 decoration-dashed decoration-2">Read</a></p></Email>`,
+      `:root { --line: overline; }
+       @media (prefers-color-scheme: dark) { :root { --line: underline; } }`,
+    );
+    expect(failures).toEqual([]);
+    const html = render();
+    const link = /<a\b[^>]*>Read<\/a>/.exec(html)?.[0] ?? "";
+    expect(link).toContain("text-decoration:overline;");
+    expect(link).toContain("text-decoration-color:#fb2c36;");
+    expect(link).toContain("text-decoration-style:dashed;");
+    expect(link).toContain("text-decoration-thickness:2px");
+    expect(darkRule(html, darkClassOf(link))).toBe("text-decoration-line:underline!important");
+  });
+});
+
 describe("the default theme", () => {
   it("resolves the vocabulary's utilities with no theme.css", async () => {
     const { failures, render } = await build(
