@@ -4,6 +4,8 @@ packages:
     type: patch
 ---
 
+## Remove link underlines in more email clients
+
 Inline a `text-decoration` shorthand for Tailwind's `no-underline`, `underline`,
 `line-through`, and `overline` utilities so email viewers that ignore
 `text-decoration-line` render the intended decoration. Preserve separately
