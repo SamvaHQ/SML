@@ -94,6 +94,42 @@ describe("email link decoration", () => {
     expect(failures).toEqual([]);
     expect(render()).toContain('text-decoration-line:none;text-decoration:underline dashed #f00"');
   });
+
+  it("keeps an earlier all:inherit reset in cascade order", async () => {
+    const { failures, render } = await build(
+      `() => <Email><a href="https://example.com" className="underline">Read</a></Email>`,
+      `@layer base { a { all: inherit; } }`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain(
+      'text-decoration:underline;all:inherit;text-decoration-line:underline"',
+    );
+  });
+
+  it("updates the line in a weaker shorthand while keeping its other components", async () => {
+    const { failures, render } = await build(
+      `() => <Email><Link href="https://example.com" className="no-underline">Read</Link></Email>`,
+      `@layer components { .sml-link { text-decoration: underline dashed #f00 2px; } }`,
+    );
+    expect(failures).toEqual([]);
+    expect(render()).toContain('text-decoration:none dashed #f00 2px;text-decoration-line:none"');
+  });
+
+  it("keeps companion longhands when the line changes in dark mode", async () => {
+    const { failures, render } = await build(
+      `() => <Email><p><a href="https://example.com" className="[text-decoration-line:var(--line)] decoration-red-500 decoration-dashed decoration-2">Read</a></p></Email>`,
+      `:root { --line: overline; }
+       @media (prefers-color-scheme: dark) { :root { --line: underline; } }`,
+    );
+    expect(failures).toEqual([]);
+    const html = render();
+    const link = /<a\b[^>]*>Read<\/a>/.exec(html)?.[0] ?? "";
+    expect(link).toContain("text-decoration:overline;");
+    expect(link).toContain("text-decoration-color:#fb2c36;");
+    expect(link).toContain("text-decoration-style:dashed;");
+    expect(link).toContain("text-decoration-thickness:2px");
+    expect(darkRule(html, darkClassOf(link))).toBe("text-decoration-line:underline!important");
+  });
 });
 
 describe("the default theme", () => {

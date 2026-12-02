@@ -1,3 +1,5 @@
+import { generate, lexer, parse } from "css-tree";
+
 import { isObject } from "../internal/guards";
 import type { JsxSourceLocation } from "../source-locations";
 import type { CssDeclaration, CssRule, Specificity, Stylesheet } from "./css";
@@ -151,9 +153,38 @@ const physicalPadding = (
 const DECORATION_LINE =
   /^(?:none|(?:underline|overline|line-through)(?:\s+(?:underline|overline|line-through))*)(?:!important)?$/i;
 
+const decorationWithLine = (shorthand: string, line: string): string => {
+  if (DECORATION_LINE.test(shorthand)) return line;
+  // Use the CSS grammar to distinguish line keywords from color, style, and thickness.
+  // Leave CSS-wide keywords and unresolved expressions to the original cascade.
+  // oxlint-disable-next-line samva/no-try-catch-or-throw -- Invalid authored values keep the original declarations.
+  try {
+    const value = parse(shorthand, { context: "value" });
+    if (value.type !== "Value") return shorthand;
+    const match = lexer.matchProperty("text-decoration", value);
+    if (match.matched === null) return shorthand;
+    const companions = value.children.filter(
+      (token) => !match.isProperty(token, "text-decoration-line"),
+    );
+    if (
+      companions.some(
+        (token) =>
+          !["color", "style", "thickness"].some((part) =>
+            match.isProperty(token, `text-decoration-${part}`),
+          ),
+      )
+    )
+      return shorthand;
+    return companions.isEmpty ? line : `${line} ${generate({ ...value, children: companions })}`;
+  } catch {
+    return shorthand;
+  }
+};
+
 /** Add the shorthand older clients read without resetting other decoration properties. */
 const withDecorationFallback = (
   styles: readonly (readonly [string, string])[],
+  { replaceOnly = false }: { readonly replaceOnly?: boolean } = {},
 ): readonly (readonly [string, string])[] => {
   const lineIndex = styles.findIndex(([property]) => property === "text-decoration-line");
   const line = styles[lineIndex]?.[1];
@@ -165,20 +196,19 @@ const withDecorationFallback = (
   const value = line.replace(/!important$/, "");
   const fallback = [...styles];
   if (shorthandIndex === -1) {
+    if (replaceOnly) return styles;
     // Keep the original line's priority on the longhand alone so the fallback cannot
-    // promote a reset of color, style, or thickness.
+    // promote a reset of color, style, or thickness. Place it before any reset too.
     const firstDecoration = styles.findIndex(
-      ([property], index) => index > allIndex && property.startsWith("text-decoration-"),
+      ([property]) => property === "all" || property.startsWith("text-decoration-"),
     );
     fallback.splice(firstDecoration, 0, ["text-decoration", value]);
   } else {
     const shorthand = styles[shorthandIndex]![1];
-    if (allIndex > shorthandIndex || !DECORATION_LINE.test(shorthand)) return styles;
-    // The Link default already resets the other longhands here. Change only its line.
-    fallback[shorthandIndex] = [
-      "text-decoration",
-      shorthand.endsWith("!important") ? `${value}!important` : value,
-    ];
+    const original = shorthand.replace(/!important$/, "");
+    const updated = decorationWithLine(original, value);
+    // Keep the shorthand's existing priority and position so its other components still cascade.
+    fallback[shorthandIndex] = ["text-decoration", updated + shorthand.slice(original.length)];
   }
   return fallback;
 };
@@ -780,7 +810,11 @@ export const applyStylesheet = (
         if (value !== finalizeValue(bgcolor, variables)) dark.push(["background-color", value]);
       }
     }
-    const darkClass = dark.length === 0 ? undefined : darkClassFor(withDecorationFallback(dark));
+    // An additional important dark shorthand would reset longhands that did not need restating.
+    const darkClass =
+      dark.length === 0
+        ? undefined
+        : darkClassFor(withDecorationFallback(dark, { replaceOnly: true }));
     const lockClass = lockClassFor(locked);
     const themed = darkClass === undefined ? lightProps : withClass(lightProps, darkClass);
     const props = lockClass === undefined ? themed : withClass(themed, lockClass);
