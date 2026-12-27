@@ -17,26 +17,26 @@
   "scripts": {
     "build": "bun run --filter @samva/markup build && bun run --filter @samva/editor build && bun run --filter @samva/vite build",
     "check:packages": "bun scripts/check-packages.ts",
-    "format": "oxfmt",
-    "format:check": "oxfmt --check",
-    "lint": "oxlint --deny-warnings",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
+    "lint": "bun lint --max-warnings=0",
     "pack:local": "bun scripts/pack-local.ts",
     "starter:check": "cd examples/email-starter && bun install --frozen-lockfile && bun test ./tests/starter-manifest.test.js",
     "tegami": "bun scripts/tegami.mts",
     "test": "bun run --filter @samva/markup --filter @samva/editor --filter @samva/vite test",
     "test:browser": "bun run --filter @samva/editor test:browser && bun run --filter @samva/vite test:browser",
-    "typecheck": "bun run --filter @samva/markup --filter @samva/editor --filter @samva/vite --filter @samva/vite-editor-app typecheck && tsc --noEmit"
+    "typecheck": "bun run --filter @samva/markup --filter @samva/editor --filter @samva/vite --filter @samva/vite-editor-app typecheck && bun check"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.5.0",
     "oxfmt": "^0.74.0",
     "oxlint": "^1.89.0",
     "tegami": "^1.4.0",
     "typescript": "^7.0.2"
   },
   "engines": {
-    "bun": ">=1.4.4",
+    "bun": ">=1.5.0",
     "node": ">=24.10.0"
   },
-  "packageManager": "bun@1.4.4"
+  "packageManager": "bun@1.5.0"
 }
