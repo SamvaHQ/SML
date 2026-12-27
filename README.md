@@ -31,7 +31,7 @@ Each package README covers its API. `@samva/markup` also ships an agent skill an
 
 ## Develop
 
-Requires Bun 1.4.4 or newer and Node 24.
+Requires Bun 1.5.0 or newer and Node 24.
 
 ```sh
 bun install
@@ -43,6 +43,9 @@ bun run starter:check  # the starter installs from its lockfile and builds outsi
 bun run format:check
 bun run lint
 ```
+
+Use `bun run typecheck` to check all packages and the root tooling. Running `bun check` at the root
+checks only the tooling.
 
 Run one package's scripts with `bun run --filter @samva/<package> <script>`. Use `bun run test`,
 not bare `bun test`, which starts Bun's own runner instead of Vitest.
