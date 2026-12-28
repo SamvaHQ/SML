@@ -248,6 +248,30 @@ describe("the inferred schema", () => {
     });
   });
 
+  it("asks nothing of a row its loop shows nothing of", async () => {
+    for (const rows of [[1, "two"], ["one"], [{ name: "a" }, ["b"], null, true]]) {
+      const { template, trace } = await usable(
+        visit('<p data-each="item in items">Item</p>', { standard: { items: rows } }),
+      );
+      expect(template.schema).toMatchObject({
+        properties: { items: { type: "array", items: {} } },
+        required: ["items"],
+      });
+      const input = { items: [null, 2, "three", {}] };
+      expect(checkInput(template, trace, input)).toEqual([]);
+      const { html } = render(template, input, { target: "email" });
+      expect(html.match(/Item/g)).toHaveLength(4);
+      expect(checkInput(template, trace, { items: "one" })).toHaveLength(1);
+    }
+  });
+
+  it("still refuses examples whose shown rows disagree about a type", async () => {
+    const result = await compile(
+      visit('<p data-each="item in items">{{ item }}</p>', { standard: { items: [1, "two"] } }),
+    );
+    expect(summary(result.diagnostics)).toEqual(["error example-type-conflict"]);
+  });
+
   it("makes an object required by the field always read under it", async () => {
     const { template } = await usable(
       visit('<p data-if="pet">here</p>\n<p>{{ pet.name }}</p>', {

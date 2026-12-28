@@ -205,6 +205,8 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
         );
       return objectSchema(node, observed);
     }
+    // A loop that shows nothing of its row asks nothing of it, whatever the examples hold.
+    if (node.reads.length === 0) return {};
     const kinds = new Map<Kind, Observation>();
     for (const item of values) {
       const kind = kindOf(item.value);
