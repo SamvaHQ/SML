@@ -19,6 +19,8 @@ const isAlign = oneOf("left", "center", "right");
 const isWidth = (value: unknown): boolean =>
   isPixels(value) || (typeof value === "string" && /^\d{1,3}(?:\.\d{1,6})?%$/.test(value));
 
+const isLayoutBox = (box: unknown): boolean =>
+  record(box) && absent(box.width, isWidth) && absent(box.align, isAlign);
 const isLayoutCell = (cell: unknown): boolean =>
   record(cell) &&
   absent(cell.width, isWidth) &&
@@ -28,7 +30,9 @@ const isLayoutCell = (cell: unknown): boolean =>
   absent(cell.height, isPixels) &&
   absent(cell.rigid, oneOf(true)) &&
   absent(cell.joined, oneOf(true)) &&
-  absent(cell.nowrap, oneOf(true));
+  absent(cell.nowrap, oneOf(true)) &&
+  absent(cell.free, oneOf(true)) &&
+  absent(cell.box, isLayoutBox);
 
 const isLayoutFrame = (frame: unknown): boolean =>
   record(frame) && isPixels(frame.height) && oneOf("top", "middle", "bottom")(frame.valign);
@@ -44,7 +48,8 @@ const isEmailLayout = (layout: unknown): boolean => {
   if (layout.kind === "button") return isPixels(layout.paddingX) && isPixels(layout.paddingY);
   if (!Array.isArray(layout.cells) || !layout.cells.every(isLayoutCell)) return false;
   if (!absent(layout.frame, isLayoutFrame)) return false;
-  if (layout.kind === "column") return absent(layout.gap, isPixels);
+  if (layout.kind === "column")
+    return absent(layout.gap, isPixels) && absent(layout.hugs, oneOf(true));
   return (
     layout.kind === "row" &&
     absent(layout.tracks, areTracks) &&
@@ -53,7 +58,8 @@ const isEmailLayout = (layout: unknown): boolean => {
     absent(layout.rowGap, isPixels) &&
     absent(layout.stackGap, isPixels) &&
     typeof layout.stack === "boolean" &&
-    absent(layout.between, isWidth) &&
+    absent(layout.between, oneOf(true)) &&
+    absent(layout.trail, oneOf(true)) &&
     absent(layout.width, isWidth) &&
     absent(layout.align, isAlign) &&
     absent(layout.reverse, oneOf("ltr", "rtl"))

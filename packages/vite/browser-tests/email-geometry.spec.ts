@@ -137,6 +137,54 @@ const CASES: Readonly<Record<string, readonly [body: string, css?: string]>> = {
   "a column centered in a height": [
     '<div class="flex flex-col justify-center" style="height:240px"><h1 id="a">Sale</h1><p id="b">Now</p></div>',
   ],
+  "a grid with fewer cells than columns": [
+    '<div class="grid grid-cols-3 gap-4"><p id="a" class="text-right">a</p></div>',
+  ],
+  "a half at the end of its line": [
+    '<div class="flex justify-end"><div id="a" class="w-1/2">a</div></div>',
+  ],
+  "a half in the middle of a column": [
+    '<div class="flex flex-col items-center"><div id="a" class="w-1/2">a</div><span id="b">b</span></div>',
+  ],
+  "a box as wide as its text at the end of a column": [
+    '<div class="flex flex-col items-end"><div id="a" class="bg-black p-3">Track order</div></div>',
+  ],
+  "words with the free space between them": [
+    '<div class="flex justify-between"><b id="a">Total</b><b id="b">Paid</b><b id="c">$24.00</b></div>',
+  ],
+  "words with the free space around them": [
+    '<div class="flex justify-around"><b id="a">Total</b><b id="b">Paid</b><b id="c">$24.00</b></div>',
+  ],
+  "words with the free space shared evenly": [
+    '<div class="flex justify-evenly"><b id="a">Total</b><b id="b">$24.00</b></div>',
+  ],
+  "a share beside a few words": [
+    '<div class="flex gap-4"><div id="a">Color</div><div id="b" class="w-1/3">Moss</div></div>',
+  ],
+  "a growing cell with padding between fixed ones": [
+    `<div class="flex gap-2">${IMAGE}<div id="b" class="flex-1 p-3">Trail pack</div><div id="c" class="shrink-0 w-[80px]">$180</div></div>`,
+  ],
+  "a grid as wide as what it holds": [
+    '<div class="flex justify-center"><div class="grid grid-cols-2 gap-2"><div id="a">Moss</div><div id="b">Forest</div></div></div>',
+  ],
+  "a row in text that ends at the right": [
+    '<div class="text-right"><div class="flex gap-4"><div id="a">Moss</div><div id="b">Forest</div></div></div>',
+  ],
+  "a picture in text that ends at the right": [
+    `<div class="text-right"><div class="flex flex-wrap">${IMAGE}</div></div>`,
+  ],
+  "margins that a column keeps apart": [
+    '<div class="flex flex-col"><p id="a" style="margin:20px 0">a</p><p id="b" style="margin:20px 0">b</p></div>',
+  ],
+  "spans that a column sets below each other": [
+    '<div class="flex flex-col items-start"><span><b id="a">a</b></span><span><b id="b">b</b></span></div>',
+  ],
+  "a few pieces that may wrap, and what follows them": [
+    '<div class="flex flex-wrap gap-2"><span id="a">Moss</span><span id="b">Forest</span></div><p id="c">After</p>',
+  ],
+  "a border on a box of a fixed width": [
+    '<div class="flex"><div id="a" class="shrink-0 w-[120px] p-3 border"><span id="b">Forty litres and one zip</span></div><div id="c">a</div></div>',
+  ],
 };
 
 for (const [name, [body, css = ""]] of Object.entries(CASES))

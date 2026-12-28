@@ -60,7 +60,7 @@ const rowsOf = (html: string): readonly (readonly string[])[] =>
 const GAP = "font-size:1px;line-height:1px";
 
 const MEDIA =
-  '<div class="flex items-center gap-4"><img class="w-24" src="./pack.png" alt="Trail pack"><div><h2>Trail pack</h2><p>Forty litres and one zip</p></div></div>';
+  '<div class="flex items-center gap-4"><img class="w-24" src="./pack.png" alt="Trail pack"><div><h2>Trail pack</h2><p>Forty litres, one zip, and a frame you can leave at home</p></div></div>';
 
 describe("a flex row", () => {
   it("becomes a table with a sized image, spacing and a stacked phone view", async () => {
@@ -68,7 +68,11 @@ describe("a flex row", () => {
     expect(template.sml).toBe(3);
     expect(template.requires).toEqual(["email-layout"]);
     expect(rowsOf(html)).toEqual([
-      ["96:[img]", "16:_", "auto:Trail pack Forty litres and one zip"],
+      [
+        "96:[img]",
+        "16:_",
+        "auto:Trail pack Forty litres, one zip, and a frame you can leave at home",
+      ],
     ]);
     expect(html).toContain('role="presentation"');
     expect(html).toMatch(/<img [^>]*width="96" height="72"/);
@@ -76,7 +80,9 @@ describe("a flex row", () => {
     expect(html).toContain('valign="middle"');
     expect(html).not.toMatch(/display:flex|gap:/);
     expect(email.html).toMatch(/max-width:599px\)\{\.sml-stack\{display:block!important/);
-    expect(email.text).toBe("[Trail pack]\nTrail pack\n\nForty litres and one zip");
+    expect(email.text).toBe(
+      "[Trail pack]\nTrail pack\n\nForty litres, one zip, and a frame you can leave at home",
+    );
     expect(web.html).toBe(web.html.replace(/<table|sml-stack/, "never"));
     expect(web.html).toContain('class="flex items-center gap-4');
     expect(JSON.stringify(web.headHints)).toMatch(/display:flex/);
@@ -134,10 +140,14 @@ describe("a flex row", () => {
   });
 
   it("pushes the ends apart, in the direction of the text", async () => {
-    const row = '<div class="flex justify-between"><div>Total</div><div>$24</div></div>';
-    expect((await show(row)).html).toMatch(/<td align="right"[^>]*><div>\$24/);
-    expect((await show(`<div dir="rtl">${row}</div>`)).html).toMatch(
-      /<td align="left"[^>]*><div>\$24/,
+    const row = (total: string) =>
+      `<div class="flex justify-between"><div>Total</div><div>${total}</div></div>`;
+    // An empty cell takes the free space, so the words need no side.
+    expect(rowsOf((await show(row("$24"))).html)).toEqual([["1:Total", "auto:_", "1:$24"]]);
+    const input = { total: "$24" };
+    expect((await show(row("{{ total }}"), input)).html).toMatch(/<td align="right"[^>]*>/);
+    expect((await show(`<div dir="rtl">${row("{{ total }}")}</div>`, input)).html).toMatch(
+      /<td align="left"[^>]*>/,
     );
     expect(
       (await show('<div class="flex justify-end"><div>a</div><div>b</div></div>')).html,
@@ -153,7 +163,7 @@ describe("a flex row", () => {
           )
         ).html,
       ),
-    ).toEqual([["40:a", "100%:b", "auto:$9"]]);
+    ).toEqual([["40:a", "auto:b", "1:$9"]]);
     expect(
       rowsOf(
         (
@@ -170,7 +180,9 @@ describe("a flex row", () => {
       '<div class="flex"><div class="flex-1">Total</div><div>{{ total }}</div></div>',
       { total: "$9" },
     );
-    expect(rowsOf(html)).toEqual([["auto:Total", "auto:$9"]]);
+    // The value stands at the end of its cell in a table that fits it.
+    expect(rowsOf(html)).toEqual([["auto:Total"], ["auto:$9"]]);
+    expect(html).toMatch(/<td align="right"[^>]*><table[^>]*><tbody><tr><td[^>]*><div>\$9/);
     expect(html).not.toContain("nowrap");
   });
 
@@ -240,13 +252,12 @@ describe("a flex row", () => {
       "block",
       "block",
     ]);
-    // In a cell wider than itself a button is as wide as its text.
-    expect(
-      await display(
-        `<div class="flex justify-between"><p>{{ n }}</p>${link("").replace("Go", "{{ n }}")}</div>`,
-        { n: "a" },
-      ),
-    ).toEqual(["inline-block"]);
+    // In a cell wider than itself a button is as wide as its text: a table that fits it holds it.
+    const spread = `<div class="flex justify-between"><p>{{ n }}</p>${link("").replace("Go", "{{ n }}")}</div>`;
+    expect(await display(spread, { n: "a" })).toEqual(["block"]);
+    expect((await show(spread, { n: "a" })).html).toMatch(
+      /<td align="right"[^>]*><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tbody><tr><td align="left"><a/,
+    );
     const centered = await show(`<div class="flex flex-col">${link("mx-auto")}</div>`);
     expect(centered.html).toMatch(/<td align="center"><a [^>]*display:inline-block/);
     expect(centered.html).not.toContain("margin");
@@ -261,17 +272,11 @@ describe("a flex row", () => {
         )
       ).html;
     for (const html of [await cells("ml-auto", ""), await cells("", "mr-auto")]) {
-      expect(rowsOf(html)).toEqual([["40:[img]", "12:_", "auto:Acme", "12:_", "100%:View"]]);
-      expect(html).toMatch(/<td align="right"[^>]*width="100%"/);
+      expect(rowsOf(html)).toEqual([["40:[img]", "12:_", "1:Acme", "12:_", "auto:_", "1:View"]]);
       expect(html).not.toContain("auto;");
     }
-    expect(
-      (
-        await show(
-          `<div dir="rtl">${'<div class="flex"><b>a</b><i class="ms-auto">b</i></div>'}</div>`,
-        )
-      ).html,
-    ).toMatch(/<td align="left"[^>]*width="100%"/);
+    const { html } = await show('<div class="flex"><b>a</b><i class="mx-auto">b</i></div>');
+    expect(rowsOf(html)).toEqual([["1:a", "auto:_", "1:b", "auto:_"]]);
   });
 
   const PHONE = "@media(max-width:600px)";
@@ -328,6 +333,45 @@ describe("a flex row", () => {
     ).toEqual(["phone alignment"]);
   });
 
+  const LONG = "Forty litres, one zip, and a frame you can leave at home on short trips";
+  it.each<readonly [says: string, body: string, feature: string]>([
+    [
+      "a word is wider than a column with another beside it",
+      '<div class="w-[80px]"><div class="grid grid-cols-3"><p>$1,234.00</p><p>a</p></div></div>',
+      "width",
+    ],
+    [
+      "its columns need more than a phone has",
+      '<div class="flex gap-4"><div class="shrink-0 w-[200px]">a</div><div class="shrink-0 w-[200px]">b</div><div class="flex-1">c</div></div>',
+      "phone width",
+    ],
+    [
+      "a container its content sizes holds a share of itself",
+      '<div class="flex justify-center"><div><div class="flex"><p>a</p><p class="w-1/2">b</p></div></div></div>',
+      "flex",
+    ],
+    [
+      "long text narrows what stands beside it",
+      `<div class="flex"><p>${LONG}</p><p class="w-[120px]">a</p><p>${LONG}</p><p class="w-[120px]">a</p></div>`,
+      "flex",
+    ],
+  ])("says that %s", async (_, body, feature) => {
+    expect(await losses(`<div class="max-w-[600px]">${body}</div>`)).toContain(feature);
+  });
+
+  it("finds nothing to say about ordinary rows", async () => {
+    for (const body of [
+      MEDIA,
+      '<div class="flex justify-between"><span>Subtotal</span><span>$1,234.00</span></div>',
+      '<div class="flex items-center gap-3"><img src="./pack.png" width="40" alt=""><b>Acme</b><a href="https://x.example" class="ml-auto">View</a></div>',
+      '<div class="flex gap-4"><div class="w-1/3">Color</div><div class="flex-1">Moss</div></div>',
+      `<div class="flex gap-4"><img src="./pack.png" width="80" alt=""><div class="flex-1">${LONG}</div><div class="shrink-0">$180</div></div>`,
+      '<div class="flex justify-center"><a href="https://x.example" class="bg-black text-white p-4">Track your order</a></div>',
+      `<div class="grid grid-cols-1 sm:grid-cols-3 gap-4"><p>${LONG}</p><p>${LONG}</p><p>${LONG}</p></div>`,
+    ])
+      expect([body, await losses(`<div class="max-w-[600px]">${body}</div>`)]).toEqual([body, []]);
+  });
+
   it("breaks a wrapping row where a browser does", async () => {
     const wrapped = async (item: string, count: number, outer = "") => {
       const { html } = await show(
@@ -350,14 +394,15 @@ describe("a flex row", () => {
     const { html } = await show(body);
     expect(html).not.toContain("<table");
     expect(html.match(/display:inline-block/g)).toHaveLength(6);
-    expect(await losses(body)).toEqual(["flex-wrap"]);
+    expect(await losses(body)).toEqual(["flex-wrap", "gap"]);
   });
 
   it("pushes against the direction of a reversed row", async () => {
     const { html } = await show(
       '<div class="flex flex-row-reverse"><b>first</b><b class="mr-auto">second</b></div>',
     );
-    expect(html).toMatch(/<td align="left"[^>]*width="100%"[^>]*><b [^>]*>second/);
+    expect(html).toMatch(/<table[^>]*dir="rtl"/);
+    expect(rowsOf(html)).toEqual([["1:first", "auto:_", "1:second"]]);
   });
 
   it("holds the text of a link or a line where justify-content puts it", async () => {
@@ -449,14 +494,20 @@ describe("a flex row", () => {
   });
 
   it("sets a wrapping row of small pieces as text", async () => {
-    const { template, html } = await show(
-      '<div class="flex flex-wrap gap-2">\n<span>one</span>\n<span>two</span>\n</div>',
-    );
+    const pieces = (text: string) =>
+      `<div class="flex flex-wrap gap-2">\n<span>one</span>\n<span>${text}</span>\n</div>`;
+    const { template, html } = await show(pieces("{{ n }}"), { n: "two" });
     expect(template.sml).toBe(2);
     expect(html).not.toContain("<table");
     expect(
       html.match(/display:inline-block;vertical-align:top;margin-right:8px;margin-bottom:8px/g),
     ).toHaveLength(2);
+    expect(await losses(pieces("{{ n }}"), "", { n: "two" })).toEqual(["gap"]);
+    // Words that fit on the narrowest phone never break, and need no space below them.
+    const short = (await show(pieces("two"))).html;
+    expect(short.match(/margin-right:8px/g)).toHaveLength(1);
+    expect(short).not.toContain("margin-bottom");
+    expect(await losses(pieces("two"))).toEqual([]);
   });
 });
 
@@ -471,9 +522,35 @@ describe("a flex column", () => {
   });
 
   it("is ordinary blocks when it has neither", async () => {
-    const { template, html } = await show('<div class="flex flex-col"><p>a</p><p>b</p></div>');
+    const { template, html } = await show(
+      '<div class="flex flex-col"><div>a</div><div>b</div></div>',
+    );
     expect(template.sml).toBe(2);
-    expect(html).toBe('<div class="flex flex-col"><p>a</p><p>b</p></div>');
+    expect(html).toBe('<div class="flex flex-col"><div>a</div><div>b</div></div>');
+  });
+
+  it("keeps the margins of its items apart, which blocks would merge", async () => {
+    const { html } = await show('<div class="flex flex-col"><p>a</p><p>b</p></div>');
+    expect(rowsOf(html)).toEqual([["auto:a"], ["auto:b"]]);
+  });
+
+  it("sets a box as wide as its text, or as its own share, where align-items puts it", async () => {
+    const { html } = await show(
+      '<div class="flex flex-col items-center"><div class="w-1/2">a</div><div class="bg-black p-2">b</div></div>',
+    );
+    const inner = [...html.matchAll(/<td align="center"><table([^>]*)>/g)].map(
+      ([, attributes]) => /width="([^"]*)"/.exec(attributes!)?.[1],
+    );
+    expect(inner).toEqual(["50%", undefined]);
+    expect(html).not.toMatch(/<div class="w-1\/2"[^>]*width/);
+  });
+
+  it("sets phrases below each other", async () => {
+    const { html } = await show(
+      '<div class="flex flex-col items-start"><span>a</span><span class="text-right">b</span></div>',
+    );
+    expect(html.match(/<span[^>]*display:block/g)).toHaveLength(2);
+    expect(html).toContain("text-align:left");
   });
 });
 
@@ -526,6 +603,25 @@ describe("a grid", () => {
 });
 
 describe("the cells of a grid", () => {
+  it("keeps the width of a column when nothing stands in the others", async () => {
+    const { html } = await show(
+      '<div class="grid grid-cols-3" style="width:600px"><p class="text-right">a</p></div>',
+    );
+    expect(rowsOf(html)).toEqual([["33.33%:a", "33.33%:_", "33.33%:_"]]);
+  });
+
+  it("gives equal columns a width where their content sizes the grid", async () => {
+    const { html, adaptations } = await show(
+      '<div class="flex justify-center"><div class="grid grid-cols-2 gap-2"><div>Moss</div><div>Forest</div></div></div>',
+    );
+    const [first, , second] = rowsOf(html)
+      .at(-1)!
+      .map((cell) => cell.split(":")[0]);
+    expect(Number(first)).toBeGreaterThan(40);
+    expect(second).toBe(first);
+    expect(adaptations!.map(({ kind }) => kind)).not.toContain("loss");
+  });
+
   it("leaves out one that is hidden, which shares the cell beside it", async () => {
     const { html } = await show(
       '<div class="grid grid-cols-2" style="width:600px"><p class="hidden">x</p><p>a</p><p>b</p><p>c</p></div>',
@@ -658,6 +754,12 @@ const REFUSED: readonly (readonly [
     '<div class="grid grid-cols-2"><p>a</p><p class="col-start-1">b</p></div>',
     "layout-unsupported",
     '<p class="col',
+  ],
+  [
+    "a cell that spans columns its grid does not have",
+    '<div class="grid"><p class="col-span-2">a</p><p>b</p></div>',
+    "layout-unsupported",
+    "<div",
   ],
   [
     "a grid with a cell that may be missing",

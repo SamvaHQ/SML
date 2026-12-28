@@ -45,7 +45,7 @@ const element = (
 });
 
 interface TableFrame {
-  readonly width?: string | undefined;
+  readonly width?: number | string | undefined;
   readonly align?: string | undefined;
   readonly dir?: string | undefined;
   /** On a phone the table is a plain box, so what it holds can take the width of the screen. */
@@ -71,7 +71,7 @@ const table = (
       ...(width === undefined ? {} : { width }),
       ...(dir === undefined ? {} : { dir }),
     },
-    width === undefined ? "" : `width:${width}`,
+    width === undefined ? "" : `width:${measure(width)}`,
     [element("tbody", stacks(stack), "", rows)],
   );
 
@@ -100,6 +100,24 @@ const framed = (
     ],
     { width: "100%" },
   );
+
+/** Stand what a cell holds in a box of its own, which the cell puts at a side. */
+const boxed = (
+  { box }: EmailLayoutCell,
+  children: readonly CompiledNode[],
+): readonly CompiledNode[] =>
+  box === undefined
+    ? children
+    : [
+        table(
+          [
+            tableRow([
+              element("td", box.align === undefined ? {} : { align: box.align }, "", children),
+            ]),
+          ],
+          { width: box.width },
+        ),
+      ];
 
 const measure = (width: number | string): string =>
   typeof width === "number" ? `${width}px` : width;
@@ -193,15 +211,14 @@ const spacerRow = (height: number | undefined): readonly CompiledNode[] =>
 
 // A table hands out percentages before pixels, so a width in pixels is also the least a cell takes.
 const gapCell = (layout: EmailRowLayout, filler = false): readonly CompiledNode[] => {
-  const { gap = 0, stackGap = gap, stack, between } = layout;
-  if (gap === 0 && between === undefined && (!stack || stackGap === 0)) return [];
-  const width = between ?? gap;
+  const { gap = 0, stackGap = gap, stack } = layout;
+  if (gap === 0 && (!stack || stackGap === 0)) return [];
   return [
     element(
       "td",
-      { ...stacks(stack), width },
+      { ...stacks(stack), width: gap },
       [
-        `width:${measure(width)}`,
+        `width:${gap}px`,
         ...(gap === 0 ? [] : [`min-width:${gap}px`]),
         ...(stack && !filler ? [`height:${stackGap}px`] : []),
         TINY,
@@ -210,6 +227,10 @@ const gapCell = (layout: EmailRowLayout, filler = false): readonly CompiledNode[
     ),
   ];
 };
+
+// Cells without a width share what the others leave, and empty ones share it equally.
+const freeCell = ({ stack }: EmailRowLayout): CompiledElement =>
+  element("td", stacks(stack), stack ? "font-size:0;line-height:0" : TINY, [EMPTY_CELL]);
 
 /** What a cell shows of the child it holds: the color and the border a whole cell can fill. */
 export interface CellPaint {
@@ -252,7 +273,7 @@ const rowCell = (
       ...(cell.nowrap === true ? ["white-space:nowrap"] : []),
       ...(paint === undefined ? [] : [paint.style]),
     ].join(";"),
-    children,
+    boxed(cell, children),
   );
 };
 
@@ -278,7 +299,11 @@ const rowTable = (
   };
   const place = (nodes: readonly CompiledNode[], cells = layout.cells): readonly CompiledNode[] =>
     new Placement(cells, (held, cell, before) => [
-      ...separated(before, gapCell(layout)),
+      ...separated(before, [
+        ...gapCell(layout),
+        ...(layout.between === true ? [freeCell(layout)] : []),
+      ]),
+      ...(cell.free === true ? [freeCell(layout)] : []),
       rowCell(
         layout,
         cell,
@@ -286,8 +311,12 @@ const rowTable = (
         held.map(paint).find((found) => found !== undefined),
       ),
     ]).place(nodes);
-  if (tracks === undefined) return drawn([tableRow(place(children), stack)]);
+  if (tracks === undefined)
+    return drawn([
+      tableRow([...place(children), ...(layout.trail === true ? [freeCell(layout)] : [])], stack),
+    ]);
   // A row that is not full keeps the width of its columns.
+  const rigid = layout.cells.some((cell) => cell.rigid === true);
   const filler = (column: number): readonly CompiledNode[] => {
     const width = tracks[column] ?? undefined;
     return [
@@ -295,7 +324,11 @@ const rowTable = (
       element(
         "td",
         { ...stacks(stack), ...(width === undefined ? {} : { width }) },
-        [...(width === undefined ? [] : [`width:${measure(width)}`]), TINY].join(";"),
+        [
+          ...(width === undefined ? [] : [`width:${measure(width)}`]),
+          ...(typeof width === "number" && rigid ? [`min-width:${width}px`] : []),
+          TINY,
+        ].join(";"),
         [EMPTY_CELL],
       ),
     ];
@@ -365,9 +398,11 @@ const columnTable = (
 ): CompiledElement => {
   const rows = new Placement(layout.cells, (held, cell, before) => [
     ...separated(before, spacerRow(layout.gap)),
-    tableRow([element("td", cell.align === undefined ? {} : { align: cell.align }, "", held)]),
+    tableRow([
+      element("td", cell.align === undefined ? {} : { align: cell.align }, "", boxed(cell, held)),
+    ]),
   ]).place(children);
-  const column = table(rows, { width: "100%" });
+  const column = table(rows, { width: layout.hugs === true ? undefined : "100%" });
   return layout.frame === undefined ? column : framed(column, layout.frame);
 };
 

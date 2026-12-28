@@ -1,6 +1,5 @@
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
 import type { CompiledElement, CompiledNode } from "../compiled-template";
-import { DARK_CLASS_PREFIX } from "../email/cascade";
 import { PRIMITIVE_CLASSES } from "../email/primitive-css";
 import { mapEmailPresentation } from "../ir/email-presentation";
 import {
@@ -11,6 +10,15 @@ import {
 } from "../ir/nodes";
 import { drawEmailLayout, type CellPaint } from "../lower/email-layout";
 import {
+  areEven,
+  contentOf,
+  evenColumn,
+  fontSizeOf,
+  FONT_SPREAD,
+  spanOf,
+  wordsOf,
+} from "./content-width";
+import {
   bordersOf,
   edgesOf,
   flexItem,
@@ -18,36 +26,40 @@ import {
   lengthOf,
   readDeclarations,
   sizeOf,
-  splitTop,
   tracksOf,
   type Declarations,
   type Direction,
   type Track,
 } from "./declarations";
 import { buttonOf, checkOverlap, dress } from "./email-appearance";
+import { contentCell, paintPage } from "./email-page";
 import { commonColumns, flexLine, flexLines, gridLines, lengthIn, trackSizes } from "./flex-line";
-import {
-  classesOf,
-  isPainted,
-  LayoutEdits,
-  readRaw,
-  type EmailAdaptation,
-  type LayoutPlanning,
-} from "./layout-edits";
-import {
-  holdsOneList,
-  isPhrase,
-  leavesOf,
-  PHRASES,
-  placedOf,
-  staticText,
-  type Leaf,
-} from "./layout-leaves";
+import { isPainted, LayoutEdits, type EmailAdaptation, type LayoutPlanning } from "./layout-edits";
+import { holdsOneList, isPhrase, leavesOf, PHRASES, placedOf, type Leaf } from "./layout-leaves";
 import { ARRANGES, ITEM, viewsOf, type Views } from "./layout-views";
 import {
+  VERTICAL,
+  sideOf,
+  physical,
+  isStretched,
+  selfOr,
+  flowOf,
+  mainOf,
+  wrapOf,
+  isFlex,
+  isGrid,
+  isInline,
+  isBlank,
+  isHidden,
+  type Aligned,
+  type Side,
+} from "./layout-words";
+import {
+  measured,
   PHONE_LINE,
   portion,
   rowWidths,
+  HUGGED,
   type Room,
   type RowItem,
   type RowWidths,
@@ -83,65 +95,13 @@ const BOXES: ReadonlySet<string> = new Set([
   "li",
 ]);
 
-const VERTICAL: Readonly<Record<string, EmailLayoutCell["valign"]>> = {
-  center: "middle",
-  end: "bottom",
-  "flex-end": "bottom",
-  "self-end": "bottom",
-  baseline: "top",
-  start: "top",
-  "flex-start": "top",
-};
-
+const CROWDED =
+  "A word or a picture here is wider than the column it stands in. On the web it hangs over; email makes the column wider.";
+/** Pixels a reader may see a column move by. */
+const SEEN = 4;
+const WIDENS =
+  "A phone has no room for these columns: a word or a picture is wider than its own, which makes the email wider than the screen. Show fewer columns on a phone, or stack them.";
 const FULL_WIDTH = "On a phone each of these takes the width of the screen, whatever its own.";
-
-type Side = "start" | "center" | "end";
-type Aligned = "left" | "center" | "right";
-
-/** Which side a word of `justify-*`, `align-*` or `text-align` names, for a text direction. */
-const sideOf = (value: string | undefined, direction: Direction): Side | undefined => {
-  switch (value) {
-    case "center":
-      return "center";
-    case "end":
-    case "flex-end":
-    case "self-end":
-      return "end";
-    case "start":
-    case "flex-start":
-    case "self-start":
-      return "start";
-    case "right":
-    case "left":
-      return (value === "right") === (direction === "ltr") ? "end" : "start";
-    default:
-      return undefined;
-  }
-};
-
-const physical = (side: Side, direction: Direction): Aligned =>
-  side === "center" ? "center" : (side === "end") === (direction === "ltr") ? "right" : "left";
-
-const isStretched = (value: string | undefined): boolean =>
-  value === undefined || value === "normal" || value === "stretch" || value === "auto";
-
-const selfOr = (value: string | undefined, inherited: string | undefined): string | undefined =>
-  value === undefined || value === "auto" ? inherited : value;
-
-const flowOf = (style: Declarations): string =>
-  style.get("flex-direction") ?? splitTop(style.get("flex-flow") ?? "", /\s/)[0] ?? "row";
-/** The direction items follow each other in, which a reversed row turns around. */
-const mainOf = (style: Declarations, direction: Direction): Direction =>
-  flowOf(style) === "row-reverse" ? (direction === "ltr" ? "rtl" : "ltr") : direction;
-const wrapOf = (style: Declarations): string =>
-  style.get("flex-wrap") ?? splitTop(style.get("flex-flow") ?? "", /\s/)[1] ?? "nowrap";
-const isFlex = (style: Declarations): boolean =>
-  /^(?:inline-)?flex$/.test(style.get("display") ?? "");
-const isGrid = (style: Declarations): boolean =>
-  /^(?:inline-)?grid$/.test(style.get("display") ?? "");
-const isInline = (style: Declarations): boolean =>
-  (style.get("display") ?? "").startsWith("inline");
-const isHidden = (style: Declarations): boolean => style.get("display") === "none";
 
 /** Whether a box this wide would make a phone scroll once it stands on a line of its own. */
 const outgrows = (width: number | string | undefined, stack: boolean): boolean =>
@@ -162,16 +122,55 @@ interface Held {
   readonly sized?: boolean;
   /** The child is as wide as its cell. */
   readonly fills: boolean;
-  readonly width?: string;
 }
 
-interface Container {
+/** How wide an element is on the inside. */
+interface Place {
+  /** `undefined` when neither the source nor the layout around it says. */
+  readonly room: Room | undefined;
+  /** Its content decides its width, or that of a box around it. */
+  readonly hugs?: "self" | "around" | undefined;
+  /** Nothing around it squeezes it below what its content asks for. */
+  readonly roomy?: boolean | undefined;
+  /** It holds one element and nothing else. */
+  readonly only?: boolean;
+}
+
+/** What an element hands down to what it holds. */
+interface Flow extends Place {
+  readonly direction: Direction;
+  /** The side its text stands at. */
+  readonly text: Side;
+  /** Pixels its text is tall. */
+  readonly font: number;
+  /** A cell around it keeps its text on one line. */
+  readonly nowrap?: boolean;
+  /** What the nearest layout around it is. */
+  readonly within?: "flex" | "grid";
+}
+
+interface Container extends Flow {
   readonly element: CompiledElement;
   readonly leaves: readonly Leaf[];
-  readonly direction: Direction;
-  /** The room inside it, when it is known. */
-  readonly room: Room | undefined;
 }
+
+/** Elements a browser gives space above and below. */
+const SPACED: ReadonlySet<string> = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "ul",
+  "ol",
+  "dl",
+  "blockquote",
+  "pre",
+  "figure",
+  "hr",
+]);
 
 class Planner {
   readonly edits: LayoutEdits;
@@ -180,7 +179,13 @@ class Planner {
   readonly painted = new Set<CompiledElement>();
   private readonly views: ReadonlyMap<CompiledElement, Views>;
   /** The width a layout gives an element, whatever its own styles say. */
-  private readonly rooms = new Map<CompiledElement, Room | undefined>();
+  private readonly rooms = new Map<CompiledElement, Place>();
+  /** Items whose cell keeps their text on one line. */
+  private readonly nowrap = new Set<CompiledElement>();
+  /** Containers that stand on one line on a phone, whether or not the web breaks them there. */
+  private readonly unbroken = new Set<CompiledElement>();
+  /** Items as tall as the row they stand in. */
+  private readonly stretched = new Set<CompiledElement>();
 
   constructor(private readonly input: LayoutPlanning) {
     this.edits = new LayoutEdits(input);
@@ -195,32 +200,86 @@ class Planner {
     isHidden(this.view(element).desktop);
 
   /** Read every element of the message, containers before what they hold. */
-  visit(nodes: readonly CompiledNode[], direction: Direction, room: Room | undefined): void {
+  visit(nodes: readonly CompiledNode[], flow: Flow): void {
     for (const node of nodes) {
       if (isValueNode(node)) continue;
       if ("if" in node) {
-        this.visit(node.then, direction, room);
-        this.visit(node.else ?? [], direction, room);
-      } else if ("each" in node) this.visit(node.children, direction, room);
+        this.visit(node.then, flow);
+        this.visit(node.else ?? [], flow);
+      } else if ("each" in node) this.visit(node.children, flow);
       else if ("el" in node) {
         const written = node.attrs?.dir;
-        const inner: Direction = written === "rtl" ? "rtl" : written === "ltr" ? "ltr" : direction;
-        const inside = this.roomIn(node, room, inner);
-        this.element(node, inner, inside);
-        this.visit(node.children ?? [], inner, inside);
+        const direction: Direction =
+          written === "rtl" ? "rtl" : written === "ltr" ? "ltr" : flow.direction;
+        const { desktop } = this.view(node);
+        let inside: Flow = {
+          ...this.placeIn(node, flow, direction),
+          direction,
+          text:
+            sideOf(desktop.get("text-align"), direction) ??
+            (node.el === "center" ? "center" : flow.text),
+          font: fontSizeOf(node, desktop, flow.font),
+          only: (node.children ?? []).filter((child) => !isBlank(child)).length === 1,
+          nowrap: this.nowrap.has(node) || flow.nowrap === true,
+          ...(flow.within === undefined ? {} : { within: flow.within }),
+        };
+        // What the author gave a width of its own breaks its text there.
+        if (inside.nowrap === true && !this.nowrap.has(node) && desktop.has("width")) {
+          if (node.el !== "img" && !desktop.has("white-space"))
+            this.edits.of(node).set.set("white-space", "normal");
+          inside = { ...inside, nowrap: false };
+        }
+        this.element(node, inside);
+        const layout = this.layouts.get(node);
+        const holds = layout !== undefined && layout.kind !== "button";
+        this.visit(
+          node.children ?? [],
+          holds ? { ...inside, within: isGrid(desktop) ? "grid" : "flex" } : inside,
+        );
+        if (holds && flow.within === undefined) this.widens(node, inside, layout);
       }
     }
   }
 
+  /** Say where a table needs more than a phone has, though a browser finds a way to fit. */
+  private widens(element: CompiledElement, { room, font }: Flow, layout: EmailLayout): void {
+    if (room === undefined || (layout.kind === "row" && layout.stack)) return;
+    const { phone } = this.view(element);
+    const read = (child: CompiledElement): Declarations => this.view(child).phone;
+    const web = contentOf(element, read, font, room.phone);
+    const email = contentOf(
+      element,
+      (child) =>
+        new Map([
+          ...read(child),
+          ...(this.nowrap.has(child) ? [["white-space", "nowrap"] as const] : []),
+          ...(this.unbroken.has(child) ? [["flex-wrap", "nowrap"] as const] : []),
+        ]),
+      font,
+      room.phone,
+    );
+    if (web === undefined || email === undefined) return;
+    const padding = edgesOf(phone, "padding", "ltr");
+    const given =
+      room.phone +
+      (lengthOf(padding.left) ?? 0) +
+      (lengthOf(padding.right) ?? 0) +
+      bordersOf(phone).across;
+    // What hangs over on the web may do so in the space beside the message.
+    const beside = (SCREEN.phone - given) / 2;
+    if (email.firm > given + 1 && email.firm > web.least - beside + 1)
+      this.edits.note(element, "loss", "phone width", WIDENS);
+  }
+
   /** The room an element has for what it holds. */
-  roomIn(
-    element: CompiledElement,
-    outer: Room | undefined,
-    direction: Direction,
-  ): Room | undefined {
-    const given = this.rooms.has(element);
-    const around = given ? this.rooms.get(element) : outer;
-    if (around === undefined) return undefined;
+  placeIn(element: CompiledElement, outer: Place, direction: Direction): Place {
+    const own = this.rooms.get(element);
+    const given = own?.room !== undefined;
+    const around = (own ?? outer).room ?? {
+      narrow: Number.NaN,
+      wide: Number.NaN,
+      phone: Number.NaN,
+    };
     const { desktop, phone } = this.view(element);
     const within = (style: Declarations, room: number): number => {
       const margin = edgesOf(style, "margin", direction);
@@ -246,21 +305,21 @@ class Planner {
       phone: within(phone, around.phone),
     };
     // The width of a cell the author drew is the table's to decide.
-    return element.el === "tr" || room.narrow > 0 === false || room.wide > 0 === false
-      ? undefined
-      : { ...room, phone: Math.max(1, room.phone || 1) };
+    if (element.el === "tr") return { room: undefined };
+    if (room.narrow > 0 && room.wide > 0)
+      return { room: { ...room, phone: Math.max(1, room.phone || Math.min(room.narrow, 320)) } };
+    if (own?.hugs === "self" || isInline(desktop))
+      return { room: undefined, hugs: "self", roomy: own?.roomy };
+    if (outer.hugs === undefined) return { room: undefined, roomy: false };
+    const self = outer.hugs === "self" && outer.only === true;
+    return { room: undefined, hugs: self ? "self" : "around", roomy: self && outer.roomy };
   }
 
-  private element(element: CompiledElement, direction: Direction, room: Room | undefined): void {
+  private element(element: CompiledElement, flow: Flow): void {
     const views = this.view(element);
     const { base, desktop, phone } = views;
     checkOverlap(this.edits, element, [base, desktop, phone]);
-    const container: Container = {
-      element,
-      leaves: leavesOf(element.children ?? []),
-      direction,
-      room,
-    };
+    const container: Container = { ...flow, element, leaves: leavesOf(element.children ?? []) };
     if (isFlex(desktop)) this.flex(container);
     else if (isGrid(desktop)) this.grid(container);
     else if ((isFlex(phone) || isGrid(phone)) && !this.hides(element))
@@ -294,17 +353,17 @@ class Planner {
   private releaseItem(
     element: CompiledElement,
     direction: Direction,
-    { sized = false, fills, width }: Held,
+    { sized = false, fills }: Held,
   ): void {
     const { base, desktop } = this.view(element);
     const edit = this.edits.of(element);
     edit.without.push(ITEM);
     for (const property of base.keys()) if (ITEM.test(property)) edit.drop.add(property);
     if (sized) {
+      edit.set.delete("width");
       edit.without.push(/^width$/);
       edit.drop.add("width");
     }
-    if (width !== undefined) edit.set.set("width", width);
     const margin = edgesOf(desktop, "margin", direction);
     if (margin.left === "auto" || margin.right === "auto") {
       edit.without.push(/^margin(?:-(?:left|right|inline.*))?$/);
@@ -327,10 +386,14 @@ class Planner {
 
   /** The size of a child as an item of a flex row. */
   private item(
-    { element, certain, looped }: Leaf,
+    { element, words, certain, looped }: Leaf,
     screen: "desktop" | "phone",
-    direction: Direction,
+    { direction, font }: Container,
+    main: Direction = direction,
   ): RowItem {
+    const read = (child: CompiledElement): Declarations => this.view(child)[screen];
+    const extent =
+      element === undefined ? wordsOf([words ?? ""], read, font) : contentOf(element, read, font);
     const nothing = {
       basis: undefined,
       grow: 0,
@@ -338,35 +401,26 @@ class Planner {
       min: undefined,
       max: undefined,
       margins: 0,
+      edges: 0,
+      floor: { content: extent?.least ?? 0, width: undefined },
       pushed: { start: false, end: false },
-      steady: undefined,
+      extent,
+      rigid: false,
+      shows: false,
       certain,
       looped,
     };
     if (element === undefined) return nothing;
-    const style = this.view(element)[screen];
+    const style = read(element);
     const { grow, shrink, basis } = flexItem(style);
-    const attribute = element.el === "img" ? element.attrs?.width : undefined;
+    const width = sizeOf(style.get("width"));
     const size =
       sizeOf(basis ?? style.get("width")) ??
-      (typeof attribute === "string" && /^\d+$/.test(attribute)
-        ? { share: 0, px: Number(attribute) }
-        : undefined);
+      (element.el === "img" && extent !== undefined ? { share: 0, px: extent.most } : undefined);
     const margin = edgesOf(style, "margin", direction);
     const padding = edgesOf(style, "padding", direction);
-    const margins = (lengthOf(margin.left) ?? 0) + (lengthOf(margin.right) ?? 0);
-    const [start, end] =
-      direction === "ltr" ? [margin.left, margin.right] : [margin.right, margin.left];
-    const words = staticText(element.children ?? []);
-    // Room enough for its words in an ordinary font, which is wider than most letters need.
-    const text =
-      words === undefined
-        ? undefined
-        : words.trim().length * (lengthOf(style.get("font-size")) ?? 16) * 0.6 +
-          (lengthOf(padding.left) ?? 0) +
-          (lengthOf(padding.right) ?? 0) +
-          bordersOf(style).across;
-    const written = size?.share === 0 ? size.px : size === undefined ? text : undefined;
+    const [start, end] = main === "ltr" ? [margin.left, margin.right] : [margin.right, margin.left];
+    const clips = /^(?:hidden|clip|auto|scroll)$/.test(style.get("overflow") ?? "");
     return {
       ...nothing,
       basis: size,
@@ -374,24 +428,108 @@ class Planner {
       shrink,
       min: sizeOf(style.get("min-width")),
       max: sizeOf(style.get("max-width")),
-      margins,
+      margins: (lengthOf(margin.left) ?? 0) + (lengthOf(margin.right) ?? 0),
+      edges:
+        (lengthOf(padding.left) ?? 0) + (lengthOf(padding.right) ?? 0) + bordersOf(style).across,
+      floor: {
+        content: clips ? 0 : (extent?.least ?? 0),
+        width: element.el === "img" ? size : width,
+      },
       pushed: { start: start === "auto", end: end === "auto" },
-      steady: written === undefined ? undefined : written + margins,
+      rigid: size?.share === 0 && size.px > 0 && (element.el === "img" || shrink === 0),
+      shows: this.shows(element),
     };
   }
 
+  private showsAt({ element }: Leaf): boolean {
+    return element !== undefined && this.shows(element);
+  }
+
+  /** Whether an element, or something in it, shows how wide the element is. */
+  private shows(element: CompiledElement, inside = false): boolean {
+    const { desktop, base } = this.view(element);
+    return (
+      isPainted(desktop, base) ||
+      (desktop.get("text-align") ?? "start") !== "start" ||
+      (inside && (isFlex(desktop) || isGrid(desktop))) ||
+      (element.children ?? []).some(
+        (child) => !isValueNode(child) && "el" in child && this.shows(child, true),
+      )
+    );
+  }
+
+  /** Pixels a child needs to stay on one line, when that is known. */
+  private steady({ basis, extent, margins }: RowItem): number {
+    return (basis?.share === 0 && basis.px > 0 ? basis.px : (extent?.most ?? Number.NaN)) + margins;
+  }
+
+  /**
+   * The box a child stands in when its cell is wider than itself. The side of a cell is the side
+   * of its text too, which is all a picture or a line of text needs.
+   */
+  private box(
+    leaf: Leaf,
+    side: Side | undefined,
+    container: Container,
+  ): { readonly box?: EmailLayoutCell["box"]; readonly side?: Side } {
+    const { element } = leaf;
+    const { text, direction, room } = container;
+    const { extent, margins } = this.item(leaf, "desktop", container);
+    const placed = side ?? "start";
+    const given = Math.min(PHONE_LINE, room?.narrow ?? PHONE_LINE, room?.phone ?? PHONE_LINE);
+    const line = extent?.single === true && extent.most * FONT_SPREAD[2] + margins <= given;
+    const align = physical(text, direction);
+    const plain = placed === "start" ? {} : { side: placed };
+    if (element === undefined)
+      return line || (placed === "start" && text === "start")
+        ? plain
+        : { side: placed, box: { align } };
+    if (element.el === "img") return text === "start" ? plain : { side: placed };
+    const { desktop } = this.view(element);
+    const size = sizeOf(desktop.get("width"));
+    if (size !== undefined) {
+      const width =
+        size.share === 0
+          ? Math.round(size.px + margins)
+          : size.px === 0 && margins === 0
+            ? `${size.share}%`
+            : room === undefined
+              ? undefined
+              : portion(lengthIn(size, room.wide) + margins, room.wide);
+      return (placed === "start" && text === "start") || width === undefined
+        ? plain
+        : { side: placed, box: { width, align } };
+    }
+    if (line && (PHRASES.has(element.el) || (!isPainted(desktop) && !desktop.has("text-align"))))
+      return text === "start" ? plain : { side: placed };
+    return placed === "start" && text === "start" && !this.shows(element)
+      ? plain
+      : { side: placed, box: { align } };
+  }
+
   /** Lay one line of text and small pieces out as text, which is all it needs. */
-  private asText({ element, leaves, direction }: Container): void {
+  private asText(container: Container): void {
+    const { element, leaves, direction } = container;
     const { desktop } = this.view(element);
     const { column, row } = gapsOf(desktop);
     this.release(element);
     const edit = this.edits.of(element);
-    const side = sideOf(desktop.get("justify-content"), direction);
-    if (side === "center" || side === "end") edit.set.set("text-align", physical(side, direction));
+    const side = sideOf(desktop.get("justify-content"), direction) ?? "start";
+    if (side !== container.text) edit.set.set("text-align", physical(side, direction));
     const align = desktop.get("align-items");
     const height = this.innerHeight(desktop);
     if (align === "center" && height !== undefined) edit.set.set("line-height", `${height}px`);
-    const wraps = wrapOf(desktop).startsWith("wrap");
+    const wraps = wrapOf(desktop).startsWith("wrap") && !this.keepsLine(container, column ?? 0);
+    const drops =
+      wraps && leaves.length + Number(leaves[0]!.looped) > 1 && row !== undefined && row > 0;
+    if (drops)
+      this.edits.note(
+        element,
+        "loss",
+        "gap",
+        "Email leaves the gap between the lines below the last one too.",
+      );
+    const around = physical(container.text, direction);
     const [after, before] =
       direction === "ltr"
         ? (["margin-right", "margin-left"] as const)
@@ -399,16 +537,22 @@ class Planner {
     for (const [index, { element: piece, looped }] of leaves.entries()) {
       if (piece === undefined) continue;
       const { base, desktop: style } = this.view(piece);
-      const boxed = leaves.length > 1 || edgesOf(style, "padding", direction).left !== undefined;
+      const boxed =
+        leaves.length > 1 ||
+        piece.el === "img" ||
+        style.has("width") ||
+        edgesOf(style, "padding", direction).left !== undefined;
       this.releaseItem(piece, direction, { fills: false });
       if (this.hides(piece) || isHidden(base)) continue;
       const own = this.edits.of(piece);
       if (!boxed) {
-        if (piece.el !== "img") own.set.delete("display");
+        own.set.delete("display");
         continue;
       }
       own.set.set("display", "inline-block");
       own.set.set("vertical-align", VERTICAL[align ?? ""] ?? "top");
+      if (side !== container.text && piece.el !== "img" && !style.has("text-align"))
+        own.set.set("text-align", around);
       const margin = edgesOf(style, "margin", direction);
       const space = (name: "margin-left" | "margin-right", amount: number): void => {
         const written = margin[name === "margin-left" ? "left" : "right"];
@@ -422,8 +566,22 @@ class Planner {
           space(before, column / 2);
         } else space(wraps && side === "end" ? before : after, column);
       }
-      if (wraps && row !== undefined && row > 0) own.set.set("margin-bottom", `${row}px`);
+      if (drops) own.set.set("margin-bottom", `${row}px`);
     }
+  }
+
+  /** Whether the pieces of a line that may break fit on it, on a phone as well. */
+  private keepsLine(container: Container, gap: number): boolean {
+    const { leaves, room } = container;
+    const taken = leaves.map((leaf) => {
+      const { extent, basis, margins, looped } = this.item(leaf, "desktop", container);
+      if (looped || (basis?.share ?? 0) !== 0) return Number.POSITIVE_INFINITY;
+      return basis === undefined
+        ? (extent?.most ?? Number.POSITIVE_INFINITY) * FONT_SPREAD[2] + margins
+        : basis.px + margins;
+    });
+    const given = Math.min(PHONE_LINE, room?.narrow ?? PHONE_LINE, room?.phone ?? PHONE_LINE);
+    return taken.reduce((sum, width) => sum + width, gap * (leaves.length - 1)) <= given;
   }
 
   /** The height an element keeps for what it holds. */
@@ -503,7 +661,7 @@ class Planner {
     }
     const { leaves: shown } = placedOf(leaves, this.hides);
     const main = mainOf(desktop, direction);
-    const items = shown.map((leaf) => this.item(leaf, "desktop", main));
+    const items = shown.map((leaf) => this.item(leaf, "desktop", container, main));
     const several = shown.length > 1 || shown.some((leaf) => leaf.looped);
     const wraps = wrap === "wrap";
     const spaced = (desktop.get("justify-content") ?? "").startsWith("space-") && several;
@@ -532,7 +690,7 @@ class Planner {
       pieces &&
       lined &&
       (loose || !several) &&
-      (text || isInline(desktop) || !BOXES.has(element.el) || (wraps && loose))
+      (text || isInline(desktop) || !BOXES.has(element.el) || (wraps && loose && several))
     ) {
       if (leaves.length > 1)
         this.edits.note(element, "fallback", "flex", "Email sets these pieces in a line of text.");
@@ -642,16 +800,23 @@ class Planner {
     if (first === undefined || (!list && leaves.some((leaf) => !leaf.certain))) return undefined;
     if (
       room === undefined &&
-      items.some(({ basis, min, max, margins }) =>
-        [basis?.px ?? 1, min?.px ?? 0, max?.px ?? 0, margins].some((px) => px !== 0),
+      items.some(({ basis, min, max, margins, edges }) =>
+        [basis?.px ?? 1, min?.px ?? 0, max?.px ?? 0, margins, edges].some((px) => px !== 0),
       )
     )
       return undefined;
-    const counts = [room?.narrow ?? 600, room?.wide ?? 600].map((width) => {
-      const found = flexLines(list ? Array.from({ length: 24 }, () => first) : items, gap, width);
-      return list ? found?.slice(0, 1) : found;
-    });
-    return counts[0]?.join() === counts[1]?.join() ? counts[0] : undefined;
+    const counts = FONT_SPREAD.flatMap((spread) =>
+      [room?.narrow ?? 600, room?.wide ?? 600].map((width) => {
+        const line = measured(items, spread);
+        const found = flexLines(
+          list ? Array.from({ length: 24 }, () => line[0]!) : line,
+          gap,
+          width,
+        );
+        return list ? found?.slice(0, 1) : found;
+      }),
+    );
+    return counts.every((found) => found?.join() === counts[0]?.join()) ? counts[0] : undefined;
   }
 
   /** Draw a wrapping row whose lines are known as rows of columns, if its items line up in some. */
@@ -661,6 +826,7 @@ class Planner {
     lines: readonly number[],
   ): boolean {
     const { element, leaves, room, direction } = container;
+    if (row.items.some(({ basis }) => basis === undefined)) return false;
     const { desktop } = this.view(element);
     const looped = leaves.some((leaf) => leaf.looped);
     if (looped && !holdsOneList(element)) return false;
@@ -683,24 +849,32 @@ class Planner {
             .of(child)
             .set.set("width", basis.px === 0 ? `${basis.share}%` : `${Math.round(sizes[at]!)}px`);
       }
-      this.column(container, row.rowGap, desktop.get("justify-content"), undefined);
+      const whole = placedOf(leaves, this.hides).leaves.flatMap(({ element: child }, at) =>
+        child !== undefined && row.items[at]!.grow > 0 ? [child] : [],
+      );
+      this.column(container, row.rowGap, justify, undefined, new Set(whole));
       return true;
     }
     const [size = 0] = sizes;
     const even =
       sizes.every((other) => Math.abs(other - size) < 0.5) &&
       lines.slice(0, -1).every((count) => count === most);
-    const taken = size * most + row.gap * (most - 1);
+    const taken = even ? size * most + row.gap * (most - 1) : width;
     const common = even
       ? { columns: most, spans: sizes.map(() => 1) }
       : commonColumns(sizes, row.gap, width);
-    if (common === undefined || (justify.startsWith("space-") && taken < width - 1)) return false;
-    const full = !even || taken >= width - 1;
+    if (common === undefined || (even && justify.startsWith("space-") && taken < width - 1))
+      return false;
+    const full = taken >= width - 1;
     const pixel = even && !full && row.items.every(({ basis }) => basis?.share === 0);
     const side = sideOf(justify, direction);
+    let next = 0;
+    const short = lines.some((count) => {
+      const line = sizes.slice(next, (next += count));
+      return line.reduce((sum, item) => sum + item, row.gap * (count - 1)) < taken - 1;
+    });
     if (
-      (looped || lines.at(-1)! < most) &&
-      even &&
+      (looped || short) &&
       ((side !== undefined && side !== "start") ||
         justify.startsWith("space-") ||
         row.items.some((item) => item.grow > 0))
@@ -709,7 +883,7 @@ class Planner {
         element,
         "loss",
         "flex-wrap",
-        "The items of a last line that is not full keep the columns above them.",
+        "The items of a line that is not full keep the columns of the others.",
       );
     this.rows(container, {
       tracks: Array.from({ length: common.columns }, () =>
@@ -735,10 +909,11 @@ class Planner {
 
   /** Read a container as a phone shows it. */
   private onPhone(
-    { element, direction, room }: Container,
+    container: Container,
     leaves: readonly Leaf[],
     desktopLines: readonly number[],
   ): PhoneLines {
+    const { element, direction, room } = container;
     const { phone } = this.view(element);
     const styleOf = (leaf: Leaf): Declarations | undefined =>
       leaf.element === undefined ? undefined : this.view(leaf.element).phone;
@@ -761,7 +936,7 @@ class Planner {
     if (isFlex(phone) && flowOf(phone) === "column") {
       const side = (leaf: Leaf): Side | undefined => {
         const style = styleOf(leaf);
-        const { pushed } = this.item(leaf, "phone", direction);
+        const { pushed } = this.item(leaf, "phone", container);
         return pushed.start
           ? pushed.end
             ? "center"
@@ -775,7 +950,7 @@ class Planner {
       const tracks = tracksOf(phone.get("grid-template-columns"));
       if (typeof tracks !== "string") {
         const columns = Math.max(1, tracks.length);
-        const spans = leaves.map((leaf) => this.spanOf(styleOf(leaf), columns) ?? 1);
+        const spans = leaves.map((leaf) => spanOf(styleOf(leaf), columns) ?? 1);
         lines = gridLines(
           leaves[0]?.looped === true ? Array.from({ length: columns }, () => spans[0]!) : spans,
           columns,
@@ -786,7 +961,7 @@ class Planner {
       const width = room === undefined ? undefined : { narrow: room.phone, wide: room.phone };
       lines = this.lines(
         leaves,
-        leaves.map((leaf) => this.item(leaf, "phone", direction)),
+        leaves.map((leaf) => this.item(leaf, "phone", container)),
         gaps.column ?? 0,
         width,
       );
@@ -841,14 +1016,15 @@ class Planner {
     main: Direction = direction,
   ): readonly (Aligned | undefined)[] {
     let lost = false;
+    const start = physical("start", direction);
     const cells = leaves.map((leaf, at) => {
       const { side, snug } = desktop[at]!;
-      const wide = side === undefined || side === "start" ? undefined : physical(side, main);
+      const wide = side === undefined ? undefined : physical(side, main);
       if (phone === undefined) return wide;
       const stacked = phone.side(leaf) ?? "start";
       const narrow = stacked === "start" ? undefined : physical(stacked, direction);
       if (snug) return narrow;
-      lost ||= narrow !== wide;
+      lost ||= (narrow ?? start) !== (wide ?? start);
       return wide;
     });
     if (lost)
@@ -874,21 +1050,13 @@ class Planner {
     container: Container,
     { gap, items }: { readonly gap: number; readonly items: readonly RowItem[] },
   ): void {
-    const { element, leaves: children, direction, room } = container;
+    const { element, leaves: children, direction, room, hugs, text } = container;
     const { desktop } = this.view(element);
     const { leaves, spread } = placedOf(children, this.hides);
     const reverse = flowOf(desktop) === "row-reverse";
     const main = mainOf(desktop, direction);
     const justify = desktop.get("justify-content") ?? "normal";
     const phone = this.onPhone(container, leaves, [leaves.length]);
-    const widths = rowWidths(
-      items,
-      gap,
-      isInline(desktop) ? undefined : room,
-      justify,
-      phone.kind === "stacked",
-    );
-    const full = widths.width !== undefined;
     const several = leaves.length > 1 || leaves.some((leaf) => leaf.looped);
     const flexible =
       items.some(
@@ -896,7 +1064,7 @@ class Planner {
           grow > 0 || (basis?.share ?? 0) !== 0 || pushed.start || pushed.end,
       ) || justify.startsWith("space-");
     const steady =
-      items.reduce((sum, item) => sum + (item.steady ?? Number.NaN), 0) + gap * (leaves.length - 1);
+      items.reduce((sum, item) => sum + this.steady(item), 0) + gap * (leaves.length - 1);
     // A small mark leaves the text beside it room enough on a phone.
     const mark =
       leaves.length === 2 &&
@@ -912,13 +1080,40 @@ class Planner {
           mark
         ));
     this.phoneLosses(container, leaves, phone, stack);
+    if (!stack) this.unbroken.add(element);
+    const widths = rowWidths(items, {
+      gap,
+      justify: sideOf(justify, main) ?? justify,
+      room,
+      hugs,
+      stacked: stack,
+    });
+    const full = widths.width !== undefined;
+    // Squeezed by what stands around it, it has items that give way by amounts a table does not.
+    const yields = items.some(
+      ({ grow, shrink, basis, rigid }) =>
+        grow > 0 || (basis !== undefined && basis.share === 0 && shrink > 0 && !rigid),
+    );
+    if (hugs === "self" && container.roomy === false && several && yields)
+      this.edits.note(element, "loss", "flex", HUGGED);
     if (widths.loss !== undefined) this.edits.note(element, "loss", "flex", widths.loss);
+    this.crowded(
+      container,
+      leaves,
+      items,
+      gap,
+      widths,
+      (at) => at < leaves.length - 1 || widths.align !== undefined || full,
+    );
     const held = widths.cells;
+    const boxes = leaves.map((leaf, at) =>
+      held[at]!.fills ? {} : this.box(leaf, held[at]!.side, container),
+    );
     const aligned = this.sides(
       container,
       leaves,
       held.map(({ side, width }, at) => ({
-        side,
+        side: boxes[at]!.side,
         snug:
           (!full || (side === undefined && typeof width !== "string")) &&
           this.isLine(leaves[at]!, width),
@@ -932,43 +1127,78 @@ class Planner {
     const align = full || alignment === start ? undefined : alignment;
     const vertical = desktop.get("align-items");
     const frame = this.frame(element, vertical);
+    if (several) this.stretch(leaves, vertical);
     const paints = this.paints(container, leaves, (at) => held[at]!.fills, vertical, stack);
-    const px = held.reduce((sum, { width }) => sum + (typeof width === "number" ? width : 0), 0);
-    const rigid = stack || px + gap * (leaves.length - 1) <= PHONE_LINE;
+    const least = items.reduce(
+      (sum, { basis, margins, extent }) =>
+        sum + Math.max(basis?.share === 0 ? basis.px : 0, extent?.firm ?? 0) + margins,
+      gap * (leaves.length - 1),
+    );
+    // Percentages come first, and may leave a cell in pixels less than it asks for.
+    const squeezed =
+      stack ||
+      room === undefined ||
+      room.wide - room.narrow >= 1 ||
+      held.some(({ width }) => typeof width === "string");
+    const calm = stack || least <= Math.min(PHONE_LINE, (room?.phone ?? PHONE_LINE) - 55);
+    // An item is no narrower than the widths written inside it, whatever stands beside it.
+    const rigid = items.map(
+      (item, at) =>
+        item.rigid ||
+        (calm && squeezed) ||
+        (container.within === "flex" &&
+          item.basis !== undefined &&
+          (widths.sizes?.narrow[at] ?? 0) >= item.basis.px + item.margins - 1),
+    );
     const cells = leaves.map((leaf, at): EmailLayoutCell => {
       const { width, nowrap } = held[at]!;
       const self =
         leaf.element === undefined ? undefined : this.view(leaf.element).desktop.get("align-self");
-      const side = aligned[at] ?? (stack && align !== undefined ? start : undefined);
+      const side =
+        aligned[at] ??
+        (align !== undefined && (stack || text !== "start")
+          ? physical(text, direction)
+          : undefined);
       return {
         ...(width === undefined ? {} : { width }),
-        ...(typeof width === "number" && rigid && width <= PHONE_LINE
+        ...(typeof width === "number" && nowrap !== true && width <= PHONE_LINE && rigid[at]!
           ? { rigid: true as const }
           : {}),
         ...(side === undefined ? {} : { align: side }),
-        valign: VERTICAL[selfOr(self, vertical) ?? ""] ?? "top",
+        valign: this.settle(leaf, selfOr(self, vertical)),
         ...(paints[at] === undefined ? {} : { height: paints[at] }),
         ...(nowrap === true ? { nowrap } : {}),
+        ...(held[at]!.free === true ? { free: true as const } : {}),
+        ...(boxes[at]!.box === undefined ? {} : { box: boxes[at]!.box }),
       };
     });
     for (const [at, { element: child }] of leaves.entries())
+      if (child !== undefined && held[at]!.nowrap === true) this.nowrap.add(child);
+    for (const [at, { element: child }] of leaves.entries())
       if (child !== undefined)
-        this.rooms.set(child, this.cellRoom(room, widths, items[at]!, at, stack));
-    const drawn = held.map(({ fills, width, own: part }, at): Held => ({
-      // A phone that puts it at a side of its line shows it as wide as its content.
-      fills: fills && (!stack || phone.side(leaves[at]!) === undefined),
-      sized:
-        outgrows(width, stack) ||
-        (typeof width === "string" &&
-          (fills || part !== undefined) &&
-          items[at]!.basis !== undefined),
-      ...(part === undefined ? {} : { width: part }),
-    }));
+        this.rooms.set(child, this.cellRoom(container, leaves[at]!, widths, items[at]!, at, stack));
+    const drawn = held.map(({ fills, width }, at): Held => {
+      const { basis } = items[at]!;
+      const { element: child } = leaves[at]!;
+      const boxed = boxes[at]!.box !== undefined;
+      return {
+        // A phone that puts it at a side of its line shows it as wide as its content.
+        fills: boxed || (fills && (!stack || phone.side(leaves[at]!) === undefined)),
+        sized:
+          boxed ||
+          (basis !== undefined && child !== undefined && this.painted.has(child)) ||
+          outgrows(width, stack) ||
+          (width === undefined && fills && basis !== undefined) ||
+          (typeof width === "string" && basis !== undefined) ||
+          (typeof width === "number" && basis !== undefined && !rigid[at]!),
+      };
+    });
     this.draw(container, spread(drawn, { fills: false }), {
       kind: "row",
       cells: spread<EmailLayoutCell>(cells, { joined: true }),
       ...(gap === 0 ? {} : { gap }),
       ...(widths.between === undefined ? {} : { between: widths.between }),
+      ...(widths.trail === undefined ? {} : { trail: widths.trail }),
       stack,
       ...(stack && phone.gap !== undefined && phone.gap !== gap ? { stackGap: phone.gap } : {}),
       ...(widths.width === undefined ? {} : { width: widths.width }),
@@ -984,15 +1214,23 @@ class Planner {
     );
   }
 
-  /** The room a cell leaves its child, when the sizes of its line are known. */
+  /** The room a cell leaves its child. */
   private cellRoom(
-    room: Room | undefined,
+    container: Container,
+    leaf: Leaf,
     { sizes }: RowWidths,
-    { basis, margins }: RowItem,
+    { basis, grow, margins }: RowItem,
     at: number,
     stack: boolean,
-  ): Room | undefined {
-    if (room === undefined || sizes === undefined) return undefined;
+  ): Place {
+    const { room } = container;
+    if (basis === undefined && grow === 0) {
+      const asked = this.item(leaf, "desktop", container).extent?.most;
+      const roomy =
+        asked === undefined ? undefined : (sizes?.narrow[at] ?? 0) - margins >= asked - 0.5;
+      return { room: undefined, hugs: "self", roomy };
+    }
+    if (room === undefined || sizes === undefined) return { room: undefined };
     const wide = sizes.wide[at]!;
     const phone = stack
       ? room.phone
@@ -1000,10 +1238,61 @@ class Planner {
         ? Math.min(room.phone, basis.px + margins)
         : (wide / room.wide) * room.phone;
     return {
-      narrow: sizes.narrow[at]! - margins,
-      wide: wide - margins,
-      phone: Math.max(1, phone - margins),
+      room: {
+        narrow: sizes.narrow[at]! - margins,
+        wide: wide - margins,
+        phone: Math.max(1, phone - margins),
+      },
     };
+  }
+
+  /** Remember which items are as tall as the row they stand in. */
+  private stretch(leaves: readonly Leaf[], vertical: string | undefined): void {
+    for (const { element } of leaves)
+      if (
+        element !== undefined &&
+        isStretched(selfOr(this.view(element).desktop.get("align-self"), vertical))
+      )
+        this.stretched.add(element);
+  }
+
+  /** Where down its cell a child stands, or what a child as tall as its cell holds. */
+  private settle({ element }: Leaf, placed: string | undefined): "top" | "middle" | "bottom" {
+    if (element !== undefined && this.stretched.has(element)) {
+      const { desktop } = this.view(element);
+      const inner =
+        isFlex(desktop) && flowOf(desktop) !== "column"
+          ? desktop.get("align-items")
+          : isFlex(desktop)
+            ? desktop.get("justify-content")
+            : undefined;
+      return VERTICAL[inner ?? ""] ?? "top";
+    }
+    return VERTICAL[placed ?? ""] ?? "top";
+  }
+
+  /** Say where a word or a picture is wider than the column it is given, which a table widens. */
+  private crowded(
+    { element, room }: Container,
+    leaves: readonly Leaf[],
+    items: readonly RowItem[],
+    gap: number,
+    { sizes }: Pick<RowWidths, "sizes">,
+    followed: (at: number) => boolean,
+  ): void {
+    const crowded = leaves.some((_, at) => {
+      const { extent, margins, shows } = items[at]!;
+      // What hangs over with nothing beside it looks the same in a cell that is wider for it.
+      const whole = extent?.single === true && extent.most <= extent.firm + 1;
+      if (whole && !shows && !followed(at)) return false;
+      const given = sizes?.narrow[at];
+      return extent !== undefined && given !== undefined && extent.firm + margins > given + SEEN;
+    });
+    const whole =
+      room !== undefined &&
+      sizes !== undefined &&
+      sizes.narrow.reduce((sum, size) => sum + size, gap * (leaves.length - 1)) > room.narrow + 1;
+    if (crowded || whole) this.edits.note(element, "loss", "width", CROWDED);
   }
 
   /**
@@ -1011,12 +1300,13 @@ class Planner {
    * item is as tall as its line. Gives the height a cell keeps where the container has one.
    */
   private paints(
-    { element, direction, room }: Container,
+    container: Container,
     leaves: readonly Leaf[],
     fills: (at: number) => boolean,
     vertical: string | undefined,
     stack: boolean,
   ): readonly (number | undefined)[] {
+    const { element, direction, room } = container;
     const height = stack ? undefined : this.innerHeight(this.view(element).desktop);
     let uneven = false;
     let wider = false;
@@ -1041,7 +1331,7 @@ class Planner {
       return height;
     });
     if (wider) this.edits.note(element, "loss", "phone width", FULL_WIDTH);
-    if (uneven)
+    if (uneven && !this.level(container, leaves))
       this.edits.note(
         element,
         "loss",
@@ -1049,6 +1339,40 @@ class Planner {
         "A color or a border here is as tall as what it holds, where the web makes it as tall as its row.",
       );
     return cells;
+  }
+
+  /** Whether every painted child is as tall as its row by itself, going by its one line of text. */
+  private level(container: Container, leaves: readonly Leaf[]): boolean {
+    if (this.innerHeight(this.view(container.element).desktop) !== undefined) return false;
+    const heights = leaves.map((leaf) => {
+      const { element } = leaf;
+      const { extent, basis } = this.item(leaf, "desktop", container);
+      if (element === undefined || extent?.single !== true) return undefined;
+      const { desktop } = this.view(element);
+      if (element.el === "img") {
+        const height = Number(element.attrs?.height);
+        return Number.isFinite(height) ? height : undefined;
+      }
+      if (basis !== undefined && !(basis.share === 0 && basis.px >= extent.most * FONT_SPREAD[2]))
+        return undefined;
+      const size = fontSizeOf(element, desktop, container.font);
+      const [padding, margin] = [
+        edgesOf(desktop, "padding", "ltr"),
+        edgesOf(desktop, "margin", "ltr"),
+      ];
+      const space = SPACED.has(element.el) ? `${size}px` : "0";
+      return [padding.top, padding.bottom, margin.top ?? space, margin.bottom ?? space].reduce(
+        (sum, side) => sum + (lengthOf(side) ?? 0),
+        (lengthOf(desktop.get("line-height")) ?? size * 1.2) + bordersOf(desktop).down,
+      );
+    });
+    const most = Math.max(...heights.map((height) => height ?? Number.POSITIVE_INFINITY));
+    return leaves.every(
+      (leaf, at) =>
+        leaf.element === undefined ||
+        !isPainted(this.view(leaf.element).desktop) ||
+        heights[at]! >= most - 1,
+    );
   }
 
   /** Draw cells in rows of columns. */
@@ -1070,7 +1394,7 @@ class Planner {
       readonly feature: "flex" | "grid";
     },
   ): void {
-    const { element, leaves: children, direction } = container;
+    const { element, leaves: children, direction, hugs } = container;
     const { desktop } = this.view(element);
     const { leaves, spread } = placedOf(children, this.hides);
     const vertical = desktop.get("align-items");
@@ -1087,7 +1411,7 @@ class Planner {
       this.gapLoss(element, grid.rowGap, phone.gap);
     const held = leaves.map(({ element: child }, at) => {
       const style = child === undefined ? undefined : this.view(child).desktop;
-      const { pushed } = this.item(leaves[at]!, "desktop", direction);
+      const { pushed } = this.item(leaves[at]!, "desktop", container);
       const placed = selfOr(style?.get("justify-self"), horizontal);
       const side: Side | undefined = pushed.start
         ? pushed.end
@@ -1096,8 +1420,14 @@ class Planner {
         : sideOf(placed, direction);
       // A grid item that is placed is as wide as its content; a stretched one fills its columns.
       const fills = side === undefined && isStretched(placed) && !pushed.end;
-      return { side, fills, snug: false };
+      return {
+        fills,
+        snug: false,
+        side: undefined,
+        ...(fills ? {} : this.box(leaves[at]!, side, container)),
+      };
     });
+    if (leaves.length > 1) this.stretch(leaves, vertical);
     const aligned = this.sides(container, leaves, held, stack ? phone : undefined);
     const paints = this.paints(container, leaves, (at) => held[at]!.fills, vertical, stack);
     const cells = leaves.map(({ element: child }, at): EmailLayoutCell => {
@@ -1109,24 +1439,35 @@ class Planner {
         ...(width === undefined ? {} : { width }),
         ...(typeof width === "number" &&
         width <= PHONE_LINE &&
+        (hugs === undefined || container.nowrap === true) &&
         this.rigid(grid.tracks, grid.gap, stack)
           ? { rigid: true as const }
           : {}),
         ...(side === undefined ? {} : { align: side }),
-        valign: VERTICAL[selfOr(self, vertical) ?? ""] ?? "top",
+        valign: this.settle(leaves[at]!, selfOr(self, vertical)),
         ...(span === 1 ? {} : { span }),
         ...(grid.steady?.[at] === true ? { nowrap: true as const } : {}),
         ...(paints[at] === undefined ? {} : { height: paints[at] }),
+        ...(held[at]!.box === undefined ? {} : { box: held[at]!.box }),
       };
     });
     for (const [at, { element: child }] of leaves.entries())
-      if (child !== undefined) this.rooms.set(child, grid.rooms?.[at]);
+      if (child !== undefined && cells[at]!.nowrap === true) this.nowrap.add(child);
+    for (const [at, { element: child }] of leaves.entries())
+      if (child !== undefined)
+        this.rooms.set(
+          child,
+          held[at]!.fills || sizeOf(this.view(child).desktop.get("width")) !== undefined
+            ? { room: grid.rooms?.[at] }
+            : { room: undefined, hugs: "self" },
+        );
     this.draw(
       container,
       spread<Held>(
-        held.map(({ fills }, at) => ({
-          fills,
+        held.map(({ fills, box }, at) => ({
+          fills: fills || box !== undefined,
           sized:
+            box !== undefined ||
             outgrows(grid.widths[at], stack) ||
             (grid.feature === "flex" && typeof grid.widths[at] === "string"),
         })),
@@ -1146,7 +1487,7 @@ class Planner {
         ...(stack && phone.gap !== undefined && phone.gap !== grid.gap
           ? { stackGap: phone.gap }
           : {}),
-        ...(grid.width === undefined ? {} : { width: grid.width }),
+        ...(grid.width === undefined || hugs === "self" ? {} : { width: grid.width }),
         ...(grid.side === undefined ? {} : { align: physical(grid.side, direction) }),
       },
     );
@@ -1176,22 +1517,6 @@ class Planner {
     );
   }
 
-  /** How many columns a cell covers, or `undefined` for one placed at a line of its grid. */
-  private spanOf(style: Declarations | undefined, columns: number): number | undefined {
-    const written = style?.get("grid-column") ?? style?.get("grid-column-start");
-    const span = /^span (\d+)(?:\s*\/\s*span \1)?$/.exec(written ?? "")?.[1];
-    const placed =
-      [...(style?.keys() ?? [])].some((name) => /^grid-(?:row|area)/.test(name)) ||
-      style?.has("grid-column-end") === true ||
-      (written !== undefined &&
-        written !== "auto" &&
-        span === undefined &&
-        written !== "1 / -1" &&
-        written !== "1/-1");
-    if (placed) return undefined;
-    return Math.min(written?.startsWith("1") === true ? columns : Number(span ?? 1), columns);
-  }
-
   private grid(container: Container): void {
     const { element, leaves: children, direction, room } = container;
     const { desktop } = this.view(element);
@@ -1219,6 +1544,16 @@ class Planner {
     if (gaps.row === undefined || gaps.column === undefined)
       return stop("its gap is not a length", "Use a length in px or rem.");
     const { leaves } = placedOf(children, this.hides);
+    if (
+      tracks.length <= 1 &&
+      leaves.some(
+        ({ element: child }) => child !== undefined && spanOf(this.view(child).desktop, 24) !== 1,
+      )
+    )
+      return stop(
+        "a cell spans columns it does not have",
+        "Name its columns, such as grid-cols-2.",
+      );
     if (tracks.length <= 1)
       return this.column(
         container,
@@ -1230,7 +1565,7 @@ class Planner {
       );
     const spans: number[] = [];
     for (const { element: child } of leaves) {
-      const span = this.spanOf(
+      const span = spanOf(
         child === undefined ? undefined : this.view(child).desktop,
         tracks.length,
       );
@@ -1253,14 +1588,39 @@ class Planner {
         "where its cells land depends on the input",
         "Give a repeated element a grid of its own, with equal columns, and keep data-if inside a cell.",
       );
+    const snug =
+      container.hugs === undefined
+        ? undefined
+        : this.snugColumn(container, tracks, spans, gaps.column);
+    if (container.hugs !== undefined && snug === undefined)
+      this.edits.note(element, "loss", "grid", HUGGED);
     this.gridRows(
       container,
-      tracks,
+      snug === undefined ? tracks : tracks.map(() => ({ px: snug })),
       spans,
       { row: gaps.row, column: gaps.column },
       direction,
       room,
     );
+  }
+
+  /** The width of the equal columns of a grid that is as wide as what it holds. */
+  private snugColumn(
+    container: Container,
+    tracks: readonly Track[],
+    spans: readonly number[],
+    gap: number,
+  ): number | undefined {
+    const { leaves } = placedOf(container.leaves, this.hides);
+    const cells = leaves.flatMap((leaf) => {
+      const { extent, margins, looped } = this.item(leaf, "desktop", container);
+      return extent === undefined || looped ? [] : [extent.most + margins];
+    });
+    if (!areEven(tracks) || cells.length < leaves.length) return undefined;
+    const column = evenColumn(cells, spans, gap);
+    return column * tracks.length + gap * (tracks.length - 1) <= PHONE_LINE
+      ? Math.ceil(column)
+      : undefined;
   }
 
   private gridRows(
@@ -1299,9 +1659,9 @@ class Planner {
       return columns;
     });
     const steady = leaves.map((leaf, cell) => {
-      const { steady: needed } = this.item(leaf, "desktop", direction);
+      const needed = this.steady(this.item(leaf, "desktop", container));
       return covered[cell]!.length === 1 && tracks[covered[cell]![0]!] === "auto"
-        ? needed
+        ? needed || undefined
         : undefined;
     });
     const calm = leaves.every(
@@ -1339,7 +1699,8 @@ class Planner {
     let cell = 0;
     for (const count of lines) patterns.add(spans.slice(cell, (cell += count)).join());
     // Lines that break at the same places need no more columns than they have cells.
-    const same = !looped && patterns.size === 1;
+    const ends = looped ? tracks.length : covered[lines[0]! - 1]!.at(-1)! + 1;
+    const same = !looped && patterns.size === 1 && (lines.length === 1 || ends === tracks.length);
     const narrow = room === undefined ? undefined : sizesIn(room.narrow);
     const roomOf = (columns: readonly number[]): Room | undefined => {
       if (room === undefined || narrow === undefined || !known) return undefined;
@@ -1352,6 +1713,21 @@ class Planner {
         phone: Math.min(room.phone, of(sizesIn(room.phone))),
       };
     };
+    const rooms = covered.map(roomOf);
+    const wide = leaves.map((leaf) => {
+      const { extent, margins } = this.item(leaf, "desktop", container);
+      return { least: (extent?.firm ?? 0) + margins, most: (extent?.most ?? 0) + margins };
+    });
+    // One word that hangs over looks the same in a wider column, if no other column gives way.
+    const [first] = wide;
+    const alone = leaves.length === 1 && covered[0]![0] === 0 && first!.most <= first!.least + 1;
+    const crowds = rooms.some(
+      (given, index) =>
+        given !== undefined &&
+        wide[index]!.least > given.narrow + SEEN &&
+        (!alone || this.showsAt(leaves[index]!)),
+    );
+    if (crowds) this.edits.note(element, "loss", "width", CROWDED);
     const side = sideOf(desktop.get("justify-content"), direction);
     if (!full && (desktop.get("justify-content") ?? "").startsWith("space-"))
       this.edits.note(
@@ -1362,12 +1738,16 @@ class Planner {
       );
     this.rows(container, {
       tracks: same
-        ? covered.slice(0, lines[0]).map((columns) => widthOf(columns) ?? null)
+        ? [...covered.slice(0, lines[0]), ...tracks.map((_, column) => [column]).slice(ends)].map(
+            (columns) => widthOf(columns) ?? null,
+          )
         : tracks.map((_, column) => widthOf([column]) ?? null),
       spans: same ? spans.map(() => 1) : spans,
       widths: covered.map(widthOf),
-      steady: steady.map((needed) => calm && fractions > 0 && needed !== undefined),
-      rooms: covered.map(roomOf),
+      steady: steady.map(
+        (needed) => container.roomy === true || (calm && fractions > 0 && needed !== undefined),
+      ),
+      rooms,
       ...(full ? { width: "100%" } : fixed ? {} : { width: portion(taken, width) }),
       ...(full || side === undefined || side === "start" ? {} : { side }),
       gap,
@@ -1382,23 +1762,34 @@ class Planner {
     gap: number,
     horizontal: string | undefined,
     vertical: string | undefined,
+    /** The ones that take the whole line, wherever the others stand. */
+    whole: ReadonlySet<CompiledElement> = new Set(),
   ): void {
-    const { element, leaves: children, direction, room } = container;
+    const { element, leaves: children, direction, room, hugs } = container;
     const { desktop } = this.view(element);
     const { leaves, spread } = placedOf(children, this.hides);
     const self = isGrid(desktop) ? "justify-self" : "align-self";
     const held = leaves.map((leaf) => {
-      const { pushed } = this.item(leaf, "desktop", direction);
+      const { pushed } = this.item(leaf, "desktop", container);
       const style = leaf.element === undefined ? undefined : this.view(leaf.element).desktop;
       const placed = selfOr(style?.get(self), horizontal);
-      const side: Side | undefined = pushed.start
-        ? pushed.end
-          ? "center"
-          : "end"
-        : pushed.end
-          ? "start"
-          : sideOf(placed, direction);
-      return { side, fills: side === undefined && isStretched(placed), snug: false };
+      const wide = leaf.element !== undefined && whole.has(leaf.element);
+      const side: Side | undefined = wide
+        ? undefined
+        : pushed.start
+          ? pushed.end
+            ? "center"
+            : "end"
+          : pushed.end
+            ? "start"
+            : sideOf(placed, direction);
+      const fills = wide || (side === undefined && isStretched(placed));
+      return {
+        fills,
+        snug: false,
+        side: undefined,
+        ...(fills ? {} : this.box(leaf, side, container)),
+      };
     });
     const phone = this.onPhone(
       container,
@@ -1418,13 +1809,15 @@ class Planner {
         ? phone
         : undefined,
     );
+    const tall = this.innerHeight(desktop) !== undefined || this.stretched.has(element);
     const pinned =
-      (vertical ?? "").startsWith("space-") ||
-      leaves.some(({ element: child }) => {
-        if (child === undefined) return false;
-        const margin = edgesOf(this.view(child).desktop, "margin", direction);
-        return margin.top === "auto" || margin.bottom === "auto";
-      });
+      tall &&
+      ((vertical ?? "").startsWith("space-") ||
+        leaves.some(({ element: child }) => {
+          if (child === undefined) return false;
+          const margin = edgesOf(this.view(child).desktop, "margin", direction);
+          return margin.top === "auto" || margin.bottom === "auto";
+        }));
     if (pinned && several)
       this.edits.note(
         element,
@@ -1432,35 +1825,72 @@ class Planner {
         "vertical space",
         "Email sets these one after the other from the top; none is pushed to the bottom.",
       );
+    if (
+      hugs !== undefined &&
+      leaves.some(
+        ({ element: child }, at) =>
+          child !== undefined &&
+          (held[at]!.side !== undefined || this.shows(child)) &&
+          (sizeOf(this.view(child).desktop.get("width"))?.share ?? 0) !== 0,
+      )
+    )
+      this.edits.note(element, "loss", "width", HUGGED);
     const frame = this.frame(element, vertical);
-    for (const { element: child } of leaves)
-      if (child !== undefined && room !== undefined) {
-        const { desktop: style } = this.view(child);
-        // An item that is not stretched is as wide as its content.
-        if (sizeOf(style.get("width")) === undefined && !held.every(({ fills }) => fills))
-          this.rooms.set(child, undefined);
-      }
+    for (const [at, { element: child }] of leaves.entries())
+      // An item that is not stretched is as wide as its content.
+      if (
+        child !== undefined &&
+        !held[at]!.fills &&
+        sizeOf(this.view(child).desktop.get("width")) === undefined
+      )
+        this.rooms.set(child, { room: undefined, hugs: "self" });
+    const hangs = leaves.map((leaf, at) => {
+      const item = this.item(leaf, "desktop", container);
+      const { width } = item.floor;
+      if (leaf.element === undefined || room === undefined) return false;
+      const own = width === undefined ? room.narrow : lengthIn(width, room.narrow) + item.margins;
+      const least = (item.extent?.firm ?? 0) + item.margins;
+      // A box at a side grows with a word in it; one that starts its line lets the word hang over.
+      return own > room.narrow + SEEN || (held[at]!.side !== undefined && least > own + SEEN);
+    });
+    if (hangs.includes(true)) this.edits.note(element, "loss", "width", CROWDED);
     if (
       (gap === 0 || !several) &&
       frame === undefined &&
-      aligned.every((side) => side === undefined)
+      aligned.every((side) => side === undefined) &&
+      held.every(({ box }) => box === undefined) &&
+      !leaves.some(({ element: child }) => child !== undefined && this.leaks(child))
     ) {
       this.release(element);
-      for (const [at, { element: child }] of children.entries())
-        if (child !== undefined)
-          this.releaseItem(child, direction, {
-            fills: spread(held, { side: undefined, fills: true, snug: false })[at]!.fills,
-          });
+      for (const { element: child } of children)
+        if (child !== undefined) this.releaseItem(child, direction, { fills: true });
+      // As wide as its line now, its text still stands where a box that fits it would.
+      for (const [at, { element: child }] of leaves.entries())
+        if (
+          child !== undefined &&
+          !held[at]!.fills &&
+          this.view(child).desktop.has("text-align") &&
+          !this.view(child).desktop.has("width")
+        )
+          this.edits.of(child).set.set("text-align", physical("start", direction));
       return;
     }
     if (!BOXES.has(element.el)) return this.noTable(element);
-    this.draw(container, spread<Held>(held, { fills: false }), {
+    const drawn = held.map(({ fills, box }) => ({
+      fills: fills || box !== undefined,
+      sized: box !== undefined,
+    }));
+    this.draw(container, spread<Held>(drawn, { fills: false }), {
       kind: "column",
       cells: spread<EmailLayoutCell>(
-        aligned.map((align) => (align === undefined ? {} : { align })),
+        aligned.map((align, at) => ({
+          ...(align === undefined ? {} : { align }),
+          ...(held[at]!.box === undefined ? {} : { box: held[at]!.box }),
+        })),
         { joined: true },
       ),
       ...(gap === 0 ? {} : { gap }),
+      ...(hugs === "self" ? { hugs: true as const } : {}),
       ...(frame === undefined ? {} : { frame }),
     });
     this.edits.note(
@@ -1469,6 +1899,21 @@ class Planner {
       "flex",
       "Email draws this column as a table, with a row for each gap.",
     );
+  }
+
+  /** Whether the space above or below an element would run together with that of its neighbours. */
+  private leaks(element: CompiledElement): boolean {
+    const { desktop } = this.view(element);
+    if (isInline(desktop) || PHRASES.has(element.el)) return false;
+    const margin = edgesOf(desktop, "margin", "ltr");
+    const space = SPACED.has(element.el) ? "1em" : "0";
+    if ([margin.top ?? space, margin.bottom ?? space].some((side) => !/^0(?:px)?$/.test(side)))
+      return true;
+    if (isFlex(desktop) || isGrid(desktop)) return false;
+    const inside = (element.children ?? []).filter(
+      (node): node is CompiledElement => !isValueNode(node) && "el" in node,
+    );
+    return [inside[0], inside.at(-1)].some((child) => child !== undefined && this.leaks(child));
   }
 
   private draw(
@@ -1493,56 +1938,6 @@ class Planner {
   }
 }
 
-const isContentCell = (element: CompiledElement): boolean =>
-  element.el === "td" && classesOf(element).includes(PRIMITIVE_CLASSES.email);
-
-const contentCell = (nodes: readonly CompiledNode[]): CompiledElement | undefined => {
-  for (const node of nodes) {
-    if (isValueNode(node) || !("el" in node)) continue;
-    const found = isContentCell(node) ? node : contentCell(node.children ?? []);
-    if (found !== undefined) return found;
-  }
-  return undefined;
-};
-
-/** Give the page around the content cell the background the content cell came out with. */
-const paintPage = (root: CompiledNode, cell: CompiledElement): CompiledNode => {
-  const style = readDeclarations(cell.style);
-  const plain = style.get("background");
-  const color =
-    style.get("background-color") ??
-    (plain !== undefined && /^(?:[^\s(]+|(?:rgb|hsl)a?\([^()]*\))$/.test(plain)
-      ? plain
-      : undefined);
-  if (color === undefined) return root;
-  const dark = classesOf(cell).filter((name) => name.startsWith(DARK_CLASS_PREFIX));
-  let inside = false;
-  return mapEmailPresentation([root], (node) => {
-    const element = node as CompiledElement;
-    if (inside || (element.el !== "body" && element.el !== "table")) return node;
-    inside = element.el === "table";
-    const kept = [
-      ...classesOf(element).filter((name) => !name.startsWith(DARK_CLASS_PREFIX)),
-      ...dark,
-    ];
-    const { class: _class, ...attrs } = element.attrs ?? {};
-    void _class;
-    return {
-      ...element,
-      attrs: {
-        ...attrs,
-        ...(attrs.bgcolor === undefined ? {} : { bgcolor: color }),
-        ...(kept.length === 0 ? {} : { class: kept.join(" ") }),
-      },
-      style: [...readRaw(element.style).entries()]
-        .map(
-          ([property, value]) => `${property}:${property === "background-color" ? color : value}`,
-        )
-        .join(";"),
-    };
-  })[0]!;
-};
-
 /** Plan every layout of a message, and write the plan into its body and its email elements. */
 export const planEmailLayout = (input: LayoutPlanning): PlannedLayout => {
   const cell = contentCell([input.styled]);
@@ -1558,7 +1953,12 @@ export const planEmailLayout = (input: LayoutPlanning): PlannedLayout => {
       "The page itself cannot be laid out with flex or grid in email.",
       "Move the layout to a <div> inside <body>.",
     );
-  planner.visit(cell.children ?? [], direction, planner.roomIn(cell, SCREEN, direction));
+  planner.visit(cell.children ?? [], {
+    ...planner.placeIn(cell, { room: SCREEN }, direction),
+    direction,
+    text: sideOf(readDeclarations(cell.style).get("text-align"), direction) ?? "start",
+    font: 16,
+  });
   // The content cell holds the message and nothing the compiler generated, so the semantic
   // elements and the email elements follow each other one to one.
   const order: CompiledElement[] = [];

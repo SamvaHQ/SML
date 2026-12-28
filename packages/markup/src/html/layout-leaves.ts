@@ -8,6 +8,8 @@ export interface Leaf {
   /** `undefined` for text between elements. */
   readonly element: CompiledElement | undefined;
   readonly text: boolean;
+  /** That text. */
+  readonly words?: CompiledNode;
   /** It always shows, exactly once. */
   readonly certain: boolean;
   readonly looped: boolean;
@@ -37,27 +39,12 @@ export const leavesOf = (
     if (isValueNode(node))
       return typeof node === "string" && node.trim() === ""
         ? []
-        : [{ element: undefined, text: true, certain, looped }];
+        : [{ element: undefined, text: true, words: node, certain, looped }];
     if ("if" in node)
       return [...leavesOf(node.then, false, looped), ...leavesOf(node.else ?? [], false, looped)];
     if ("each" in node) return leavesOf(node.children, false, true);
     return "el" in node ? [{ element: node, text: false, certain, looped }] : [];
   });
-
-/** The words an element shows, or `undefined` when some of them come from the input. */
-export const staticText = (nodes: readonly CompiledNode[]): string | undefined => {
-  let text = "";
-  for (const node of nodes) {
-    if (typeof node === "string") text += node;
-    else if (isValueNode(node) || !("el" in node)) return undefined;
-    else {
-      const inner = staticText(node.children ?? []);
-      if (inner === undefined) return undefined;
-      text += inner;
-    }
-  }
-  return text;
-};
 
 /** Whether these stay in a line of text. */
 export const isPhrase = (nodes: readonly CompiledNode[]): boolean =>

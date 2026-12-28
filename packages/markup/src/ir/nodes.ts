@@ -46,6 +46,13 @@ export interface EmailLayoutCell {
   readonly span?: number;
   /** The text of a narrow cell beside a growing one stays on its line. */
   readonly nowrap?: true;
+  /** An empty cell before this one takes free space of the row. */
+  readonly free?: true;
+  /** The child stands at a side of the cell in a box as wide as its content, or as `width`. */
+  readonly box?: {
+    readonly width?: number | string;
+    readonly align?: "left" | "center" | "right";
+  };
   /** The child sits in the cell of the one before it, which shows where this one is hidden. */
   readonly joined?: true;
 }
@@ -66,8 +73,10 @@ export interface EmailRowLayout {
   readonly apart?: true;
   /** Pixels between two cells of a row, at least. */
   readonly gap?: number;
-  /** The share of the row that stands between two cells, where that is more than `gap`. */
-  readonly between?: string;
+  /** An empty cell between any two takes free space of the row, beside `gap`. */
+  readonly between?: true;
+  /** An empty cell after the last one takes free space of the row. */
+  readonly trail?: true;
   /** Pixels between two rows. */
   readonly rowGap?: number;
   /** The cells follow each other down the page on a phone. */
@@ -87,6 +96,8 @@ export interface EmailColumnLayout {
   readonly kind: "column";
   readonly cells: readonly EmailLayoutCell[];
   readonly gap?: number;
+  /** It is as wide as what it holds. */
+  readonly hugs?: true;
   readonly frame?: EmailLayoutFrame;
 }
 

@@ -12,13 +12,25 @@ export interface FlexItem {
   readonly max: Size | undefined;
   /** Pixels its margins take beside it. */
   readonly margins: number;
+  /** Pixels its padding and borders take, which it never gets narrower than. */
+  readonly edges: number;
+  /** Without a `min-width`, an item stops shrinking at its content, or at the width it asks for. */
+  readonly floor: { readonly content: number; readonly width: Size | undefined };
 }
 
 export const lengthIn = ({ share, px }: Size, room: number): number => (share * room) / 100 + px;
 
 const clamped = (item: FlexItem, size: number, room: number): number =>
   Math.max(
-    item.min === undefined ? 0 : lengthIn(item.min, room),
+    item.edges,
+    item.min === undefined
+      ? Math.min(
+          item.floor.content,
+          item.floor.width === undefined
+            ? Number.POSITIVE_INFINITY
+            : lengthIn(item.floor.width, room),
+        )
+      : lengthIn(item.min, room),
     item.max === undefined ? size : Math.min(size, lengthIn(item.max, room)),
   );
 
@@ -32,14 +44,16 @@ export const flexLine = (
   room: number,
 ): readonly number[] | undefined => {
   const bases: number[] = [];
-  for (const { basis } of items) {
+  for (const { basis, edges } of items) {
     if (basis === undefined) return undefined;
-    bases.push(Math.max(0, lengthIn(basis, room)));
+    bases.push(Math.max(edges, lengthIn(basis, room)));
   }
   const taken = gap * (items.length - 1) + sum(items.map((item) => item.margins));
   const wanted = items.map((item, at) => clamped(item, bases[at]!, room));
   const grows = sum(wanted) + taken < room;
-  const factors = items.map((item, at) => (grows ? item.grow : item.shrink * bases[at]!));
+  const factors = items.map((item, at) =>
+    grows ? item.grow : item.shrink * (bases[at]! - item.edges),
+  );
   const settled = items.map((_, at): number | undefined =>
     factors[at] === 0 || (grows ? bases[at]! > wanted[at]! : bases[at]! < wanted[at]!)
       ? wanted[at]!
@@ -75,7 +89,8 @@ export const flexLines = (
   let used = Number.POSITIVE_INFINITY;
   for (const item of items) {
     if (item.basis === undefined) return undefined;
-    const size = clamped(item, Math.max(0, lengthIn(item.basis, room)), room) + item.margins;
+    const size =
+      clamped(item, Math.max(item.edges, lengthIn(item.basis, room)), room) + item.margins;
     // Percentages are written with few digits, so three thirds may pass the whole by a hair.
     if (used + gap + size > room + 0.1) {
       lines.push(0);
