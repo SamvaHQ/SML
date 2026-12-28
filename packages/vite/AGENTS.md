@@ -21,10 +21,12 @@ one. Publishing and hosted synchronization are not here: they are ordinary Git p
 - `@samva/vite/render` — `renderTemplate()` and `renderChannel()`: one template and fixture to a
   plain JSON result.
 - `@samva/vite/project` — the folder-of-templates surface: `loadProject()`, `compileProject()`,
-  `createProjectSession()`, `exportProject()`, `editProject()` (revision-guarded source edits in an
-  HTML project) and the render helpers over a compiled entry.
-- `sml` (bin) — `dev`, `check`, `inspect`, `build`, `types` and `contract` over the same functions, for
-  a project that has no Samva CLI. `check`, `inspect` and `contract` take `--json`, which writes one document holding `ok`,
+  `createProjectSession()`, `exportProject()`, `editProject()` (revision-guarded edits of source and
+  assets in an HTML project, with a dry run and a report of what each example says differently),
+  `undoProjectEdit()`, `compareExports()` and the render helpers over a compiled entry.
+- `sml` (bin) — `dev`, `check`, `inspect`, `build`, `types`, `contract`, `edit`, `undo`, `compare` and
+  `capture` over the same functions, for a project that has no Samva CLI. All but `dev`, `build` and
+  `types` take `--json`, which writes one document holding `ok`,
   `findings` and `templates` (`contracts` for `contract`), failures included. Exit codes are 0, 1 for findings, 2 for misuse, which
   includes any template name or `--target` that matches nothing.
 
@@ -94,6 +96,12 @@ what pins the compiler version your previews, checks, and builds use.
 - **An HTML entry's revision is its trace's.** The editor, `sml check` and an installed consumer
   report `trace.revision`, a digest of every file the entry reads, for the same files. An edit is
   bound to it and to the text it replaces.
+- **Every write by this package is journaled.** `noteEdit` records both sides of a write while the
+  project's writer is held, so `sml undo` and the editor share one history. A new way to write a
+  project file goes through `editProject` or `noteEdit`.
+- **A capture proves only the bytes it names.** `readCaptures` drops one whose digest, revision or
+  picture differs from the export, and every surface prints its `kind`. Never present a browser
+  render or a synthetic capture as an inbox test.
 - **Fixtures are validated against the template's own schema before they render.** A bad fixture is
   a finding on that template, not a runtime surprise at send time.
 - **One failure stays with its template.** A refused render reports against its fixture, and an

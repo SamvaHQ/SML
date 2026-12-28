@@ -243,3 +243,35 @@ export const compareContent = (
   ];
   return changes.length > 0 ? changes : [{ part: "appearance" }];
 };
+
+/** A project's image, and the address a render gives it. */
+export interface AddressedImage {
+  readonly path: string;
+  readonly url: string;
+}
+
+/**
+ * Name the project's own images by file. An address holds the digest of the bytes, so eight
+ * characters of it stay behind the name: they are what tells a replaced file from the old one.
+ */
+export const nameImages = (
+  changes: readonly MessageChange[],
+  images: readonly AddressedImage[],
+): readonly MessageChange[] => {
+  const named = (line: string | undefined): string | undefined =>
+    line === undefined
+      ? undefined
+      : images.reduce((text, { path, url }) => {
+          const digest = url.slice(url.lastIndexOf("/") + 1).slice(0, 8);
+          return text.replaceAll(url, `${path}#${digest}`);
+        }, line);
+  return changes.map((change) =>
+    change.part === "image"
+      ? {
+          part: change.part,
+          ...(change.before === undefined ? {} : { before: named(change.before) }),
+          ...(change.after === undefined ? {} : { after: named(change.after) }),
+        }
+      : change,
+  );
+};

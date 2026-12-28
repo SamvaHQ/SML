@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { ASSET_CONTENT_TYPES, isAssetPath } from "@samva/markup/brand";
+import { ASSET_CONTENT_TYPES, assetUrl, isAssetPath } from "@samva/markup/brand";
 import { introducedErrors } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { SourceReplacement } from "@samva/markup/edit";
@@ -9,7 +9,6 @@ import type { SourceReplacement } from "@samva/markup/edit";
 import {
   compileProject,
   finding,
-  type CompiledEntry,
   type CompiledProject,
   type CompileProjectInput,
   type TemplateChannel,
@@ -24,8 +23,8 @@ import {
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import type { ProjectFiles } from "./layout";
 import { projectRoot, readProject, type ProjectOptions } from "./load";
-import { compileBase, restoreBase } from "./local-assets";
-import { compareContent, exampleContent, type MessageChange } from "./message-diff";
+import { compileBase } from "./local-assets";
+import { compareContent, exampleContent, nameImages, type MessageChange } from "./message-diff";
 
 // Edits of an HTML project that a tool makes for someone: bound to the revision they were read
 // from, checked by compiling the whole project with them, described by what each message says
@@ -212,26 +211,13 @@ const withFile = (
 const describe = (
   before: CompiledProject,
   after: CompiledProject,
-  assetBase: string | undefined,
+  assetBase: string,
 ): Pick<Extract<ProjectEditResult, { readonly ok: true }>, "templates" | "unaffected"> => {
   const paths = [
     ...new Set([...before.templates, ...after.templates].map((entry) => entry.entryPath)),
   ].toSorted();
   const templates: EditedTemplate[] = [];
   const unaffected: string[] = [];
-  // Images are named by the file they came from; the address holds a digest nobody reads.
-  const named = (change: MessageChange, assets: CompiledEntry["assets"]): MessageChange => {
-    const read = (text: string | undefined): string | undefined =>
-      text === undefined
-        ? undefined
-        : assets.reduce(
-            (line, asset) => line.replaceAll(`${assetBase ?? ""}/${asset.fileName}`, asset.path),
-            restoreBase(text, assetBase),
-          );
-    return change.part === "image"
-      ? { part: change.part, before: read(change.before), after: read(change.after) }
-      : change;
-  };
   for (const path of paths) {
     const old = before.templates.find((entry) => entry.entryPath === path);
     const now = after.templates.find((entry) => entry.entryPath === path);
@@ -246,6 +232,10 @@ const describe = (
       ...Object.keys(old?.fixtures ?? {}),
       ...Object.keys(now?.fixtures ?? {}),
     ]);
+    const images = [...(old?.assets ?? []), ...(now?.assets ?? [])].map((asset) => ({
+      path: asset.path,
+      url: assetUrl(asset, compileBase(assetBase) ?? ""),
+    }));
     const empty = { text: "", links: [], images: [], digest: "" };
     templates.push({
       id: entry.id,
@@ -258,9 +248,7 @@ const describe = (
       examples: [...names].flatMap((name) => {
         const left = old === undefined ? undefined : exampleContent(old, channel, name);
         const right = now === undefined ? undefined : exampleContent(now, channel, name);
-        const changes = compareContent(left ?? empty, right ?? empty).map((change) =>
-          named(change, [...(old?.assets ?? []), ...(now?.assets ?? [])]),
-        );
+        const changes = nameImages(compareContent(left ?? empty, right ?? empty), images);
         return changes.length === 0 ? [] : [{ name, changes }];
       }),
     });
@@ -268,10 +256,12 @@ const describe = (
   return { templates, unaffected };
 };
 
+const LOCAL_ASSETS = "/assets";
+
 /** Where images are served from is no part of a revision, so an edit needs no base to be checked. */
 const checked = (options: ProjectOptions): ProjectOptions => ({
   ...options,
-  assetBase: compileBase(options.assetBase ?? "/assets"),
+  assetBase: compileBase(options.assetBase ?? LOCAL_ASSETS),
 });
 
 const applyEdit = async (
@@ -314,7 +304,7 @@ const applyEdit = async (
     ok: true,
     written: writer !== undefined,
     file: edit.file,
-    ...describe(before, after, options.assetBase ?? "/assets"),
+    ...describe(before, after, options.assetBase ?? LOCAL_ASSETS),
   };
 };
 
@@ -393,7 +383,7 @@ const step = async (
     ok: true,
     written: writer !== undefined,
     file: entry.file,
-    ...describe(before, after, options.assetBase ?? "/assets"),
+    ...describe(before, after, options.assetBase ?? LOCAL_ASSETS),
   };
 };
 

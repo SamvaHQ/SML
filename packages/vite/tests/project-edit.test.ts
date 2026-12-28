@@ -125,8 +125,8 @@ describe("an edit of a project", () => {
               changes: [
                 {
                   part: "image",
-                  before: `${MARK} (Parcels)`,
-                  after: `${MARK} (Parcels)`,
+                  before: expect.stringMatching(/^assets\/mark\.png#[\da-f]{8} \(Parcels\)$/),
+                  after: expect.stringMatching(/^assets\/mark\.png#[\da-f]{8} \(Parcels\)$/),
                 },
               ],
             },

@@ -8,6 +8,7 @@ import { TEMPLATE_NAME_PATTERN } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 
 import { finding, renderChannelFixture, renderEmailFixtures } from "./compile";
+import { digestOf } from "./internal/edit-journal";
 import { SAMVA_DIR, toPosix } from "./layout";
 import { loadProject, projectRoot, type LoadedProject, type ProjectOptions } from "./load";
 import { compileBase, restoreBase } from "./local-assets";
@@ -40,6 +41,14 @@ export {
   type ProjectEditResult,
   type SourceEdit,
 } from "./project-edit";
+export {
+  compareExports,
+  readCaptures,
+  type CaptureComparison,
+  type CaptureKind,
+  type ClientCapture,
+  type ExportComparison,
+} from "./export-compare";
 export {
   compareContent,
   exampleContent,
@@ -108,16 +117,22 @@ export const createProjectSession = (options: ProjectOptions = {}): ProjectSessi
 
 export interface ExportedFixture {
   readonly fixture: string;
+  readonly subject?: string | undefined;
+  readonly preheader?: string | undefined;
   readonly html?: string | undefined;
   readonly text?: string | undefined;
   readonly sms?: string | undefined;
   readonly whatsapp?: string | undefined;
+  /** SHA-256 of each file named above, so a later reader can tell it is still the one written. */
+  readonly digests: Readonly<Record<string, string>>;
 }
 
 export interface ProjectExportReceipt {
   readonly templates: readonly {
     readonly id: string;
     readonly entryPath: string;
+    /** The revision of the files an HTML template was read from. */
+    readonly revision?: string | undefined;
     readonly fixtures: readonly ExportedFixture[];
   }[];
   readonly assets: { readonly base: string; readonly assets: readonly AssetEntry[] };
@@ -196,6 +211,7 @@ export const exportProject = async (
     const rendered = entry.channels.includes("email") ? renderEmailFixtures(entry) : [];
     const exported: ExportedFixture[] = [];
     for (const fixture of Object.keys(entry.fixtures)) {
+      const digests: Record<string, string> = {};
       const write = async (name: string, content: string): Promise<string | undefined> => {
         const path = exportPath(
           out,
@@ -208,7 +224,9 @@ export const exportProject = async (
           return undefined;
         }
         await writeFile(path, content, "utf8");
-        return toPosix(relative(out, path));
+        const written = toPosix(relative(out, path));
+        digests[written] = digestOf(content);
+        return written;
       };
       const email = rendered.find((result) => result.fixture === fixture);
       diagnostics.push(...(email?.diagnostics ?? []));
@@ -225,6 +243,10 @@ export const exportProject = async (
         ...(email?.rendered === undefined
           ? {}
           : {
+              subject: email.rendered.subject,
+              ...(email.rendered.preheader === undefined
+                ? {}
+                : { preheader: email.rendered.preheader }),
               html: await write(`${fixture}.html`, restoreBase(email.rendered.html, base)),
               text: await write(`${fixture}.txt`, email.rendered.text),
             }),
@@ -239,9 +261,15 @@ export const exportProject = async (
               ),
             }
           : {}),
+        digests,
       });
     }
-    templates.push({ id: entry.id, entryPath: entry.entryPath, fixtures: exported });
+    templates.push({
+      id: entry.id,
+      entryPath: entry.entryPath,
+      ...(entry.trace === undefined ? {} : { revision: entry.trace.revision }),
+      fixtures: exported,
+    });
   }
   // oxlint-enable no-await-in-loop
 

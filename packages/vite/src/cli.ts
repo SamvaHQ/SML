@@ -5,7 +5,9 @@ import { parseArgs } from "node:util";
 import type { Adaptation, TraceSource, TraceValue } from "@samva/markup/compiler";
 
 import { buildTemplates, COMPILER, type BuildFile, type TemplateBuild } from "./build";
+import { capture, compare } from "./cli-compare";
 import { contract, types } from "./cli-contract";
+import { edit, undo } from "./cli-edit";
 import {
   channelOf,
   emptyReport,
@@ -43,9 +45,20 @@ export const USAGE = `sml <command>
   contract [template…] [--against <file>] [--json]
                                                  Print what each template promises its senders, or
                                                  what changed since a contract saved with --json.
+  edit <template> --replace <text> --with <text> [--file <path>] [--revision <r>] [--dry-run] [--json]
+  edit <template> --file <image> --with-file <path> [--dry-run] [--json]
+  edit --patch <file|-> [--dry-run] [--json]     Make one checked edit, and say what it changes in
+                                                 every message that reads the file.
+  undo [--redo] [--dry-run] [--json]             Take back the last edit, or make it again.
+  compare <export> [<export>] [--out <page>] [--json]
+                                                 Show what changed since an export, or between two.
+  capture <file> --image <picture> --client <name> --platform <name> --viewport <w>x<h>
+                                                 Keep a picture of an exported message beside it.
 
 A template is a message (shipped), one channel of it (shipped/email), one language of that
 (shipped/email.hi), an id or a file.
+--replace is text that stands exactly once in the template's own file, or in --file.
+--revision refuses the edit unless the template is still the one that was read.
 --target is action, subject, preheader, text, or an input path such as order.items.
 --asset-base <url> names the https address that serves the project's images.
 --root <dir> names another project; the current directory by default.
@@ -62,6 +75,21 @@ const OPTIONS = {
   port: { type: "string" },
   host: { type: "string" },
   open: { type: "boolean" },
+  replace: { type: "string" },
+  with: { type: "string" },
+  "with-file": { type: "string" },
+  file: { type: "string" },
+  revision: { type: "string" },
+  patch: { type: "string" },
+  "dry-run": { type: "boolean" },
+  redo: { type: "boolean" },
+  image: { type: "string" },
+  client: { type: "string" },
+  platform: { type: "string" },
+  viewport: { type: "string" },
+  theme: { type: "string" },
+  images: { type: "string" },
+  kind: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -72,6 +100,10 @@ const ACCEPTED: Readonly<Record<string, readonly (keyof typeof OPTIONS)[]>> = {
   build: ["out", "asset-base"],
   types: [],
   contract: ["against", "json"],
+  edit: ["replace", "with", "with-file", "file", "revision", "patch", "dry-run", "json"],
+  undo: ["redo", "dry-run", "json"],
+  compare: ["out", "json"],
+  capture: ["image", "client", "platform", "viewport", "theme", "images", "kind", "json"],
 };
 
 // ── check ───────────────────────────────────────────────────────────────────
@@ -417,10 +449,23 @@ const COMMANDS: Readonly<Record<string, (input: CommandInput) => Promise<number>
   build,
   types,
   contract,
+  edit,
+  undo,
+  compare,
+  capture,
 };
 
 /** The commands that answer with a report, so a project they cannot read is part of the answer. */
-const REPORTING: readonly string[] = ["check", "inspect", "types", "contract"];
+const REPORTING: readonly string[] = [
+  "check",
+  "inspect",
+  "types",
+  "contract",
+  "edit",
+  "undo",
+  "compare",
+  "capture",
+];
 
 const unreadable = (cause: unknown): ReportedFinding =>
   problem(
