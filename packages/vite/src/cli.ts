@@ -1,14 +1,33 @@
-import { readFile, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import type { TemplateTrace, TraceSource, TraceValue } from "@samva/markup/compiler";
-import { DIAGNOSTIC_CODES, type TemplateDiagnostic } from "@samva/markup/diagnostics";
+import type { Adaptation, TraceSource, TraceValue } from "@samva/markup/compiler";
 
 import { buildTemplates, COMPILER, type BuildFile, type TemplateBuild } from "./build";
+import { contract, types } from "./cli-contract";
+import {
+  channelOf,
+  emptyReport,
+  matches,
+  misconfigured,
+  misused,
+  noTemplates,
+  printed,
+  problem,
+  reported,
+  suggested,
+  unknownTemplate,
+  UNSERVED,
+  type CliOutput,
+  type CommandInput,
+  type ReportedFinding,
+} from "./cli-findings";
 import { hasErrors, type CompiledEntry } from "./compile";
 import { startDevServer } from "./dev";
-import { exportProject, loadProject, PROJECT_CONFIG, type ProjectFiles } from "./project";
+import { exportProject, loadProject, type ProjectFiles } from "./project";
+
+export type { CliOutput, ReportedFinding } from "./cli-findings";
 
 // The `sml` command: the project surface for a person at a terminal and for an agent that reads
 // JSON. Every command compiles from the files on disk, so its answer is about the revision it
@@ -20,26 +39,24 @@ export const USAGE = `sml <command>
   check [template…] [--examples] [--json]        Compile every template and render every example.
   inspect <template> [--target <what>] [--json]  Show where each part of a message is written.
   build [--out <dir>]                            Write every example as files; dist by default.
+  types [template…]                              Print the TypeScript of each template's input.
+  contract [template…] [--against <file>] [--json]
+                                                 Print what each template promises its senders, or
+                                                 what changed since a contract saved with --json.
 
-A template is a message (shipped), one channel of it (shipped/email), an id or a file.
+A template is a message (shipped), one channel of it (shipped/email), one language of that
+(shipped/email.hi), an id or a file.
 --target is action, subject, preheader, text, or an input path such as order.items.
 --asset-base <url> names the https address that serves the project's images.
 --root <dir> names another project; the current directory by default.
 `;
-
-export interface CliOutput {
-  readonly out: (text: string) => void;
-  readonly err: (text: string) => void;
-}
-
-/** Stands in for an image address while nothing is sent. */
-const UNSERVED = "https://assets.invalid";
 
 const OPTIONS = {
   root: { type: "string" },
   json: { type: "boolean" },
   examples: { type: "boolean" },
   target: { type: "string" },
+  against: { type: "string" },
   out: { type: "string" },
   "asset-base": { type: "string" },
   port: { type: "string" },
@@ -53,206 +70,9 @@ const ACCEPTED: Readonly<Record<string, readonly (keyof typeof OPTIONS)[]>> = {
   check: ["examples", "json", "asset-base"],
   inspect: ["target", "json"],
   build: ["out", "asset-base"],
+  types: [],
+  contract: ["against", "json"],
 };
-
-// ── Findings ────────────────────────────────────────────────────────────────
-
-export interface ReportedFinding {
-  readonly severity: TemplateDiagnostic["severity"];
-  readonly code: string;
-  readonly message: string;
-  readonly fix?: string | undefined;
-  readonly file?: string | undefined;
-  readonly line?: number | undefined;
-  readonly column?: number | undefined;
-  /** JavaScript string offsets into `file`. */
-  readonly start?: number | undefined;
-  readonly end?: number | undefined;
-  /** The component invocations around the place, innermost first. */
-  readonly callers: readonly {
-    readonly file: string;
-    readonly line: number;
-    readonly column: number;
-  }[];
-  readonly examples?: readonly string[] | undefined;
-  readonly clients?: readonly string[] | undefined;
-}
-
-const reported = (item: TemplateDiagnostic, trace?: TemplateTrace): ReportedFinding => {
-  const [origin, ...callers] = item.origins;
-  // A rendered finding knows the authored line it came from; the trace knows how far it reaches.
-  const span =
-    item.span ??
-    trace?.nodes.find(
-      ({ source }) =>
-        source.file === origin?.fileName &&
-        source.line === origin.lineNumber &&
-        source.column === origin.columnNumber,
-    )?.source;
-  const known: Readonly<Record<string, { readonly fix: string } | undefined>> = DIAGNOSTIC_CODES;
-  const fix = item.fix ?? known[item.code]?.fix;
-  return {
-    severity: item.severity,
-    code: item.code,
-    message: item.message,
-    ...(fix === undefined ? {} : { fix }),
-    ...(origin === undefined
-      ? {}
-      : { file: origin.fileName, line: origin.lineNumber, column: origin.columnNumber }),
-    ...(span === undefined ? {} : { start: span.start, end: span.end }),
-    callers: callers.map((caller) => ({
-      file: caller.fileName,
-      line: caller.lineNumber,
-      column: caller.columnNumber,
-    })),
-    ...(item.fixtures === undefined ? {} : { examples: item.fixtures }),
-    ...(item.clients === undefined ? {} : { clients: item.clients }),
-  };
-};
-
-const printed = (item: ReportedFinding): string =>
-  [
-    `  ${item.severity} ${item.code}  ${item.file === undefined ? "" : `${item.file}:${item.line}:${item.column}`}`.trimEnd(),
-    `    ${item.message}`,
-    ...(item.fix === undefined ? [] : [`    Fix: ${item.fix}`]),
-    ...item.callers.map((caller) => `    used at ${caller.file}:${caller.line}:${caller.column}`),
-  ].join("\n");
-
-// ── Naming a template ───────────────────────────────────────────────────────
-
-interface Named {
-  readonly id?: string | undefined;
-  readonly family?: string | undefined;
-  readonly entryPath: string;
-  readonly channels: readonly string[];
-}
-
-const normalized = (name: string): string => name.replace(/^\.\//, "").replace(/\/$/, "");
-
-/** The channel an HTML entry's file name says it is, for an entry with no compiled template. */
-const channelOf = (entryPath: string): string => /(\w+)\.\w+$/.exec(entryPath)?.[1] ?? "";
-
-const matches = (name: string, entry: Named): boolean => {
-  const wanted = normalized(name);
-  return (
-    wanted === entry.entryPath ||
-    wanted === entry.id ||
-    (entry.family !== undefined &&
-      (wanted === entry.family ||
-        entry.channels.some((channel) => wanted === `${entry.family}/${channel}`)))
-  );
-};
-
-// ── Findings about the command ──────────────────────────────────────────────
-
-/** A finding about what the command was asked for, or about the project it was asked of. */
-const problem = (code: string, message: string, fix: string): ReportedFinding => ({
-  severity: "error",
-  code,
-  message,
-  fix,
-  callers: [],
-});
-
-/** The JSON document of a command that has no templates to report. */
-const emptyReport = (
-  command: string | undefined,
-  findings: readonly ReportedFinding[],
-  assetBase?: string | undefined,
-): string =>
-  JSON.stringify(
-    {
-      ok: false,
-      compiler: COMPILER,
-      ...(command === "check" ? { assetBase: assetBase ?? null } : {}),
-      findings,
-      templates: [],
-    },
-    null,
-    2,
-  );
-
-/** Answer a command line that asks for nothing, in the form it asked for. */
-const misused = (
-  {
-    command,
-    json,
-    io,
-  }: {
-    readonly command: string | undefined;
-    readonly json: boolean | undefined;
-    readonly io: CliOutput;
-  },
-  finding: ReportedFinding,
-  text: string = finding.message,
-): number => {
-  if (json === true) io.out(emptyReport(command, [finding]));
-  else io.err(text);
-  return 2;
-};
-
-const distance = (left: string, right: string): number => {
-  let row = Array.from({ length: right.length + 1 }, (_, index) => index);
-  for (const [at, char] of [...left].entries()) {
-    const next = [at + 1];
-    for (let column = 0; column < right.length; column++)
-      next.push(
-        Math.min(
-          next[column]! + 1,
-          row[column + 1]! + 1,
-          row[column]! + (char === right[column] ? 0 : 1),
-        ),
-      );
-    row = next;
-  }
-  return row[right.length]!;
-};
-
-/** The candidate a mistyped name most plausibly meant. */
-const nearest = (wanted: string, candidates: readonly string[]): string | undefined => {
-  const limit = Math.min(3, Math.ceil(wanted.length / 4), wanted.length - 1);
-  return candidates
-    .map((candidate) => ({ candidate, edits: distance(wanted, candidate) }))
-    .filter(({ edits }) => edits <= limit)
-    .toSorted((left, right) => left.edits - right.edits)[0]?.candidate;
-};
-
-const suggested = (wanted: string, candidates: readonly string[]): string => {
-  const meant = nearest(wanted, candidates);
-  return meant === undefined ? "" : `Did you mean ${meant}? `;
-};
-
-const unknownTemplate = (name: string, entries: readonly Named[]): ReportedFinding => {
-  const families = entries.flatMap(({ family }) => (family === undefined ? [] : [family]));
-  const variants = entries.flatMap(({ family, channels }) =>
-    family === undefined ? [] : channels.map((channel) => `${family}/${channel}`),
-  );
-  const ids = entries.flatMap(({ id }) => (id === undefined ? [] : [id]));
-  const paths = entries.map(({ entryPath }) => entryPath);
-  // An entry that did not compile may declare the id asked for, and only its path names it.
-  const unnamed = entries.flatMap(({ id, entryPath }) => (id === undefined ? [entryPath] : []));
-  const known = entries.map(({ id, entryPath }) => id ?? entryPath);
-  return problem(
-    "unknown-template",
-    `No template matches ${name}.`,
-    known.length === 0
-      ? "The project has no templates yet, so add one before naming it."
-      : `${suggested(normalized(name), [...new Set([...families, ...variants, ...ids, ...paths])])}The project has ${known.join(", ")}.${unnamed.length === 0 ? "" : ` ${unnamed.join(", ")} did not compile, so name it by file.`}`,
-  );
-};
-
-const noTemplates = async (root: string): Promise<ReportedFinding> =>
-  problem(
-    "no-template",
-    "No templates here.",
-    (await readFile(join(root, PROJECT_CONFIG)).catch(() => undefined)) === undefined
-      ? `An HTML project has ${PROJECT_CONFIG} at its root, holding { "profile": "html" }.`
-      : "Add templates/<message>/email.html, whatsapp.html or sms.txt.",
-  );
-
-/** Without its configuration a project has no readable list of templates to hold a name against. */
-const misconfigured = (diagnostics: readonly TemplateDiagnostic[]): boolean =>
-  diagnostics.some(({ code }) => code === "invalid-project-config");
 
 // ── check ───────────────────────────────────────────────────────────────────
 
@@ -280,17 +100,30 @@ const checkReport = (file: BuildFile, withContent: boolean) => {
     entry: file.id,
     ...(file.templateId === undefined ? {} : { id: file.templateId }),
     ...(file.family === undefined ? {} : { family: file.family }),
+    ...(file.locale === undefined ? {} : { locale: file.locale }),
     ...(template === undefined ? {} : { channels: template.channels }),
     ...(template?.trace === undefined ? {} : { revision: template.trace.revision }),
     ok: file.ok,
     findings: [...file.diagnostics, ...(template?.compatibility ?? [])].map((item) =>
       reported(item, template?.trace),
     ),
+    ...(template?.adaptations === undefined ? {} : { adaptations: template.adaptations }),
+    ...(template?.registration === undefined
+      ? {}
+      : {
+          registration: {
+            complete: template.registration.complete,
+            missing: template.registration.missing,
+          },
+        }),
     examples: template === undefined ? [] : exampleReport(template, withContent),
   };
 };
 
 type CheckReport = ReturnType<typeof checkReport>;
+
+const adapted = ({ kind, feature, message, source }: Adaptation): string =>
+  `  ${kind} ${feature}  ${source.file}:${source.line}:${source.column}\n    ${message}`;
 
 const checkText = (report: CheckReport, withContent: boolean): string => {
   const findings = report.findings.filter((item) => item.severity !== "info").map(printed);
@@ -307,25 +140,11 @@ const checkText = (report: CheckReport, withContent: boolean): string => {
   return [
     `${report.ok ? "✓" : "✗"} ${report.id ?? report.entry}  ${report.entry}  ${count} example${count === 1 ? "" : "s"}`,
     ...findings,
+    // A fallback looks like what was written, so only sml inspect lists those.
+    ...(report.adaptations ?? []).filter(({ kind }) => kind !== "fallback").map(adapted),
     ...examples,
   ].join("\n");
 };
-
-interface CommandInput {
-  readonly root: string;
-  readonly names: readonly string[];
-  readonly values: {
-    readonly json?: boolean | undefined;
-    readonly examples?: boolean | undefined;
-    readonly target?: string | undefined;
-    readonly out?: string | undefined;
-    readonly "asset-base"?: string | undefined;
-    readonly port?: string | undefined;
-    readonly host?: string | undefined;
-    readonly open?: boolean | undefined;
-  };
-  readonly io: CliOutput;
-}
 
 const check = async ({ root, names, values, io }: CommandInput): Promise<number> => {
   const assetBase = values["asset-base"];
@@ -334,6 +153,7 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
     file,
     id: file.templateId,
     family: file.family,
+    locale: file.locale,
     entryPath: file.id,
     channels: file.template?.channels ?? [channelOf(file.id)],
   }));
@@ -391,7 +211,17 @@ const inspected = (value: TraceValue, files: ProjectFiles) => ({
   field: value.field,
   ...(value.attribute === undefined ? {} : { attribute: value.attribute }),
   ...(value.text === undefined ? {} : { text: value.text }),
+  ...(value.translation === undefined ? {} : { translation: value.translation }),
   ...(value.input === undefined ? {} : { input: value.input }),
+  ...(value.view === undefined ? {} : { view: value.view }),
+  ...(value.computed === undefined
+    ? {}
+    : {
+        computed: {
+          from: value.computed.from,
+          source: place(value.computed.source, files),
+        },
+      }),
   source: place(value.source, files),
   callers: value.callers,
   ...(value.slots === undefined ? {} : { slots: value.slots }),
@@ -406,16 +236,28 @@ const targeted = (target: string | undefined, value: TraceValue): boolean => {
   if (target === "action") return value.action !== undefined;
   if (target === "text") return value.attribute === undefined;
   if (target === "subject" || target === "preheader") return value.field === target;
-  return value.input === target || value.input?.startsWith(`${target}.`) === true;
+  return [value.input, value.view, value.translation, ...(value.computed?.from ?? [])].some(
+    (path) => path === target || path?.startsWith(`${target}.`) === true,
+  );
 };
 
 const inspectText = (value: ReturnType<typeof inspected>): string => {
   const { source } = value;
-  const shown =
-    value.input === undefined ? JSON.stringify(value.text?.trim() ?? "") : `{{ ${value.input} }}`;
+  const read = value.translation ?? value.view ?? value.input;
+  const shown = [
+    ...(read === undefined ? [] : [`{{ ${read} }}`]),
+    ...(value.view !== undefined && value.input !== undefined ? [`from ${value.input}`] : []),
+    ...(value.computed === undefined ? [] : [`from ${value.computed.from.join(", ")}`]),
+    ...(value.text === undefined ? [] : [JSON.stringify(value.text.trim())]),
+  ].join("  ");
   return [
     `  ${value.field}${value.attribute === undefined ? "" : ` ${value.attribute}`}  ${shown}`,
     `    ${source.file}:${source.line}:${source.column}  ${source.start}–${source.end}`,
+    ...(value.computed === undefined
+      ? []
+      : [
+          `    computed at ${value.computed.source.file}:${value.computed.source.line}:${value.computed.source.column}`,
+        ]),
     ...(value.through ?? []).map(
       (at) => `    passed at ${at.file}:${at.line}:${at.column}  ${at.start}–${at.end}`,
     ),
@@ -441,13 +283,15 @@ const unknownTarget = (
       "subject",
       "preheader",
       "text",
-      ...values.flatMap(({ input }) => (input === undefined ? [] : [input])),
+      ...values.flatMap(({ input, view, translation, computed }) =>
+        [input, view, translation, ...(computed?.from ?? [])].filter((path) => path !== undefined),
+      ),
     ]),
   ];
   return problem(
     "unknown-target",
     `--target ${target} matches nothing in ${name}.`,
-    `${suggested(target, targets)}A target is action, subject, preheader, text, or an input path: ${targets.slice(4).join(", ") || "this template reads none"}.`,
+    `${suggested(target, targets)}A target is action, subject, preheader, text, or a path the template reads: ${targets.slice(4).join(", ") || "this template reads none"}.`,
   );
 };
 
@@ -479,9 +323,13 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
     id: entry.id,
     family: entry.family,
     channel: trace.channel,
+    ...(entry.locale === undefined ? {} : { locale: entry.locale }),
     entry: entry.entryPath,
     revision: trace.revision,
     files: trace.files,
+    ...(trace.preparation === undefined ? {} : { preparation: trace.preparation }),
+    ...(entry.adaptations === undefined ? {} : { adaptations: entry.adaptations }),
+    ...(entry.registration === undefined ? {} : { registration: entry.registration }),
     values: trace.values
       .filter((value) => targeted(values.target, value))
       .map((value) => inspected(value, files)),
@@ -527,6 +375,7 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
           .map((template) =>
             [
               `${template.id}  revision ${template.revision.slice(0, 12)}`,
+              ...(values.target === undefined ? (template.adaptations ?? []).map(adapted) : []),
               ...template.values.map(inspectText),
             ].join("\n"),
           )
@@ -566,10 +415,12 @@ const COMMANDS: Readonly<Record<string, (input: CommandInput) => Promise<number>
   check,
   inspect,
   build,
+  types,
+  contract,
 };
 
 /** The commands that answer with a report, so a project they cannot read is part of the answer. */
-const REPORTING: readonly string[] = ["check", "inspect"];
+const REPORTING: readonly string[] = ["check", "inspect", "types", "contract"];
 
 const unreadable = (cause: unknown): ReportedFinding =>
   problem(

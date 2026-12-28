@@ -1,0 +1,21 @@
+---
+packages:
+  group:authoring:
+    type: minor
+---
+
+## Group and sort a message's data in prepare.js
+
+A message family in an HTML project can hold a `prepare.js`: `export function prepare({ order })`
+returns the lists and totals its messages read as `view`. It is ordinary synchronous JavaScript that
+is never run. The compiler translates it to data operations inside the compiled template, checks
+their types against the input, and refuses what it cannot translate, such as `fetch`, `Date`, a
+regular expression or `while`, with the place and a replacement. A send that would do too much work
+stops with an error that names the limit.
+
+A row that a preparation grouped or moved still knows which row of the input it came from, in the
+trace and in the editor's `selections`.
+
+A template that needs a newer renderer now says so. It compiles to version 3 and lists what it
+`requires`, and an earlier `@samva/markup` refuses it with `unsupported-version` instead of showing
+a message with parts missing. Every other template still compiles to version 2.

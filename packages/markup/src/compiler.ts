@@ -26,9 +26,11 @@ export { selectHtmlEntry, type EntryRequest, type EntrySelection } from "./html/
 export type {
   Adaptation,
   TemplateTrace,
+  TraceComputed,
   TraceField,
   TraceLoop,
   TraceNode,
+  TracePreparation,
   TraceSource,
   TraceValue,
 } from "./html/trace";

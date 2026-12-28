@@ -184,8 +184,10 @@ const hashSource = (source: string): string =>
 const sourceKindOf = (path: string): EditorTemplate["sourceKind"] =>
   isHtmlEntryPath(path) ? "html" : "tsx";
 
-const nameOf = ({ family, entryPath }: CompiledEntry): string =>
-  family || entryPath.slice(entryPath.lastIndexOf("/") + 1).replace(/\.\w+$/, "");
+const nameOf = ({ family, locale, entryPath }: CompiledEntry): string => {
+  const name = family || entryPath.slice(entryPath.lastIndexOf("/") + 1).replace(/\.\w+$/, "");
+  return locale === undefined ? name : `${name} (${locale})`;
+};
 
 /** The document id for one channel of an entry. Email is the entry's own path. */
 export const documentId = (entryPath: string, channel: TemplateChannel): string =>
@@ -349,7 +351,13 @@ const buildChannel = (
             ? null
             : result.channel === "sms"
               ? { revision, text: result.text }
-              : { revision, ...result.message },
+              : {
+                  revision,
+                  // Media is served from the local base, as an email's images are.
+                  ...(JSON.parse(
+                    restoreBase(JSON.stringify(result.message), assetBase),
+                  ) as RenderedWhatsApp),
+                },
         diagnostics,
       };
     },
