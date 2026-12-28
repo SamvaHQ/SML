@@ -70,21 +70,29 @@ const sameOrigins = (left: EmailElementSelection, right: EmailElementSelection):
     );
   });
 
-/** The same rendered element: same authoring, same tag, same iteration of it. */
-const sameElement = (left: EmailElementSelection, right: EmailElementSelection): boolean =>
-  left.tag === right.tag &&
-  left.authored === right.authored &&
-  left.occurrence === right.occurrence &&
-  left.occurrences === right.occurrences &&
-  sameOrigins(left, right);
+const sameAuthoring = (left: EmailElementSelection, right: EmailElementSelection): boolean =>
+  left.tag === right.tag && left.authored === right.authored && sameOrigins(left, right);
+
+/**
+ * The same rendered element: same authoring, same tag, same iteration of it. A host that knows
+ * which row of the input an element shows says so with `row`. The row's key then decides, because
+ * a position names another row as soon as the input is reordered; a row without a key never matches.
+ */
+const sameElement = (left: EmailElementSelection, right: EmailElementSelection): boolean => {
+  if (!sameAuthoring(left, right)) return false;
+  if (left.row !== undefined || right.row !== undefined)
+    return left.row?.key !== undefined && left.row.key === right.row?.key;
+  return left.occurrence === right.occurrence && left.occurrences === right.occurrences;
+};
 
 /**
  * Rebind a selection to the document in front of it.
  *
  * A selection taken against the render it names stays as it is. One taken
  * against an earlier revision or another fixture is re-resolved only when the
- * same instance path still carries the same authoring, tag and iteration —
- * otherwise it is dropped to document scope rather than pointed at whatever now
+ * same instance path still carries the same authoring, tag and iteration, or,
+ * within one fixture, when the row it shows has moved and its key finds it.
+ * Otherwise it is dropped to document scope rather than pointed at whatever now
  * occupies that path.
  */
 export const resolveSelection = (
@@ -96,20 +104,30 @@ export const resolveSelection = (
   if (document === null || document.channel !== "email") return DOCUMENT_SELECTION;
   const { render, fixture } = document;
   if (render === null || fixture === null) return DOCUMENT_SELECTION;
-  const next = render.selections.find(
+  const at = render.selections.find(
     (candidate) => candidate.instancePath === selection.instancePath,
   );
-  if (next === undefined) return DOCUMENT_SELECTION;
-  if (selection.revision === render.revision && selection.fixture === fixture) return selection;
+  if (selection.revision === render.revision && selection.fixture === fixture)
+    return at === undefined ? DOCUMENT_SELECTION : selection;
   const before = previous?.index.get(selection.instancePath);
-  if (before === undefined || !sameElement(before, next)) return DOCUMENT_SELECTION;
+  if (before === undefined) return DOCUMENT_SELECTION;
+  const next =
+    at !== undefined && sameElement(before, at)
+      ? at
+      : before.row !== undefined && selection.fixture === fixture
+        ? only(render.selections.filter((candidate) => sameElement(before, candidate)))
+        : undefined;
+  if (next === undefined) return DOCUMENT_SELECTION;
   return {
     kind: "element",
-    instancePath: selection.instancePath,
+    instancePath: next.instancePath,
     revision: render.revision,
     fixture,
   };
 };
+
+const only = <Item>(items: ReadonlyArray<Item>): Item | undefined =>
+  items.length === 1 ? items[0] : undefined;
 
 // ── Document merging ─────────────────────────────────────────────────────────
 

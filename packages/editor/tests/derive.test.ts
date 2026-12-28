@@ -264,6 +264,65 @@ describe("resolveSelection", () => {
     expect(resolveSelection(selected, repeated, outline)).toStrictEqual(DOCUMENT_SELECTION);
   });
 
+  describe("of a repeated row", () => {
+    const row = (index: number, key: string | undefined) =>
+      element(`0.0.${index}`, "tr", {
+        origins: [at(30, 9)],
+        occurrence: index + 1,
+        occurrences: 3,
+        row: { key },
+      });
+    const rows = (revision: string, keys: ReadonlyArray<string | undefined>) =>
+      renderAt(
+        revision,
+        keys.map((key, index) => ({ ...row(index, key), occurrences: keys.length })),
+      );
+    const outlineOf = (keys: ReadonlyArray<string | undefined>) =>
+      emailOutline(rows("rev_1", keys).selections);
+    const second = {
+      kind: "element",
+      instancePath: "0.0.1",
+      revision: "rev_1",
+      fixture: "welcome",
+    } as const;
+    const after = (keys: ReadonlyArray<string | undefined>, fixture = "welcome") =>
+      emailDocument({ rev: "rev_2", render: rows("rev_2", keys), fixture });
+
+    it("follows the row's key to where the input now puts it", () => {
+      const before = outlineOf(["pack", "cover", "strap"]);
+      expect(resolveSelection(second, after(["cover", "strap", "pack"]), before)).toStrictEqual({
+        kind: "element",
+        instancePath: "0.0.0",
+        revision: "rev_2",
+        fixture: "welcome",
+      });
+      expect(resolveSelection(second, after(["pack", "cover"]), before)).toMatchObject({
+        instancePath: "0.0.1",
+      });
+    });
+
+    it("drops when the row left, or its key now names two", () => {
+      const before = outlineOf(["pack", "cover", "strap"]);
+      expect(resolveSelection(second, after(["pack", "strap"]), before)).toBe(DOCUMENT_SELECTION);
+      expect(resolveSelection(second, after(["cover", "pack", "cover"]), before)).toBe(
+        DOCUMENT_SELECTION,
+      );
+    });
+
+    it("never takes a row's place in the list for the row", () => {
+      const before = outlineOf([undefined, undefined, undefined]);
+      const same = after([undefined, undefined, undefined]);
+      expect(resolveSelection(second, same, before)).toBe(DOCUMENT_SELECTION);
+    });
+
+    it("does not look for the row in another fixture", () => {
+      const before = outlineOf(["pack", "cover", "strap"]);
+      expect(resolveSelection(second, after(["cover", "strap", "pack"], "returning"), before)).toBe(
+        DOCUMENT_SELECTION,
+      );
+    });
+  });
+
   it("drops without a previous outline to compare against", () => {
     const rebuilt = emailDocument({ rev: "rev_2", render: renderAt("rev_2") });
     expect(resolveSelection(selected, rebuilt, null)).toStrictEqual(DOCUMENT_SELECTION);

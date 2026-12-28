@@ -1,7 +1,8 @@
 # @samva/editor
 
 An embeddable template editor for Git-backed email template projects. The canonical value is
-a TSX entry or a Markdown issue (including frontmatter), editable when the host grants source access.
+a TSX entry, an HTML or SMS file, or a Markdown issue (including frontmatter), editable when the
+host grants source access.
 The host compiles the source to a compiled template
 and hands the editor one rendered fixture per channel, so the workspace shows the message a
 recipient receives.
@@ -13,7 +14,7 @@ recipient receives.
 | `@samva/editor/host`        | The host an embedder implements (`AsyncEditorHost`), with the contract's types and errors                        |
 | `@samva/editor/host/effect` | The host for an Effect codebase (`EditorHost`), and `toAsyncHost`, which adapts it                               |
 | `@samva/editor/shell`       | `EditorProvider`, `EditorShell`, contributions, icons (`EditorGlyph`), `LockedAction`, and `EditorToolbarButton` |
-| `@samva/editor/channels`    | SMS/WhatsApp form reads and exact source edits over the authored TSX                                             |
+| `@samva/editor/channels`    | SMS/WhatsApp form reads and exact source edits over the authored source                                          |
 | `@samva/editor/mock`        | An in-memory host + sample document for the harness and tests                                                    |
 | `@samva/editor/styles.css`  | The chrome's editor-specific tokens + component CSS (see below)                                                  |
 | `@samva/editor/base.css`    | Optional neutral light/dark base tokens for hosts without their own theme                                        |
@@ -233,7 +234,7 @@ nothing is published. The editor reports what a person does (`preview`, `export`
 
 The shell dispatches directly on the host document's `channel`. Email mounts the
 host's rendered HTML in a same-origin iframe. SMS and WhatsApp read their forms from the
-authored TSX (`@samva/markup/edit`) and preview the host's render; a form change is an
+authored source (`@samva/markup/edit`) and preview the host's render; a form change is an
 exact source replacement saved like any other edit. Expressions, conditionals and elements
 inside a body are locked segments, so a form edit cannot rewrite them, and an edit that would
 leave the static profile is refused with its reason.
@@ -298,9 +299,10 @@ The document is a union over two independent concerns:
 - `access`: editable or read-only, including the reason shown by the chrome.
 
 Every document carries `origin.authoredSource`, the complete source of `origin.file`, and that
-is the only file an `authoredSource` save writes. `origin.kind` is `"tsx"` for a template entry
-or `"markdown"` for an email issue; SMS and WhatsApp remain TSX. A Markdown origin also identifies
-the host-owned TSX layout:
+is the only file an `authoredSource` save writes. `origin.kind` is `"tsx"` for a TSX entry,
+`"html"` for one file of an HTML project (`email.html`, `whatsapp.html` or `sms.txt`, each the
+source of its own channel alone), or `"markdown"` for an email issue. A Markdown origin also
+identifies the host-owned TSX layout:
 
 ```ts
 origin: {
@@ -311,11 +313,13 @@ origin: {
 }
 ```
 
-Hosts must carry the `contractVersion` `@samva/editor/host` exports and handle both email origin kinds. Source
+Hosts must carry the `contractVersion` `@samva/editor/host` exports and handle every email origin kind. Source
 replacement, undo/redo, and prose span edits use the same revision-fenced writer for the open
 file. A Markdown host needs no `lifecycle` capability for prose edits; foreign Markdown spans in
-a TSX document still use `lifecycle.inspect` and `updateFile`. Structural, expression, fixture-data,
-and class-name transforms are available only for TSX. Layout spans in a Markdown document are
+a TSX document still use `lifecycle.inspect` and `updateFile`, and so do the component files of an
+HTML document. An element an HTML component renders opens for editing where the open file uses the
+component, when that place has something to change. Fixture data is edited only for TSX, and a
+Markdown document has no structural, expression or class-name transforms. Layout spans in a Markdown document are
 read-only here. `render(entry, fixture, target)` receives the open issue path, and the host renders
 it against the declared layout.
 
@@ -324,11 +328,13 @@ host's compile produced at that revision: the fixture names the template
 declares, which one is being viewed, the channel's render (`EmailRender`,
 `SmsRender` or `WhatsAppRender`), and the build's diagnostics. A `render` of
 `null` means the entry did not build, which the editor shows rather than reports.
-The editor reads SMS and WhatsApp forms from the authored TSX and never compiles.
+The editor reads SMS and WhatsApp forms from the authored source and never compiles.
 
 Selection in the email lane is read-only and resolves against one render: the
 rendered HTML stamps `data-samva-instance` on every element, and a selection is
-pinned to the revision and fixture it was taken in. Switching fixtures is a
+pinned to the revision and fixture it was taken in. When the input is reordered, a selection inside
+a repeated row follows the row's `data-key`; it is dropped when the row is gone or has no key.
+Switching fixtures is a
 `fixtures` host capability — a re-render of the same revision, never a document
 mutation.
 

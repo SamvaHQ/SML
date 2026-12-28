@@ -262,10 +262,13 @@ function ButtonFields({
 
 function WhatsAppForm({
   form,
+  mediaHeader,
   editable,
   onEdit,
 }: {
   readonly form: WhatsAppChannelForm;
+  /** Whether the source can hold a header other than text. */
+  readonly mediaHeader: boolean;
   readonly editable: boolean;
   readonly onEdit: OnEdit;
 }) {
@@ -291,14 +294,18 @@ function WhatsAppForm({
           onChange={(value) => onEdit({ kind: "attribute", name: "category", value })}
         />
       </Field>
-      <Field label="Header type">
-        <OptionSelect
-          value={headerType as (typeof WHATSAPP_HEADER_TYPE_OPTIONS)[number]["value"]}
-          options={WHATSAPP_HEADER_TYPE_OPTIONS}
-          disabled={!editable || form.header === undefined || form.headerType.kind === "expression"}
-          onChange={(value) => onEdit({ kind: "headerType", value })}
-        />
-      </Field>
+      {mediaHeader && (
+        <Field label="Header type">
+          <OptionSelect
+            value={headerType as (typeof WHATSAPP_HEADER_TYPE_OPTIONS)[number]["value"]}
+            options={WHATSAPP_HEADER_TYPE_OPTIONS}
+            disabled={
+              !editable || form.header === undefined || form.headerType.kind === "expression"
+            }
+            onChange={(value) => onEdit({ kind: "headerType", value })}
+          />
+        </Field>
+      )}
       <SlotField
         label="Header"
         part="header"
@@ -482,7 +489,8 @@ export function WhatsAppWorkspace() {
   const [view, setView] = useState<WorkspaceView>("visual");
   const edit = useChannelEdit(editWhatsAppChannel);
   const authoredSource = doc?.origin.authoredSource ?? "";
-  const form = useMemo(() => readWhatsAppChannel(authoredSource), [authoredSource]);
+  const file = doc?.origin.file;
+  const form = useMemo(() => readWhatsAppChannel(authoredSource, file), [authoredSource, file]);
   const render = doc?.channel === "whatsapp" ? doc.render : null;
 
   return (
@@ -498,11 +506,17 @@ export function WhatsAppWorkspace() {
                 <EditRefusal reason={refusal} />
                 {form === undefined ? (
                   <p className="text-muted-foreground text-[12.5px]">
-                    The WhatsApp body is not a <code>{"<WhatsApp>"}</code> written in place with a
-                    body, so it is edited in Source.
+                    The WhatsApp body is not a{" "}
+                    <code>{doc?.origin.kind === "html" ? "<wa-template>" : "<WhatsApp>"}</code>{" "}
+                    written in place with a body, so it is edited in Source.
                   </p>
                 ) : (
-                  <WhatsAppForm form={form} editable={editable} onEdit={edit} />
+                  <WhatsAppForm
+                    form={form}
+                    mediaHeader={doc?.origin.kind !== "html"}
+                    editable={editable}
+                    onEdit={edit}
+                  />
                 )}
               </div>
             </aside>

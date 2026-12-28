@@ -53,8 +53,11 @@ export const selectionComponentLabel = (
   const line = authoredSource.split("\n")[origin.lineNumber - 1];
   if (line === undefined) return selectionLabel(selection);
   const atOrigin = line.slice(Math.max(0, origin.columnNumber - 1));
-  const component = atOrigin.match(/<([A-Za-z][A-Za-z0-9_.:-]*)/)?.[1];
-  return component ?? selectionLabel(selection);
+  const written = atOrigin.match(/<([A-Za-z][A-Za-z0-9_.:-]*)/)?.[1];
+  // An origin in another file points at an unrelated line here; an element it names is not this one.
+  return written !== undefined && (/^[A-Z]/.test(written) || written === selection.tag)
+    ? written
+    : selectionLabel(selection);
 };
 
 /** A short recipient-visible text hint for an Assistant layer target. */

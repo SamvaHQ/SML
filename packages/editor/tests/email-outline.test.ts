@@ -170,6 +170,14 @@ describe("selection labels", () => {
     expect(selectionKindLabel(outline.index.get("0.0")!)).toBe("Authored");
   });
 
+  it("does not name an element after the line another file's position falls on", () => {
+    const heading = outline.index.get("0.0.0")!;
+    const here = `${"\n".repeat(19)}        <h1>Hello</h1>`;
+    expect(selectionComponentLabel(heading, here)).toBe("h1");
+    const elsewhere = `${"\n".repeat(19)}        <table><tr></tr></table>`;
+    expect(selectionComponentLabel(heading, elsewhere)).toBe("h1");
+  });
+
   it("points at the authoring that produced an element", () => {
     expect(authoringOrigin(outline.index.get("0.0.1.0")!)).toStrictEqual(ROW_CALL);
     expect(formatOrigin(ROW_CALL)).toBe("src/Welcome.tsx:28:13");

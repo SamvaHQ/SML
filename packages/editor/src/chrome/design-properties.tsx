@@ -232,6 +232,10 @@ const chipOf = (code: string): Extract<Segment, { kind: "chip" }> | null => {
   };
 };
 
+/** Whether a field is text between an element's tags rather than one of its attributes. */
+const isContent = (field: SourceProperty): boolean =>
+  field.syntax === "child" || field.syntax === "html-text";
+
 /** The element's content in order: typed text between bindings and nested elements. */
 const contentSegments = (
   source: string,
@@ -240,8 +244,7 @@ const contentSegments = (
 ): ReadonlyArray<Segment> => {
   const texts = target.properties
     .filter(
-      (field) =>
-        field.syntax === "child" && (field.name === "children" || field.name.startsWith("text.")),
+      (field) => isContent(field) && (field.name === "children" || field.name.startsWith("text.")),
     )
     .toSorted((a, b) => a.start - b.start);
   const start = target.contentStart;
@@ -378,7 +381,7 @@ export function DesignProperties({
   const prop = (name: string) => target.properties.find((field) => field.name === name);
   const literalProps = target.properties.filter(
     (field) =>
-      field.syntax !== "child" &&
+      !isContent(field) &&
       field.name !== "className" &&
       !(isImage && ["alt", "width", "height", "src"].includes(field.name)),
   );

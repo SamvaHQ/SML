@@ -1,3 +1,4 @@
+import type { EditorDocument } from "@samva/editor/host";
 import {
   applySourceReplacements,
   classNameEdit,
@@ -206,6 +207,26 @@ function scopeNote(selection: EmailElementSelection, shared: boolean): string {
   return `${copies}${shared ? " It is written in a partial, so every template that uses the partial changes too." : ""} Fixture items remain separate data.`;
 }
 
+/**
+ * The origin the controls open on. An HTML component is shared and its caller writes what it says,
+ * so an element a component renders opens where this message uses the component, when that place
+ * has something to change. The component itself stays one choice away in Edit scope.
+ */
+const openingScope = (
+  selection: EmailElementSelection,
+  origin: EditorDocument["origin"],
+): number =>
+  origin.kind !== "html"
+    ? 0
+    : Math.max(
+        0,
+        selection.origins.findIndex(
+          (candidate) =>
+            (inspectSourceElement(origin.authoredSource, origin.file, candidate)?.properties
+              .length ?? 0) > 0,
+        ),
+      );
+
 /** Properties operate on an explicit authoring origin, never an inferred rendered value. */
 function SourceControlsSession({ selection }: { readonly selection: EmailElementSelection }) {
   const {
@@ -241,7 +262,9 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
   } = useEditorStore((state) => state.actions);
   const { flushSaves } = useEditorStore((state) => state.actions);
   const assistantDocked = useContribution("rail.assistant") !== undefined;
-  const [scope, setScope] = useState(0);
+  const [scope, setScope] = useState(() =>
+    doc === null ? 0 : openingScope(selection, doc.origin),
+  );
   const [structureError, setStructureError] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -495,7 +518,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                     conditional logic in Source.
                   </p>
                   <textarea
-                    aria-label="Insert TSX"
+                    aria-label={target.language === "html" ? "Insert HTML" : "Insert TSX"}
                     data-testid="source.insert"
                     value={insert}
                     className={inputClass}

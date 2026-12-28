@@ -38,9 +38,10 @@ export function DesignToolbar({
 }): ReactNode {
   const { entry, source, markdown, revision, rev, ready } = useEditorStore(
     useShallow((state) => ({
-      // Block edits are TSX transforms; a Markdown document has no TSX entry to run them on.
-      entry: state.doc?.origin.kind === "tsx" ? state.doc.origin.file : null,
-      source: state.doc?.origin.kind === "tsx" ? state.doc.origin.authoredSource : null,
+      // Block edits move whole elements; a Markdown document has none of its own.
+      entry: state.doc?.origin.kind === "markdown" ? null : (state.doc?.origin.file ?? null),
+      source:
+        state.doc?.origin.kind === "markdown" ? null : (state.doc?.origin.authoredSource ?? null),
       markdown: state.doc?.origin.kind === "markdown",
       revision: state.render?.revision ?? null,
       rev: state.doc?.rev ?? null,
@@ -57,7 +58,7 @@ export function DesignToolbar({
     [
       friendlyName(
         selection,
-        state.doc?.origin.kind === "tsx" ? state.doc.origin.authoredSource : "",
+        state.doc?.origin.kind === "markdown" ? "" : (state.doc?.origin.authoredSource ?? ""),
       ),
       occurrenceNote(selection),
     ]

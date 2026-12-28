@@ -11,7 +11,7 @@ import { Data } from "effect";
  * carry it on the {@link EditorHost} they construct; the editor reads it to fail
  * loudly on a contract mismatch instead of silently mis-rendering.
  */
-export const contractVersion = "2026-11-17.1" as const;
+export const contractVersion = "2026-12-28.1" as const;
 
 export type TemplateChannel = "email" | "sms" | "whatsapp";
 
@@ -122,6 +122,16 @@ export interface TsxOrigin {
   readonly authoredSource: string;
 }
 
+/**
+ * One channel of a message in an HTML project: `email.html`, `whatsapp.html` or `sms.txt`. It is the
+ * canonical value for that channel alone.
+ */
+export interface HtmlOrigin {
+  readonly kind: "html";
+  readonly file: string;
+  readonly authoredSource: string;
+}
+
 /** A complete Markdown issue, including frontmatter, rendered by the host against a TSX layout. */
 export interface MarkdownOrigin {
   readonly kind: "markdown";
@@ -131,7 +141,7 @@ export interface MarkdownOrigin {
   readonly layout: { readonly file: string };
 }
 
-interface DocumentIdentity<TOrigin = TsxOrigin> {
+interface DocumentIdentity<TOrigin = TsxOrigin | HtmlOrigin> {
   readonly id: string | null;
   readonly name: string;
   readonly rev: RevisionToken;
@@ -225,12 +235,12 @@ interface ReadonlyAccess {
 }
 
 export interface EditableEmailDocument
-  extends DocumentIdentity<TsxOrigin | MarkdownOrigin>, EmailContent, EditableAccess {}
+  extends DocumentIdentity<TsxOrigin | HtmlOrigin | MarkdownOrigin>, EmailContent, EditableAccess {}
 export interface EditableSmsDocument extends DocumentIdentity, SmsContent, EditableAccess {}
 export interface EditableWhatsAppDocument
   extends DocumentIdentity, WhatsAppContent, EditableAccess {}
 export interface ReadonlyEmailDocument
-  extends DocumentIdentity<TsxOrigin | MarkdownOrigin>, EmailContent, ReadonlyAccess {}
+  extends DocumentIdentity<TsxOrigin | HtmlOrigin | MarkdownOrigin>, EmailContent, ReadonlyAccess {}
 export interface ReadonlySmsDocument extends DocumentIdentity, SmsContent, ReadonlyAccess {}
 export interface ReadonlyWhatsAppDocument
   extends DocumentIdentity, WhatsAppContent, ReadonlyAccess {}

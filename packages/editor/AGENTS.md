@@ -13,16 +13,17 @@ boundaries—not compiler transforms—provide render isolation.
 - Compute projections of the document in the transition that changes it. Store the resulting
   outline, size, and checks together with the document they came from.
 - The host owns render truth for every channel. The editor never compiles: it mounts the render
-  the host produced from the compiled template. An SMS or WhatsApp form is read from the authored TSX,
-  and a form change is an exact source replacement (`@samva/markup/edit`) applied through
+  the host produced from the compiled template. An SMS or WhatsApp form is read from the authored
+  source, and a form change is an exact source replacement (`@samva/markup/edit`) applied through
   `applySourceEdit` with a `coalesceKey`, so typing does not wait on the previous save.
 - An email selection is one rendered instance pinned to the revision and fixture it was taken in.
-  Its origin is the span the compiler recorded in TSX or Markdown. A TSX visual edit is a
-  code transform at that span; a Markdown prose edit is a guarded span replacement in the issue.
+  Its origin is the span the compiler recorded in TSX, HTML or Markdown. A TSX or HTML visual edit
+  is a code transform at that span; a Markdown prose edit is a guarded span replacement in the issue.
   Both save the open origin through `DocumentWriter.save`. Foreign Markdown spans in a TSX
   document use the project lifecycle instead. A selection
   the document has moved past is dropped or explicitly re-resolved, never applied to whatever now
-  sits at that path.
+  sits at that path. Inside a repeated row of an HTML message the row's `data-key` decides, never its
+  position.
 - `EditorProvider`'s `onSelectElement` reports only the user's own selection (a canvas click or
   outline row), never the editor rebinding a selection to a newer render. A host that forwards a
   selection elsewhere treats it as a gesture and treats any other selection change as following
