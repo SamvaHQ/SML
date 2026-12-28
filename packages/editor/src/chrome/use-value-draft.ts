@@ -12,8 +12,9 @@ export const useValueDraft = (id: string, now: string) => {
     text,
     waiting,
     dirty,
-    /** What it replaces is no longer what it was typed over. */
-    moved: dirty && draft.base !== now,
+    /** What it replaces is no longer what it was typed over, or may be other words like them. */
+    moved: dirty && (draft.unsure === true || draft.base !== now),
+    unsure: dirty && draft.unsure === true && draft.base === now,
     write: (next: string) =>
       setValueDraft(
         id,

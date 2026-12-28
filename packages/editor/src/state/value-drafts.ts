@@ -1,8 +1,15 @@
-import type { MessageSource } from "@samva/editor/host";
+import { followPlaces, type FollowedPlace, type ReadMessage } from "./written-places";
 
 // Text typed for a value of the message and not saved yet. It belongs to the place the value is
 // written, not to the element that shows it, so another example, a reordered row or a paragraph
 // added above leaves it with the words it was typed for.
+
+/** Where words were when they were last in a file, and the message that showed them there. */
+interface LostPlace {
+  readonly file: string;
+  readonly start: number;
+  readonly message: ReadMessage;
+}
 
 /** `base` is the text it replaces, so a change underneath shows. */
 export interface ValueDraft {
@@ -10,6 +17,10 @@ export interface ValueDraft {
   readonly text: string;
   /** Saved; it stands in until the message that holds it arrives. */
   readonly saved?: boolean | undefined;
+  /** The words it replaces are in several places by now, and it may be for another of them. */
+  readonly unsure?: boolean | undefined;
+  /** The words it replaces are in no place now. */
+  readonly lost?: LostPlace | undefined;
 }
 
 export type ValueDrafts = ReadonlyMap<string, ValueDraft>;
@@ -23,6 +34,9 @@ export const placeOf = (
   const [, file, start] = /^written:(.+):(\d+)$/.exec(id) ?? [];
   return file === undefined ? undefined : { file, start: Number(start) };
 };
+
+const lostId = ({ file, start, message }: LostPlace): string =>
+  `lost:${message.trace.revision}:${file}:${start}`;
 
 /** The one span two texts differ in. */
 export const changedSpan = (before: string, after: string) => {
@@ -67,38 +81,39 @@ export const typedInto = (source: string, typed: string): string => {
 };
 
 /**
- * How many characters of the old text stand before what changed. Text put in or taken out can
- * share its first characters with what follows it; it counts as starting where it could first.
+ * The drafts at the places their words have after the message's files changed. A draft whose words
+ * are nowhere stands apart, where no other words can be taken for them, until they are back.
  */
-const untouched = (before: string, after: string): { readonly end: number } => {
-  const span = changedSpan(before, after);
-  const [text, moved] = span.before === "" ? [after, span.after] : [before, span.before];
-  if (span.before !== "" && span.after !== "") return { end: span.end };
-  let start = span.start;
-  while (start > 0 && text[start - 1] === text[start - 1 + moved.length]) start -= 1;
-  return { end: start + span.before.length };
-};
-
-/** The drafts at the places their words have after the message's files changed. */
 export const carryDrafts = (
   drafts: ValueDrafts,
-  before: Pick<MessageSource, "files">,
-  after: Pick<MessageSource, "files" | "trace">,
+  before: ReadMessage,
+  after: ReadMessage,
 ): ValueDrafts => {
-  const carried = [...drafts].map(([id, draft]): readonly [string, ValueDraft] => {
+  const followed = new Map<string, ReturnType<typeof followPlaces>>();
+  const placeAfter = ({ file, start, message }: LostPlace): FollowedPlace | undefined => {
+    if (message.files[file] === after.files[file]) return { start, sure: true };
+    if (after.files[file] === undefined) return undefined;
+    if (message !== before) return followPlaces(file, message, after).get(start);
+    const places = followed.get(file) ?? followPlaces(file, before, after);
+    followed.set(file, places);
+    return places.get(start);
+  };
+  const carried = new Map<string, ValueDraft>();
+  for (const [id, draft] of drafts) {
+    const { lost: _, ...typed } = draft;
     const place = placeOf(id);
-    const old = place && before.files[place.file];
-    const now = place && after.files[place.file];
-    if (place === undefined || old === undefined || now === undefined || old === now)
-      return [id, draft];
-    const isWritten = (start: number): boolean =>
-      after.trace.values.some(({ source }) => source.file === place.file && source.start === start);
-    const moved = place.start + now.length - old.length;
-    return place.start >= untouched(old, now).end && isWritten(moved)
-      ? [writtenId(place.file, moved), draft]
-      : [id, draft];
-  });
-  return new Map(carried);
+    const from = draft.lost ?? (place && { ...place, message: before });
+    if (from === undefined || from.message.files[from.file] === undefined) {
+      carried.set(id, draft);
+      continue;
+    }
+    const now = placeAfter(from);
+    const next = now && writtenId(from.file, now.start);
+    if (next === undefined || carried.has(next))
+      carried.set(lostId(from), { ...typed, lost: from });
+    else carried.set(next, now?.sure === true ? typed : { ...typed, unsure: true });
+  }
+  return carried;
 };
 
 /** The drafts someone still has to save or give up. */

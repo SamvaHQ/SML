@@ -226,6 +226,104 @@ describe("editing an HTML message where it is written", () => {
     expect(has(state(), "Open late")).toBe(true);
   });
 
+  describe("when one change puts paragraphs on both sides of typed words", () => {
+    /** The button with a paragraph above and below it, as one change of the file. */
+    const around = (source: string, button = "Open parcel") =>
+      source
+        .replace("<primary-button", "<p>Parcel details</p>\n  <primary-button")
+        .replace(
+          "Open parcel</primary-button>",
+          `${button}</primary-button>\n  <p>Keep this receipt</p>`,
+        );
+
+    it("keeps them with the button, saves only them, and undoes only them", async () => {
+      const { editor, view, state, select, input, type, save } = await mounted();
+      select("Open parcel");
+      type("See parcel");
+      const next = around(editor.files[PARCEL]!);
+      await act(() => editor.change(PARCEL, next));
+      for (const label of ["Parcel details", "Keep this receipt"]) {
+        select(label);
+        expect(input().value).toBe(label);
+        expect(view.queryByTestId("message-value.save")).toBeNull();
+        expect(view.queryByTestId("message-value.moved")).toBeNull();
+      }
+      select("Open parcel");
+      expect(input().value).toBe("See parcel");
+      expect(view.queryByTestId("message-value.moved")).toBeNull();
+      await save();
+      await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+      expect(editor.files[PARCEL]).toBe(next.replace("Open parcel", "See parcel"));
+      const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
+      await waitFor(() => expect(undo.disabled).toBe(false));
+      fireEvent.click(undo);
+      await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
+      expect(editor.files[PARCEL]).toBe(next);
+    });
+
+    it("lets go of them when that change wrote the same words there", async () => {
+      const { editor, state, select, input, type } = await mounted();
+      select("Open parcel");
+      type("See parcel");
+      await act(() => editor.change(PARCEL, around(editor.files[PARCEL]!, "See parcel")));
+      await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+      expect(state().valueDrafts.size).toBe(0);
+      select("See parcel");
+      expect(input().value).toBe("See parcel");
+    });
+
+    it("says so when that change wrote other words there", async () => {
+      const { editor, view, select, input, type } = await mounted();
+      select("Open parcel");
+      type("See parcel");
+      await act(() => editor.change(PARCEL, around(editor.files[PARCEL]!, "Track parcel")));
+      select("Track parcel");
+      expect(input().value).toBe("See parcel");
+      expect(view.getByTestId("message-value.moved").textContent).toContain(
+        "This was changed to “Track parcel”",
+      );
+      expect(view.queryByTestId("message-value.save")).toBeNull();
+    });
+
+    it("asks before saving them where the words now stand twice", async () => {
+      const { editor, view, state, select, input, type, save } = await mounted();
+      select("Open parcel");
+      type("See parcel");
+      const button = '<primary-button href="https://example.com/p">Open parcel</primary-button>';
+      const next = editor.files[PARCEL]!.replace(button, `<p>One</p>${button}<p>Two</p>${button}`);
+      await act(() => editor.change(PARCEL, next));
+      select("Open parcel", 1);
+      expect(input().value).toBe("Open parcel");
+      select("Open parcel", 0);
+      expect(input().value).toBe("See parcel");
+      expect(view.getByTestId("message-value.moved").textContent).toContain(
+        "“Open parcel” is in more places now",
+      );
+      expect(view.queryByTestId("message-value.save")).toBeNull();
+      expect(state().actions.unsaved()).toBe(true);
+      fireEvent.click(view.getByTestId("message-value.keep"));
+      await save();
+      await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+      expect(editor.files[PARCEL]).toBe(next.replace("Open parcel", "See parcel"));
+    });
+
+    it("shows them on no other words while their own are gone", async () => {
+      const { editor, view, state, select, input, type } = await mounted();
+      const before = editor.files[PARCEL]!;
+      select("Your parcel is ready");
+      type("It is here");
+      const without = before.replace("<h1>Your parcel is ready</h1>", "<h2>Another title</h2>");
+      await act(() => editor.change(PARCEL, without));
+      select("Another title");
+      expect(input().value).toBe("Another title");
+      expect(view.queryByTestId("message-value.moved")).toBeNull();
+      expect(state().actions.unsaved()).toBe(true);
+      await act(() => editor.change(PARCEL, before));
+      select("Your parcel is ready");
+      expect(input().value).toBe("It is here");
+    });
+  });
+
   it("keeps an example's words with that example and its row", async () => {
     const { editor, state, select, input, type } = await mounted();
     const example = JSON.parse(editor.files[USUAL]!);

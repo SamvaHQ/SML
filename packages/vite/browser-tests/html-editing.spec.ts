@@ -87,6 +87,35 @@ test("a button label is edited where the message uses the button", async ({ page
   await expect.poll(() => read(EMAIL)).toBe(before.email);
 });
 
+test("typed words stay with their button when one change writes above and below it", async ({
+  page,
+}) => {
+  const frame = await openMessage(page, EMAIL);
+  const input = page.getByTestId("message-value.input").first();
+  await frame.getByText("Track order").click();
+  await showInspector(page);
+  await input.fill("Follow shipment");
+  const button = /<primary-button[^]*<\/primary-button>/.exec(await read(EMAIL))![0];
+  const next = (await read(EMAIL)).replace(
+    button,
+    `<p>Track details</p>\n  ${button}\n  <p>Keep this receipt</p>`,
+  );
+  await writeFile(join(root, EMAIL), next);
+  for (const words of ["Track details", "Keep this receipt"]) {
+    await frame.getByText(words).click();
+    await expect(input).toHaveValue(words);
+    await expect(page.getByTestId("message-value.save")).toHaveCount(0);
+  }
+  await frame.getByText("Track order").click();
+  await expect(input).toHaveValue("Follow shipment");
+  await page.getByTestId("message-value.save").click();
+  await expect.poll(() => read(EMAIL)).toBe(next.replace("Track order", "Follow shipment"));
+  await expect(frame.getByRole("link", { name: "Follow shipment" })).toBeVisible();
+  await page.getByTestId("topbar.undo").click();
+  await expect(frame.getByRole("link", { name: "Track order" })).toBeVisible();
+  await expect.poll(() => read(EMAIL)).toBe(next);
+});
+
 test("a link in the message is selected and never followed", async ({ page }) => {
   const frame = await openMessage(page, EMAIL);
   const link = frame.getByRole("link", { name: "Track order" });

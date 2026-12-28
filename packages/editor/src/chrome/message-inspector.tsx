@@ -66,7 +66,10 @@ function EditableText({
   const id = useId();
   const { applyProjectEdit } = useEditorStore((state) => state.actions);
   const busy = useEditorStore((state) => state.projectBusy);
-  const { text, waiting, dirty, moved, write, keep, discard } = useValueDraft(value.id, edit.text);
+  const { text, waiting, dirty, moved, unsure, write, keep, discard } = useValueDraft(
+    value.id,
+    edit.text,
+  );
   const replacement = dirty ? edit.replace(text) : null;
   const invalid =
     dirty && replacement === null
@@ -152,7 +155,11 @@ function EditableText({
       </p>
       {moved ? (
         <div role="alert" data-testid="message-value.moved" className="grid gap-1.5 text-xs">
-          <p>This was changed to “{edit.text}” while you were writing. Your text is still here.</p>
+          <p>
+            {unsure
+              ? `The file changed while you were writing, and “${edit.text}” is in more places now. Check that your text belongs here.`
+              : `This was changed to “${edit.text}” while you were writing. Your text is still here.`}
+          </p>
           <div className="flex gap-1.5">
             <Button
               size="sm"
@@ -164,7 +171,7 @@ function EditableText({
               Keep mine
             </Button>
             <Button size="sm" variant="ghost" data-editor-control="" onClick={settle(discard)}>
-              Use the new text
+              {unsure ? "Discard mine" : "Use the new text"}
             </Button>
           </div>
         </div>

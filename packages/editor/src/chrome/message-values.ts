@@ -19,6 +19,7 @@ import {
   type ValueDraft,
   type ValueDrafts,
 } from "../state/value-drafts";
+import { followPlaces } from "../state/written-places";
 import { humanizeName } from "./element-role";
 
 // What the inspector says about each value an element shows: where it comes from in words an
@@ -307,19 +308,13 @@ export interface ShownMessage {
   readonly selections: ReadonlyArray<EmailElementSelection>;
 }
 
-/** The words written in one file, one entry a place, in order. */
-const writtenIn = ({ trace }: MessageSource, file: string) => {
-  const places = new Map<
-    number,
-    { readonly attribute?: string | undefined; readonly text: string }
-  >();
+/** The words written in one file, by their place. */
+const writtenIn = ({ trace }: MessageSource, file: string): ReadonlyMap<number, string> => {
+  const places = new Map<number, string>();
   for (const value of trace.values)
     if (value.source.file === file && value.text !== undefined && value.translation === undefined)
-      places.set(value.source.start, {
-        attribute: value.attribute,
-        text: foldSpace(wordsOf(value)),
-      });
-  return [...places].toSorted(([left], [right]) => left - right);
+      places.set(value.source.start, foldSpace(wordsOf(value)));
+  return places;
 };
 
 /**
@@ -339,20 +334,13 @@ const isApplied = (
   }
   const place = placeOf(id);
   if (place !== undefined) {
-    // A place is an offset, which any change above it moves. The value is known by its turn in
-    // the file, as long as the file has as many; and the words have to be new there, or they may
-    // belong to a neighbor that took its turn.
-    const [was, now] = [before, after].map(({ message }) => writtenIn(message, place.file));
-    const turn = was!.findIndex(([start]) => start === place.start);
-    const [old, current] = [was![turn]?.[1], now![turn]?.[1]];
-    const count = (places: typeof was) => places!.filter(([, words]) => words.text === text).length;
-    return (
-      was!.length === now!.length &&
-      old !== undefined &&
-      current?.text === text &&
-      current.attribute === old.attribute &&
-      count(now) > count(was)
-    );
+    // The words have to be new to the file, or they may belong to a neighbor that took its turn.
+    const now = followPlaces(place.file, before.message, after.message).get(place.start);
+    if (now?.sure !== true) return false;
+    const [were, are] = [before, after].map(({ message }) => writtenIn(message, place.file));
+    const count = (places: ReadonlyMap<number, string>): number =>
+      [...places.values()].filter((words) => words === text).length;
+    return are!.get(now.start) === text && count(are!) > count(were!);
   }
   const [json, name, row] = id.split("|");
   if (json === undefined || name === undefined) return false;
