@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 
+import { checkInput } from "@samva/markup/compiler";
 import { previewEmail, previewPage, type EmailElementSelection } from "@samva/markup/edit";
 import type { TemplateTrace } from "@samva/markup/edit";
+import { inputSchema, jsonSchema } from "@samva/markup/input-schema";
 import type { RenderedWhatsApp } from "@samva/markup/render";
 
 import { renderChannelFixture, type CompiledEntry, type TemplateChannel } from "./compile";
@@ -172,10 +174,17 @@ export interface EarlierBuild {
 }
 
 export interface EditorComparison {
+  /** Null when the earlier build cannot show the example, or its schema refuses it. */
   readonly before: EditorEmailRender | EditorChannelRender | null;
   /** Null when either build cannot show the example: that says nothing about what changed. */
   readonly changes: readonly MessageChange[] | null;
 }
+
+/** Whether a build takes an input, by the check that refuses an example its schema does not allow. */
+const accepts = ({ compiled, trace }: CompiledEntry, input: unknown): boolean =>
+  trace === undefined
+    ? inputSchema(jsonSchema(compiled.schema)).validate(input)
+    : checkInput(compiled, trace, input).length === 0;
 
 /** An earlier build and the current one, both given the input the current one is shown with. */
 export const compareBuilds = (
@@ -186,9 +195,12 @@ export const compareBuilds = (
   assetBase: string | undefined,
   compiledBase: string | undefined,
 ): EditorComparison => {
+  const input = current.fixtures[fixture];
+  // The renderer would show an input the earlier schema refuses as if it could have been sent.
+  if (!accepts(earlier.entry, input)) return { before: null, changes: null };
   const entry: CompiledEntry = {
     ...earlier.entry,
-    fixtures: { [fixture]: current.fixtures[fixture] },
+    fixtures: { [fixture]: input },
     fixtureDiagnostics: undefined,
   };
   const before =

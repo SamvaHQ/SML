@@ -264,6 +264,96 @@ describe("an HTML message in the local editor", () => {
     expect(refused.changes).toBeNull();
   });
 
+  describe("compared with a build whose schema was another", () => {
+    const WHATSAPP = "templates/parcel/whatsapp.html";
+    const SCHEMA = "templates/parcel/schema.json";
+    const MESSAGES = [EMAIL, SMS, WHATSAPP];
+    const text = { type: "string" };
+    const schema = (codes: readonly string[]) => ({
+      type: "object",
+      required: ["reader", "parcel"],
+      additionalProperties: false,
+      properties: {
+        reader: { type: "object", properties: { name: text } },
+        parcel: {
+          type: "object",
+          required: ["code", "url", "lines"],
+          properties: {
+            code: { enum: codes },
+            url: text,
+            lines: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["id", "label"],
+                properties: { id: text, label: text },
+              },
+            },
+          },
+        },
+      },
+    });
+    const opened = async (code: string, codes: readonly string[]) => {
+      const project = await started();
+      const { root, store } = project;
+      const example = await project.text(EXAMPLE);
+      const write = async (next: {
+        readonly code?: string;
+        readonly codes?: readonly string[];
+      }) => {
+        if (next.code !== undefined)
+          await writeFile(join(root, EXAMPLE), example.replace('"P-1"', JSON.stringify(next.code)));
+        if (next.codes !== undefined)
+          await writeFile(join(root, SCHEMA), JSON.stringify(schema(next.codes)));
+        await store.refreshAll();
+      };
+      await write({ code, codes });
+      const revisions = new Map<string, string>();
+      for (const id of MESSAGES)
+        // oxlint-disable-next-line no-await-in-loop -- one document at a time
+        revisions.set(id, (await store.open(id))!.rev);
+      const compared = (id: string) => store.compare(id, revisions.get(id)!, "usual");
+      return { ...project, write, compared };
+    };
+
+    it.each(MESSAGES)("shows no %s the earlier schema refuses", async (id) => {
+      const { store, write, compared } = await opened("P-1", ["P-1"]);
+      await write({ code: "P-2", codes: ["P-1", "P-2"] });
+      expect((await store.open(id))!.preview.status).toBe("current");
+      expect(await compared(id)).toEqual({ before: null, changes: null });
+    });
+
+    it.each(MESSAGES)("shows an earlier %s with an example it does allow", async (id) => {
+      const { write, compared } = await opened("P-1", ["P-1", "P-2"]);
+      await write({ code: "P-2", codes: ["P-1", "P-2", "P-3"] });
+      const comparison = (await compared(id))!;
+      expect(JSON.stringify(comparison.before)).toContain("P-2");
+      expect(comparison.changes).toEqual([]);
+    });
+
+    it.each(MESSAGES)("shows an earlier %s whose own example was refused", async (id) => {
+      const { store, write, compared } = await opened("P-9", ["P-1"]);
+      expect((await store.open(id))!.diagnostics.map(({ code }) => code)).toContain(
+        "fixture-invalid",
+      );
+      await write({ code: "P-1" });
+      const comparison = (await compared(id))!;
+      expect(JSON.stringify(comparison.before)).toContain("P-1");
+      expect(comparison.changes).toEqual([]);
+    });
+
+    it.each(MESSAGES)("does not say what changed in %s once its example is refused", async (id) => {
+      const { store, write, compared } = await opened("P-1", ["P-1", "P-2"]);
+      await write({ code: "P-2", codes: ["P-1"] });
+      expect((await store.open(id))!.diagnostics.map(({ code }) => code)).toContain(
+        "fixture-invalid",
+      );
+      const comparison = (await compared(id))!;
+      expect(JSON.stringify(comparison.before)).toContain("P-2");
+      expect(comparison.changes).toBeNull();
+    });
+  });
+
   it("says nothing about what changed while the open source does not compile", async () => {
     const { root, store, email, text, replace, apply } = await started();
     const opened = await email();

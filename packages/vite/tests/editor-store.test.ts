@@ -232,6 +232,35 @@ describe("EditorFileStore", () => {
     ).toEqual(["templates/nested/order.tsx#sms"]);
   });
 
+  it.each([
+    ["email", ""],
+    ["SMS", "#sms"],
+    ["WhatsApp", "#whatsapp"],
+  ])("compares an earlier %s only under an example its schema allows", async (_, channel) => {
+    const id = `templates/nested/order.tsx${channel}`;
+    const named = (name: string, names: readonly string[]) =>
+      multiChannelTemplate("order")
+        .replace(
+          '{ type: "string", examples: ["Ada"] }',
+          `{ type: "string", enum: ${JSON.stringify(names)} }`,
+        )
+        .replace('first: { name: "Ada" }', `first: { name: ${JSON.stringify(name)} }`);
+    const write = async (source: string) => {
+      await writeFile(join(root, "templates/nested/order.tsx"), source);
+      await store.refreshAll();
+      const snapshot = (await store.open(id))!;
+      expect(snapshot.preview.status).toBe("current");
+      return snapshot.rev;
+    };
+    const narrow = await write(named("Ada", ["Ada"]));
+    const wide = await write(named("Ada", ["Ada", "Grace"]));
+    await write(named("Grace", ["Ada", "Grace", "Joan"]));
+    expect(await store.compare(id, narrow, "first")).toEqual({ before: null, changes: null });
+    const allowed = (await store.compare(id, wide, "first"))!;
+    expect(JSON.stringify(allowed.before)).toContain("Grace");
+    expect(allowed.changes).toEqual([]);
+  });
+
   it("refuses an authored source over the byte limit with the shared message", async () => {
     const initial = (await store.open("templates/welcome.tsx"))!;
     expect(
