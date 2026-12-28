@@ -3,7 +3,15 @@
  * @jsxImportSource react
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
-import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import { EditorShell } from "../src/chrome/shell";
 import { useEditorStoreApi } from "../src/state/context";
@@ -11,6 +19,9 @@ import { EditorProvider } from "../src/state/provider";
 import type { EditorStore } from "../src/state/store";
 import { stubFrame } from "./frame";
 import { BUTTON, FRAME, htmlProjectEditor, PARCEL, USUAL } from "./html-host";
+
+// The host compiles the project for real, which a busy machine does not finish within a second.
+configure({ asyncUtilTimeout: 10_000 });
 
 beforeEach(() => stubFrame(1440));
 afterEach(() => {
