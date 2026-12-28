@@ -5,11 +5,13 @@ import {
   EditorProvider,
   EditorShell,
   LockedAction,
+  useEditorLeave,
   type EditorIconName,
 } from "@samva/editor/shell";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { chooseExample, createFileHost } from "./host";
+import { useOpenMessage, type OpenMessage } from "./open-message";
 
 type TemplateChannel = "email" | "sms" | "whatsapp";
 
@@ -93,11 +95,19 @@ const openFile = (
   };
 };
 
+/** Puts the browser's own navigation behind the question the editor's Back asks. */
+function NavigationGuard({ guard }: { readonly guard: OpenMessage["guard"] }) {
+  const leave = useEditorLeave();
+  useEffect(() => guard(leave), [guard, leave]);
+  return null;
+}
+
 function EditorView({
   template,
   siblings,
   authenticated,
   editorAffordances,
+  guard,
   onOpen,
   onBack,
 }: {
@@ -106,6 +116,7 @@ function EditorView({
   siblings: ReadonlyArray<TemplateEntry>;
   authenticated: boolean;
   editorAffordances: EditorAffordances;
+  guard: OpenMessage["guard"];
   onOpen: (id: string) => void;
   onBack: () => void;
 }) {
@@ -125,6 +136,7 @@ function EditorView({
   };
   return (
     <EditorProvider key={`${template.id}:${template.channel}`} host={host}>
+      <NavigationGuard guard={guard} />
       <div className="relative h-dvh">
         <EditorShell
           contributions={[
@@ -330,35 +342,25 @@ function Picker({
   );
 }
 
-/** The open message is in the address, so a reload or a shared link comes back to it. */
-const openId = (): string | null => {
-  // Read as a form value, which an address cut short or typed by hand cannot make throw.
-  const id = new URLSearchParams(`id=${window.location.hash.slice(1)}`).get("id");
-  return id === "" ? null : id;
-};
-
 export function App() {
   const [dark, toggleTheme] = useDarkMode();
   const [authenticated, setAuthenticated] = useState(false);
   const [editorAffordances, setEditorAffordances] = useState(DEFAULT_AFFORDANCES);
   const [catalog, setCatalog] = useState<CatalogPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(openId);
-  useEffect(() => {
-    const follow = () => setSelectedId(openId());
-    window.addEventListener("hashchange", follow);
-    return () => window.removeEventListener("hashchange", follow);
-  }, []);
-  const open = (id: string | null) => {
-    window.location.hash = id === null ? "" : encodeURIComponent(id);
-    setSelectedId(id);
-  };
+  const { id: selectedId, open, unsaved, guard } = useOpenMessage();
+  /** The open template after its file went, kept on screen for the edits it still holds. */
+  const [kept, setKept] = useState<TemplateEntry | null>(null);
+  const opened = useRef<TemplateEntry | null>(null);
 
   useEffect(() => {
     let live = true;
     const loadCatalog = () =>
       fetchJson<CatalogPayload>("templates").then((payload) => {
         if (live) {
+          const entry = opened.current;
+          const gone = !payload.templates.some((template) => template.id === entry?.id);
+          setKept(gone && unsaved() ? entry : null);
           setCatalog(payload);
           setError(null);
         }
@@ -388,14 +390,17 @@ export function App() {
       live = false;
       events.close();
     };
-  }, []);
+  }, [unsaved]);
 
-  const selected = catalog?.templates.find((template) => template.id === selectedId) ?? null;
-  // A selection whose template left the catalog resets during render (the
-  // React-sanctioned adjust-state-on-change form), not in an effect.
-  if (selectedId !== null && catalog !== null && selected === null) setSelectedId(null);
+  const selected =
+    catalog?.templates.find((template) => template.id === selectedId) ??
+    (kept?.id === selectedId ? kept : null);
+  useEffect(() => {
+    opened.current = selected;
+  }, [selected]);
 
-  if (error !== null) {
+  // An open message stays through a dropped connection; its own controls say what they could not do.
+  if (error !== null && selected === null) {
     return (
       <div className="text-status-error grid h-dvh place-items-center px-6 text-center text-[13px]">
         Couldn’t reach the Samva editor dev server: {error}
@@ -420,6 +425,7 @@ export function App() {
         )}
         authenticated={authenticated}
         editorAffordances={editorAffordances}
+        guard={guard}
         onOpen={open}
         onBack={() => open(null)}
       />

@@ -11,7 +11,7 @@ to see each value it shows, the file and line it comes from, and which other mes
 Change the words, a link, an image or an example value there; the editor says what the change
 reaches before you save it, and refuses one that would break a message or show it wrongly. Text you
 have not saved stays with its words when the file or the example changes, and the editor asks before
-you leave it behind.
+you leave it behind, whether by its own controls, the browser's Back and Forward, or a reload.
 
 Undo covers every file the message reads and refuses to step over a newer change. Compare shows an
 earlier version beside the current one, under a list of the words, links and images that differ.

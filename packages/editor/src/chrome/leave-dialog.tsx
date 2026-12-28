@@ -14,20 +14,23 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 
-/** Asks before text that is not in any file yet is given up by opening something else. */
+/** Asks before an edit that is in no file yet is given up by opening something else. */
 export function LeaveDialog() {
   const { leaving, texts } = useEditorStore(
     useShallow((state) => ({ leaving: state.leaving, texts: state.valueDrafts })),
   );
-  const { stay } = useEditorStore((state) => state.actions);
+  const { stay, unsaved: dropsEdits, flushSaves } = useEditorStore((state) => state.actions);
   const unsaved = unsavedDrafts(texts);
-  const holding = unsaved.length > 0;
   useEffect(() => {
-    if (!holding) return;
-    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    const ask = (event: BeforeUnloadEvent) => {
+      if (!dropsEdits()) return;
+      event.preventDefault();
+      // An edit still on its way is stored while the author answers. A failed write shows itself.
+      void flushSaves().catch(() => {});
+    };
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
-  }, [holding]);
+  }, [dropsEdits, flushSaves]);
   return (
     <AlertDialog
       open={leaving !== null}

@@ -12,7 +12,7 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { useShallow } from "zustand/react/shallow";
 
 import { DESKTOP_WIDTH, MOBILE_WIDTH } from "../canvas/device";
-import { EmailFrame } from "../canvas/email-frame";
+import { EmailFrame, type TextInPlace } from "../canvas/email-frame";
 import { PageFrame } from "../canvas/page-frame";
 import { SelectionOverlay, type SelectedGeometry } from "../canvas/selection-overlay";
 import {
@@ -335,6 +335,19 @@ export function CanvasPane({
     },
     [selectFromPage, store],
   );
+  const editingText = useRef<TextInPlace>(null);
+  const onEditingPageText = useCallback((edit: TextInPlace | null) => {
+    editingText.current = edit;
+  }, []);
+  const { hold } = useEditorStore((state) => state.actions);
+  useEffect(
+    () =>
+      hold({
+        dirty: () => editingText.current?.changed() === true,
+        commit: () => editingText.current?.finish(),
+      }),
+    [hold],
+  );
   // A text edit made on the page that could not be saved says so where the author is looking:
   // the page keeps the typed text, so without this Enter would read as saved.
   const pageSaveError = useEditorStore((state) => state.sourceEditError);
@@ -352,6 +365,7 @@ export function CanvasPane({
         onZoomGesture={active ? onZoomGesture : undefined}
         canEditText={canEditPageText}
         onEditText={onEditPageText}
+        onEditingText={onEditingPageText}
       />
     ) : null;
 

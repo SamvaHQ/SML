@@ -51,7 +51,8 @@ boundaries—not compiler transforms—provide render isolation.
   `projectHistory` when there is one and the local stacks otherwise. Text not saved yet lives in
   `valueDrafts` under the place it is written, with the text it replaces, so it follows its words
   when others move and a change underneath it is shown, not overwritten. Undo names the step the
-  author was shown. A control that closes the document goes through the `leave` action.
+  author was shown. A control that closes the document goes through the `leave` action,
+  and one that holds typed text itself reports it with `useHeldText`, so leaving asks about it.
 - `chrome/message-outline.ts` and `chrome/message-values.ts` are pure: the outline, the inspector
   and the request copied for an agent read the same answers. Say who owns a value and who else reads
   its file there, not in a component.

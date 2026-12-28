@@ -32,6 +32,8 @@ export interface EditorSpine {
    * drain; retrying the save keeps the queued edit intact.
    */
   readonly flushSaves: () => Promise<RevisionToken>;
+  /** Whether an edit has not been stored yet. */
+  readonly saving: () => boolean;
   /** Re-attempt the queued saves after a storage failure — non-destructive, keeps the queue. */
   readonly retrySave: () => void;
   /** Adopt the revision returned by a persisted lifecycle operation and clear any conflict. */
@@ -335,6 +337,7 @@ export const createEditorSpine = (
             flushWaiters.push({ resolve, reject });
           });
     },
+    saving: () => queue.length > 0 || draining,
     retrySave: () => {
       if (host.access !== "editable") return;
       callbacks.onStorageError(null);

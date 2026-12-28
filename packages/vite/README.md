@@ -234,6 +234,9 @@ is saved to the file that owns it: the message, a component, a language file, an
 image. It refuses an edit that would break a message and one read from an older state of the files.
 Source opens every text file the message reads.
 
+Text you have not saved is kept while you look at other parts, languages and examples. The editor
+asks before its own Back, the browser's Back and Forward, or a reload would drop it.
+
 Undo is the project's own history, the one `sml undo` uses, so it survives a reload and never steps
 over a change made since. Compare shows an email as it was earlier in the session beside the
 current one. A file that stops compiling leaves the last good preview on screen until it is fixed;

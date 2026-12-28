@@ -2,7 +2,7 @@
  * @vitest-environment happy-dom
  * @jsxImportSource react
  */
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import {
   contractVersion,
   type Capability,
@@ -23,6 +23,7 @@ import { useEffect } from "react";
 import { SourceControls } from "../src/chrome/source-controls";
 import { useEditorStore } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
+import { useEditorLeave, type EditorLeave } from "../src/state/use-leaving";
 
 afterEach(cleanup);
 
@@ -234,6 +235,43 @@ describe("source controls on the static profile", () => {
     await waitFor(() => expect(editor.saves).toHaveLength(1));
     const [save] = editor.saves;
     expect(save?.kind).toBe("authoredSource");
+    expect(save?.kind === "authoredSource" && save.authoredSource).toBe(
+      ENTRY_SOURCE.replace(">Hello<", ">Welcome<"),
+    );
+  });
+
+  it("counts a field's text as unsaved until it is used, and saves one that commits on leaving", async () => {
+    const editor = await harness({ [ENTRY]: ENTRY_SOURCE }, { lifecycle: false });
+    let guard: EditorLeave | undefined;
+    const Guard = () => {
+      const current = useEditorLeave();
+      useEffect(() => {
+        guard = current;
+      }, [current]);
+      return null;
+    };
+    const view = render(
+      <EditorProvider host={editor.host}>
+        <Guard />
+        <Probe tag="h1" file={ENTRY} />
+      </EditorProvider>,
+    );
+    const field = await view.findByTestId("source.property.children.literal");
+    const go = vi.fn();
+    fireEvent.change(field, { target: { value: "Welcome" } });
+    expect(guard?.unsaved()).toBe(true);
+    act(() => guard?.leave(go));
+    expect(go).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "Hello" } });
+    expect(guard?.unsaved()).toBe(false);
+
+    fireEvent.change(view.getByTestId("design-properties.text.children"), {
+      target: { value: "Welcome" },
+    });
+    expect(guard?.unsaved()).toBe(true);
+    act(() => guard?.leave(go));
+    await waitFor(() => expect(go).toHaveBeenCalledTimes(1));
+    const [save] = editor.saves;
     expect(save?.kind === "authoredSource" && save.authoredSource).toBe(
       ENTRY_SOURCE.replace(">Hello<", ">Welcome<"),
     );

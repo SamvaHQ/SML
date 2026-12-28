@@ -128,7 +128,20 @@ While a file the message reads is broken, the host keeps sending the last good r
 Source stays open. When only the example cannot be shown, `message` is the current one, and any of
 its files can be mended in Source.
 
-The editor asks before **Back** or `EditorMessageSwitch` leaves text that is in no file yet.
+The editor asks before **Back**, `EditorMessageSwitch` or closing the page drops an edit that is in
+no file yet, and writes one still on its way first. A host whose own navigation closes the editor,
+such as a router following the browser's Back, puts it behind the same question with
+`useEditorLeave`, called inside `EditorProvider`:
+
+```tsx
+import { useEditorLeave } from "@samva/editor/shell";
+
+const { unsaved, leave } = useEditorLeave();
+if (unsaved()) leave(() => navigate(next));
+else navigate(next);
+```
+
+`leave` never calls back when the author stays.
 
 `EditorMessageSwitch` goes in the `document.switcher` slot of a host whose catalog holds the same
 message on several channels or in several languages:

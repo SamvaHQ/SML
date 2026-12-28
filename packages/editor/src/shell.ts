@@ -2,10 +2,12 @@
 // layout (chat beside a tabbed work pane, or layers · canvas · inspector), and the inspector.
 // Import the companion stylesheet once in the host: `@samva/editor/styles.css`.
 // The editor's state hooks are deliberately NOT exported: hosts talk to the editor through
-// EditorProvider props and the shell's parts; everything inside reads the instance store.
+// EditorProvider props, the shell's parts and `useEditorLeave`, which guards their own navigation;
+// everything inside reads the instance store.
 export { EditorProvider } from "./state/provider";
 export type { EditorProviderProps } from "./state/provider";
 export type { PreparedPreviewDocument } from "./canvas/preview-document";
+export { useEditorLeave, type EditorLeave } from "./state/use-leaving";
 export type { FocusedPane, UserSelection } from "./state/store";
 export type { CheckItem, CheckSeverity, EditorPin } from "./state/types";
 export {

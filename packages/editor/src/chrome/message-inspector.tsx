@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
 import { countOf } from "../state/project";
+import { useHeldText } from "../state/use-leaving";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
@@ -220,6 +221,7 @@ function EditableImage({
   const choice = useRef<HTMLButtonElement>(null);
   const settled = useRef(false);
   const [picked, setPicked] = useState<PickedImage>();
+  useHeldText(picked !== undefined);
   const { applyProjectEdit } = useEditorStore((state) => state.actions);
   const busy = useEditorStore((state) => state.projectBusy);
   const project: ProjectEdit | null =

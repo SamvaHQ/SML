@@ -50,6 +50,7 @@ import {
   withDocumentChange,
   withAuthoredSource,
 } from "./derive";
+import { createLeaving, type HeldText, type Leaving } from "./leaving";
 import { markdownEdit } from "./markdown-edit";
 import {
   createProjectEdits,
@@ -66,7 +67,7 @@ import {
   type EditorPin,
   type EditorSelection,
 } from "./types";
-import { unsavedDrafts, type ValueDraft, type ValueDrafts } from "./value-drafts";
+import type { ValueDraft, ValueDrafts } from "./value-drafts";
 
 export type EditorLayoutMode = "wide" | "standard" | "compact" | "narrow";
 /**
@@ -402,8 +403,12 @@ export interface EditorActions {
   readonly applyProjectEdit: (edit: ProjectEdit, draft?: string) => Promise<ProjectEditResult>;
   /** Clear what was last said about an edit, done or refused. */
   readonly dismissNotice: () => void;
+  /** Whether closing the document this moment would drop an edit. */
+  readonly unsaved: () => boolean;
+  /** Count text a control holds itself as unsaved until the function this returns is called. */
+  readonly hold: (held: HeldText) => () => void;
   /**
-   * Go somewhere this document is closed for. What was typed into the source is written first; text
+   * Go somewhere this document is closed for. Edits on their way to a file are written first; what
    * no file holds yet is asked about.
    */
   readonly leave: (go: () => void) => void;
@@ -746,6 +751,7 @@ export const createEditorBundle = (
   // action or the provider's open effect fires, both post-creation.
   let spine!: EditorSpine;
   let projectEdits: ProjectEdits | undefined;
+  let leaving!: Leaving;
   let userSelectListener: ((selection: UserSelection) => void) | undefined;
   let pinsListener: ((pins: ReadonlyArray<EditorPin>) => void) | undefined;
   let pinSequence = 0;
@@ -776,6 +782,7 @@ export const createEditorBundle = (
   let cancelMarkdownWait: (() => void) | undefined;
   // Resolves once every pending Markdown edit is written or dropped.
   let settleMarkdown: () => Promise<void> = () => Promise.resolve();
+  let markdownPending: () => boolean = () => false;
   /** The preview width the author had before a narrow frame took it to a phone's. */
   let deviceBeforeNarrow: DeviceMode | null = null;
   let markdownIdleWaiters: Array<() => void> = [];
@@ -1120,6 +1127,8 @@ export const createEditorBundle = (
           drainMarkdown();
         });
     };
+    markdownPending = () =>
+      markdownSaving || markdownTimer !== undefined || pendingMarkdown.size > 0;
     settleMarkdown = () => {
       // Text still inside its typing pause is written now rather than after it.
       if (markdownTimer !== undefined) {
@@ -1127,8 +1136,7 @@ export const createEditorBundle = (
         markdownTimer = undefined;
         drainMarkdown();
       }
-      if (!markdownSaving && markdownTimer === undefined && pendingMarkdown.size === 0)
-        return Promise.resolve();
+      if (!markdownPending()) return Promise.resolve();
       // A write that conflicts or cannot be stored refuses the wait; the text stays queued for
       // the author's Retry.
       const failure = (state: EditorState): DocumentUnavailable | null =>
@@ -1354,13 +1362,9 @@ export const createEditorBundle = (
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
           : projectEdits.apply(edit, draft),
       dismissNotice: () => set({ projectNotice: null, sourceEditError: null }),
-      leave: (go) => {
-        const { valueDrafts, storageError, pendingAuthoredSource } = get();
-        if (unsavedDrafts(valueDrafts).length > 0 || storageError !== null) set({ leaving: go });
-        else if (pendingAuthoredSource === null) go();
-        // A write that fails here says so itself, and the author stays with the text.
-        else void spine.flushSaves().then(go, () => {});
-      },
+      unsaved: () => leaving.unsaved(),
+      leave: (go) => leaving.leave(go),
+      hold: (held) => leaving.hold(held),
       stay: () => set({ leaving: null }),
       setValueDraft: (id, draft) => {
         const valueDrafts = new Map(get().valueDrafts);
@@ -2317,6 +2321,13 @@ export const createEditorBundle = (
     // A failed open / dead change stream surfaces through the storage banner;
     // its Retry re-opens the session (the spine routes retrySave by liveness).
     onSessionError: (reason) => store.setState({ storageError: reason, previewRefreshing: false }),
+  });
+
+  leaving = createLeaving({
+    store,
+    spine,
+    markdownPending: () => markdownPending(),
+    settleMarkdown: () => settleMarkdown(),
   });
 
   if (host.project?.status === "ready") {

@@ -1,18 +1,13 @@
 /* oxlint-disable samva/no-copy-string-selector -- The words are the message the project holds and the test edits, not UI copy. */
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer as createHttpServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
-import { samvaEditor } from "@samva/vite";
 import { loadProject } from "@samva/vite/project";
-import { createServer, type ViteDevServer } from "vite";
 
+import { fieldworkEditor, type FieldworkEditor } from "./fieldwork-editor";
 import { keepLocal } from "./local-network";
 
-const FIELDWORK = resolve(import.meta.dirname, "../../../examples/fieldwork");
 const EMAIL = "templates/shipped/email.html";
 const BUTTON = "components/primary-button.html";
 const SHELL = "components/brand-email.html";
@@ -20,36 +15,19 @@ const STANDARD = "templates/shipped/examples/standard.json";
 
 let root: string;
 let origin: string;
-let server: ViteDevServer;
-let http: Server;
+let editor: FieldworkEditor;
 let outside: readonly string[];
 
 const read = (path: string) => readFile(join(root, path), "utf8");
 
 test.beforeEach(async ({ page }) => {
-  root = await mkdtemp(join(tmpdir(), "samva-fieldwork-"));
-  await cp(FIELDWORK, root, {
-    recursive: true,
-    filter: (path) => !/\/(?:node_modules|dist)(?:\/|$)/.test(path.slice(FIELDWORK.length)),
-  });
-  server = await createServer({
-    root,
-    configFile: false,
-    logLevel: "error",
-    server: { middlewareMode: true, hmr: false },
-    plugins: [samvaEditor()],
-  });
-  http = createHttpServer(server.middlewares);
-  await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
-  origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+  editor = await fieldworkEditor();
+  ({ root, origin } = editor);
   outside = await keepLocal(page, origin);
 });
 test.afterEach(async () => {
   expect(outside).toEqual([]);
-  await server?.close();
-  http?.closeAllConnections();
-  await new Promise<void>((done) => http?.close(() => done()));
-  await rm(root, { recursive: true, force: true });
+  await editor?.close();
 });
 
 const openMessage = async (page: Page, path: string) => {
@@ -203,11 +181,11 @@ test("content goes only into a component that shows it, and the source view take
 
   // Source is where a draft may be wrong for a while.
   await page.getByTestId("workspace.tab.source").click();
-  const editor = page.getByTestId("source-workspace.authored-html");
+  const source = page.getByTestId("source-workspace.authored-html");
   const draft = slotted.replace(call, call.replace("></", "><p>Draft</p></"));
-  await editor.fill(draft);
+  await source.fill(draft);
   await expect.poll(() => read(EMAIL)).toBe(draft);
-  await editor.fill(slotted);
+  await source.fill(slotted);
   await expect.poll(() => read(EMAIL)).toBe(slotted);
   await page.getByTestId("workspace.tab.visual").click();
   await expect(heading).toBeVisible();

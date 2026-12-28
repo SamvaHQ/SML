@@ -19,6 +19,7 @@ import { useEditorStore } from "../state/context";
 import { entryGuard } from "../state/derive";
 import { undoAvailable } from "../state/project";
 import { pendingDesignEdit } from "../state/store";
+import { useHeldText } from "../state/use-leaving";
 import { fieldText, typedInto } from "../state/value-drafts";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
@@ -57,11 +58,12 @@ function PropertyControl({
     if (edit !== null) apply(edit, label);
   };
   const [value, setValue] = useState(field.value);
-  const [expression, setExpression] = useState(
+  const written =
     field.kind === "literal" && field.literalType === "string"
       ? JSON.stringify(field.value)
-      : field.value,
-  );
+      : field.value;
+  const [expression, setExpression] = useState(written);
+  useHeldText(value !== field.value || expression !== written);
   return (
     <div className="mt-3 space-y-1.5">
       <label className="block text-xs">
@@ -124,6 +126,9 @@ function PropertyControl({
     </div>
   );
 }
+
+/** What the insert field offers before the author writes their own. */
+const NEW_CONTENT = "<p>New content</p>";
 
 interface Reviewed {
   readonly edits: readonly SourceReplacement[];
@@ -272,7 +277,8 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
   const [localError, setLocalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [classes, setClasses] = useState("");
-  const [insert, setInsert] = useState("<p>New content</p>");
+  const [insert, setInsert] = useState(NEW_CONTENT);
+  useHeldText(classes.trim() !== "" || insert !== NEW_CONTENT);
   const [destination, setDestination] = useState("");
   const [structuralProposal, setStructuralProposal] = useState<Reviewed | null>(null);
   const [proposal, setProposal] = useState<Reviewed | null>(null);
@@ -702,6 +708,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                             structuralProposal.inPlace,
                           );
                           setStructuralProposal(null);
+                          setInsert(NEW_CONTENT);
                         }}
                       >
                         Use this change
@@ -796,6 +803,7 @@ function FixtureSourceSession() {
   const editable = useEditorStore((state) => state.sourceEditable);
   const { applySourceEdit, openSource } = useEditorStore((state) => state.actions);
   const [draft, setDraft] = useState<string | null>(null);
+  useHeldText(draft !== null);
   const [review, setReview] = useState(false);
   // Fixtures are declared in the TSX entry; a Markdown document has none to edit here.
   if (doc?.channel !== "email" || doc.origin.kind !== "tsx") return null;

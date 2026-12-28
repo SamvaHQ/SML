@@ -23,6 +23,7 @@ export interface PageFrameProps {
   readonly canEditText?: EmailFrameProps["canEditText"];
   /** Text typed into the page element at this path, reported when the author finishes. */
   readonly onEditText?: EmailFrameProps["onEditText"];
+  readonly onEditingText?: EmailFrameProps["onEditingText"];
 }
 
 /**
@@ -43,6 +44,7 @@ export const PageFrame = ({
   onZoomGesture,
   canEditText,
   onEditText,
+  onEditingText,
 }: PageFrameProps): ReactNode => {
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const selectedPath = useMemo(
@@ -67,6 +69,7 @@ export const PageFrame = ({
       onZoomGesture={onZoomGesture}
       canEditText={canEditText}
       onEditText={onEditText}
+      onEditingText={onEditingText}
       overlay={
         <SelectionOverlay
           renderRevision={page.revision}
