@@ -11,7 +11,9 @@ to see each value it shows, the file and line it comes from, and which other mes
 Change the words, a link, an image or an example value there; the editor says what the change
 reaches before you save it, and refuses one that would break a message or show it wrongly. Message
 text and example values you have not saved stay with their fields when the file or the example changes,
-and go once another program has made the same change. The editor asks before you leave a message with
+and go once another program has made the same change. If a label now appears in two places and the
+editor cannot tell which one you meant, it asks you to confirm the location before saving, even if
+you keep typing. The editor asks before you leave a message with
 unsaved changes, whether by its own controls, the browser's Back and Forward, or a reload. An
 image that changed while you were picking its replacement is not overwritten until you choose to.
 

@@ -301,10 +301,15 @@ describe("editing an HTML message where it is written", () => {
       );
       expect(view.queryByTestId("message-value.save")).toBeNull();
       expect(state().actions.unsaved()).toBe(true);
+      type("See parcel now");
+      expect(view.getByTestId("message-value.moved").textContent).toContain("in more places");
+      expect(view.queryByTestId("message-value.save")).toBeNull();
+      fireEvent.keyDown(input(), { key: "Enter" });
+      expect(editor.files[PARCEL]).toBe(next);
       fireEvent.click(view.getByTestId("message-value.keep"));
       await save();
-      await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
-      expect(editor.files[PARCEL]).toBe(next.replace("Open parcel", "See parcel"));
+      await waitFor(() => expect(has(state(), "See parcel now")).toBe(true));
+      expect(editor.files[PARCEL]).toBe(next.replace("Open parcel", "See parcel now"));
     });
 
     it("shows them on no other words while their own are gone", async () => {

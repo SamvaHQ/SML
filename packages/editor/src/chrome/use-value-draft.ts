@@ -16,10 +16,7 @@ export const useValueDraft = (id: string, now: string) => {
     moved: dirty && (draft.unsure === true || draft.base !== now),
     unsure: dirty && draft.unsure === true && draft.base === now,
     write: (next: string) =>
-      setValueDraft(
-        id,
-        next === now ? undefined : { base: draft === undefined ? now : draft.base, text: next },
-      ),
+      setValueDraft(id, next === now ? undefined : { base: now, ...draft, text: next }),
     keep: () => setValueDraft(id, { base: now, text }),
     discard: () => setValueDraft(id, undefined),
   };
