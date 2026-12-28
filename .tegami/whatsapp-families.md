@@ -25,5 +25,10 @@ as `latitude="200"` or `expires="tomorrow"`. The limit of a button label is 40 c
 own, instead of 25. A media header's address that is not https, or has a space in it, is refused when it
 is rendered, not only when it is sent.
 
+`whatsappSend` refuses a body, header, card or booking note whose variable is blank or only spaces,
+in every form and in a TSX template too, because Meta does. It says nothing about spaces and line
+breaks inside a value. The preview of a link in `whatsapp.html` shows the value at its end encoded,
+as a send carries it.
+
 The editor previews every form. A message with a part its visual form cannot hold is edited in
 Source.

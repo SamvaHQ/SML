@@ -189,3 +189,25 @@ describe("an entry's identity", () => {
     expect(compareContracts([await at("<html>")], [await at('<html lang="en-US">')])).toEqual([]);
   });
 });
+
+describe("a value a preparation leaves blank", () => {
+  it("is refused by a WhatsApp preview as by its send", async () => {
+    const { template } = await compile("whatsapp.html", {
+      "whatsapp.html": message("Hi {{ view.name }}, thanks."),
+      "prepare.js": "export function prepare({ name }) {\n  return { name: name.trim() };\n}\n",
+      "email.html": "<title>Hi</title><p>{{ name }}</p>",
+      "sms.txt": "Hi {{ name }}",
+      "examples/standard.json": { name: "Ada" },
+      "whatsapp.review.json": { name: "Ada" },
+    });
+    const show = (name: string) => render(template, { name }, { target: "whatsapp" });
+    expect(show(" Ada ")).toEqual({
+      language: "en_US",
+      category: "utility",
+      body: "Hi Ada, thanks.",
+      buttons: [],
+    });
+    expect(() => show("  ")).toThrow("The value of {{1}} in the body is blank.");
+    expect(() => whatsappSend(template, { name: "  " })).toThrow("is blank");
+  });
+});

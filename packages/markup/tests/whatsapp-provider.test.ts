@@ -267,6 +267,56 @@ describe("a send", () => {
     ]);
   });
 
+  it.each([
+    ["a version 2 template", "", 2],
+    ["a version 3 template", ' payload="p"', 3],
+  ])("shows and sends one end of an address, in %s", (_, payload, version) => {
+    const parts = `<wa-body>Hello there.</wa-body><wa-url href="https://example.com/a%20b/{{ q }}">Open</wa-url><wa-reply${payload}>Stop</wa-reply>`;
+    const { template: result } = compiled(template("utility", parts), {
+      example: { q: "a b/c" },
+    });
+    expect(result.sml).toBe(version);
+    const shown = render(result, { q: "a b/c" }, { target: "whatsapp" });
+    // What the author wrote stays as written; the value is encoded once.
+    expect(shown.buttons[0]).toEqual({
+      type: "url",
+      text: "Open",
+      url: "https://example.com/a%20b/a%20b%2Fc",
+    });
+    const sent = whatsappSend(result, { q: "a b/c" }).components[0];
+    expect(sent).toMatchObject({ parameters: [{ type: "text", text: "a%20b%2Fc" }] });
+    expect(whatsappBindings(result.whatsapp!)[0]).toMatchObject({ inputs: ["q"] });
+    expect(() => render(result, { q: "\uD800" }, { target: "whatsapp" })).toThrow(
+      "The value at the end of a button's URL is not well-formed text.",
+    );
+  });
+
+  it("refuses a blank wherever a text parameter goes, and nothing else about its spaces", () => {
+    const header = "<wa-header>For {{ h }}</wa-header>";
+    const forms = [
+      template("utility", `${header}<wa-body>Hi {{ b }}, thanks.</wa-body>`),
+      template(
+        "utility",
+        `${header}<wa-body>Hi {{ b }}, thanks.</wa-body><wa-reply payload="p">Stop</wa-reply>`,
+      ),
+      template(
+        "utility",
+        '<wa-header>For <wa-var name="h">{{ h }}</wa-var></wa-header><wa-body>Hi <wa-var name="b">{{ b }}</wa-var>, thanks.</wa-body>',
+      ).replace("<wa-template ", '<wa-template parameters="named" '),
+    ];
+    for (const [index, source] of forms.entries()) {
+      const { template: result } = compiled(source, { example: { h: "Ada", b: "Bo" } });
+      const [first, second] = index === 2 ? ["h", "b"] : ["1", "1"];
+      for (const blank of ["", " ", "\n\t", "\u00A0"])
+        expect(messages(result, { h: blank, b: blank })).toEqual([
+          `The value of {{${first}}} in the header is blank.`,
+          `The value of {{${second}}} in the body is blank.`,
+        ]);
+      const sent = whatsappSend(result, { h: "Ada", b: " a    b\nc " }).components[1];
+      expect(sent).toMatchObject({ parameters: [{ type: "text", text: " a    b\nc " }] });
+    }
+  });
+
   const carousel = compiled(
     template(
       "marketing",
@@ -443,6 +493,20 @@ export default defineTemplate({
       { component: "body", parameter: "1", inputs: ["name"] },
       { component: "button", button: 0, parameter: "text", inputs: ["id"] },
     ]);
+  });
+
+  it("renders an address as the template string gives it", async () => {
+    const { template: result } = await tsx(url);
+    expect(render(result!, { ...input, id: "a b/c" }, { target: "whatsapp" }).buttons).toEqual([
+      { type: "url", text: "Track", url: "https://example.com/t/a b/c" },
+    ]);
+  });
+
+  it("is refused by a send for a blank name, and renders as before", async () => {
+    const { template: result } = await tsx(url);
+    const blank = { ...input, name: " " };
+    expect(render(result!, blank, { target: "whatsapp" }).body).toBe("Hi  , thanks.");
+    expect(messages(result!, blank)).toEqual(["The value of {{1}} in the body is blank."]);
   });
 
   it("is refused by a send when a button comes and goes, because Meta registered one set", async () => {

@@ -6,6 +6,7 @@ import type {
   RenderedWhatsAppButton,
 } from "../compiled-template";
 import { isObject } from "../internal/guards";
+import { encodedSuffix } from "./address";
 import type {
   CompiledWhatsAppMessage,
   RenderedWhatsAppAuthenticationMessage,
@@ -49,7 +50,6 @@ type Fields = Readonly<Record<string, unknown>>;
 
 const VARIABLE = /^[a-z0-9_]+$/;
 const LOOP_VARIABLE = /^[A-Za-z_]\w*$/;
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 /** What Meta keeps out of an authentication message. */
 const RICH = /https?:|www\.|\p{Extended_Pictographic}/iu;
 const MAX_DEPTH = 32;
@@ -139,6 +139,8 @@ const messageReader = (values: WhatsAppValues) => {
         continue;
       }
       const filled = values.text([read as CompiledValue]);
+      if (filled.trim() === "" && values.missing?.(filled) !== true)
+        refuse(`The value of {{${variable}}} in the ${what} is blank.`);
       const earlier = parameters.get(variable);
       if (earlier !== undefined && earlier !== filled)
         refuse(`Two values claim the variable {{${variable}}} of the ${what}.`, "invalid-ir");
@@ -164,11 +166,11 @@ const messageReader = (values: WhatsAppValues) => {
     if (!URL_PREFIX.test(site))
       refuse(`${what} must name its whole https site before the value a send appends.`);
     const appended = show(value.suffix, `The value at the end of ${what}`, { numbers: true });
-    if (LONE_SURROGATE.test(appended)) {
+    const suffix = encodedSuffix(appended);
+    if (suffix === undefined) {
       refuse(`The value at the end of ${what} is not well-formed text.`);
       return { url: site, suffix: "" };
     }
-    const suffix = encodeURIComponent(appended);
     return { url: within(`${site}${suffix}`, FORM.url, what), suffix };
   };
 

@@ -46,6 +46,8 @@ import { lowerWebNodes, webBaseStyles, webElement, type WebHeadValues } from "./
 import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "./prepare/evaluate";
 import { VIEW_VARIABLE, type CompiledPreparation, type PrepareNeed } from "./prepare/ir";
 import { smsSegmentInfo } from "./sms-segments";
+import { appendedParts, encodedSuffix } from "./whatsapp/address";
+import { messageOf } from "./whatsapp/normalize";
 import { renderWhatsAppMessage } from "./whatsapp/render";
 import { URL_LITERAL } from "./whatsapp/rules";
 
@@ -1899,7 +1901,14 @@ const resolveButtons = (
         out.push({ type: "quick-reply", text: value(node.text) });
         break;
       case "url": {
-        const url = value(node.url);
+        const appended = appendedParts(node.url);
+        const url =
+          appended === undefined
+            ? value(node.url)
+            : `${appended.url}${
+                encodedSuffix(value(appended.suffix)) ??
+                invalid("The value at the end of a button's URL is not well-formed text.")
+              }`;
         if (!isSafeUrl(url) && !unsent(ctx, url))
           invalid("A button URL must be an absolute https URL.");
         out.push({ type: "url", text: value(node.text), url });
@@ -1936,9 +1945,11 @@ const renderWhatsApp = (
   const whatsapp = template.whatsapp;
   if (whatsapp === undefined)
     return fail("missing-channel", "The template has no WhatsApp channel.");
-  const { message } = whatsapp;
+  // What a preparation computes is known only here, so it is held to the rules of a send here too.
+  const prepared = template.prepare === undefined ? undefined : messageOf(whatsapp);
+  const message = prepared === undefined || "problem" in prepared ? whatsapp.message : prepared;
   if (message !== undefined) {
-    const rendered = renderWhatsAppMessage(message, {
+    const { message: read, ...rendered } = renderWhatsAppMessage(message, {
       text: (nodes) => plainText(ctx, nodes),
       value: (value) => evalValue(ctx, ctx.root, value, 0),
       refuse: (text, code) => report(ctx, code ?? "invalid-value", text),
@@ -1946,7 +1957,12 @@ const renderWhatsApp = (
       missing: (value) => unsent(ctx, value),
     });
     settle(ctx);
-    return { ...rendered, language: whatsapp.language, category: whatsapp.category };
+    return {
+      ...rendered,
+      ...(whatsapp.message === undefined ? {} : { message: read }),
+      language: whatsapp.language,
+      category: whatsapp.category,
+    };
   }
   const header =
     whatsapp.header === undefined

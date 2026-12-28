@@ -6,6 +6,7 @@ import type {
   CompiledWhatsAppButtonNode,
 } from "../compiled-template";
 import { isObject } from "../internal/guards";
+import { appendedUrl } from "./address";
 import type {
   CompiledWhatsAppHeader,
   CompiledWhatsAppMessage,
@@ -52,7 +53,7 @@ export const plainWhatsApp = (
       buttons.push({
         type: button.type,
         text: button.text,
-        url: button.suffix === undefined ? button.url : { concat: [button.url, button.suffix] },
+        url: button.suffix === undefined ? button.url : appendedUrl(button.url, button.suffix),
       });
     else if (button.type === "phone" || button.type === "copy-code") buttons.push(button);
     else if (button.type === "flow" && button.token === undefined && button.data === undefined)
