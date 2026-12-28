@@ -4,7 +4,7 @@ import type { LoadedProject } from "@samva/vite/project";
 
 export const ASSET_ORIGIN = "https://assets.example.com";
 
-/** Shows a delivered email, with the project's own files behind its asset addresses. */
+/** Shows a delivered email or its web page, with the project's own files behind its asset addresses. */
 export const showEmail = async (page: Page, project: LoadedProject, html: string) => {
   await page.route(`${ASSET_ORIGIN}/**`, (route) => {
     const name = new URL(route.request().url()).pathname.slice(1);

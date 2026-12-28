@@ -18,14 +18,24 @@ test.beforeAll(async () => {
   project = await loadProject({ root: ROOT, assetBase: ASSET_ORIGIN });
 });
 
-const show = async (page: Page, id: string, example = "standard", input?: unknown) => {
+const show = async (
+  page: Page,
+  id: string,
+  example = "standard",
+  input?: unknown,
+  target: "email" | "web" = "email",
+) => {
   const entry = project.catalog.templates.find((item) => item.id === id);
   expect(entry, id).toBeDefined();
   const { compiled, fixtures } = entry!;
-  await showEmail(
+  const values = input ?? fixtures[example];
+  if (target === "email")
+    return showEmail(page, project, render(compiled, values, { target }).html);
+  const { html, headHints } = render(compiled, values, { target });
+  return showEmail(
     page,
     project,
-    render(compiled, input ?? fixtures[example], { target: "email" }).html,
+    `<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0}${headHints.styles}</style>${html}`,
   );
 };
 const box = async (page: Page, selector: string) => {
@@ -34,17 +44,18 @@ const box = async (page: Page, selector: string) => {
   return found!;
 };
 
-test("every email fits at every width, in every language and with every example", async ({
+test("every email and its web page fit at every width, in every language and with every example", async ({
   page,
 }) => {
   for (const { id, channels, fixtures } of project.catalog.templates.filter(({ id: name }) =>
     name.includes("-email"),
   )) {
     expect(channels).toContain("email");
-    for (const example of Object.keys(fixtures)) {
-      await show(page, id, example);
-      expect(await sweepWidths(page, WIDTHS), `${id} ${example}`).toEqual({});
-    }
+    for (const example of Object.keys(fixtures))
+      for (const target of ["email", "web"] as const) {
+        await show(page, id, example, undefined, target);
+        expect(await sweepWidths(page, WIDTHS), `${id} ${example} ${target}`).toEqual({});
+      }
   }
 });
 
