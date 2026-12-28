@@ -48,8 +48,11 @@ test("every example, and a longer order nobody wrote down, fits at every width",
       })),
     },
   };
-  for (const input of [...Object.values(entry.fixtures), unseen])
-    expect(await sweep(page, html(entry.compiled, input), WIDTHS)).toEqual({});
+  expect(await sweep(page, html(entry.compiled, unseen), WIDTHS)).toEqual({});
+  for (const { id, channels, compiled, fixtures } of project.catalog.templates)
+    if (channels.includes("email"))
+      for (const [name, input] of Object.entries(fixtures))
+        expect(await sweep(page, html(compiled, input), WIDTHS), `${id} ${name}`).toEqual({});
 });
 
 test("the sweep catches spacing that ends one pixel before the widest phone needs it", async ({

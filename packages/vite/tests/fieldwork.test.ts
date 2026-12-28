@@ -205,8 +205,11 @@ describe("one edit to the action's label", () => {
       },
     );
     expect(result.ok && result.templates.map((item) => item.id)).toEqual([
+      "order-confirmed-email",
       "reset-email",
       "shipped-email",
+      "terms-email",
+      "welcome-email",
     ]);
   });
 });

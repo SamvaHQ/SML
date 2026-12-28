@@ -16,10 +16,11 @@ Read this file, then the package's own `AGENTS.md`.
 - `examples/email-starter` is not a workspace member. It pins the published releases and installs
   from its own `bun.lock`, exactly as a template author does. `scripts/refresh-starter.ts` moves
   its pins after a release; do not point it at workspace packages.
-- `examples/fieldwork` and `examples/fieldwork-full` are HTML projects and not workspace members
-  either. The Vite package's tests read them, so a change to their files is a change to what those
+- `examples/minimal`, `examples/fieldwork` and `examples/fieldwork-full` are HTML projects and not
+  workspace members either. `scripts/pack-kit.ts` ships all three. The Vite package's tests read them, so a change to their files is a change to what those
   tests prove. Keep `fieldwork` to HTML and text with fields; what needs `prepare.js`, `schema.json`,
-  languages, email layouts or another WhatsApp form goes in `fieldwork-full`.
+  languages, email layouts or another WhatsApp form goes in `fieldwork-full`. The commands and names
+  in `fieldwork/first-message.md` have to keep working when the project changes.
 
 ## Commands
 

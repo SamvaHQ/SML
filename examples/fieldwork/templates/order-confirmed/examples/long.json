@@ -1,0 +1,19 @@
+{
+  "order": {
+    "number": "FW-3087",
+    "deliverTo": "Lina & Jo Keller-Baumgartner, Zürich",
+    "url": "https://example.com/orders/FW-3087",
+    "items": [
+      {
+        "id": "pack",
+        "name": "Ultralight expedition pack & belt",
+        "detail": "Undyed, 65 L, long back",
+        "price": "CHF 1’249.00"
+      },
+      { "id": "strap-left", "name": "Spare strap", "detail": "Left", "price": "CHF 8.00" },
+      { "id": "strap-right", "name": "Spare strap", "detail": "Right", "price": "CHF 8.00" }
+    ],
+    "delivery": "CHF 12.00",
+    "total": "CHF 1’277.00"
+  }
+}
