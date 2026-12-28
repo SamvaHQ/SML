@@ -8,6 +8,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { samvaEditor } from "@samva/vite";
 import { createServer, type ViteDevServer } from "vite";
 
+import { keepLocal } from "./local-network";
 import { SOURCE, COPY } from "./source-editing-fixture";
 
 /** Pointer coordinates include the canvas fit transform around the iframe. */
@@ -32,6 +33,7 @@ let root: string;
 let origin: string;
 let server: ViteDevServer;
 let http: Server;
+let outside: readonly string[];
 test.beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "samva-visual-proof-"));
   await mkdir(join(root, "templates"));
@@ -52,6 +54,13 @@ test.afterAll(async () => {
   http?.closeAllConnections();
   await new Promise<void>((resolve) => http?.close(() => resolve()));
   await rm(root, { recursive: true, force: true });
+});
+
+test.beforeEach(async ({ page }) => {
+  outside = await keepLocal(page, origin);
+});
+test.afterEach(() => {
+  expect(outside).toEqual([]);
 });
 
 test("local host preserves source intent through visual edits, undo, fixtures and reopen", async ({

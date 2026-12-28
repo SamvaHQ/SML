@@ -8,6 +8,7 @@ import { INSTANCE_PATH_ATTRIBUTE } from "@samva/markup/edit";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { EmailFrame } from "../src/canvas/email-frame";
+import { inertDocument } from "../src/canvas/inert-document";
 import {
   firstVisibleRect,
   isCanvasActivationTarget,
@@ -98,6 +99,26 @@ describe("resolving a click to a rendered instance", () => {
     expect(fireEvent.click(link, { metaKey: true })).toBe(true);
     expect(fireEvent.click(link, { button: 1 })).toBe(true);
     expect(onSelect).toHaveBeenLastCalledWith("0.0.0");
+  });
+
+  it("lets the editor listen in the frame while the message itself can neither run nor leave", () => {
+    const view = render(<EmailFrame html={FRAME_HTML} width={600} />);
+    expect(
+      frameDocument(view.container).querySelector("meta[http-equiv=Content-Security-Policy]"),
+    ).not.toBeNull();
+    // Only the document written here was given the permission; whatever replaced it would have none.
+    expect(view.container.querySelector("iframe")?.getAttribute("sandbox")).toBe(
+      "allow-same-origin",
+    );
+
+    const policy = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'">`;
+    expect(inertDocument("<!-- a -->\n<!DOCTYPE html><html><p>Hi</p>")).toBe(
+      `<!-- a -->\n<!DOCTYPE html>${policy}<html><p>Hi</p>`,
+    );
+    expect(inertDocument("<p>Hi</p>")).toBe(`${policy}<p>Hi</p>`);
+    expect(
+      inertDocument('<meta content="0;url=https://example.com/?a>b" http-equiv="Refresh">'),
+    ).toBe(`${policy}<meta content="0;url=https://example.com/?a>b" http-equiv="x-refresh">`);
   });
 
   it("reports the instance a hover is over, and null when the pointer leaves", () => {

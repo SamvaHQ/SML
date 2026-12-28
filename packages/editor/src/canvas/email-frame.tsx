@@ -3,6 +3,7 @@ import { type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState 
 import { createPortal } from "react-dom";
 import { useHotkeys } from "react-hotkeys-hook";
 
+import { inertDocument } from "./inert-document";
 import { isCanvasActivationTarget, resolveInstancePath } from "./instance-dom";
 import { PreviewDocumentContext, type PreparedPreviewDocument } from "./preview-document";
 import { isZoomWheel, ZOOM_HOTKEYS, zoomDirectionOf, type ZoomGesture } from "./zoom";
@@ -242,8 +243,10 @@ const FrameDocument = ({
       // rendered email is installed by writing it rather than through `srcdoc`,
       // whose load is asynchronous and would leave one empty frame on screen.
       idoc.open();
-      idoc.write(document_);
+      idoc.write(inertDocument(document_));
       idoc.close();
+      // The permission belongs to this document. One a link put here instead would run nothing.
+      iframe.setAttribute("sandbox", "allow-same-origin");
       cleanupDocument = mount?.(idoc);
       updateChrome();
       setBody(idoc.body);
@@ -397,7 +400,8 @@ const FrameDocument = ({
       ref={ref}
       data-testid={testId}
       title={title}
-      sandbox="allow-same-origin"
+      // oxlint-disable-next-line react/iframe-missing-sandbox -- WebKit needs both for the editor's listeners; `inertDocument` keeps the message from running anything.
+      sandbox="allow-same-origin allow-scripts"
       style={{
         width,
         // Initial height only — the ResizeObserver above sizes it to the

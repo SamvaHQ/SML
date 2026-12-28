@@ -10,6 +10,8 @@ import { samvaEditor } from "@samva/vite";
 import { loadProject } from "@samva/vite/project";
 import { createServer, type ViteDevServer } from "vite";
 
+import { keepLocal } from "./local-network";
+
 const FIELDWORK = resolve(import.meta.dirname, "../../../examples/fieldwork");
 const EMAIL = "templates/shipped/email.html";
 const BUTTON = "components/primary-button.html";
@@ -20,10 +22,11 @@ let root: string;
 let origin: string;
 let server: ViteDevServer;
 let http: Server;
+let outside: readonly string[];
 
 const read = (path: string) => readFile(join(root, path), "utf8");
 
-test.beforeEach(async () => {
+test.beforeEach(async ({ page }) => {
   root = await mkdtemp(join(tmpdir(), "samva-fieldwork-"));
   await cp(FIELDWORK, root, {
     recursive: true,
@@ -39,8 +42,10 @@ test.beforeEach(async () => {
   http = createHttpServer(server.middlewares);
   await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
   origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+  outside = await keepLocal(page, origin);
 });
 test.afterEach(async () => {
+  expect(outside).toEqual([]);
   await server?.close();
   http?.closeAllConnections();
   await new Promise<void>((done) => http?.close(() => done()));
@@ -91,6 +96,53 @@ test("a button label is edited where the message uses the button", async ({ page
   await page.getByTestId("source.undo").click();
   await expect(frame.getByRole("link", { name: "Track order" })).toBeVisible();
   await expect.poll(() => read(EMAIL)).toBe(before.email);
+});
+
+test("a link in the message is selected and never followed", async ({ page }) => {
+  const frame = await openMessage(page, EMAIL);
+  const link = frame.getByRole("link", { name: "Track order" });
+  await expect(link).toHaveAttribute("href", "https://example.com/t/a93");
+  await showInspector(page);
+  const frames = () => page.frames().map((item) => item.url());
+  const before = frames();
+  for (const follow of [
+    () => link.click(),
+    () => link.dblclick(),
+    async () => {
+      await link.focus();
+      await page.keyboard.press("Enter");
+    },
+  ]) {
+    await follow();
+    await expect.poll(() => selectedText(page)).toBe("Track order");
+  }
+  // The message is still the document in the frame, and nothing was asked of the link's site.
+  await expect(link).toBeVisible();
+  expect(frames()).toEqual(before);
+  expect(outside).toEqual([]);
+});
+
+test("a button's call takes no classes, and its label still does change", async ({ page }) => {
+  const before = { email: await read(EMAIL), button: await read(BUTTON) };
+  const frame = await openMessage(page, EMAIL);
+  const message = frame.locator("body");
+  await frame.getByText("Track order").click();
+  await showInspector(page);
+  const shown = await message.innerText();
+  await page.getByTestId("source.advanced-toggle").click();
+  await expect(page.getByTestId("source.class-refusal")).toContainText(BUTTON);
+  await expect(page.getByTestId("source.classes")).toHaveCount(0);
+  expect(await read(EMAIL)).toBe(before.email);
+  expect(await message.innerText()).toBe(shown);
+
+  const label = page.getByTestId("design-properties.text.children");
+  await label.fill("Follow shipment");
+  await label.press("Enter");
+  await expect(frame.getByRole("link", { name: "Follow shipment" })).toBeVisible();
+  await expect
+    .poll(() => read(EMAIL))
+    .toBe(before.email.replace(">Track order<", ">Follow shipment<"));
+  expect(await read(BUTTON)).toBe(before.button);
 });
 
 test("the editor and a check name the same revision, before and after an outside edit", async ({
@@ -171,4 +223,25 @@ test("WhatsApp and SMS files are edited as text around their placeholders", asyn
   await expect
     .poll(() => read("templates/shipped/whatsapp.html"))
     .toBe(whatsapp.replace("Hi {{", "Hello {{"));
+});
+
+test("a WhatsApp comment outlives an edit beside it, and a file that loses text is not edited", async ({
+  page,
+}) => {
+  const path = "templates/shipped/whatsapp.html";
+  const plain = await read(path);
+  const noted = plain.replace(/(<wa-body>\s*)/, "$1<!-- approved --> ");
+  expect(noted).not.toBe(plain);
+  await writeFile(join(root, path), noted);
+  await openMessage(page, path);
+  const greeting = page.getByTestId("whatsapp-workspace.body.3");
+  await expect(greeting).toHaveValue("Hi ");
+  await greeting.fill("Hello ");
+  await expect.poll(() => read(path)).toBe(noted.replace("Hi {{", "Hello {{"));
+
+  const broken = plain.replace("</wa-body>", "<!-- never closed </wa-body>");
+  await writeFile(join(root, path), broken);
+  await expect(page.getByText("This comment is never closed")).toBeVisible();
+  await expect(greeting).toHaveCount(0);
+  expect(await read(path)).toBe(broken);
 });
