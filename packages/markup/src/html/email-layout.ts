@@ -408,6 +408,11 @@ class Planner {
     );
   }
 
+  /** Whether an element is written hidden, for a theme or a width to show. */
+  private hides(element: CompiledElement): boolean {
+    return this.styles.get(element)!.desktop.get("display") === "none";
+  }
+
   /** Give a padded link the space Outlook leaves out. An ordinary link stays a link. */
   private button(element: CompiledElement, base: Declarations, desktop: Declarations): void {
     if (this.layouts.has(element) || !isPhrase(element.children ?? [])) return;
@@ -499,7 +504,7 @@ class Planner {
       if (piece === undefined) continue;
       this.releaseItem(piece, false);
       const own = this.edit(piece);
-      if (leaves.length === 1) continue;
+      if (leaves.length === 1 || this.hides(piece)) continue;
       own.set.set("display", "inline-block");
       own.set.set("vertical-align", middle ? "middle" : "top");
       const last = index === leaves.length - 1 && !leaves[index]!.looped && !wraps;
@@ -611,9 +616,41 @@ class Planner {
     return true;
   }
 
+  /**
+   * The children of a container by the cell they take. One that is hidden here, such as the mark a
+   * dark theme swaps in, is no item of a flex row, so it shares the cell of its neighbour.
+   */
+  private cellsOf(leaves: readonly Leaf[]): {
+    readonly placed: readonly Leaf[];
+    readonly spread: <Value>(values: readonly Value[], joined: Value) => readonly Value[];
+  } {
+    const hidden = ({ element, certain }: Leaf): boolean =>
+      certain && element !== undefined && this.hides(element);
+    const groups: { readonly first: number; shown: number }[] = [];
+    for (const [index, leaf] of leaves.entries()) {
+      const group = groups.at(-1);
+      const before = leaves[index - 1];
+      if (group === undefined || before?.certain !== true || !leaf.certain) {
+        groups.push({ first: index, shown: index });
+        continue;
+      }
+      const empty = hidden(leaves[group.shown]!);
+      if (!hidden(leaf) && !empty) groups.push({ first: index, shown: index });
+      else if (empty) group.shown = index;
+    }
+    return {
+      placed: groups.map(({ shown }) => leaves[shown]!),
+      spread: (values, joined) =>
+        leaves.map((_, index) => {
+          const group = groups.findIndex(({ first }) => first === index);
+          return group < 0 ? joined : values[group]!;
+        }),
+    };
+  }
+
   private row(
     element: CompiledElement,
-    leaves: readonly Leaf[],
+    children: readonly Leaf[],
     flow: {
       readonly direction: "ltr" | "rtl";
       readonly wraps: boolean;
@@ -625,6 +662,7 @@ class Planner {
     },
   ): void {
     const { desktop, phone } = this.styles.get(element)!;
+    const { placed: leaves, spread } = this.cellsOf(children);
     const end = flow.direction === "ltr" ? "right" : "left";
     const sizes = leaves.map((leaf) =>
       leaf.element === undefined
@@ -651,10 +689,10 @@ class Planner {
             "Email cannot tell where this row breaks.",
             "Use a grid with equal columns, such as grid grid-cols-2, holding one repeated element or fixed ones.",
           );
-        return this.rows(element, leaves, {
+        return this.rows(element, children, {
           ...flow,
           columns,
-          widths: leaves.map(() => `${first!.share!}%`),
+          widths: children.map(() => `${first!.share!}%`),
           stack: percent(this.styles.get(leaves[0]!.element!)!.phone.get("width")) === 100,
         });
       }
@@ -711,6 +749,10 @@ class Planner {
     const total =
       sizes.reduce((sum, size) => sum + (size.px ?? Number.NaN), 0) +
       flow.gap * (leaves.length - 1);
+    // A small mark leaves the text beside it room enough on a phone.
+    const mark =
+      leaves.length === 2 &&
+      sizes.filter((size) => size.px !== undefined && size.px <= 64).length === 1;
     const stack = flow.phoneFlow.startsWith("column")
       ? true
       : !(
@@ -720,6 +762,7 @@ class Planner {
           flow.inline ||
           /\bnowrap\b/.test(written) ||
           total <= 280 ||
+          mark ||
           leaves.length === 1
         );
     const phoneGap = gapsOf(phone).row;
@@ -733,11 +776,14 @@ class Planner {
     this.draw(
       element,
       flow.inline,
-      leaves,
-      sizes.map((size) => size.share !== undefined || (size.grow > 0 && size.fromZero)),
+      children,
+      spread(
+        sizes.map((size) => size.share !== undefined || (size.grow > 0 && size.fromZero)),
+        false,
+      ),
       {
         kind: "row",
-        cells,
+        cells: spread<EmailLayoutCell>(cells, { joined: true }),
         ...(flow.gap === 0 ? {} : { gap: flow.gap }),
         stack,
         ...(stack && phoneGap !== undefined && phoneGap !== flow.gap ? { stackGap: phoneGap } : {}),
@@ -936,7 +982,8 @@ class Planner {
       desktop.get("display")?.endsWith("grid") === true ? "justify-items" : "align-items",
     );
     const end = direction === "ltr" ? "right" : "left";
-    const cells = leaves.map((leaf): EmailLayoutCell => {
+    const { placed, spread } = this.cellsOf(leaves);
+    const cells = placed.map((leaf): EmailLayoutCell => {
       const own =
         leaf.element === undefined
           ? undefined
@@ -951,7 +998,7 @@ class Planner {
         if (child !== undefined) {
           this.releaseItem(child, false);
           // A flex item is a block, whatever element it is.
-          if (PHRASES.has(child.el) && leaves.length > 1)
+          if (PHRASES.has(child.el) && leaves.length > 1 && !this.hides(child))
             this.edit(child).set.set("display", "block");
         }
       return;
@@ -963,7 +1010,7 @@ class Planner {
       leaves.map(() => false),
       {
         kind: "column",
-        cells,
+        cells: spread<EmailLayoutCell>(cells, { joined: true }),
         ...(gap === 0 ? {} : { gap }),
       },
     );

@@ -98,6 +98,38 @@ describe("a flex row", () => {
       ).not.toMatch(/sml-stack/);
   });
 
+  const SWAP =
+    ".dark-mark{display:none}@media (prefers-color-scheme:dark){.light-mark{display:none}.dark-mark{display:block}}";
+  const mark = (name: string, attributes = "") =>
+    `<img class="${name}" src="./pack.png" width="36" height="36" alt="${name}"${attributes}>`;
+
+  it.each([
+    ["after", `${mark("light-mark")}${mark("dark-mark")}`],
+    ["before", `${mark("dark-mark")}${mark("light-mark")}`],
+  ])("keeps a mark that is hidden %s the one it replaces in its cell", async (_, marks) => {
+    const { html, web } = await show(
+      `<div class="flex items-center gap-3">${marks}<span>{{ name }}</span></div>`,
+      { name: "Fieldwork" },
+      SWAP,
+    );
+    expect(rowsOf(html)).toEqual([["36:[img][img]", "12:_", "auto:Fieldwork"]]);
+    expect(html).toMatch(/<img [^>]*class="dark-mark"[^>]*style="[^"]*display:none/);
+    expect(html).not.toContain("sml-stack");
+    expect(web.html.match(/<img/g)).toHaveLength(2);
+  });
+
+  it("leaves a hidden piece of a column or of a line of text hidden", async () => {
+    for (const layout of ["flex flex-col gap-2", "flex flex-col", "inline-flex gap-2"]) {
+      const { html } = await show(
+        `<div class="${layout}"><span>One</span><span class="dark-mark">Two</span><span>Three</span></div>`,
+        {},
+        SWAP,
+      );
+      expect(html).toMatch(/<span [^>]*class="dark-mark"[^>]*style="[^"]*display:none/);
+      expect(html).not.toMatch(/dark-mark"[^>]*display:(?:block|inline-block)/);
+    }
+  });
+
   it("pushes the ends apart, in the direction of the text", async () => {
     const row = '<div class="flex justify-between"><div>Total</div><div>$24</div></div>';
     expect((await show(row)).html).toMatch(/<td align="right"[^>]*><div>\$24/);

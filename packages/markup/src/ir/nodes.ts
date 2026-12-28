@@ -42,6 +42,8 @@ export interface EmailLayoutCell {
   readonly span?: number;
   /** The text of a narrow cell beside a growing one stays on its line. */
   readonly nowrap?: true;
+  /** The child sits in the cell of the one before it, which shows where this one is hidden. */
+  readonly joined?: true;
 }
 
 /** Children side by side, in one row or in rows of `columns`. */

@@ -73,15 +73,15 @@ class Placement {
   constructor(
     private readonly cells: readonly EmailLayoutCell[],
     private readonly draw: (
-      child: CompiledNode,
+      held: readonly CompiledNode[],
       cell: EmailLayoutCell,
       before: Before,
     ) => readonly CompiledNode[],
   ) {}
 
   place(nodes: readonly CompiledNode[]): CompiledNode[] {
-    return nodes.flatMap((node): CompiledNode[] => {
-      if (isBlank(node)) return [];
+    const shown = nodes.filter((node) => !isBlank(node));
+    return shown.flatMap((node, index): CompiledNode[] => {
       if (!isValueNode(node) && "if" in node) {
         const { before } = this;
         const then = this.place(node.then);
@@ -104,7 +104,14 @@ class Placement {
         return [{ ...node, index, children }];
       }
       const cell = this.cells[Math.min(this.at++, this.cells.length - 1)] ?? {};
-      const placed = this.draw(node, cell, this.before);
+      if (cell.joined === true) return [];
+      const beside = shown.slice(index + 1);
+      const alone = beside.findIndex((_, next) => this.cells[this.at + next]?.joined !== true);
+      const placed = this.draw(
+        [node, ...beside.slice(0, alone < 0 ? beside.length : alone)],
+        cell,
+        this.before,
+      );
       this.before = true;
       return [...placed];
     });
@@ -197,9 +204,9 @@ const rowTable = (children: readonly CompiledNode[], layout: EmailRowLayout): Co
   };
   const row = (nodes: readonly CompiledNode[]) => element("tr", {}, "", nodes);
   const cellsOf = (cells: readonly EmailLayoutCell[]) =>
-    new Placement(cells, (child, cell, before) => [
+    new Placement(cells, (held, cell, before) => [
       ...separated(before, gapCell(layout)),
-      rowCell(layout, cell, [child]),
+      rowCell(layout, cell, held),
     ]);
   const { columns } = layout;
   if (columns === undefined) {
@@ -273,10 +280,10 @@ const columnTable = (
   layout: EmailColumnLayout,
 ): CompiledElement =>
   table(
-    new Placement(layout.cells, (child, cell, before) => [
+    new Placement(layout.cells, (held, cell, before) => [
       ...separated(before, spacerRow(layout.gap)),
       element("tr", {}, "", [
-        element("td", cell.align === undefined ? {} : { align: cell.align }, "", [child]),
+        element("td", cell.align === undefined ? {} : { align: cell.align }, "", held),
       ]),
     ]).place(children),
     { full: true },
