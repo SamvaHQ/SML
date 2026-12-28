@@ -7,6 +7,7 @@ import type { RenderedWhatsApp } from "@samva/markup/render";
 import { finding, hasErrors } from "./compile";
 import { digestOf } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
+import { exportFolder } from "./layout";
 import {
   compareContent,
   emailContent,
@@ -269,6 +270,11 @@ export interface ReadCaptures {
   readonly diagnostics: readonly EmailDiagnostic[];
 }
 
+/** A source file can move while its template id or issue slug stays the same. */
+const messageKey = (
+  item: Pick<ExportedMessage, "entry" | "template" | "example" | "target">,
+): string => [item.template, item.example, item.target, exportFolder(item.entry)].join("\n");
+
 /** The captures kept with an export that show exactly the files it holds, and why others do not. */
 export const readCaptures = async (
   directory: string,
@@ -280,6 +286,7 @@ export const readCaptures = async (
     .toSorted();
   const captures: ClientCapture[] = [];
   const diagnostics: EmailDiagnostic[] = [];
+  const exported = new Map(messages.map((item) => [messageKey(item), item]));
   await Promise.all(
     names.map(async (name) => {
       const file = `${CAPTURE_DIRECTORY}/${name}`;
@@ -293,12 +300,7 @@ export const readCaptures = async (
       if (!isCapture(capture))
         return refuse("invalid-capture", `${file} is not a ${CAPTURE_SCHEMA} record.`);
       const { message, image } = capture;
-      const shown = messages.find(
-        (item) =>
-          item.template === message.template &&
-          item.example === message.example &&
-          item.target === message.target,
-      );
+      const shown = exported.get(messageKey(message));
       if (shown === undefined)
         return refuse(
           "unrelated-capture",
@@ -322,7 +324,7 @@ export const readCaptures = async (
     }),
   );
   const order = (item: ClientCapture): string =>
-    [item.message.template, item.message.example, item.client.name, item.theme].join("\n");
+    [messageKey(item.message), item.client.name, item.theme].join("\n");
   return {
     captures: captures.toSorted((left, right) => order(left).localeCompare(order(right))),
     diagnostics: diagnostics.toSorted((left, right) =>
@@ -439,10 +441,8 @@ export const compareExports = async (
   if (left === undefined) return { missing: before };
   if (right === undefined) return { missing: after };
   const [old, now] = await Promise.all([readCaptures(before, left), readCaptures(after, right)]);
-  const key = (item: Pick<ExportedMessage, "template" | "example" | "target">): string =>
-    `${item.template}\n${item.example}\n${item.target}`;
-  const lefts = new Map(left.messages.map((item) => [key(item), item]));
-  const rights = new Map(right.messages.map((item) => [key(item), item]));
+  const lefts = new Map(left.messages.map((item) => [messageKey(item), item]));
+  const rights = new Map(right.messages.map((item) => [messageKey(item), item]));
   const messages = [...new Set([...lefts.keys(), ...rights.keys()])]
     .toSorted()
     .map((id): ComparedMessage => {
@@ -450,7 +450,7 @@ export const compareExports = async (
       const two = rights.get(id);
       const { template, entry, example, target } = (two ?? one)!;
       const of = (captures: readonly ClientCapture[]) =>
-        captures.filter((item) => key({ ...item.message }) === id);
+        captures.filter((item) => messageKey(item.message) === id);
       const [olds, news] = [of(old.captures), of(now.captures)];
       const changes =
         one === undefined || two === undefined

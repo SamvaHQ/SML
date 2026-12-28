@@ -9,7 +9,7 @@ import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 
 import { finding, hasErrors, renderChannelFixture, renderEmailFixtures } from "./compile";
 import { digestOf, digestOfJson } from "./internal/edit-journal";
-import { SAMVA_DIR, toPosix } from "./layout";
+import { exportFolder, SAMVA_DIR, toPosix } from "./layout";
 import { loadProject, projectRoot, type LoadedProject, type ProjectOptions } from "./load";
 import { compileBase, restoreBase } from "./local-assets";
 
@@ -210,11 +210,8 @@ export const exportProject = async (
   // oxlint-disable no-await-in-loop -- A few small writes per template; sequential keeps the receipt in catalog order.
   for (const entry of [...catalog.templates, ...catalog.issues]) {
     const found = diagnostics.length;
-    const directory = exportPath(
-      out,
-      entry.entryPath.endsWith(".md") ? "issues" : "templates",
-      entry.id,
-    );
+    const folder = exportFolder(entry.entryPath);
+    const directory = exportPath(out, folder, entry.id);
     if (directory === undefined) {
       diagnostics.push(unsafeExportName("Template id", entry.id));
       incomplete.push(entry.entryPath);
@@ -226,12 +223,7 @@ export const exportProject = async (
     for (const fixture of Object.keys(entry.fixtures)) {
       const digests: Record<string, string> = {};
       const write = async (name: string, content: string): Promise<string | undefined> => {
-        const path = exportPath(
-          out,
-          entry.entryPath.endsWith(".md") ? "issues" : "templates",
-          entry.id,
-          name,
-        );
+        const path = exportPath(out, folder, entry.id, name);
         if (path === undefined) {
           diagnostics.push(unsafeExportName("Fixture name", fixture));
           return undefined;

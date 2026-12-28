@@ -16,7 +16,8 @@ takes back the last edit made by the command or the local editor, unless the fil
 `--out` writes a page that shows both side by side. A message an error kept out of either export is
 `failed`, with that error, rather than removed, and an example whose data differs is marked.
 `sml capture` keeps a picture taken in a mail client beside the export it shows, bound to that
-message's digest. A capture of another version is refused, and a browser render or synthetic picture
+message's digest. Comparisons and captures keep a newsletter issue separate from a template with
+the same name. A capture of another version is refused, and a browser render or synthetic picture
 is always labeled as one.
 
 The `catalog.json` of an export now holds each template's revision, each example's subject and

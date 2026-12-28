@@ -22,7 +22,7 @@ import {
 } from "./export-compare";
 import { digestOf } from "./internal/edit-journal";
 import { contentTypeOf, isOtherKind } from "./internal/file-kind";
-import { toPosix } from "./layout";
+import { exportFolder, toPosix } from "./layout";
 import { exportProject } from "./project";
 
 // `sml compare` and `sml capture`: what changed between two exports, and the pictures of them that
@@ -30,7 +30,7 @@ import { exportProject } from "./project";
 
 const messageText = (message: ComparedMessage): string =>
   [
-    `  ${message.status} ${message.template}  ${message.example}  ${message.target}`,
+    `  ${message.status} ${exportFolder(message.entry) === "issues" ? "issue " : ""}${message.template}  ${message.example}  ${message.target}`,
     ...notes(message).map((note) => `      ${note}`),
     ...message.changes.map(changeText),
     ...message.captures.map(({ before, after }) => {
@@ -178,7 +178,8 @@ export const capture = async (input: CommandInput): Promise<number> => {
     images,
   } as const;
   const name = [
-    message.template,
+    // An underscore cannot occur in a template id.
+    exportFolder(message.entry) === "issues" ? `issue_${message.template}` : message.template,
     message.example,
     message.target,
     slug(client),
