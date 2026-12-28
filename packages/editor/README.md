@@ -23,7 +23,7 @@ recipient receives.
 
 A host is plain promises and callbacks. `document.open` subscribes to changes before it returns
 the snapshot, `writer.save` resolves the new revision or rejects with `DocumentConflict`, and
-every other capability (`fixtures`, `assets`, `lifecycle`) is optional. `dev/promise-host.ts`
+every other capability (`fixtures`, `assets`, `lifecycle`, `versions`, `theme`, `project`) is optional. `dev/promise-host.ts`
 is a complete one in under a hundred lines. A host already built on Effect implements
 `EditorHost` from `@samva/editor/host/effect` and passes `toAsyncHost(host)`.
 
@@ -85,8 +85,11 @@ dragging below 140px collapses the chat); below it a Chat | Preview switch shows
 starting on the chat unless `EditorProvider`'s `initialPane` is `"preview"` (for a host whose own
 app is the conversation), and Preview carries a dot when the host changed the email while the
 chat was shown. The host's
-assistant stays mounted across those changes. Without an assistant the shell keeps layers,
-canvas and inspector around a Visual | Source switch.
+assistant stays mounted across those changes. Without an assistant the shell keeps the outline,
+canvas and inspector, and the top bar holds a Visual | Source switch. A host that composes its own
+top bar without `EditorTopBar` places `EditorViewSwitch` in it. Below 720px the preview starts at
+phone width, the outline and inspector open over the message, and focus returns to the button that
+opened them.
 
 Above the canvas, the preview bar holds the version picker (with the `lifecycle` capability; an
 older version is restored only after the author confirms), the desktop/phone width, the fixture
@@ -95,6 +98,49 @@ fits its pane, by its floating control, a pinch, or ⌘ (Ctrl off macOS) with +,
 Keypad + and − work too. With focus in the editor frame, ⌘S (Ctrl+S off macOS) saves a version
 when the host provides that action; menus, dialogs and Base UI popups do not trigger it.
 Escape closes overlay panels in compact and narrow layouts.
+
+### Messages of an HTML project
+
+A document that carries `message` (a `MessageSource`: the compiler's trace, the files it read, and
+which messages read each) gets controls made for it:
+
+- The outline lists what a reader meets: header, headings, text by its words, repeated rows, the
+  button and the images. A part whose words come from somewhere else says so (Shared, From the
+  example, Worked out). **All elements** shows the full structure.
+- The inspector leads with each value a selected part shows: the text to change, the `file:line` it
+  is written at, and who else uses that file. A translated string is edited in its language file, a
+  value the app sends in the example on screen, an image as a file. A computed value links to its
+  calculation. **Copy for an agent** puts the message id, revision, example, places and any unsaved
+  text on the clipboard.
+- With nothing selected the inspector lists the files the message reads and opens each in Source.
+
+With the `project` capability those edits are saved where they are written. The editor asks `plan`
+first and shows which messages change, or why the edit is refused; `apply` is bound to the revision
+it was read from. The host keeps the history, so Undo covers every file the message reads, names the
+file when it is not the open one, and refuses to step over a newer change. Unsaved text survives a
+change elsewhere, and a change to the same words asks which to keep. `earlier` and `compare` put a
+**Compare** menu above the canvas: what changed as a list, then both messages at the same example,
+width and appearance. Comparison covers email.
+
+While a file the message reads is broken, the host keeps sending the last good render and
+`message` with `preview.status` `"stale"`. The message stays on screen, visual edits wait, and
+Source stays open.
+
+`EditorMessageSwitch` goes in the `document.switcher` slot of a host whose catalog holds the same
+message on several channels or in several languages:
+
+```tsx
+import { EditorMessageSwitch } from "@samva/editor/shell";
+
+<EditorMessageSwitch
+  variants={[
+    { id: "templates/shipped/email.html", channel: "email" },
+    { id: "templates/shipped/sms.txt", channel: "sms" },
+  ]}
+  value={openId}
+  onSelect={open}
+/>;
+```
 
 ### Design mode and pins
 
@@ -190,7 +236,7 @@ Every part follows Base UI's and shadcn's conventions:
 | ------------------------ | --------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `EditorRoot`             | `editor`                    | `data-layout`, `data-docked`, `data-busy`                                                  |                                                                                                                                                                                                                                                           |
 | `EditorTopBar`           | `editor-top-bar`            | `data-layout`                                                                              | `editor-top-bar-title`, `editor-top-bar-name`, `editor-top-bar-actions`                                                                                                                                                                                   |
-| `EditorWorkspace`        | `editor-workspace`          | `data-layout`                                                                              | `editor-workspace-view` (Visual \| Source, standalone)                                                                                                                                                                                                    |
+| `EditorWorkspace`        | `editor-workspace`          | `data-layout`                                                                              | `editor-notice` (what an edit came to, standalone)                                                                                                                                                                                                        |
 | `EditorAssistantDock`    | `editor-assistant-dock`     | `data-focused`, `data-hidden`                                                              | `editor-assistant-dock-header`, `editor-assistant-dock-body`                                                                                                                                                                                              |
 | `EditorDivider`          | `editor-divider`            | `data-side`, `data-dragging`                                                               |                                                                                                                                                                                                                                                           |
 | `EditorPaneSwitch`       | `editor-pane-switch`        | `data-pane`, `data-unseen`                                                                 |                                                                                                                                                                                                                                                           |
@@ -201,7 +247,13 @@ Every part follows Base UI's and shadcn's conventions:
 | `EditorCanvasModeSwitch` | `editor-canvas-mode-switch` | `data-mode` (`point`, `design`, `pin`), `data-locked`                                      |                                                                                                                                                                                                                                                           |
 | `EditorDesignDock`       | `editor-design-dock`        | `data-compare`                                                                             | `editor-design-dock-bar`                                                                                                                                                                                                                                  |
 | `EditorPinTray`          | `editor-pin-tray`           | `data-count`, `data-open`, `data-confirming`, `data-pinning`                               | `editor-pin-tray-list`, `editor-pin-tray-row`                                                                                                                                                                                                             |
+| `EditorViewSwitch`       | `editor-workspace-view`     | `data-view` (`visual`, `source`)                                                           |                                                                                                                                                                                                                                                           |
+| `EditorMessageSwitch`    | `editor-message-switch`     |                                                                                            |                                                                                                                                                                                                                                                           |
 | `EditorStatusBar`        | `editor-status-bar`         | `data-layout`, `data-save` (`idle`, `checking`, `saving`, `saved`, `error`, `unavailable`) | `editor-status-bar-start`, `editor-status-bar-end`                                                                                                                                                                                                        |
+
+In the outline of an HTML message each part is an `editor-outline-part` (`data-part`, `data-owner`,
+`data-selected`), and in its inspector each value is an `editor-message-value` (`data-kind`:
+`written`, `translated`, `sent`, `each`, `computed` or `rule`).
 
 In Design the canvas shows `editor-design-properties` beside the email. Inside the inspector,
 `editor-element-inspector`, `editor-design-properties-controls`, `editor-design-group`,

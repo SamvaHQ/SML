@@ -1,11 +1,10 @@
 import { Collapsible } from "@base-ui/react/collapsible";
-import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
-import { Badge } from "../ui/badge";
-import { ChevronDown, ChevronUp } from "./editor-icons";
-import { cn } from "./ui-classes";
+import { Button } from "../ui/button";
+import { ChevronDown } from "./editor-icons";
+import { cn, focusRing } from "./ui-classes";
 
 const fromLabel = (from: { email: string; name?: string | undefined } | undefined): string =>
   from === undefined
@@ -14,175 +13,116 @@ const fromLabel = (from: { email: string; name?: string | undefined } | undefine
       ? `${from.name} <${from.email}>`
       : from.email;
 
-function DefaultTag() {
-  return (
-    <Badge variant="outline" title="Overridable per send" className="text-muted-foreground">
-      default
-    </Badge>
-  );
-}
-
-function EnvelopeValue({
+function SenderRow({
+  label,
   value,
-  placeholder,
   testId,
 }: {
-  value: string;
-  placeholder: string;
-  testId?: string | undefined;
+  readonly label: string;
+  readonly value: string;
+  readonly testId: string;
 }) {
   return (
-    <span data-testid={testId} className="text-foreground min-w-0 flex-1 truncate">
-      {value.length > 0 ? value : <span className="text-placeholder">{placeholder}</span>}
-    </span>
+    <div data-testid={testId} className="flex min-w-0 gap-3 text-xs">
+      <dt className="text-muted-foreground w-14 shrink-0">{label}</dt>
+      <dd className="text-foreground m-0 min-w-0 break-words">{value}</dd>
+    </div>
   );
 }
 
 /**
- * The envelope card sits above the rendered email in the canvas column: the two
- * template-default rows (From / Reply-To, muted) over the two rendered rows
- * (Subject / Preview). Clicking it selects the envelope scope, which swaps the
- * inspector to the envelope panel. Subject and preview text come from the render,
- * so they are shown, not typed: the template code is where they are written.
+ * What an inbox shows before the message is opened: the subject and the preview text, above the
+ * rendered email. Selecting it opens them in the inspector. The sender is a default each send can
+ * replace, so it stays closed, and is left out where the template holds none and none can be set.
  */
 export function EnvelopeCard() {
-  const { doc, render, selected, layoutMode } = useEditorStore(
+  const { doc, render, selected, metadataEditable } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
       render: state.render,
       selected: state.selection.kind === "envelope",
-      layoutMode: state.layoutMode,
+      metadataEditable: state.metadataEditable,
     })),
   );
   const { selectEnvelope } = useEditorStore((state) => state.actions);
-  const [expanded, setExpanded] = useState(false);
-  const expandTriggerRef = useRef<HTMLButtonElement>(null);
-  const restoreExpandFocusRef = useRef(false);
   const from = doc?.metadata.fromDefault;
   const replyTo = doc?.metadata.replyToDefault ?? [];
   const subject = render?.subject ?? "";
   const preheader = render?.preheader ?? "";
-  const compact = layoutMode === "compact" || layoutMode === "narrow";
-
-  useEffect(() => {
-    if (compact && !expanded && restoreExpandFocusRef.current) {
-      restoreExpandFocusRef.current = false;
-      expandTriggerRef.current?.focus();
-    }
-  }, [compact, expanded]);
+  const hasSender = metadataEditable || from !== undefined || replyTo.length > 0;
 
   return (
     <Collapsible.Root
-      open={!compact || expanded}
-      onOpenChange={(open) => {
-        if (!open) restoreExpandFocusRef.current = true;
-        setExpanded(open);
+      data-slot="editor-envelope"
+      onClick={(event) => {
+        event.stopPropagation();
+        selectEnvelope();
       }}
+      className={cn(
+        "bg-card text-card-foreground mb-3 cursor-pointer rounded-lg border transition-[border-color,box-shadow]",
+        selected
+          ? "border-accent-email shadow-[0_0_0_1px_var(--accent-email)]"
+          : "border-border hover:border-sel-mid",
+      )}
     >
-      {compact && !expanded && (
-        <Collapsible.Trigger
-          ref={expandTriggerRef}
-          aria-label="Expand envelope"
-          data-testid="envelope.expand"
+      <div className="flex items-center gap-2 py-1.5 pr-1.5 pl-3">
+        <button
+          type="button"
+          aria-label="Edit the subject and preview text"
+          data-testid="envelope.select"
           onClick={(event) => {
             event.stopPropagation();
             selectEnvelope();
           }}
-          className={cn(
-            "bg-card mb-4 flex h-11 w-full items-center gap-3 rounded-xl border border-border px-3 text-left shadow-xs transition-[border-color,box-shadow] hover:border-sel-mid",
-            selected && "border-accent-email shadow-[0_0_0_1px_var(--accent-email)]",
-          )}
+          className={cn("min-w-0 flex-1 rounded-sm text-left", focusRing)}
         >
-          <span className="text-muted-foreground font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase">
-            Envelope
-          </span>
-          <span className="text-foreground min-w-0 flex-1 truncate text-[12px]">
+          <span
+            data-testid="envelope.subject-value"
+            className={cn(
+              "block text-[13px] leading-5 font-medium break-words",
+              subject === "" && "text-placeholder font-normal",
+            )}
+          >
             {subject === "" ? "No subject" : subject}
           </span>
-          <ChevronDown className="text-muted-foreground size-4 shrink-0" />
-        </Collapsible.Trigger>
-      )}
-      <Collapsible.Panel>
-        <div
-          onClick={(event) => {
-            event.stopPropagation();
-            selectEnvelope();
-          }}
-          data-slot="editor-envelope"
-          className={cn(
-            "bg-card text-card-foreground mb-6 cursor-pointer overflow-hidden rounded-xl border shadow-xs transition-shadow",
-            selected
-              ? "border-accent-email shadow-[0_0_0_1px_var(--accent-email)]"
-              : "border-border hover:border-sel-mid",
-          )}
-        >
-          <div className="flex items-center justify-between px-4 pt-2.5 pb-1">
-            <button
-              type="button"
-              aria-label="Select envelope"
-              data-testid="envelope.select"
-              onClick={(event) => {
-                event.stopPropagation();
-                selectEnvelope();
-              }}
-              className="text-muted-foreground hover:text-foreground -mx-1 rounded px-1 font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase"
-            >
-              Envelope
-            </button>
-            {compact && (
-              <Collapsible.Trigger
-                aria-label="Collapse envelope"
-                data-testid="envelope.collapse"
-                onClick={(event) => {
-                  event.stopPropagation();
-                }}
-                className="text-muted-foreground hover:bg-muted hover:text-foreground rounded p-1"
-              >
-                <ChevronUp className="size-3.5" />
-              </Collapsible.Trigger>
+          <span
+            data-testid="envelope.preview-value"
+            className={cn(
+              "text-muted-foreground block text-xs leading-[18px] break-words",
+              preheader === "" && "text-placeholder",
             )}
-          </div>
-          <div className="divide-border divide-y text-[13px]">
-            <div className="flex items-center gap-3 px-4 py-2">
-              <span className="text-muted-foreground w-16 shrink-0 font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase">
-                From
-              </span>
-              <span className="text-muted-foreground min-w-0 flex-1 truncate">
-                {fromLabel(from)}
-              </span>
-              <DefaultTag />
-            </div>
-            <div data-testid="envelope.reply-to-row" className="flex items-center gap-3 px-4 py-2">
-              <span className="text-muted-foreground w-16 shrink-0 font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase">
-                Reply-To
-              </span>
-              <span className="text-muted-foreground min-w-0 flex-1 truncate">
-                {replyTo.length > 0 ? replyTo.join(", ") : "None"}
-              </span>
-              <DefaultTag />
-            </div>
-            <div className="flex items-center gap-3 px-4 py-2">
-              <span className="text-muted-foreground w-16 shrink-0 font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase">
-                Subject
-              </span>
-              <EnvelopeValue
-                value={subject}
-                placeholder="No subject"
-                testId="envelope.subject-value"
+          >
+            {preheader === "" ? "No preview text" : preheader}
+          </span>
+        </button>
+        {hasSender && (
+          <Collapsible.Trigger
+            data-testid="envelope.expand"
+            data-editor-control=""
+            onClick={(event) => event.stopPropagation()}
+            render={
+              <Button
+                variant="ghost"
+                size="xs"
+                className="text-muted-foreground group/sender shrink-0 font-normal"
               />
-            </div>
-            <div className="flex items-center gap-3 px-4 py-2">
-              <span className="text-muted-foreground w-16 shrink-0 font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase">
-                Preview
-              </span>
-              <EnvelopeValue
-                value={preheader}
-                placeholder="No preview text"
-                testId="envelope.preview-value"
-              />
-            </div>
-          </div>
-        </div>
+            }
+          >
+            Sender
+            <ChevronDown className="transition-transform group-data-[panel-open]/sender:rotate-180" />
+          </Collapsible.Trigger>
+        )}
+      </div>
+      <Collapsible.Panel>
+        <dl className="border-border-subtle m-0 grid gap-1 border-t px-3 py-2">
+          <SenderRow label="From" value={fromLabel(from)} testId="envelope.from-row" />
+          <SenderRow
+            label="Reply-To"
+            value={replyTo.length > 0 ? replyTo.join(", ") : "None"}
+            testId="envelope.reply-to-row"
+          />
+        </dl>
+        <p className="text-muted-foreground m-0 px-3 pb-2 text-xs">Each send can replace these.</p>
       </Collapsible.Panel>
     </Collapsible.Root>
   );

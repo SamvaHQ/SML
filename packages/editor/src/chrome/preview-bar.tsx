@@ -18,13 +18,27 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { NativeSelect, NativeSelectOption } from "../ui/native-select";
+import { Toggle } from "../ui/toggle";
+import { earlierName } from "./compare-pane";
 import { EditorCanvasModeSwitch } from "./design-controls";
-import { Mobile, Monitor, MoreHorizontal, OpenExternal, Refresh } from "./editor-icons";
+import {
+  Compare,
+  Mobile,
+  Monitor,
+  Moon,
+  MoreHorizontal,
+  OpenExternal,
+  PaintBrush,
+  Refresh,
+  Sun,
+} from "./editor-icons";
 import { useEmailDifferences } from "./email-differences";
 import { usePart, type PartProps } from "./part";
 import { usePreviewChrome } from "./preview-context";
+import { RailToggle } from "./rail-toggle";
 import { Segmented, Tip } from "./ui";
 import { railHeaderClass } from "./ui-classes";
+import { usePreviewScheme } from "./use-preview-scheme";
 import { VersionPicker } from "./version-picker";
 
 /** A stable empty list, so a document with no fixtures never mints a fresh snapshot. */
@@ -54,12 +68,12 @@ export function FixtureSelect({
   const { viewFixture } = useEditorStore((state) => state.actions);
   if (!available || fixture === null || fixtures.length < 2) return null;
   return (
-    <Tip label="Sample data the preview shows">
+    <Tip label="The example the preview shows">
       {/* A select draws no ::after, so its wrapper carries the touch target. */}
       <span data-editor-control="" className="inline-flex min-w-0">
         <NativeSelect
           size="sm"
-          aria-label="Fixture"
+          aria-label="Example"
           data-slot="editor-fixture-select"
           data-testid={testId}
           value={fixture}
@@ -104,6 +118,93 @@ function useSizeReadout(): { readonly text: string; readonly help: string } {
       };
 }
 
+/** Light or dark, as the reader's device asks for it. */
+function AppearanceToggle() {
+  const scheme = usePreviewScheme();
+  const { setPreviewScheme } = useEditorStore((state) => state.actions);
+  const dark = scheme === "dark";
+  return (
+    <Tip label={dark ? "Show in light mode" : "Show in dark mode"}>
+      <Toggle
+        size="sm"
+        aria-label="Dark mode"
+        pressed={dark}
+        onPressedChange={(pressed) => setPreviewScheme(pressed ? "dark" : "light")}
+        data-testid="preview-bar.dark"
+        data-editor-control=""
+        className="text-muted-foreground aria-pressed:text-foreground px-1.5"
+      >
+        {dark ? <Moon /> : <Sun />}
+      </Toggle>
+    </Tip>
+  );
+}
+
+/** Pick an earlier state of the message to compare with, once there is one. */
+function CompareMenu() {
+  const { earlier, comparing } = useEditorStore(
+    useShallow((state) => ({
+      earlier: state.earlierMessages,
+      comparing: state.comparison?.revision ?? null,
+    })),
+  );
+  const { compareWith } = useEditorStore((state) => state.actions);
+  if (earlier.length === 0 && comparing === null) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="preview-bar.compare"
+            data-editor-control=""
+            data-active={comparing !== null || undefined}
+            aria-label="Compare with an earlier message"
+            className="text-muted-foreground data-active:bg-muted data-active:text-foreground shrink-0 gap-1.5 px-2"
+          />
+        }
+      >
+        <Compare />
+        <span className="@max-[40rem]/preview-bar:hidden">Compare</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Compare with</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={comparing ?? ""}
+            onValueChange={(revision: string) => compareWith(revision)}
+          >
+            {earlier.map((message, index) => (
+              <DropdownMenuRadioItem
+                key={message.revision}
+                value={message.revision}
+                closeOnClick
+                data-testid={`preview-bar.compare.${index}`}
+                data-editor-control=""
+              >
+                {earlierName(earlier, index)}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+        {comparing !== null && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              data-testid="preview-bar.compare.stop"
+              data-editor-control=""
+              onClick={() => compareWith(null)}
+            >
+              Stop comparing
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** The state an `EditorPreviewBar` exposes. */
 export interface PreviewBarState extends Record<string, unknown> {
   /** A new preview is on its way: the host is working, an edit is unanswered, or a refresh. */
@@ -124,8 +225,11 @@ export function EditorPreviewBar({
   /** Extra rows for the bar's menu, which then shows at every width. */
   readonly viewMenu?: ReactNode | undefined;
 }) {
-  const { device, target, pageAvailable, working, canRefresh } = useEditorStore(
+  const { device, target, pageAvailable, working, canRefresh, traced, canvasMode } = useEditorStore(
     useShallow((state) => ({
+      // The inspector edits a traced message value by value, so its bar keeps to what is on show.
+      traced: state.projectHistory !== null && state.doc?.message !== undefined,
+      canvasMode: state.canvasMode,
       device: state.previewDevice,
       pageAvailable: state.pageAvailable,
       target: state.pageAvailable ? state.previewTarget : "email",
@@ -138,9 +242,8 @@ export function EditorPreviewBar({
         !state.lifecycleBusy,
     })),
   );
-  const { setPreviewDevice, setPreviewTarget, refreshPreview, openWorkTab } = useEditorStore(
-    (state) => state.actions,
-  );
+  const { setPreviewDevice, setPreviewTarget, refreshPreview, openWorkTab, setCanvasMode } =
+    useEditorStore((state) => state.actions);
   const { hostBusy, openInNewTab: emailOpenInNewTab } = usePreviewChrome();
   // Open, the size readout and the Design and Pin switches are about the delivered email.
   const onWeb = target === "web";
@@ -158,6 +261,7 @@ export function EditorPreviewBar({
       props: {
         children: (
           <>
+            <RailToggle side="left" />
             <VersionPicker />
             <div
               data-slot="editor-preview-bar-center"
@@ -200,6 +304,7 @@ export function EditorPreviewBar({
                   },
                 ]}
               />
+              <AppearanceToggle />
               <FixtureSelect testId="preview-bar.fixture" />
               {onWeb && differing > 0 && (
                 <Button
@@ -215,8 +320,9 @@ export function EditorPreviewBar({
                 </Button>
               )}
             </div>
-            {!onWeb && <EditorCanvasModeSwitch />}
-            {!onWeb && (
+            <CompareMenu />
+            {!onWeb && !traced && <EditorCanvasModeSwitch />}
+            {!onWeb && !traced && (
               <Tip label={size.help}>
                 <span
                   tabIndex={0}
@@ -245,25 +351,29 @@ export function EditorPreviewBar({
                 </Tip>
               </span>
             )}
-            <Tip label={canRefresh ? "Refresh the preview" : "Refresh waits for your latest edit"}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Refresh the preview"
-                data-testid="preview-bar.refresh"
-                data-editor-control=""
-                disabled={!canRefresh}
-                onClick={refreshPreview}
-                className="text-muted-foreground"
+            {!traced && (
+              <Tip
+                label={canRefresh ? "Refresh the preview" : "Refresh waits for your latest edit"}
               >
-                <Refresh />
-              </Button>
-            </Tip>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Refresh the preview"
+                  data-testid="preview-bar.refresh"
+                  data-editor-control=""
+                  disabled={!canRefresh}
+                  onClick={refreshPreview}
+                  className="text-muted-foreground"
+                >
+                  <Refresh />
+                </Button>
+              </Tip>
+            )}
             {/* Display lives on a wrapper: the button recipe sets its own. */}
             <span
               className={cn(
                 "inline-flex",
-                viewMenu === undefined && "hidden @max-[28rem]/preview-bar:inline-flex",
+                viewMenu === undefined && !traced && "hidden @max-[28rem]/preview-bar:inline-flex",
               )}
             >
               <DropdownMenu>
@@ -317,6 +427,31 @@ export function EditorPreviewBar({
                       <div className="text-muted-foreground px-1.5 pb-1.5 text-xs tabular-nums">
                         {size.text}
                       </div>
+                      {traced && (
+                        <>
+                          <DropdownMenuItem
+                            data-testid="preview-bar.refresh"
+                            data-editor-control=""
+                            disabled={!canRefresh}
+                            onClick={refreshPreview}
+                          >
+                            <Refresh />
+                            Refresh the preview
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            data-testid="preview-bar.design"
+                            data-editor-control=""
+                            onClick={() =>
+                              setCanvasMode(canvasMode === "design" ? "point" : "design")
+                            }
+                          >
+                            <PaintBrush />
+                            {canvasMode === "design"
+                              ? "Hide the style toolbar"
+                              : "Show the style toolbar"}
+                          </DropdownMenuItem>
+                        </>
+                      )}
                       {openInNewTab !== undefined && (
                         <DropdownMenuItem data-editor-control="" onClick={openInNewTab}>
                           <OpenExternal />
@@ -334,6 +469,7 @@ export function EditorPreviewBar({
                 </DropdownMenuContent>
               </DropdownMenu>
             </span>
+            <RailToggle side="right" />
             {busy && (
               <span
                 role="progressbar"

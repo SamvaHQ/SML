@@ -6,7 +6,7 @@ import {
   type SmsChannelForm,
 } from "@samva/markup/edit";
 import type { SmsCategory } from "@samva/markup/sms";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 
 import { AssistantRail } from "../chrome/assistant-rail";
 import { fieldClass } from "../chrome/ui-classes";
@@ -22,8 +22,7 @@ import {
   LockedRegion,
   SmsCounter,
   VariableList,
-  WorkspaceTabs,
-  type WorkspaceView,
+  WorkspacePanel,
 } from "./workspace-ui";
 
 const CATEGORY_NONE = "none";
@@ -173,7 +172,7 @@ export function SmsWorkspace() {
   const doc = useEditorStore((state) => state.doc);
   const editable = useEditorStore((state) => state.sourceEditable);
   const refusal = useEditorStore((state) => state.sourceEditError);
-  const [view, setView] = useState<WorkspaceView>("visual");
+  const view = useEditorStore((state) => state.workspaceView);
   const edit = useChannelEdit(editSmsChannel);
   const authoredSource = doc?.origin.authoredSource ?? "";
   const file = doc?.origin.file;
@@ -182,7 +181,7 @@ export function SmsWorkspace() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkspaceTabs value={view} onChange={setView}>
+      <WorkspacePanel>
         {view === "source" ? (
           <SourceWorkspace />
         ) : (
@@ -235,7 +234,7 @@ export function SmsWorkspace() {
             <AssistantRail />
           </div>
         )}
-      </WorkspaceTabs>
+      </WorkspacePanel>
     </div>
   );
 }

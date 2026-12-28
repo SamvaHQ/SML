@@ -17,6 +17,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
 import { entryGuard } from "../state/derive";
+import { undoAvailable } from "../state/project";
 import { pendingDesignEdit } from "../state/store";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
@@ -250,7 +251,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
       storeError: state.sourceEditError,
       lifecycleBusy: state.lifecycleBusy,
       hostBusy: state.hostBusy,
-      canUndo: state.sourceEditable && state.undoHistory.length > 0,
+      canUndo: undoAvailable(state),
     })),
   );
   const {
@@ -769,7 +770,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
         </div>
       )}
       <div className="mt-3 flex gap-2">
-        <button type="button" className={buttonClass} onClick={openSource}>
+        <button type="button" className={buttonClass} onClick={() => openSource()}>
           Open source
         </button>
         {assistantDocked && (
@@ -783,47 +784,6 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
           </button>
         )}
       </div>
-    </div>
-  );
-}
-
-export function SourceHistory() {
-  const { undo, redo, error, editable } = useEditorStore(
-    useShallow((state) => ({
-      undo: state.undoHistory.length,
-      redo: state.redoHistory.length,
-      error: state.sourceEditError,
-      editable: state.sourceEditable,
-    })),
-  );
-  const actions = useEditorStore((state) => state.actions);
-  return (
-    <div className="border-border border-b px-3 py-1.5">
-      <div className="flex gap-2">
-        <button
-          data-testid={"source.undo"}
-          type="button"
-          className={buttonClass}
-          disabled={!editable || undo === 0}
-          onClick={actions.undo}
-        >
-          Undo
-        </button>
-        <button
-          data-testid={"source.redo"}
-          type="button"
-          className={buttonClass}
-          disabled={!editable || redo === 0}
-          onClick={actions.redo}
-        >
-          Redo
-        </button>
-      </div>
-      {error !== null && (
-        <p role="alert" className="text-status-error mt-1 text-xs">
-          {error}
-        </p>
-      )}
     </div>
   );
 }
@@ -849,7 +809,7 @@ function FixtureSourceSession() {
         fixtures.
       </p>
       {fixture === undefined ? (
-        <button type="button" className={buttonClass} onClick={openSource}>
+        <button type="button" className={buttonClass} onClick={() => openSource()}>
           Open fixture source
         </button>
       ) : (

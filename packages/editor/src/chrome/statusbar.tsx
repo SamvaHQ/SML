@@ -73,6 +73,10 @@ export function StatusBar({
   const editable = useEditorStore((state) => state.sourceEditable);
   const versioned = useEditorStore((state) => state.versionsCapability?.status === "ready");
   const status = useEditorStore(useShallow(saveStatus));
+  // Edits of a project save to its files, which the top bar says beside undo; a phone's bar has no room.
+  const savedAbove = useEditorStore(
+    (state) => state.projectHistory !== null && state.layoutMode !== "narrow",
+  );
   const writing = useEditorStore((state) => state.pendingAuthoredSource !== null);
   const [open, setOpen] = useState(false);
 
@@ -192,12 +196,12 @@ export function StatusBar({
                 </span>
               )}
             </div>
-            {!split && <Separator orientation="vertical" className="my-2.5" />}
+            {!split && !savedAbove && <Separator orientation="vertical" className="my-2.5" />}
             <div
               data-slot="editor-status-bar-end"
               className="flex min-w-0 flex-1 items-center gap-1 px-2"
             >
-              {guestHeadline === undefined ? (
+              {savedAbove ? null : guestHeadline === undefined ? (
                 <SaveStatusLine
                   status={status}
                   versioned={versioned}

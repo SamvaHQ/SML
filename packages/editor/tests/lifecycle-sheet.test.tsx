@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { CONFIRM_PUBLISH_LABEL, LifecycleSheet } from "../src/chrome/lifecycle-sheet";
+import { EditorRoot } from "../src/chrome/shell";
 import { EditorToolbarButton } from "../src/chrome/toolbar-button";
 import { TopBar } from "../src/chrome/topbar";
 import type { AsyncDocumentWriter, AsyncEditorHost, AsyncLifecycleApi } from "../src/host/types";
@@ -14,8 +15,13 @@ import {
 } from "../src/host/types";
 import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
+import { stubFrame } from "./frame";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const HEAD = "b".repeat(40);
 const PARENT = "a".repeat(40);
@@ -158,21 +164,24 @@ describe("LifecycleSheet", () => {
     async (publishing) => {
       const { publish, ...history } = lifecycleApi({ inspect: () => Promise.resolve(state()) });
       const onLifecycle = vi.fn();
+      stubFrame(1440);
       const view = render(
         <EditorProvider
           host={hostFor(publishing && publish !== undefined ? { ...history, publish } : history)}
         >
-          <TopBar
-            onLifecycle={onLifecycle}
-            extraActions={
-              <EditorToolbarButton
-                variant="default"
-                label="Schedule"
-                data-testid="test.schedule"
-                icon={<span />}
-              />
-            }
-          />
+          <EditorRoot>
+            <TopBar
+              onLifecycle={onLifecycle}
+              extraActions={
+                <EditorToolbarButton
+                  variant="default"
+                  label="Schedule"
+                  data-testid="test.schedule"
+                  icon={<span />}
+                />
+              }
+            />
+          </EditorRoot>
         </EditorProvider>,
       );
       const action = await view.findByTestId(publishing ? "topbar.publish" : "topbar.history");

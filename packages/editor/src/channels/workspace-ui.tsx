@@ -3,93 +3,99 @@ import { ToggleGroup } from "@base-ui/react/toggle-group";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import { smsSegmentInfo } from "@samva/markup/render";
 import type { ReactNode } from "react";
-import { useId } from "react";
 
+import { Code, Eye } from "../chrome/editor-icons";
+import { usePart, type PartProps } from "../chrome/part";
+import { useShellChrome } from "../chrome/shell-context";
 import { cn, segmentedGroupClass, segmentedItemClass } from "../chrome/ui-classes";
-import { workspaceTabId } from "./workspace-tabs";
+import { useEditorStore } from "../state/context";
+import { workspacePanelId, workspaceTabId } from "./workspace-tabs";
 
 export type WorkspaceView = "visual" | "source";
 
 const TAB_CLASS = cn(segmentedItemClass, "px-3 text-[13px] capitalize");
 
+const VIEWS = [
+  { view: "visual", Icon: Eye },
+  { view: "source", Icon: Code },
+] as const;
+
 /**
- * The Visual/Source switch above every channel workspace. Rendered as the tabs
- * pattern: a `tablist` of `tab`s announcing `aria-selected`, each controlling
- * the workspace's view panel. By default the panel is rendered right below from
- * `children`; pass `panelId` to point the tabs at a panel the workspace already
- * renders (the agent workspace's preview pane), and `idBase` so that panel can
- * name itself from the tab through {@link workspaceTabId} rather than restating
- * the label. IDs are instance-scoped (`useId` when no `idBase` is given), so two
- * embedded editors on one page never cross-reference.
+ * The Visual and Source switch, in the top bar. Rendered as the tabs pattern: a `tablist` of `tab`s
+ * announcing `aria-selected`, each controlling the {@link WorkspacePanel} below. Their IDs share
+ * the editor's own `idBase`, so two embedded editors on one page never cross-reference. A host that
+ * lays out its own top bar places this part in it.
  */
-export function WorkspaceTabs({
-  value,
-  onChange,
-  children,
-  panelId,
-  idBase,
-}: {
-  readonly value: WorkspaceView;
-  readonly onChange: (view: WorkspaceView) => void;
-  /** The tabpanel content, rendered as this switcher's own panel. Omit with `panelId`. */
-  readonly children?: ReactNode;
-  /** An existing tabpanel elsewhere in the workspace. Omit to render one from `children`. */
-  readonly panelId?: string | undefined;
-  /** An instance-scoped id prefix the caller already owns. Defaults to this mount's own. */
-  readonly idBase?: string | undefined;
-}) {
-  const generatedBase = useId();
-  const base = idBase ?? generatedBase;
-  const ownPanelId = `${base}-view-panel`;
+export function EditorViewSwitch(props: PartProps<"div", ViewSwitchState>) {
+  const { idBase } = useShellChrome();
+  const value = useEditorStore((state) => state.workspaceView);
+  const narrow = useEditorStore((state) => state.layoutMode === "narrow");
+  const { setWorkspaceView } = useEditorStore((state) => state.actions);
+  return usePart<ViewSwitchState>(
+    "editor-workspace-view",
+    { ...props },
+    {
+      state: { view: value },
+      className: "inline-flex shrink-0",
+      props: {
+        children: (
+          <ToggleGroup
+            role="tablist"
+            aria-label="Workspace view"
+            value={[value]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next === "visual" || next === "source") setWorkspaceView(next);
+            }}
+            className={cn(segmentedGroupClass, "flex h-8 items-center")}
+          >
+            {VIEWS.map(({ view, Icon }) => (
+              <Toggle
+                key={view}
+                id={workspaceTabId(idBase, view)}
+                type="button"
+                role="tab"
+                aria-selected={value === view}
+                aria-controls={workspacePanelId(idBase)}
+                aria-pressed={undefined}
+                aria-label={narrow ? view : undefined}
+                value={view}
+                data-testid={`workspace.tab.${view}`}
+                data-editor-control=""
+                className={cn(
+                  TAB_CLASS,
+                  narrow && "px-2 [&_svg]:size-4",
+                  "aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm dark:aria-selected:border-input dark:aria-selected:bg-input/30",
+                )}
+              >
+                {narrow ? <Icon /> : view}
+              </Toggle>
+            ))}
+          </ToggleGroup>
+        ),
+      },
+    },
+  );
+}
+
+/** The state an `EditorViewSwitch` exposes. */
+export interface ViewSwitchState extends Record<string, unknown> {
+  readonly view: WorkspaceView;
+}
+
+/** The view the switch shows: the message and its controls, or its source. */
+export function WorkspacePanel({ children }: { readonly children: ReactNode }) {
+  const { idBase } = useShellChrome();
+  const view = useEditorStore((state) => state.workspaceView);
   return (
-    <>
-      <div
-        data-slot="editor-workspace-view"
-        className="border-border bg-background flex h-11 shrink-0 items-center border-b px-3"
-      >
-        <ToggleGroup
-          role="tablist"
-          aria-label="Workspace view"
-          value={[value]}
-          onValueChange={(values) => {
-            const next = values[0];
-            if (next === "visual" || next === "source") onChange(next);
-          }}
-          className={cn(segmentedGroupClass, "flex h-8 items-center")}
-        >
-          {(["visual", "source"] as const).map((view) => (
-            <Toggle
-              key={view}
-              id={workspaceTabId(base, view)}
-              type="button"
-              role="tab"
-              aria-selected={value === view}
-              aria-controls={panelId ?? ownPanelId}
-              aria-pressed={undefined}
-              value={view}
-              data-testid={`workspace.tab.${view}`}
-              data-editor-control=""
-              className={cn(
-                TAB_CLASS,
-                "aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm dark:aria-selected:border-input dark:aria-selected:bg-input/30",
-              )}
-            >
-              {view}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-      </div>
-      {panelId === undefined && (
-        <div
-          role="tabpanel"
-          id={ownPanelId}
-          aria-labelledby={workspaceTabId(base, value)}
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
-        >
-          {children}
-        </div>
-      )}
-    </>
+    <div
+      role="tabpanel"
+      id={workspacePanelId(idBase)}
+      aria-labelledby={workspaceTabId(idBase, view)}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
+      {children}
+    </div>
   );
 }
 

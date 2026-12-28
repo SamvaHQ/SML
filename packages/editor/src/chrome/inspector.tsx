@@ -17,6 +17,8 @@ import { ChevronRight, SidebarRightHide } from "./editor-icons";
 import { roleCrumbs } from "./element-role";
 import { formatOrigin, selectionTextExcerpt } from "./email-outline";
 import { authoredAncestry, friendlyName, occurrenceNote } from "./friendly";
+import { MessageElementInspector, MessageEnvelopeInspector } from "./message-inspector";
+import { partName, placeInMessage } from "./message-outline";
 import { SourceControls } from "./source-controls";
 import { GroupLabel, Value, VarChip } from "./ui";
 import { Tip } from "./ui";
@@ -45,11 +47,12 @@ function Row({
 
 function VariablesGroup() {
   const variables = useEditorStore((state) => state.doc?.variables ?? NO_VARIABLES);
+  const traced = useTracedMessage() !== undefined;
   if (variables.length === 0) return null;
 
   return (
     <div className="border-border-subtle border-b py-3">
-      <GroupLabel>Variables</GroupLabel>
+      <GroupLabel>{traced ? "What your app sends" : "Variables"}</GroupLabel>
       <div className="flex flex-col gap-2">
         {variables.map((variable) => (
           <div key={variable.name} className="flex items-center gap-2 text-[12.5px]">
@@ -61,7 +64,7 @@ function VariablesGroup() {
         ))}
       </div>
       <p className="text-muted-foreground mt-2.5 text-[11.5px]">
-        The preview shows the values of the fixture selected above it.
+        The preview shows the values of the example chosen above it.
       </p>
     </div>
   );
@@ -194,6 +197,14 @@ function EnvelopeDefaults() {
 function EnvelopeInspector() {
   const metadataEditable = useEditorStore((state) => state.metadataEditable);
   const render = useEditorStore((state) => state.render);
+  const message = useTracedMessage();
+  if (message !== undefined)
+    return (
+      <>
+        <MessageEnvelopeInspector message={message} />
+        {metadataEditable && <EnvelopeDefaults />}
+      </>
+    );
 
   return (
     <>
@@ -347,6 +358,12 @@ function ElementInspector({ selection }: { selection: EmailElementSelection }) {
   );
 }
 
+/** Where the open message's words come from, when its project can be edited value by value. */
+const useTracedMessage = () =>
+  useEditorStore((state) =>
+    state.projectHistory !== null && state.doc?.channel === "email" ? state.doc.message : undefined,
+  );
+
 /** The contextual inspector: which scope is selected, and what that scope is. */
 export function Inspector({
   embedded = false,
@@ -366,6 +383,7 @@ export function Inspector({
     })),
   );
   const { select, selectDocument, toggleRight } = useEditorStore((state) => state.actions);
+  const message = useTracedMessage();
 
   const selected =
     selection.kind === "element" ? (outline?.index.get(selection.instancePath) ?? null) : null;
@@ -386,6 +404,14 @@ export function Inspector({
             friendlyName(selected, authoredSource),
           ),
     [selected, outline, authoredFile, authoredSource],
+  );
+  const selectedPart = useEditorStore((state) =>
+    selected === null || state.outline === null || state.messageOutline === null
+      ? ""
+      : partName(
+          placeInMessage(state.outline, state.messageOutline, state.render?.html ?? "", selected)
+            .part,
+        ),
   );
   const repeat = selected === null ? undefined : occurrenceNote(selected);
   const overlay = !embedded && (layoutMode === "compact" || layoutMode === "narrow");
@@ -413,12 +439,14 @@ export function Inspector({
         style={{ width: embedded ? "100%" : rightWidth, maxWidth: "100%" }}
       >
         <div className="border-border bg-background/95 sticky top-0 z-10 border-b backdrop-blur-md">
-          <div className="flex min-h-10 items-center gap-2 px-3 py-2">
+          <div className="flex h-11 items-center gap-2 px-3">
             <div className="text-muted-foreground flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-xs">
               {scope === "document" ? (
                 <span className="text-foreground truncate px-1 font-semibold">Email</span>
               ) : scope === "envelope" ? (
-                <span className="text-foreground truncate px-1 font-semibold">Envelope</span>
+                <span className="text-foreground truncate px-1 font-semibold">
+                  {message === undefined ? "Envelope" : "Subject and preview text"}
+                </span>
               ) : (
                 <>
                   <Button
@@ -430,37 +458,44 @@ export function Inspector({
                   >
                     Email
                   </Button>
-                  {crumbs.map((crumb) => (
-                    <span key={crumb.instancePath} className="contents">
-                      <ChevronRight className="text-placeholder size-3 shrink-0" />
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => select(crumb.instancePath)}
-                        className="text-muted-foreground max-w-[88px] truncate px-1 font-normal"
-                      >
-                        {crumb.label}
-                      </Button>
-                    </span>
-                  ))}
+                  {message === undefined &&
+                    crumbs.map((crumb) => (
+                      <span key={crumb.instancePath} className="contents">
+                        <ChevronRight className="text-placeholder size-3 shrink-0" />
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => select(crumb.instancePath)}
+                          className="text-muted-foreground max-w-[88px] truncate px-1 font-normal"
+                        >
+                          {crumb.label}
+                        </Button>
+                      </span>
+                    ))}
                   <ChevronRight className="text-placeholder size-3 shrink-0" />
                   <span
                     data-testid="inspector.element-name"
                     className="text-foreground truncate px-1 font-semibold"
                   >
-                    {selected === null ? "" : friendlyName(selected, authoredSource)}
+                    {selected === null
+                      ? ""
+                      : message === undefined
+                        ? friendlyName(selected, authoredSource)
+                        : selectedPart}
                   </span>
                 </>
               )}
             </div>
-            {selected !== null && (repeat !== undefined || !selected.authored) && (
-              <span
-                data-testid="inspector.selection-badge"
-                className="bg-muted text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums"
-              >
-                {selected.authored ? repeat : "Generated"}
-              </span>
-            )}
+            {message === undefined &&
+              selected !== null &&
+              (repeat !== undefined || !selected.authored) && (
+                <span
+                  data-testid="inspector.selection-badge"
+                  className="bg-muted text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums"
+                >
+                  {selected.authored ? repeat : "Generated"}
+                </span>
+              )}
             {!embedded && (
               <Tip label="Collapse inspector" side="bottom">
                 <Button
@@ -483,7 +518,12 @@ export function Inspector({
             <div className="samva-inspector-content pb-4">
               {scope === "document" && <DocumentInspector checks={checks} />}
               {scope === "envelope" && <EnvelopeInspector />}
-              {selected !== null && <ElementInspector selection={selected} />}
+              {selected !== null &&
+                (message === undefined ? (
+                  <ElementInspector selection={selected} />
+                ) : (
+                  <MessageElementInspector message={message} selection={selected} />
+                ))}
             </div>
           </ScrollArea.Viewport>
           <ScrollArea.Scrollbar

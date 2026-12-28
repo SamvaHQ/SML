@@ -1,5 +1,5 @@
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
-import type { EmailElementSelection } from "@samva/markup/edit";
+import type { EmailElementSelection, SourceReplacement, TemplateTrace } from "@samva/markup/edit";
 import type { RenderedWhatsAppMessage } from "@samva/markup/render";
 import { Data } from "effect";
 
@@ -12,7 +12,7 @@ import { Data } from "effect";
  * carry it on the {@link EditorHost} they construct; the editor reads it to fail
  * loudly on a contract mismatch instead of silently mis-rendering.
  */
-export const contractVersion = "2026-12-28.1" as const;
+export const contractVersion = "2026-12-28.2" as const;
 
 export type TemplateChannel = "email" | "sms" | "whatsapp";
 
@@ -170,6 +170,25 @@ interface ChannelContent<TRender> {
   readonly render: TRender | null;
   /** Compile findings for this build. */
   readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
+  /** Where the message's words come from, for a message of an HTML project. */
+  readonly message?: MessageSource | undefined;
+}
+
+/**
+ * The source behind one HTML message at the build its render was taken from. With it the editor
+ * says who owns each value the message shows and which other messages share a file. A host that
+ * keeps the last good render of a message that stopped compiling keeps this with it.
+ */
+export interface MessageSource {
+  /** The message's id in its project, as `sml check` and `sml edit` name it. */
+  readonly template: string;
+  /** The folder it shares with the same message in other channels. */
+  readonly family?: string | undefined;
+  readonly trace: TemplateTrace;
+  /** The text files it reads, by project-relative path. */
+  readonly files: Readonly<Record<string, string>>;
+  /** For every file it reads, the ids of the messages that read it, this one included. */
+  readonly readers: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
 interface EmailContent extends ChannelContent<EmailRender> {
@@ -545,6 +564,98 @@ export interface AsyncThemeApi {
   tokens(): Promise<ThemeTokens>;
 }
 
+/** An edit of one file of an HTML project, bound to the revision of the message it was read from. */
+export type ProjectEdit = {
+  /** {@link MessageSource.template} and its trace's revision. */
+  readonly template: string;
+  readonly revision: RevisionToken;
+  /** A file that message reads. */
+  readonly file: string;
+} & (
+  | { readonly replacements: ReadonlyArray<SourceReplacement> }
+  /** New bytes for an image or font. */
+  | { readonly content: Uint8Array }
+);
+
+/** One difference a reader would meet. A side that is absent was added or removed. */
+export interface MessageChange {
+  readonly part: "subject" | "preheader" | "text" | "link" | "image" | "appearance";
+  readonly before?: string | undefined;
+  readonly after?: string | undefined;
+}
+
+/** A message whose files an edit changes, with the examples that come out differently. */
+export interface EditedMessage {
+  readonly id: string;
+  readonly channel: TemplateChannel;
+  readonly examples: ReadonlyArray<{
+    readonly name: string;
+    readonly changes: ReadonlyArray<MessageChange>;
+  }>;
+}
+
+export type ProjectEditResult =
+  | {
+      readonly ok: true;
+      /** The file it changes. */
+      readonly file: string;
+      readonly templates: ReadonlyArray<EditedMessage>;
+      /** The open document's revision once it is made; the current one for a plan. */
+      readonly rev: RevisionToken;
+    }
+  | {
+      readonly ok: false;
+      /** `stale`: the files moved on. `refused`: it would break a message or name nothing. */
+      readonly kind: "stale" | "refused";
+      readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
+    };
+
+/** One edit the project can step back over or make again. */
+export interface ProjectHistoryStep {
+  readonly file: string;
+  /** When it was made, as an ISO time. */
+  readonly at: string;
+}
+
+export interface ProjectHistory {
+  readonly undo?: ProjectHistoryStep | undefined;
+  readonly redo?: ProjectHistoryStep | undefined;
+}
+
+/** An earlier state of the open message the host still holds. */
+export interface EarlierMessage {
+  readonly revision: RevisionToken;
+  /** When it was first seen, as an ISO time. */
+  readonly at: string;
+}
+
+/** An earlier message and the open one, both given the example on screen. */
+export interface MessageComparison {
+  /** Null when the earlier message cannot take this example. */
+  readonly before: EmailRender | SmsRender | WhatsAppRender | null;
+  readonly changes: ReadonlyArray<MessageChange>;
+}
+
+/**
+ * Edits of the HTML project a message belongs to, in whichever file owns the change. A host that
+ * offers it keeps the one edit history, so undo covers every file, survives a reload and refuses to
+ * step over a newer change. The document that follows an edit arrives on the change stream as `self`.
+ */
+export interface AsyncProjectApi {
+  /** Check an edit and say what it would change, without making it. */
+  plan(edit: ProjectEdit): Promise<ProjectEditResult>;
+  apply(edit: ProjectEdit): Promise<ProjectEditResult>;
+  undo(): Promise<ProjectEditResult>;
+  redo(): Promise<ProjectEditResult>;
+  history(): Promise<ProjectHistory>;
+  /** The earlier states of the open message, newest first. */
+  earlier(): Promise<ReadonlyArray<EarlierMessage>>;
+  compare(input: {
+    readonly revision: RevisionToken;
+    readonly fixture: FixtureName;
+  }): Promise<MessageComparison>;
+}
+
 interface AsyncEditorHostCapabilities {
   readonly contractVersion: typeof contractVersion;
   readonly sourceAccess: "editable" | "readonly";
@@ -555,6 +666,7 @@ interface AsyncEditorHostCapabilities {
   readonly lifecycle?: Capability<AsyncLifecycleApi> | undefined;
   readonly versions?: Capability<AsyncVersionsApi> | undefined;
   readonly theme?: Capability<AsyncThemeApi> | undefined;
+  readonly project?: Capability<AsyncProjectApi> | undefined;
   readonly telemetry?: ((event: EditorEvent) => void) | undefined;
   /**
    * Render the open document for one target. A host that renders the web page offers it; the

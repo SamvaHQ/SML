@@ -14,8 +14,13 @@ import type {
   AsyncEditorHost,
   AsyncFixtureApi,
   AsyncLifecycleApi,
+  AsyncProjectApi,
   AsyncVersionsApi,
+  EarlierMessage,
   EditorEvent,
+  ProjectEdit,
+  ProjectEditResult,
+  ProjectHistory,
 } from "@samva/editor/host";
 import { DocumentUnavailable, isPageRender } from "@samva/editor/host";
 import {
@@ -35,6 +40,7 @@ import {
   type EmailOutline,
 } from "../chrome/email-outline";
 import { friendlyName, occurrenceNote } from "../chrome/friendly";
+import type { MessageOutline } from "../chrome/message-outline";
 import {
   type SizeSource,
   deriveDocumentState,
@@ -45,6 +51,13 @@ import {
   withAuthoredSource,
 } from "./derive";
 import { markdownEdit } from "./markdown-edit";
+import {
+  createProjectEdits,
+  type ProjectComparison,
+  type ProjectEdits,
+  type ProjectNotice,
+  type ValueDraft,
+} from "./project";
 import { createEditorSpine, type EditorSpine } from "./spine";
 import { correspondingPath } from "./target-map";
 import {
@@ -105,6 +118,16 @@ const RIGHT_MAX = 440;
  * How a click on the email reads: point the assistant at an element, edit it in Design, or drop
  * a pin for the next message.
  */
+/** The device appearance a preview is drawn for. */
+export type PreviewScheme = "light" | "dark";
+
+/** A position in one of the files the open message reads. */
+export interface SourcePlace {
+  readonly file: string;
+  readonly start: number;
+  readonly end: number;
+}
+
 export type CanvasMode = "point" | "design" | "pin";
 
 /** The preview before the first Design edit since the last saved version, which Compare shows. */
@@ -373,7 +396,20 @@ export interface EditorActions {
   }) => void;
   readonly undo: () => void;
   readonly redo: () => void;
-  readonly openSource: () => void;
+  /** Check an edit of any file of the message's project, and learn which messages it changes. */
+  readonly planProjectEdit: (edit: ProjectEdit) => Promise<ProjectEditResult>;
+  /** Make that edit. The outcome also shows as {@link EditorState.projectNotice}. */
+  readonly applyProjectEdit: (edit: ProjectEdit) => Promise<ProjectEditResult>;
+  readonly dismissProjectNotice: () => void;
+  /** Keep or drop the unsaved text of one value of the message. */
+  readonly setValueDraft: (id: string, draft: ValueDraft | undefined) => void;
+  /** Show the source, at a place in one of the message's files when one is given. */
+  readonly openSource: (place?: SourcePlace) => void;
+  readonly showSourceFile: (file: string) => void;
+  /** Compare the message with an earlier state of it, or stop comparing with null. */
+  readonly compareWith: (revision: RevisionToken | null) => void;
+  /** Show the preview as a light or dark device draws it, or as this one does with null. */
+  readonly setPreviewScheme: (scheme: PreviewScheme | null) => void;
   /**
    * Point the assistant at the selected element, at one of its origins, and bring the chat into
    * view. In Design and pin mode this is the only way a selection reaches the assistant.
@@ -513,7 +549,26 @@ export interface EditorState {
     readonly after: string;
     readonly key?: string | undefined;
   }[];
+  readonly projectCapability: Capability<AsyncProjectApi> | undefined;
+  /**
+   * What the host's edit history can step over; null when the host keeps none and the two
+   * histories above are the ones undo uses.
+   */
+  readonly projectHistory: ProjectHistory | null;
+  /** An edit of the project is being made; the document waits for it. */
+  readonly projectBusy: boolean;
+  readonly projectNotice: ProjectNotice | null;
+  /** Unsaved text of the message's values, kept while the author looks at something else. */
+  readonly valueDrafts: ReadonlyMap<string, ValueDraft>;
+  /** The earlier states of the message the host still holds, newest first. */
+  readonly earlierMessages: ReadonlyArray<EarlierMessage>;
+  /** The earlier state the canvas shows beside the message; null when it compares nothing. */
+  readonly comparison: ProjectComparison | null;
   readonly workspaceView: "visual" | "source";
+  /** The file and position the source was last asked to show. */
+  readonly sourcePlace: SourcePlace | null;
+  /** The file of the message the source shows; null for the message's own. */
+  readonly sourceFile: string | null;
   // ── document (derived fields computed IN transitions, never in effects/memos)
   readonly doc: EditorDocument | null;
   /**
@@ -532,6 +587,8 @@ export interface EditorState {
   readonly render: EmailRender | null;
   /** The tree of the current render. Null for a non-email document or an unbuilt entry. */
   readonly outline: EmailOutline | null;
+  /** The parts a reader meets, for an email of an HTML project; null for any other. */
+  readonly messageOutline: MessageOutline | null;
   readonly sizeKb: number;
   /** Whether {@link sizeKb} measures the email as sent or the preview HTML. */
   readonly sizeSource: SizeSource;
@@ -548,6 +605,8 @@ export interface EditorState {
   readonly pageAvailable: boolean;
   /** The surface the canvas previews. */
   readonly previewTarget: RenderTarget;
+  /** The appearance the preview is drawn in; null follows the device the editor is on. */
+  readonly previewScheme: PreviewScheme | null;
   /** The web page for the current revision and fixture; null until the host has rendered it. */
   readonly pageRender: PageRender | null;
   /** The last web page render failed; null when clear. */
@@ -677,6 +736,7 @@ export const createEditorBundle = (
   // The spine is wired after the store below; nothing dereferences it until an
   // action or the provider's open effect fires, both post-creation.
   let spine!: EditorSpine;
+  let projectEdits: ProjectEdits | undefined;
   let userSelectListener: ((selection: UserSelection) => void) | undefined;
   let pinsListener: ((pins: ReadonlyArray<EditorPin>) => void) | undefined;
   let pinSequence = 0;
@@ -722,6 +782,7 @@ export const createEditorBundle = (
     host.access !== "editable" ||
     state.doc?.access.kind === "readonly" ||
     state.lifecycleBusy ||
+    state.projectBusy ||
     state.previewRefreshing;
 
   const sourceEditableFor = (document: EditorDocument | null): boolean =>
@@ -1140,6 +1201,7 @@ export const createEditorBundle = (
     };
     const history = (direction: "undo" | "redo"): void => {
       const state = get();
+      if (projectEdits !== undefined) return projectEdits.step(direction);
       if (gated(state) || !state.sourceEditable || state.conflict || state.doc === null) return;
       const entries = direction === "undo" ? state.undoHistory : state.redoHistory;
       const entry = entries.at(-1);
@@ -1263,12 +1325,33 @@ export const createEditorBundle = (
           ...revealedChat(),
         });
       },
-      openSource: () => {
-        set({ workspaceView: "source" });
+      openSource: (place) => {
+        set({
+          workspaceView: "source",
+          ...(place === undefined ? {} : { sourcePlace: place, sourceFile: place.file }),
+        });
         actions.openWorkTab("source");
       },
       undo: () => history("undo"),
       redo: () => history("redo"),
+      planProjectEdit: (edit) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.plan(edit),
+      applyProjectEdit: (edit) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.apply(edit),
+      dismissProjectNotice: () => set({ projectNotice: null }),
+      setValueDraft: (id, draft) => {
+        const valueDrafts = new Map(get().valueDrafts);
+        if (draft === undefined) valueDrafts.delete(id);
+        else valueDrafts.set(id, draft);
+        set({ valueDrafts });
+      },
+      showSourceFile: (sourceFile) => set({ sourceFile, sourcePlace: null }),
+      compareWith: (revision) => projectEdits?.compareWith(revision),
+      setPreviewScheme: (previewScheme) => set({ previewScheme }),
       applySourceEdit: (input) => {
         const state = get();
         if (gated(state) || !state.sourceEditable || state.conflict || state.doc === null) return;
@@ -1818,6 +1901,8 @@ export const createEditorBundle = (
           leftCollapsed: true,
           rightCollapsed: true,
           canvasZoom: "fit",
+          // A phone shows the email as a phone would, at a size that can be read.
+          ...(mode === "narrow" ? { previewDevice: "mobile" as const } : {}),
         });
       },
 
@@ -2007,6 +2092,15 @@ export const createEditorBundle = (
       assistantOriginIndex: 0,
       undoHistory: [],
       redoHistory: [],
+      projectCapability: host.project,
+      projectHistory: host.project?.status === "ready" ? {} : null,
+      projectBusy: false,
+      projectNotice: null,
+      valueDrafts: new Map(),
+      earlierMessages: [],
+      comparison: null,
+      sourcePlace: null,
+      sourceFile: null,
       workspaceView: "visual",
       doc: null,
       pendingAuthoredSource: null,
@@ -2016,6 +2110,7 @@ export const createEditorBundle = (
       readonlyReason: null,
       render: null,
       outline: null,
+      messageOutline: null,
       sizeKb: 0,
       sizeSource: "preview",
       checks: options.hostChecks,
@@ -2027,6 +2122,7 @@ export const createEditorBundle = (
       fixtureCapability: host.fixtures,
       pageAvailable: host.render !== undefined,
       previewTarget: "email",
+      previewScheme: null,
       pageRender: null,
       pageError: null,
       fixtureBusy: false,
@@ -2192,6 +2288,16 @@ export const createEditorBundle = (
     // its Retry re-opens the session (the spine routes retrySave by liveness).
     onSessionError: (reason) => store.setState({ storageError: reason, previewRefreshing: false }),
   });
+
+  if (host.project?.status === "ready") {
+    const edits = createProjectEdits(host.project.api, store, spine);
+    projectEdits = edits;
+    // Every edit of a file the message reads moves its revision, whoever made it.
+    store.subscribe((state, previous) => {
+      if (state.doc?.rev !== previous.doc?.rev || state.doc?.fixture !== previous.doc?.fixture)
+        edits.refresh();
+    });
+  }
 
   store.subscribe((state, previous) => {
     if (state.pins !== previous.pins) pinsListener?.(state.pins);

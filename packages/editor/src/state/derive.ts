@@ -3,6 +3,7 @@ import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { EmailElementSelection, ProfileGuard } from "@samva/markup/edit";
 
 import { emailOutline, type EmailOutline } from "../chrome/email-outline";
+import { messageOutline, type MessageOutline } from "../chrome/message-outline";
 import { DOCUMENT_SELECTION, type CheckItem, type EditorSelection } from "./types";
 
 // ── Document derivation ──────────────────────────────────────────────────────
@@ -14,6 +15,8 @@ import { DOCUMENT_SELECTION, type CheckItem, type EditorSelection } from "./type
 export interface DerivedDocument {
   /** The tree of the current render; null for a non-email document or an unbuilt entry. */
   readonly outline: EmailOutline | null;
+  /** The parts a reader meets, for an email of an HTML project; null for any other. */
+  readonly messageOutline: MessageOutline | null;
   readonly sizeKb: number;
   /** Whether {@link sizeKb} measures the email as sent (host-reported) or the preview HTML. */
   readonly sizeSource: SizeSource;
@@ -46,15 +49,20 @@ export const documentSizeKb = (document: EditorDocument): number => {
 export const deriveDocumentState = (
   document: EditorDocument,
   hostChecks: ReadonlyArray<CheckItem>,
-): DerivedDocument => ({
-  outline:
-    document.channel === "email" && document.render !== null
-      ? emailOutline(document.render.selections)
-      : null,
-  sizeKb: documentSizeKb(document),
-  sizeSource: sizeSourceOf(document),
-  checks: documentChecks(document, hostChecks),
-});
+): DerivedDocument => {
+  const render = document.channel === "email" ? document.render : null;
+  const outline = render === null ? null : emailOutline(render.selections);
+  return {
+    outline,
+    messageOutline:
+      outline === null || render === null || document.message === undefined
+        ? null
+        : messageOutline(outline, document.message, render.html),
+    sizeKb: documentSizeKb(document),
+    sizeSource: sizeSourceOf(document),
+    checks: documentChecks(document, hostChecks),
+  };
+};
 
 // ── Selection reconciliation ─────────────────────────────────────────────────
 
@@ -143,7 +151,13 @@ export const withAuthoredSource = (
 /** What an edit of the open entry is checked against. */
 export const entryGuard = (document: EditorDocument): ProfileGuard => ({
   entry: document.origin.file,
-  files: document.channel === "email" ? document.components : undefined,
+  files:
+    (document.channel === "email" ? document.components : undefined) ??
+    (document.message === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(document.message.files).filter(([path]) => path.startsWith("components/")),
+        )),
 });
 
 /** Apply the host's build, preserving any newer unsaved source over an earlier acknowledgment. */
@@ -171,6 +185,7 @@ export const withDocumentChange = (
     preview: change.preview,
     render: change.render,
     diagnostics: change.diagnostics,
+    message: change.message,
     ...(change.channel === "email"
       ? { incompatibilities: change.incompatibilities, components: change.components }
       : {}),

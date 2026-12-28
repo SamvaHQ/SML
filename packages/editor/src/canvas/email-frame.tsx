@@ -111,9 +111,9 @@ export interface EmailFrameProps {
   readonly html: string;
   readonly width: number;
   /**
-   * Simulate `prefers-color-scheme` for the email (preview overlay): force the
+   * Simulate `prefers-color-scheme` for the email: force the
    * rendered dark rules on ("dark") or off ("light") regardless of the OS theme.
-   * Omit on the editing canvas so it follows the OS.
+   * Omit it to follow the OS.
    */
   readonly forceColorScheme?: "light" | "dark" | undefined;
   /** Chrome portalled above the document — the selection outline and its label. */

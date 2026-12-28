@@ -19,10 +19,11 @@ const zoomSamples = (page: Page, frames: number) =>
   }, frames);
 
 test("fit zoom does not depend on whether the canvas scrolls", async ({ page }) => {
-  // Narrow enough that fit scales the desktop width down.
-  await page.setViewportSize({ width: 700, height: 2400 });
+  // Narrow enough that fit scales the desktop width down, which a narrow frame does not start at.
+  await page.setViewportSize({ width: 600, height: 2400 });
   await page.goto("/");
   await expect(page.locator("[data-editor-rendered]")).toHaveText("true");
+  await page.getByTestId("canvas.device.desktop").click();
   const column = page.locator("[data-canvas-zoom]");
   await expect(column).toHaveAttribute("data-canvas-zoom", "fit");
 
@@ -38,13 +39,13 @@ test("fit zoom does not depend on whether the canvas scrolls", async ({ page }) 
   // point to one zoom across many frames.
   let threshold = 1000;
   while (threshold > 360) {
-    await page.setViewportSize({ width: 700, height: threshold });
+    await page.setViewportSize({ width: 600, height: threshold });
     await zoomSamples(page, 2);
     if (await overflows()) break;
     threshold -= 20;
   }
   for (let height = threshold + 40; height >= threshold - 40; height -= 4) {
-    await page.setViewportSize({ width: 700, height });
+    await page.setViewportSize({ width: 600, height });
     const samples = await zoomSamples(page, 8);
     expect(new Set(samples), `zoom at height ${height}`).toEqual(new Set([unscrolled]));
   }

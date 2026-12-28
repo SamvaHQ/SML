@@ -14,8 +14,8 @@ import { useHotkeys } from "react-hotkeys-hook";
 
 import { SmsWorkspace } from "../channels/sms-workspace";
 import { WhatsAppWorkspace } from "../channels/whatsapp-workspace";
-import { cn } from "../lib/utils";
 import { useEditorStore, useEditorStoreApi } from "../state/context";
+import { redoAvailable, stepFile, undoAvailable } from "../state/project";
 import type { EditorLayoutMode } from "../state/store";
 import { Button } from "../ui/button";
 import type { EditorBrandSource } from "./brand-chip";
@@ -25,7 +25,7 @@ import {
   useContribution,
   type EditorContribution,
 } from "./contributions";
-import { SidebarLeft, SidebarRight } from "./editor-icons";
+import { Xmark } from "./editor-icons";
 import { EmailWorkspace } from "./email-workspace";
 import { downloadEmailHtml } from "./export-html";
 import { LifecycleSheet } from "./lifecycle-sheet";
@@ -33,6 +33,7 @@ import { usePart, type PartProps } from "./part";
 import { EditorPortalProvider } from "./portal-context";
 import { PreviewChromeProvider } from "./preview-context";
 import { PreviewOverlay } from "./preview-overlay";
+import { useRailFocus } from "./rail-focus";
 import { ShellChromeProvider, useShellChrome } from "./shell-context";
 import { StatusBar, type StatusBarProps } from "./statusbar";
 import {
@@ -42,7 +43,6 @@ import {
   type EditorBrand,
 } from "./theme-brand";
 import { TopBar, type TopBarActions } from "./topbar";
-import { Tip } from "./ui";
 import { AssistantShellProvider } from "./use-assistant";
 
 export interface EditorShellProps {
@@ -151,6 +151,61 @@ function StorageBanner() {
   );
 }
 
+/** How long a change that worked stays named before the notice clears itself. */
+const NOTICE_MS = 8000;
+
+/**
+ * What the last change came to, over the foot of the canvas: which file it was saved to and how
+ * many messages it reached, or why it was refused. A refusal stays until it is dismissed.
+ */
+function EditNotice() {
+  const notice = useEditorStore((state) => state.projectNotice);
+  const refusal = useEditorStore((state) =>
+    // A text or WhatsApp message says why beside its form.
+    state.doc?.channel === "email" ? state.sourceEditError : null,
+  );
+  const { dismissProjectNotice } = useEditorStore((state) => state.actions);
+  const passing = notice?.tone === "done" ? notice.id : null;
+  useEffect(() => {
+    if (passing === null) return;
+    const timer = setTimeout(dismissProjectNotice, NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [dismissProjectNotice, passing]);
+  const text = refusal ?? notice?.text ?? null;
+  const refused = refusal !== null || notice?.tone === "refused";
+  return (
+    <div
+      data-slot="editor-notice"
+      className="pointer-events-none absolute inset-x-3 bottom-16 z-30 flex justify-center"
+    >
+      {/* The live region is there before it says anything, so what it says is announced. */}
+      <div role={refused ? "alert" : "status"} className="contents">
+        {text !== null && (
+          <div
+            data-testid="editor.notice"
+            data-tone={refused ? "refused" : "done"}
+            className="border-border bg-popover text-popover-foreground pointer-events-auto flex max-w-xl items-center gap-2 rounded-lg border py-1.5 pr-1.5 pl-3 text-xs shadow-md"
+          >
+            {refused && <span className="bg-status-error size-1.5 shrink-0 rounded-full" />}
+            <span className="min-w-0">{text}</span>
+            {refusal === null && (
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Dismiss"
+                data-editor-control=""
+                onClick={dismissProjectNotice}
+              >
+                <Xmark />
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Direct channel dispatch keeps channel-specific editing rules explicit and exhaustive. */
 function ChannelWorkspace() {
   const doc = useEditorStore((state) => state.doc);
@@ -184,9 +239,10 @@ export function EditorRoot({
   const leftCollapsed = useEditorStore((state) => state.leftCollapsed);
   const rightCollapsed = useEditorStore((state) => state.rightCollapsed);
   const layoutMode = useEditorStore((state) => state.layoutMode);
-  const undoCount = useEditorStore((state) => state.undoHistory.length);
-  const redoCount = useEditorStore((state) => state.redoHistory.length);
-  const sourceEditable = useEditorStore((state) => state.sourceEditable);
+  const undoable = useEditorStore(undoAvailable);
+  const redoable = useEditorStore(redoAvailable);
+  const undoFile = useEditorStore((state) => stepFile(state, "undo"));
+  const redoFile = useEditorStore((state) => stepFile(state, "redo"));
   const doc = useEditorStore((state) => state.doc);
   const render = useEditorStore((state) => state.render);
   const pendingAuthoredSource = useEditorStore((state) => state.pendingAuthoredSource);
@@ -222,6 +278,7 @@ export function EditorRoot({
   const store = useEditorStoreApi();
   const idBase = useId();
   const frameRef = useRef<HTMLDivElement>(null);
+  useRailFocus(useCallback(() => frameRef.current, []));
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
 
   const canExport =
@@ -279,8 +336,8 @@ export function EditorRoot({
     adoptLifecycleSnapshot,
     undo,
     redo,
-    canUndo: sourceEditable && undoCount > 0,
-    canRedo: sourceEditable && redoCount > 0,
+    canUndo: undoable,
+    canRedo: redoable,
     preview: () => {
       setPreviewOpen(true);
       onPreview?.();
@@ -383,8 +440,10 @@ export function EditorRoot({
     onLifecycle: () => setLifecycleOpen(true),
     onUndo: undo,
     onRedo: redo,
-    canUndo: sourceEditable && undoCount > 0,
-    canRedo: sourceEditable && redoCount > 0,
+    canUndo: undoable,
+    canRedo: redoable,
+    undoFile,
+    redoFile,
     channelSwitcher: renderedChannelSwitcher,
     exportEnabled: exportable,
     renameEnabled,
@@ -484,58 +543,14 @@ export function EditorWorkspace(props: PartProps<"div", { readonly layout: Edito
                 }}
               />
             )}
-            {leftCollapsed && !assistantDocked && (
-              <RailToggle
-                label="Show layers and blocks"
-                testId="shell.show-left"
-                side="left"
-                onClick={toggleLeft}
-              />
-            )}
-            {rightCollapsed && !assistantDocked && (
-              <RailToggle
-                label="Show inspector"
-                testId="shell.show-right"
-                side="right"
-                onClick={toggleRight}
-              />
-            )}
             <ChannelWorkspace />
             <ConflictBanner />
             <StorageBanner />
+            {!assistantDocked && <EditNotice />}
           </>
         ),
       },
     },
-  );
-}
-
-/** A floating control that brings a collapsed standalone rail back. */
-function RailToggle({
-  label,
-  testId,
-  side,
-  onClick,
-}: {
-  readonly label: string;
-  readonly testId: string;
-  readonly side: "left" | "right";
-  readonly onClick: () => void;
-}) {
-  const Icon = side === "left" ? SidebarLeft : SidebarRight;
-  return (
-    <Tip label={label} side={side === "left" ? "right" : "left"}>
-      <Button
-        variant="outline"
-        size="icon-sm"
-        aria-label={label}
-        data-testid={testId}
-        onClick={onClick}
-        className={cn("absolute top-3 z-20 shadow-sm", side === "left" ? "left-3" : "right-3")}
-      >
-        <Icon className="size-4" />
-      </Button>
-    </Tip>
   );
 }
 

@@ -45,6 +45,14 @@ boundaries—not compiler transforms—provide render isolation.
   undo history; its first edit since the last saved version keeps `designBase` for Compare. While
   an edit is on its way to the preview, only an edit to the same `target` is taken: the render's
   origins still point into the held source for that element alone.
+- An HTML message (`doc.message`) is edited through the host's `project` capability, never by
+  writing its files another way: `planProjectEdit` before offering Save, `applyProjectEdit` bound
+  to `message.trace.revision`. The host owns that history, so `undoAvailable`/`redoAvailable` read
+  `projectHistory` when there is one and the local stacks otherwise. Text not saved yet lives in
+  `valueDrafts` with the text it replaces, so a change underneath it is shown, not overwritten.
+- `chrome/message-outline.ts` and `chrome/message-values.ts` are pure: the outline, the inspector
+  and the request copied for an agent read the same answers. Say who owns a value and who else reads
+  its file there, not in a component.
 - The store owns saving a version (`saveVersion`) and the save status (`saveStatus`), which the
   status bar, ⌘/Ctrl+S and the assistant's `saveVersion` and `workspace.version` all read. A
   revision the host mints for the source already on screen (a saved version, an ack after its
@@ -67,6 +75,11 @@ boundaries—not compiler transforms—provide render isolation.
   Every view beyond Preview (Source, Design, Review, Checks) is a work-pane tab, so each is
   reachable at every frame width. Open a view through the store's `openWorkTab`, and reveal the
   host's review through `openReview`, never by writing layout state from a component.
+- Without an assistant the top bar owns the Visual | Source switch, the save state and the one undo
+  pair; the preview bar owns target, width, appearance, example and compare, and folds the rest into
+  its More menu for an HTML message. Do not add a second bar.
+- A rail that closes gives focus back to its toggle (`chrome/rail-focus.ts`), and a control that
+  leaves with its action hands focus on before it goes.
 - The split needs 1280px of editor frame width (`layoutMode === "wide"`); below it the docked
   workspace is a Chat | Preview switch. Both layouts render one tree, so crossing the threshold
   never remounts the host's assistant. Measure against the frame, never the window.
@@ -102,6 +115,8 @@ never hard-coded. Host panels own their transport copy under the same rules.
 - Extend `tests/context.test.tsx` for subscription/render-isolation behavior,
   `tests/facade.test.ts` for the host facade lifecycle, and `tests/contract.test.ts` for the shapes the
   host contract refuses.
+- Test an HTML message on `tests/html-host.ts`, which compiles a small two-message project and keeps
+  its history as a real host does.
 
 Use the real `EditorProvider` with a controlled `AsyncEditorHost` in component tests; do not replace
 the package boundary with a second mock state model.

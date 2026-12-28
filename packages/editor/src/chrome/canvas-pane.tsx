@@ -28,6 +28,7 @@ import { useEditorStore, useEditorStoreApi } from "../state/context";
 import { correspondingPath } from "../state/target-map";
 import { CheckActions } from "./check-actions";
 import { CheckDetails } from "./check-details";
+import { ComparePane } from "./compare-pane";
 import { useContributions } from "./contributions";
 import { EditorDesignDock, EditorPinTray } from "./design-controls";
 import { FloatingDesignToolbar } from "./design-toolbar";
@@ -35,6 +36,7 @@ import { outlineAncestry, selectionLabel } from "./email-outline";
 import { EnvelopeCard } from "./envelope-card";
 import { nearestAuthored } from "./friendly";
 import { Inspector } from "./inspector";
+import { partName, placeInMessage } from "./message-outline";
 import { NodeContextMenu, type AncestorEntry } from "./node-context-menu";
 import { usePart, type PartProps } from "./part";
 import { EditorPreviewBar, PreviewNotice } from "./preview-bar";
@@ -87,6 +89,9 @@ export function CanvasPane({
     previewTarget,
     pageRender,
     pageError,
+    previewScheme,
+    comparing,
+    narrow,
   } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
@@ -103,6 +108,9 @@ export function CanvasPane({
       previewTarget: state.pageAvailable ? state.previewTarget : "email",
       pageRender: state.pageRender,
       pageError: state.pageError,
+      previewScheme: state.previewScheme,
+      comparing: state.comparison !== null,
+      narrow: state.layoutMode === "narrow",
     })),
   );
   const store = useEditorStoreApi();
@@ -130,6 +138,14 @@ export function CanvasPane({
   const selected =
     selection.kind === "element" ? (outline?.index.get(selection.instancePath) ?? null) : null;
   const designing = canvasMode === "design";
+  const selectedPart = useEditorStore((state) =>
+    selected === null || state.outline === null || state.messageOutline === null
+      ? undefined
+      : partName(
+          placeInMessage(state.outline, state.messageOutline, state.render?.html ?? "", selected)
+            .part,
+        ),
+  );
   // A click drops a pin in pin mode and selects otherwise. The mode is read when the click lands,
   // so the frame's listeners never re-attach as it changes.
   const onFrameSelect = useCallback(
@@ -159,18 +175,20 @@ export function CanvasPane({
   );
 
   const deviceWidth = previewDevice === "mobile" ? MOBILE_WIDTH : DESKTOP_WIDTH;
+  /** The backdrop beside the email: the `px-10` below, or `px-3` on a phone. */
+  const gutter = narrow ? 12 : 40;
   useLayoutEffect(() => {
     const workspace = workspaceRef.current;
     if (workspace === null || typeof ResizeObserver === "undefined") return;
     const update = () => {
-      const available = Math.max(240, workspace.clientWidth - 80);
+      const available = Math.max(240, workspace.clientWidth - 2 * gutter);
       setFitScale(Math.min(1, Math.max(0.5, available / deviceWidth)));
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(workspace);
     return () => observer.disconnect();
-  }, [deviceWidth]);
+  }, [deviceWidth, gutter]);
   const scale = canvasZoom === "fit" ? fitScale : canvasZoom / 100;
   const percent = scale * 100;
   // Gesture handlers read the zoom on screen at event time, so neither the frame's listeners
@@ -336,6 +354,7 @@ export function CanvasPane({
         emailSelections={render.selections}
         width={deviceWidth}
         epoch={previewEpoch}
+        forceColorScheme={previewScheme ?? undefined}
         onSelect={onPageSelect}
         onZoomGesture={active ? onZoomGesture : undefined}
         canEditText={canEditPageText}
@@ -346,12 +365,18 @@ export function CanvasPane({
   // Compare shows the preview from before the staged edits, untouched by selection or pins.
   const emailFrame =
     beforeEdits !== null ? (
-      <EmailFrame html={beforeEdits.html} width={deviceWidth} epoch={previewEpoch} />
+      <EmailFrame
+        html={beforeEdits.html}
+        width={deviceWidth}
+        epoch={previewEpoch}
+        forceColorScheme={previewScheme ?? undefined}
+      />
     ) : render === null ? null : (
       <EmailFrame
         html={render.html}
         width={deviceWidth}
         epoch={previewEpoch}
+        forceColorScheme={previewScheme ?? undefined}
         onSelect={onFrameSelect}
         onHover={setHovered}
         onZoomGesture={active ? onZoomGesture : undefined}
@@ -362,6 +387,7 @@ export function CanvasPane({
             selected={canvasMode === "pin" ? null : selected}
             hovered={hovered}
             chip={!designing}
+            label={selectedPart}
             onSelectedGeometry={designing ? setSelectedGeometry : undefined}
             pins={overlayPins}
           />
@@ -384,7 +410,8 @@ export function CanvasPane({
           <PreviewNotice />
         </>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1">
+      {comparing && <ComparePane />}
+      <div className={cn("flex min-h-0 min-w-0 flex-1", comparing && "hidden")}>
         <div
           data-canvas-mode={canvasMode}
           className="samva-editor-workspace relative flex min-h-0 min-w-0 flex-1 flex-col"
@@ -414,7 +441,8 @@ export function CanvasPane({
             // Fit zoom reads this element's clientWidth; a stable gutter keeps that width
             // from moving when the zoomed email starts or stops overflowing.
             className={cn(
-              "samva-editor-scroll relative flex-1 [scrollbar-gutter:stable] overflow-auto px-10 pt-10 pb-24 [overflow-anchor:none]",
+              "samva-editor-scroll relative flex-1 [scrollbar-gutter:stable] overflow-auto px-10 pt-4 pb-24 [overflow-anchor:none]",
+              narrow && "px-3 pt-3",
               // Room to scroll the end of the email above the pin tray.
               (pins.length > 0 || canvasMode === "pin") && "pb-64",
             )}
@@ -427,13 +455,13 @@ export function CanvasPane({
             ) : (
               <div
                 className="mx-auto"
-                data-canvas-zoom={canvasZoom === "fit" ? "fit" : String(canvasZoom)}
-                style={{ width: deviceWidth, zoom: scale }}
+                style={{ width: deviceWidth * scale }}
                 // Stop the workspace's deselect handler so clicks inside the column keep
                 // their resolved selection (the envelope card and frame report their own
                 // target); only the bare backdrop drops to document scope.
                 onClick={(event) => event.stopPropagation()}
               >
+                {/* The envelope is the editor's own, so it stays readable whatever the zoom. */}
                 {!onWeb && <EnvelopeCard />}
                 {onWeb && pageSaveError !== null && (
                   <p
@@ -444,26 +472,31 @@ export function CanvasPane({
                     {pageSaveError}
                   </p>
                 )}
-                {frame === null ? (
-                  onWeb ? (
-                    <UnbuiltPage />
+                <div
+                  data-canvas-zoom={canvasZoom === "fit" ? "fit" : String(canvasZoom)}
+                  style={{ width: deviceWidth, zoom: scale }}
+                >
+                  {frame === null ? (
+                    onWeb ? (
+                      <UnbuiltPage />
+                    ) : (
+                      <UnbuiltCanvas />
+                    )
+                  ) : pointing || onWeb ? (
+                    frame
                   ) : (
-                    <UnbuiltCanvas />
-                  )
-                ) : pointing || onWeb ? (
-                  frame
-                ) : (
-                  <NodeContextMenu
-                    ancestors={contextAncestors}
-                    onSelect={select}
-                    portalContainer={portalContainer}
-                    anchor={contextAnchor ?? undefined}
-                    open={contextOpen}
-                    onOpenChange={(open) => setContextOpen(open && contextAncestors.length > 0)}
-                  >
-                    {frame}
-                  </NodeContextMenu>
-                )}
+                    <NodeContextMenu
+                      ancestors={contextAncestors}
+                      onSelect={select}
+                      portalContainer={portalContainer}
+                      anchor={contextAnchor ?? undefined}
+                      open={contextOpen}
+                      onOpenChange={(open) => setContextOpen(open && contextAncestors.length > 0)}
+                    >
+                      {frame}
+                    </NodeContextMenu>
+                  )}
+                </div>
               </div>
             )}
             {toolbarSelection !== null && (

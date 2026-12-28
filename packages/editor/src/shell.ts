@@ -22,6 +22,11 @@ export type { EditorRootProps, EditorRootState } from "./chrome/shell";
 export { EditorAssistantDock, type AssistantDockState } from "./chrome/assistant-rail";
 export { EditorCanvas, type CanvasState } from "./chrome/canvas-pane";
 export { EditorDivider, type DividerState } from "./chrome/resize";
+export {
+  EditorMessageSwitch,
+  type EditorMessageSwitchProps,
+  type MessageVariant,
+} from "./chrome/message-switch";
 export { EditorPaneSwitch, type EditorPaneSwitchState } from "./chrome/pane-switch";
 export { EditorPreviewBar, FixtureSelect as EditorFixtureSelect } from "./chrome/preview-bar";
 export type { PreviewBarState } from "./chrome/preview-bar";
@@ -30,6 +35,7 @@ export type { TopBarState } from "./chrome/topbar";
 export { VersionPicker as EditorVersionPicker } from "./chrome/version-picker";
 export { AddViewItems as EditorAddViewItems, EditorWorkPane } from "./chrome/work-pane";
 export type { WorkPaneState } from "./chrome/work-pane";
+export { EditorViewSwitch, type ViewSwitchState } from "./channels/workspace-ui";
 export { EditorZoomControl, type ZoomControlState } from "./chrome/zoom-control";
 export {
   EditorCanvasModeSwitch,

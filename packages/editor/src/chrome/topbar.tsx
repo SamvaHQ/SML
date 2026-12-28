@@ -1,9 +1,10 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { EditorViewSwitch } from "../channels/workspace-ui";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
-import type { EditorLayoutMode } from "../state/store";
+import { saveStatus, type EditorLayoutMode } from "../state/store";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -16,7 +17,7 @@ import {
 import { Separator } from "../ui/separator";
 import { BrandChip, type EditorBrandSource } from "./brand-chip";
 import { useContribution } from "./contributions";
-import { ChevronLeft, Download, Eye, MoreHorizontal } from "./editor-icons";
+import { ChevronLeft, Download, Eye, MoreHorizontal, Redo, Undo } from "./editor-icons";
 import { downloadEmailHtml } from "./export-html";
 import { EditorPaneSwitch } from "./pane-switch";
 import { usePart, type PartProps } from "./part";
@@ -39,6 +40,9 @@ export interface TopBarActions {
   readonly onRedo?: (() => void) | undefined;
   readonly canUndo?: boolean | undefined;
   readonly canRedo?: boolean | undefined;
+  /** What each step would change, when it is not simply the open file. */
+  readonly undoFile?: string | undefined;
+  readonly redoFile?: string | undefined;
   readonly onPreview?: (() => void) | undefined;
   readonly onLifecycle?: (() => void) | undefined;
   /** Host-owned controls rendered beside the document name in place of the static channel badge. */
@@ -54,6 +58,61 @@ export interface TopBarActions {
   readonly onUseBrand?: ((brand: EditorBrand) => Promise<void>) | undefined;
 }
 
+const stepLabel = (step: "Undo" | "Redo", file: string | undefined): string =>
+  file === undefined ? step : `${step} the change to ${file}`;
+
+function HistoryButton({
+  label,
+  testId,
+  enabled,
+  onStep,
+  children,
+}: {
+  readonly label: string;
+  readonly testId: string;
+  readonly enabled: boolean;
+  readonly onStep: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Tip label={label}>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        data-testid={testId}
+        data-editor-control=""
+        onClick={onStep}
+        disabled={!enabled}
+      >
+        {children}
+      </Button>
+    </Tip>
+  );
+}
+
+/** Whether the project on disk holds what the editor shows. */
+function SaveNote() {
+  const text = useEditorStore((state) => {
+    if (state.projectBusy) return "Saving…";
+    const status = saveStatus(state);
+    if (status.kind === "failed") return "Not saved";
+    return status.kind === "saving" ? "Saving…" : "Saved";
+  });
+  return (
+    <span
+      aria-live="polite"
+      data-testid="topbar.save-note"
+      className={cn(
+        "text-muted-foreground px-1.5 text-xs",
+        text === "Not saved" && "text-status-error",
+      )}
+    >
+      {text}
+    </span>
+  );
+}
+
 export function TopBar({
   leading,
   extraActions,
@@ -62,6 +121,8 @@ export function TopBar({
   onRedo,
   canUndo = false,
   canRedo = false,
+  undoFile,
+  redoFile,
   onPreview,
   onLifecycle,
   channelSwitcher,
@@ -85,6 +146,7 @@ export function TopBar({
     renameActive,
     metadataError,
     layoutMode,
+    savesToProject,
   } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
@@ -96,6 +158,7 @@ export function TopBar({
       renameActive: state.renameActive,
       metadataError: state.metadataError,
       layoutMode: state.layoutMode,
+      savesToProject: state.projectHistory !== null,
     })),
   );
   const { rename, setRenameActive } = useEditorStore((state) => state.actions);
@@ -136,8 +199,11 @@ export function TopBar({
 
   const docked = useContribution("rail.assistant") !== undefined;
   const narrow = layoutMode === "narrow";
-  // Undo, Redo, Preview and Export fold into one menu once the bar cannot hold them as buttons.
+  // Export folds into a menu once the bar cannot hold it as a button; on a phone the rest joins it.
   const folded = compact;
+  const menuHolds = narrow || (folded && exportEnabled === true);
+  // Beside a docked chat an email's source is a tab of the work pane.
+  const viewSwitch = !docked || messageChannel;
   const canPublish =
     lifecycleCapability?.status === "ready" && lifecycleCapability.api.publish !== undefined;
   const lifecycle =
@@ -195,7 +261,7 @@ export function TopBar({
                       {narrow ? null : "Templates"}
                     </Button>
                   </Tip>
-                  <Separator orientation="vertical" className="mx-0.5 h-4!" />
+                  {!narrow && <Separator orientation="vertical" className="mx-0.5 h-4!" />}
                 </>
               )}
               <span
@@ -241,10 +307,12 @@ export function TopBar({
                   {metadataError}
                 </span>
               )}
-              {narrow ? null : channelSwitcher === undefined ? (
-                <span data-slot="editor-top-bar-channel" className={cn(chipClass, "capitalize")}>
-                  {doc?.channel ?? "email"}
-                </span>
+              {channelSwitcher === undefined ? (
+                narrow ? null : (
+                  <span data-slot="editor-top-bar-channel" className={cn(chipClass, "capitalize")}>
+                    {doc?.channel ?? "email"}
+                  </span>
+                )
               ) : (
                 <div
                   className={cn(
@@ -269,6 +337,7 @@ export function TopBar({
               )}
             </div>
 
+            {viewSwitch && <EditorViewSwitch />}
             {docked && layoutMode !== "wide" && emailChrome && (
               <EditorPaneSwitch
                 compact={narrow}
@@ -280,29 +349,26 @@ export function TopBar({
               data-slot="editor-top-bar-actions"
               className={cn("flex shrink-0 items-center justify-end gap-1", !folded && "flex-1")}
             >
-              {!folded && onUndo !== undefined && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-testid="topbar.undo"
-                  data-editor-control=""
-                  onClick={onUndo}
-                  disabled={!canUndo}
+              {savesToProject && !narrow && <SaveNote />}
+              {!narrow && onUndo !== undefined && (
+                <HistoryButton
+                  label={stepLabel("Undo", undoFile)}
+                  testId="topbar.undo"
+                  enabled={canUndo}
+                  onStep={onUndo}
                 >
-                  Undo
-                </Button>
+                  <Undo />
+                </HistoryButton>
               )}
-              {!folded && onRedo !== undefined && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  data-testid="topbar.redo"
-                  data-editor-control=""
-                  onClick={onRedo}
-                  disabled={!canRedo}
+              {!narrow && onRedo !== undefined && (
+                <HistoryButton
+                  label={stepLabel("Redo", redoFile)}
+                  testId="topbar.redo"
+                  enabled={canRedo}
+                  onStep={onRedo}
                 >
-                  Redo
-                </Button>
+                  <Redo />
+                </HistoryButton>
               )}
               {!folded && messageChannel && <FixtureSelect testId="topbar.fixture" />}
               {!folded && <Separator orientation="vertical" className="mx-1 h-4!" />}
@@ -341,7 +407,7 @@ export function TopBar({
               )}
               {!narrow && extraActions}
               {folded && messageChannel && <FixtureSelect testId="topbar.fixture" />}
-              {folded && (
+              {menuHolds && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     render={
@@ -356,25 +422,27 @@ export function TopBar({
                   >
                     <MoreHorizontal />
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48">
-                    {onUndo !== undefined && (
+                  <DropdownMenuContent align="end" className="w-60">
+                    {narrow && onUndo !== undefined && (
                       <DropdownMenuItem
                         data-testid="topbar.undo"
                         data-editor-control=""
                         disabled={!canUndo}
                         onClick={onUndo}
                       >
-                        Undo
+                        <Undo />
+                        {stepLabel("Undo", undoFile)}
                       </DropdownMenuItem>
                     )}
-                    {onRedo !== undefined && (
+                    {narrow && onRedo !== undefined && (
                       <DropdownMenuItem
                         data-testid="topbar.redo"
                         data-editor-control=""
                         disabled={!canRedo}
                         onClick={onRedo}
                       >
-                        Redo
+                        <Redo />
+                        {stepLabel("Redo", redoFile)}
                       </DropdownMenuItem>
                     )}
                     {narrow && <DropdownMenuSeparator />}

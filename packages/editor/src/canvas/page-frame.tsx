@@ -15,6 +15,8 @@ export interface PageFrameProps {
   readonly width: number;
   readonly epoch?: number | undefined;
   /** A click on the page, as the page's own instance path (null outside any element). */
+  /** Draw the page for a light or dark device whichever one the editor is on. */
+  readonly forceColorScheme?: "light" | "dark" | undefined;
   readonly onSelect: (pagePath: string | null) => void;
   readonly onZoomGesture?: EmailFrameProps["onZoomGesture"];
   /** Whether the text of the page element at this path can be edited in place. */
@@ -36,6 +38,7 @@ export const PageFrame = ({
   emailSelections,
   width,
   epoch,
+  forceColorScheme,
   onSelect,
   onZoomGesture,
   canEditText,
@@ -56,6 +59,7 @@ export const PageFrame = ({
       html={page.html}
       width={width}
       epoch={epoch}
+      forceColorScheme={forceColorScheme}
       title="Web page canvas"
       testId="canvas.page-frame"
       onSelect={onSelect}

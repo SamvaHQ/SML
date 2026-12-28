@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
+import { redoAvailable, undoAvailable } from "../state/project";
 import type { CanvasMode } from "../state/store";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -130,8 +131,8 @@ export interface DesignDockState extends Record<string, unknown> {
 export function EditorDesignDock(props: PartProps<"div", DesignDockState>) {
   const { canUndo, canRedo, compare, comparable } = useEditorStore(
     useShallow((state) => ({
-      canUndo: state.sourceEditable && state.undoHistory.length > 0,
-      canRedo: state.sourceEditable && state.redoHistory.length > 0,
+      canUndo: undoAvailable(state),
+      canRedo: redoAvailable(state),
       compare: state.designCompare,
       comparable: state.designBase?.render != null,
     })),
