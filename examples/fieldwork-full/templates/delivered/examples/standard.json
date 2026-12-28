@@ -1,0 +1,11 @@
+{
+  "customer": {
+    "firstName": "Mina"
+  },
+  "order": {
+    "number": "FW-2841"
+  },
+  "delivery": {
+    "photoUrl": "https://example.com/photos/a93.jpg"
+  }
+}

@@ -1,0 +1,11 @@
+<title>{{ strings.reset.subject }}</title>
+<meta name="preheader" content="{{ view.until }}" />
+
+<brand-email>
+  <h1>{{ strings.reset.title }}</h1>
+  <p>{{ strings.reset.asked }} {{ view.until }} {{ view.tries }}</p>
+
+  <primary-button data-bind-href="reset.url">{{ strings.reset.action }}</primary-button>
+
+  <p class="quiet">{{ strings.reset.ignore }}</p>
+</brand-email>

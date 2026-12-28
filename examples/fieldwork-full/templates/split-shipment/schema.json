@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["order"],
+  "additionalProperties": false,
+  "properties": {
+    "customer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "firstName": {
+          "type": "string"
+        }
+      }
+    },
+    "order": {
+      "$ref": "../../schemas/order.json"
+    }
+  }
+}

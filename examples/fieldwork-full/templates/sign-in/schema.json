@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "required": ["code"],
+  "additionalProperties": false,
+  "properties": {
+    "code": {
+      "type": "string",
+      "pattern": "^[0-9]{6}$",
+      "description": "Text, so a code keeps its leading zeros."
+    }
+  }
+}

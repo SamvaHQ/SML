@@ -1,0 +1,2 @@
+Fieldwork order {{ order.number }} travels in parts.
+Track it at https://example.com/t/{{ order.trackingId }}

@@ -1,0 +1,12 @@
+<title>Order {{ order.number }} ships in parts</title>
+<meta name="preheader" content="Each parcel travels on its own" />
+
+<brand-email>
+  <h1>Your gear is on its way</h1>
+  <p data-if="customer.firstName">Thanks, {{ customer.firstName }}.</p>
+  <p>Order {{ order.number }} travels in more than one parcel.</p>
+
+  <shipment-list data-bind-groups="view.shipments"></shipment-list>
+
+  <primary-button data-bind-href="order.trackingUrl">Track order</primary-button>
+</brand-email>

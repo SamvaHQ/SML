@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "description": "An order as the shop's system sends it.",
+  "required": ["number", "trackingId", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "number": {
+      "type": "string",
+      "pattern": "^FW-[0-9]+$"
+    },
+    "trackingId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "trackingUrl": {
+      "type": "string"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 120,
+      "items": {
+        "type": "object",
+        "required": ["id", "shipment", "name", "price"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "shipment": {
+            "type": "string",
+            "description": "The parcel the row travels in."
+          },
+          "name": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string",
+            "description": "The price as the shop shows it, currency included."
+          }
+        }
+      }
+    }
+  }
+}
