@@ -57,7 +57,9 @@ boundaries—not compiler transforms—provide render isolation.
   with the text it replaces, so it follows its words when others move and a change underneath it
   is shown, not overwritten. `state/written-places.ts` finds those words after a change by the
   values around them, never by offset: a draft that may be for another place asks before it can be
-  saved, and one whose words are gone shows on no other. Undo names the step the author was shown. A control that closes the
+  saved, and one whose words are gone shows on no other. A picked image waits in `pickedImages`
+  under the file it would replace, with the digest of the image it was picked over, until it is
+  saved, dropped or the document closes (`state/picked-images.ts`). Undo names the step the author was shown. A control that closes the
   document goes through the `leave` action, and one that holds typed text itself reports it with
   `useHeldText`, so leaving asks about it.
 - `chrome/message-outline.ts` and `chrome/message-values.ts` are pure: the outline, the inspector

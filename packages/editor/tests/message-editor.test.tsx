@@ -19,7 +19,7 @@ import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
 import type { EditorStore } from "../src/state/store";
 import { stubFrame } from "./frame";
-import { BUTTON, FRAME, htmlProjectEditor, PARCEL, USUAL } from "./html-host";
+import { BUTTON, FRAME, htmlProjectEditor, MARK, PARCEL, USUAL } from "./html-host";
 
 // The host compiles the project for real, which a busy machine does not finish within a second.
 configure({ asyncUtilTimeout: 10_000 });
@@ -39,12 +39,13 @@ const mounted = async (options?: Parameters<typeof htmlProjectEditor>[0]) => {
     store = useEditorStoreApi();
     return null;
   };
-  const view = render(
-    <EditorProvider host={editor.host}>
+  const shell = (host: typeof editor.host) => (
+    <EditorProvider host={host}>
       <Probe />
       <EditorShell />
-    </EditorProvider>,
+    </EditorProvider>
   );
+  const view = render(shell(editor.host));
   await waitFor(() => expect(store?.getState().messageOutline).not.toBeNull());
   const state = () => store!.getState();
   const select = (label: string, nth = 0) => {
@@ -62,7 +63,16 @@ const mounted = async (options?: Parameters<typeof htmlProjectEditor>[0]) => {
     );
     fireEvent.click(view.getByTestId("message-value.save"));
   };
-  return { editor, view, state, select, input, type, save };
+  /** Open another document in the same editor, as following a link in the project does. */
+  const open = async (host: typeof editor.host) => {
+    const before = store;
+    view.rerender(shell(host));
+    await waitFor(() => {
+      expect(store).not.toBe(before);
+      expect(state().messageOutline).not.toBeNull();
+    });
+  };
+  return { editor, view, state, select, input, type, save, open };
 };
 
 const has = (state: { render: { html: string } | null }, text: string): boolean =>
@@ -460,6 +470,222 @@ describe("editing an HTML message where it is written", () => {
     act(() => state().actions.leave(go));
     fireEvent.click(await view.findByTestId("editor.leave-dialog.leave"));
     expect(go).toHaveBeenCalledTimes(2);
+  });
+
+  describe("with a picked image", () => {
+    const OURS = new Uint8Array([137, 80, 78, 71, 7]);
+    const THEIRS = new Uint8Array([137, 80, 78, 71, 8]);
+    const picture = (content = OURS, name = "ours.png") =>
+      new File([content.slice()], name, { type: "image/png" });
+    /** A picture the browser reads only when it is told to. */
+    const slowPicture = (content = OURS, name = "slow.png") => {
+      const { promise, resolve, reject } = Promise.withResolvers<ArrayBuffer>();
+      const file = picture(content, name);
+      file.arrayBuffer = () => promise;
+      return {
+        file,
+        read: () => act(async () => resolve(content.slice().buffer)),
+        fail: () => act(async () => reject(new Error("gone"))),
+      };
+    };
+    const started = async () => {
+      const live = new Set<string>();
+      let made = 0;
+      vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
+        made += 1;
+        live.add(`blob:${made}`);
+        return `blob:${made}`;
+      });
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation((url) => void live.delete(url));
+      const project = await mounted({ image: true });
+      const { view, select } = project;
+      const pick = (file: File) =>
+        fireEvent.change(view.getByTestId("message-value.file"), { target: { files: [file] } });
+      const chosen = () => view.queryByAltText(/^New: /)?.getAttribute("alt") ?? null;
+      const image = () => select("Fieldwork mark");
+      const elsewhere = () => {
+        select("Open parcel");
+        expect(view.queryByTestId("message-value.file")).toBeNull();
+      };
+      image();
+      return { ...project, live, pick, chosen, image, elsewhere };
+    };
+    /** Hold the next save of the project until it is let through. */
+    const heldSave = ({ host }: Awaited<ReturnType<typeof htmlProjectEditor>>) => {
+      if (host.project?.status !== "ready") return expect.unreachable();
+      const { api } = host.project;
+      const { apply } = api;
+      const gate = Promise.withResolvers<void>();
+      const spy = vi.spyOn(api, "apply").mockImplementation(async (edit, given) => {
+        const result = await apply(edit, given);
+        await gate.promise;
+        return result;
+      });
+      return { asked: () => spy.mock.calls.length, land: () => act(async () => gate.resolve()) };
+    };
+
+    it("keeps it while another element is selected, and saves it afterwards", async () => {
+      const { editor, view, live, pick, chosen, image, elsewhere, save } = await started();
+      pick(picture());
+      await waitFor(() => expect(chosen()).toBe("New: ours.png"));
+      elsewhere();
+      image();
+      expect(chosen()).toBe("New: ours.png");
+      expect(live.size).toBe(1);
+      await save();
+      await waitFor(() => expect(chosen()).toBeNull());
+      expect(editor.images[MARK]).toEqual(OURS);
+      expect(live.size).toBe(0);
+      expect(document.activeElement).toBe(view.getByTestId("message-value.replace"));
+    });
+
+    it("lets go of it when the author cancels, and of its picture", async () => {
+      const { editor, view, live, pick, chosen, image, elsewhere } = await started();
+      const before = editor.images[MARK];
+      pick(picture());
+      await waitFor(() => expect(chosen()).not.toBeNull());
+      elsewhere();
+      image();
+      fireEvent.click(view.getByTestId("message-value.cancel"));
+      expect(chosen()).toBeNull();
+      expect(live.size).toBe(0);
+      expect(document.activeElement).toBe(view.getByTestId("message-value.replace"));
+      expect(editor.images[MARK]).toEqual(before);
+    });
+
+    it("asks before leaving it from another element, and carries it into no other message", async () => {
+      const { view, state, live, pick, chosen, image, elsewhere, type, open } = await started();
+      pick(picture());
+      await waitFor(() => expect(chosen()).not.toBeNull());
+      elsewhere();
+      expect(state().actions.unsaved()).toBe(true);
+      type("See parcel");
+      const go = vi.fn();
+      act(() => state().actions.leave(go));
+      const dialog = await view.findByTestId("editor.leave-dialog");
+      expect(dialog.textContent).toContain("You have changes that are not saved.");
+      expect(go).not.toHaveBeenCalled();
+      fireEvent.click(view.getByTestId("editor.leave-dialog.leave"));
+      expect(go).toHaveBeenCalledTimes(1);
+
+      await open((await htmlProjectEditor({ image: true })).host);
+      expect(live.size).toBe(0);
+      expect(state().actions.unsaved()).toBe(false);
+      image();
+      expect(chosen()).toBeNull();
+      view.getByTestId("message-value.replace");
+    });
+
+    it("asks about it once the image changed while another element was selected", async () => {
+      const { editor, view, pick, chosen, image, elsewhere, save } = await started();
+      pick(picture());
+      await waitFor(() => expect(chosen()).not.toBeNull());
+      elsewhere();
+      await act(() => editor.change(MARK, THEIRS));
+      image();
+      expect(chosen()).not.toBeNull();
+      view.getByTestId("message-value.moved");
+      expect(view.queryByTestId("message-value.save")).toBeNull();
+      fireEvent.click(view.getByTestId("message-value.keep"));
+      expect(document.activeElement).toBe(view.getByTestId("message-value.cancel"));
+      // The answer stands while the author looks at something else again.
+      elsewhere();
+      image();
+      expect(view.queryByTestId("message-value.moved")).toBeNull();
+      expect(editor.images[MARK]).toEqual(THEIRS);
+      await save();
+      await waitFor(() => expect(editor.images[MARK]).toEqual(OURS));
+    });
+
+    it("takes the one picked last, and none that was cancelled or left before it was read", async () => {
+      const { editor, view, state, live, pick, chosen, image, elsewhere, save, open } =
+        await started();
+      const [slow, cancelled, left] = [slowPicture(THEIRS), slowPicture(), slowPicture()];
+      pick(slow.file);
+      // Leaving now would drop it, although the browser has not read it yet.
+      elsewhere();
+      expect(state().actions.unsaved()).toBe(true);
+      image();
+      pick(picture());
+      await slow.read();
+      expect(chosen()).toBe("New: ours.png");
+      await save();
+      await waitFor(() => expect(chosen()).toBeNull());
+      expect(editor.images[MARK]).toEqual(OURS);
+
+      pick(cancelled.file);
+      fireEvent.click(view.getByTestId("message-value.cancel"));
+      await cancelled.read();
+      expect(chosen()).toBeNull();
+
+      pick(left.file);
+      await open((await htmlProjectEditor({ image: true })).host);
+      await left.read();
+      image();
+      expect(chosen()).toBeNull();
+      expect(live.size).toBe(0);
+    });
+
+    it("is read while another element is selected", async () => {
+      const { editor, pick, image, elsewhere, save } = await started();
+      const slow = slowPicture();
+      pick(slow.file);
+      elsewhere();
+      await slow.read();
+      image();
+      await save();
+      await waitFor(() => expect(editor.images[MARK]).toEqual(OURS));
+    });
+
+    it("says so when the browser cannot read it", async () => {
+      const { view, live, pick, chosen } = await started();
+      const slow = slowPicture();
+      pick(slow.file);
+      await slow.fail();
+      expect(chosen()).toBeNull();
+      expect(live.size).toBe(0);
+      expect(view.getByTestId("editor.notice").textContent).toContain(
+        "slow.png could not be read. Choose it again.",
+      );
+    });
+
+    it("lets go of it when its save lands while another element is selected", async () => {
+      const { editor, view, state, live, pick, chosen, image, elsewhere, save } = await started();
+      const { asked, land } = heldSave(editor);
+      pick(picture());
+      await save();
+      await waitFor(() => expect(asked()).toBe(1));
+      await waitFor(() => expect(editor.images[MARK]).toEqual(OURS));
+      elsewhere();
+      image();
+      // The image is the author's own by now, so there is nothing to ask.
+      expect(chosen()).not.toBeNull();
+      expect(view.queryByTestId("message-value.moved")).toBeNull();
+      elsewhere();
+      await land();
+      await waitFor(() => expect(state().projectBusy).toBe(false));
+      image();
+      expect(chosen()).toBeNull();
+      expect(live.size).toBe(0);
+      expect(state().actions.unsaved()).toBe(false);
+    });
+
+    it("keeps it when its save is refused", async () => {
+      const { editor, view, state, pick, chosen, image, elsewhere, save } = await started();
+      if (editor.host.project?.status !== "ready") return expect.unreachable();
+      vi.spyOn(editor.host.project.api, "apply").mockResolvedValue({
+        ok: false,
+        kind: "refused",
+        diagnostics: [],
+      });
+      pick(picture());
+      await save();
+      await view.findByTestId("editor.notice");
+      elsewhere();
+      image();
+      expect(chosen()).toBe("New: ours.png");
+      expect(state().actions.unsaved()).toBe(true);
+    });
   });
 
   it("takes back only the edit its undo button names", async () => {

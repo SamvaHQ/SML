@@ -16,8 +16,12 @@ import { Button } from "../ui/button";
 
 /** Asks before an edit that is in no file yet is given up by opening something else. */
 export function LeaveDialog() {
-  const { leaving, texts } = useEditorStore(
-    useShallow((state) => ({ leaving: state.leaving, texts: state.valueDrafts })),
+  const { leaving, texts, images } = useEditorStore(
+    useShallow((state) => ({
+      leaving: state.leaving,
+      texts: state.valueDrafts,
+      images: state.pickedImages.size,
+    })),
   );
   const { stay, unsaved: dropsEdits, flushSaves } = useEditorStore((state) => state.actions);
   const unsaved = unsavedDrafts(texts);
@@ -42,7 +46,7 @@ export function LeaveDialog() {
         <AlertDialogHeader>
           <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
           <AlertDialogDescription>
-            {unsaved.length === 1 && unsaved[0]!.text.length <= 80
+            {images === 0 && unsaved.length === 1 && unsaved[0]!.text.length <= 80
               ? `You typed “${unsaved[0]!.text}” and have not saved it.`
               : "You have changes that are not saved."}{" "}
             Leaving this message drops them.

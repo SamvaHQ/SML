@@ -6,7 +6,6 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
 import { countOf } from "../state/project";
-import { useHeldText } from "../state/use-leaving";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
@@ -207,14 +206,6 @@ function EditableText({
   );
 }
 
-interface PickedImage {
-  readonly name: string;
-  readonly content: Uint8Array;
-  readonly url: string;
-  /** Which image it was picked to replace. */
-  readonly over: string;
-}
-
 function EditableImage({
   message,
   file,
@@ -231,18 +222,17 @@ function EditableImage({
   const choice = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const settled = useRef(false);
-  const [picked, setPicked] = useState<PickedImage>();
-  const [saving, setSaving] = useState(false);
+  const picked = useEditorStore((state) => state.pickedImages.get(file));
+  const { pickImage, keepPickedImage, dropPickedImage, savePickedImage } = useEditorStore(
+    (state) => state.actions,
+  );
   const current = message.images?.[file] ?? message.trace.revision;
   /** The image on screen when the author went to choose another. */
   const replacing = useRef<string>(undefined);
-  // The author's own save changes the image too, before the answer to it arrives.
-  const moved = picked !== undefined && picked.over !== current && !saving;
-  useHeldText(picked !== undefined);
-  const { applyProjectEdit } = useEditorStore((state) => state.actions);
+  const moved = picked !== undefined && picked.over !== current && picked.saving !== true;
   const busy = useEditorStore((state) => state.projectBusy);
   const project: ProjectEdit | null =
-    picked === undefined || moved || block !== null
+    picked?.content === undefined || moved || block !== null
       ? null
       : {
           template: message.template,
@@ -262,24 +252,12 @@ function EditableImage({
   }, [url]);
   const settle = () => {
     settled.current = true;
-    setPicked(undefined);
+    dropPickedImage(file);
   };
-  useEffect(
-    () => () => {
-      if (url !== undefined) URL.revokeObjectURL(url);
-    },
-    [url],
-  );
-  const choose = async (next: File | undefined) => {
+  const choose = (next: File | undefined) => {
     const over = replacing.current ?? current;
     replacing.current = undefined;
-    if (next === undefined) return;
-    setPicked({
-      over,
-      name: next.name,
-      content: new Uint8Array(await next.arrayBuffer()),
-      url: URL.createObjectURL(next),
-    });
+    if (next !== undefined) pickImage(file, next, over);
   };
   const thumb =
     "border-border bg-surface-inset size-16 shrink-0 rounded-md border object-contain p-1";
@@ -306,7 +284,7 @@ function EditableImage({
         data-testid="message-value.file"
         onChange={(event) => {
           const { files } = event.target;
-          void choose(files?.[0]);
+          choose(files?.[0]);
           event.target.value = "";
         }}
       />
@@ -337,7 +315,7 @@ function EditableImage({
               data-editor-control=""
               onClick={() => {
                 // This button leaves with the question; Save waits for a new check.
-                flushSync(() => setPicked({ ...picked, over: current }));
+                flushSync(() => keepPickedImage(file, current));
                 cancel.current?.focus();
               }}
             >
@@ -365,10 +343,9 @@ function EditableImage({
               disabled={!ready}
               onClick={() => {
                 if (project === null) return;
-                setSaving(true);
-                void applyProjectEdit(project).then((result) => {
-                  setSaving(false);
-                  if (result.ok) settle();
+                settled.current = true;
+                void savePickedImage(file, project).then((result) => {
+                  if (!result.ok) settled.current = false;
                 });
               }}
             >

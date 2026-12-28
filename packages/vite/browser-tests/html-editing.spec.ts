@@ -413,6 +413,41 @@ test("a picked image never replaces a newer one without asking", async ({ page }
   await expect.poll(async () => (await bytes(MARK)).equals(newer)).toBe(true);
 });
 
+test("a picked image waits while another part is selected, and leaving asks about it", async ({
+  page,
+}) => {
+  const MARK = join(root, "assets/mark.png");
+  const mine = await readFile(join(root, "assets/first-light.png"));
+  const old = await readFile(MARK);
+  const frame = await openMessage(page, EMAIL);
+  const mark = frame.locator("img.mark-light");
+  await mark.click();
+  await showInspector(page);
+  await page
+    .getByTestId("message-value.file")
+    .setInputFiles({ name: "first-light.png", mimeType: "image/png", buffer: mine });
+  const picture = page.getByAltText("New: first-light.png");
+  await expect(picture).toBeVisible();
+
+  await frame.getByRole("link", { name: "Track order" }).click();
+  await expect(page.getByTestId("message-value.input").first()).toBeVisible();
+  await expect(picture).toHaveCount(0);
+  await page.getByTestId("topbar.back").click();
+  await expect(page.getByTestId("editor.leave-dialog")).toContainText("not saved");
+  await page.getByTestId("editor.leave-dialog.stay").click();
+
+  await mark.click();
+  await expect(picture).toBeVisible();
+  // The browser still shows the picture it was given, not a broken one.
+  await expect
+    .poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .not.toBe(0);
+  expect((await readFile(MARK)).equals(old)).toBe(true);
+  await page.getByTestId("message-value.save").click();
+  await expect.poll(async () => (await readFile(MARK)).equals(mine)).toBe(true);
+  await expect(picture).toHaveCount(0);
+});
+
 test("on a phone the message comes first and is edited, compared and undone by keyboard", async ({
   page,
 }) => {

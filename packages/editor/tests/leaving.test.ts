@@ -13,6 +13,7 @@ const setup = () => {
     conflict: false,
     projectBusy: false,
     valueDrafts: new Map(),
+    pickedImages: new Map(),
     leaving: null,
   }));
   let land: (() => void) | undefined;
@@ -100,6 +101,24 @@ describe("leaving a document", () => {
       expect(asked()).toBe(go);
     },
   );
+
+  it("asks about a picked image, and waits for one that is being saved", async () => {
+    const { leaving, asked, set } = setup();
+    const go = vi.fn();
+    const picked = { name: "new.png", url: "blob:1", over: "old" };
+    set({ pickedImages: new Map([["assets/mark.png", picked]]) });
+    expect(leaving.unsaved()).toBe(true);
+    leaving.leave(go);
+    expect(asked()).toBe(go);
+
+    set({ leaving: null, projectBusy: true });
+    leaving.leave(go);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(asked()).toBeNull();
+    set({ projectBusy: false, pickedImages: new Map() });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(go).toHaveBeenCalledTimes(1);
+  });
 
   it("asks about text only its control holds, until the control lets go of it", () => {
     const { leaving, asked, set } = setup();

@@ -12,6 +12,7 @@ import { DocumentConflict, DocumentUnavailable } from "@samva/editor/host";
 import { Predicate } from "effect";
 
 import { withoutApplied, type ShownMessage } from "../chrome/message-values";
+import { createPickedImages, type PickedImageActions } from "./picked-images";
 import type { EditorSpine, SourceSave } from "./spine";
 import type { EditorState, EditorStore } from "./store";
 import { carryDrafts, changedSpan } from "./value-drafts";
@@ -127,6 +128,7 @@ export interface ProjectEdits {
    * is full does, and the next text is tried again.
    */
   readonly typed: (source: string) => SourceSave;
+  readonly images: PickedImageActions;
   readonly step: (direction: "undo" | "redo") => void;
   readonly compareWith: (revision: RevisionToken | null) => void;
   /** Follow the document as it moves: its drafts, its history and what it is compared with. */
@@ -231,6 +233,11 @@ export const createProjectEdits = (
   };
 
   return {
+    images: createPickedImages({
+      store,
+      apply: (edit) => run("apply", () => api.apply(edit)),
+      unreadable: (name) => notice("refused", `${name} could not be read. Choose it again.`),
+    }),
     plan: (edit) => api.plan(edit).catch(unavailable),
     apply: async (edit, draft) => {
       const result = await run("apply", () => api.apply(edit));

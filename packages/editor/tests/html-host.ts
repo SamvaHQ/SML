@@ -24,6 +24,8 @@ export const NOTICE = "templates/notice/email.html";
 export const FRAME = "components/brand-frame.html";
 export const BUTTON = "components/primary-button.html";
 export const USUAL = "templates/parcel/examples/usual.json";
+/** The picture at the top of the frame, in a project that is asked to hold one. */
+export const MARK = "assets/mark.png";
 
 const BASE: Readonly<Record<string, string>> = {
   [FRAME]: `<div class="header"><p>Fieldwork</p></div><slot></slot><div class="footer"><p>Reply to this email.</p></div>\n`,
@@ -89,6 +91,7 @@ interface Content {
 export interface HtmlProjectEditor {
   readonly host: AsyncEditableEditorHost;
   readonly files: Record<string, string>;
+  readonly images: Record<string, Uint8Array>;
   /** Every edit the editor asked the project to make, in order. */
   readonly applied: ProjectEdit[];
   /** Those of them it said were being typed. */
@@ -96,14 +99,14 @@ export interface HtmlProjectEditor {
   /** What only the examples show wrong, which the source alone does not say. */
   readonly rules: { refuses: (text: string) => string | undefined };
   /** Change a file from outside the editor and tell it. */
-  readonly change: (file: string, text: string) => Promise<void>;
+  readonly change: (file: string, text: string | Uint8Array) => Promise<void>;
   /** Edit another message with the project's tools, which this message has no reason to hear of. */
   readonly editElsewhere: () => void;
   /** Whether a save of the source reaches the files. */
   readonly storage: { available: boolean };
 }
 
-const builtFrom = async (files: Readonly<Record<string, string>>, entry: string) => {
+const builtFrom = async (files: Readonly<Record<string, string | Uint8Array>>, entry: string) => {
   const compiled = await compileTemplate({ files, entry, assetBase: "https://assets.example" });
   const { template, trace } = compiled;
   if (template === undefined || trace === undefined) return { compiled };
@@ -117,9 +120,15 @@ const builtFrom = async (files: Readonly<Record<string, string>>, entry: string)
 const outlineText = (html: string): string => html.replaceAll(/<[^>]*>/g, " ");
 
 export const htmlProjectEditor = async (
-  options: { readonly project?: boolean } = {},
+  options: { readonly project?: boolean; readonly image?: boolean } = {},
 ): Promise<HtmlProjectEditor> => {
   const files: Record<string, string> = { ...BASE };
+  const images: Record<string, Uint8Array> = {};
+  if (options.image === true) {
+    images[MARK] = new Uint8Array([137, 80, 78, 71, 1]);
+    files[FRAME] =
+      `<img src="../${MARK}" width="36" height="36" alt="Fieldwork mark" />${files[FRAME]!}`;
+  }
   const applied: ProjectEdit[] = [];
   const typed: ProjectEdit[] = [];
   const rules: HtmlProjectEditor["rules"] = { refuses: () => undefined };
@@ -134,9 +143,9 @@ export const htmlProjectEditor = async (
   const storage = { available: true };
 
   const read = async () => {
-    const { compiled, trace, examples } = await builtFrom(files, PARCEL);
+    const { compiled, trace, examples } = await builtFrom({ ...files, ...images }, PARCEL);
     if (trace === undefined || examples === undefined) return { compiled };
-    const notice = await builtFrom(files, NOTICE);
+    const notice = await builtFrom({ ...files, ...images }, NOTICE);
     const readers: Record<string, string[]> = {};
     for (const [entry, reads] of [
       [PARCEL, trace.files],
@@ -146,7 +155,14 @@ export const htmlProjectEditor = async (
     const message: MessageSource = {
       template: IDS[PARCEL]!,
       trace,
-      files: Object.fromEntries(trace.files.map((file) => [file, files[file]!])),
+      files: Object.fromEntries(
+        trace.files.flatMap((file) => (files[file] === undefined ? [] : [[file, files[file]]])),
+      ),
+      images: Object.fromEntries(
+        trace.files.flatMap((file) =>
+          images[file] === undefined ? [] : [[file, images[file].join(" ")]],
+        ),
+      ),
       readers,
     };
     return { compiled, message, examples };
@@ -202,11 +218,12 @@ export const htmlProjectEditor = async (
     const { message } = await read();
     const refused = rules.refuses(after);
     if (refused !== undefined) return refusal("refused", refused);
-    const next = { ...files, [file]: after };
+    const held = { ...files, ...images };
+    const next = { ...held, [file]: after };
     const templates = [];
     for (const id of message?.readers[file] ?? []) {
       const entry = id === IDS[PARCEL] ? PARCEL : NOTICE;
-      const [was, now] = await Promise.all([builtFrom(files, entry), builtFrom(next, entry)]);
+      const [was, now] = await Promise.all([builtFrom(held, entry), builtFrom(next, entry)]);
       if (now.examples === undefined)
         return refusal("refused", now.compiled.diagnostics[0]?.message ?? "It would not compile.");
       templates.push({
@@ -225,17 +242,36 @@ export const htmlProjectEditor = async (
     return { ok: true, file, templates, rev: message?.trace.revision ?? "" };
   };
 
-  const edited = async (edit: ProjectEdit): Promise<string | ProjectEditResult> => {
+  const edited = async (
+    edit: Extract<ProjectEdit, { readonly replacements: unknown }>,
+  ): Promise<string | ProjectEditResult> => {
     const { message } = await read();
     if (message?.trace.revision !== edit.revision)
       return refusal("stale", "The files changed since this was read.");
-    if (!("replacements" in edit)) return refusal("refused", "This project holds no images.");
     let text = files[edit.file] ?? "";
     for (const { start, end, before, after } of edit.replacements.toReversed()) {
       if (text.slice(start, end) !== before) return refusal("stale", "The text moved.");
       text = text.slice(0, start) + after + text.slice(end);
     }
     return text;
+  };
+
+  const replacedImage = async (
+    edit: Extract<ProjectEdit, { readonly content: Uint8Array }>,
+    write: boolean,
+  ): Promise<ProjectEditResult> => {
+    const { message } = await read();
+    if (message?.trace.revision !== edit.revision)
+      return refusal("stale", "The files changed since this was read.");
+    if (images[edit.file] === undefined) return refusal("refused", "There is no such image.");
+    if (write) images[edit.file] = edit.content;
+    const templates = (message.readers[edit.file] ?? []).map((id) => ({
+      id,
+      channel: "email" as const,
+      examples: [{ name: "usual", changes: [{ part: "image" as const, before: "a", after: "b" }] }],
+    }));
+    const rev = write ? await announce("self") : message.trace.revision;
+    return { ok: true, file: edit.file, templates, rev };
   };
 
   const step = async (
@@ -259,12 +295,14 @@ export const htmlProjectEditor = async (
 
   const project: AsyncProjectApi = {
     plan: async (edit) => {
+      if ("content" in edit) return replacedImage(edit, false);
       const text = await edited(edit);
       return typeof text === "string" ? outcome(edit.file, text) : text;
     },
     apply: async (edit, given) => {
       applied.push(edit);
       if (given?.typing === true) typed.push(edit);
+      if ("content" in edit) return replacedImage(edit, true);
       const text = await edited(edit);
       if (typeof text !== "string") return text;
       const result = await outcome(edit.file, text);
@@ -293,7 +331,10 @@ export const htmlProjectEditor = async (
       const then = seen.find((state) => state.revision === revision);
       if (then === undefined) return Promise.reject(new Error("unknown revision"));
       // The earlier message under the example as it is now, as every host compares.
-      const { examples } = await builtFrom({ ...then.files, [USUAL]: files[USUAL]! }, PARCEL);
+      const { examples } = await builtFrom(
+        { ...then.files, ...images, [USUAL]: files[USUAL]! },
+        PARCEL,
+      );
       const email = examples?.find(({ name }) => name === fixture)?.email;
       const now = await read();
       return {
@@ -321,11 +362,13 @@ export const htmlProjectEditor = async (
   };
   return {
     files,
+    images,
     applied,
     typed,
     rules,
     change: async (file, text) => {
-      files[file] = text;
+      if (typeof text === "string") files[file] = text;
+      else images[file] = text;
       await announce("external");
     },
     editElsewhere: () => {

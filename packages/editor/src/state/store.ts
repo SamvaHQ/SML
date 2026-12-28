@@ -52,6 +52,7 @@ import {
 } from "./derive";
 import { createLeaving, type HeldText, type Leaving } from "./leaving";
 import { markdownEdit } from "./markdown-edit";
+import type { PickedImages } from "./picked-images";
 import {
   createProjectEdits,
   type ProjectComparison,
@@ -415,6 +416,12 @@ export interface EditorActions {
   readonly stay: () => void;
   /** Keep or drop the unsaved text of one value of the message. */
   readonly setValueDraft: (id: string, draft: ValueDraft | undefined) => void;
+  /** Hold an image to replace a file of the message with, picked over the image `over` names. */
+  readonly pickImage: (file: string, chosen: File, over: string) => void;
+  readonly keepPickedImage: (file: string, over: string) => void;
+  readonly dropPickedImage: (file: string) => void;
+  /** Make the edit that writes a picked image, and let go of it once it is written. */
+  readonly savePickedImage: (file: string, edit: ProjectEdit) => Promise<ProjectEditResult>;
   /** Show the source, at a place in one of the message's files when one is given. */
   readonly openSource: (place?: SourcePlace) => void;
   readonly showSourceFile: (file: string) => void;
@@ -572,6 +579,8 @@ export interface EditorState {
   readonly projectNotice: ProjectNotice | null;
   /** Unsaved text of the message's values, kept while the author looks at something else. */
   readonly valueDrafts: ValueDrafts;
+  /** Images picked and not saved, by the file each would replace. */
+  readonly pickedImages: PickedImages;
   /** Where the author asked to go while text was unsaved; null unless they are being asked. */
   readonly leaving: (() => void) | null;
   /** The earlier states of the message the host still holds, newest first. */
@@ -1374,6 +1383,13 @@ export const createEditorBundle = (
         else valueDrafts.set(id, draft);
         set({ valueDrafts });
       },
+      pickImage: (file, chosen, over) => void projectEdits?.images.pick(file, chosen, over),
+      keepPickedImage: (file, over) => projectEdits?.images.keep(file, over),
+      dropPickedImage: (file) => projectEdits?.images.drop(file),
+      savePickedImage: (file, edit) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.images.save(file, edit),
       showSourceFile: (sourceFile) => set({ sourceFile, sourcePlace: null }),
       compareWith: (revision) => projectEdits?.compareWith(revision),
       setPreviewScheme: (previewScheme) => set({ previewScheme }),
@@ -2151,6 +2167,7 @@ export const createEditorBundle = (
       projectBusy: false,
       projectNotice: null,
       valueDrafts: new Map(),
+      pickedImages: new Map(),
       leaving: null,
       earlierMessages: [],
       comparison: null,
@@ -2445,6 +2462,7 @@ export const createEditorBundle = (
         markdownSaving = false;
         releaseMarkdownWaiters();
         store.setState({ lifecycleBusy: false });
+        projectEdits?.images.clear();
         spine.dispose();
       },
     },

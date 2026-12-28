@@ -15,7 +15,8 @@ and go once another program has made the same change. If a label now appears in 
 editor cannot tell which one you meant, it asks you to confirm the location before saving, even if
 you keep typing. The editor asks before you leave a message with
 unsaved changes, whether by its own controls, the browser's Back and Forward, or a reload. An
-image that changed while you were picking its replacement is not overwritten until you choose to.
+image you picked stays while you select something else, and one that changed while you were picking
+its replacement is not overwritten until you choose to.
 
 Undo covers every file the message reads and refuses to step over a newer change. Compare shows an
 earlier version beside the current one, under a list of the words, links and images that differ.

@@ -26,7 +26,7 @@ const PATIENCE = 5000;
 /** What leaving reads of the editor. */
 export type LeavingState = Pick<
   EditorState,
-  "storageError" | "conflict" | "projectBusy" | "valueDrafts"
+  "storageError" | "conflict" | "projectBusy" | "valueDrafts" | "pickedImages"
 > & { readonly doc: object | null };
 
 export const createLeaving = (input: {
@@ -48,7 +48,11 @@ export const createLeaving = (input: {
     const { doc, storageError, conflict } = store.getState();
     return doc !== null && (storageError !== null || conflict);
   };
-  const typed = () => unsavedDrafts(store.getState().valueDrafts).length > 0;
+  /** What waits in the store for the author to save it. */
+  const drafted = () => {
+    const { valueDrafts, pickedImages } = store.getState();
+    return pickedImages.size > 0 || unsavedDrafts(valueDrafts).length > 0;
+  };
 
   const projectSettled = () =>
     new Promise<void>((resolve) => {
@@ -79,7 +83,7 @@ export const createLeaving = (input: {
   let next: (() => void) | null = null;
   const ask = (go: () => void) => store.setState({ leaving: go });
   return {
-    unsaved: () => typed() || stuck() || writing() || dirtyHolds().length > 0,
+    unsaved: () => drafted() || stuck() || writing() || dirtyHolds().length > 0,
     hold: (held) => {
       holds.add(held);
       return () => holds.delete(held);
@@ -90,7 +94,7 @@ export const createLeaving = (input: {
         return;
       }
       const held = dirtyHolds();
-      if (stuck() || (typed() && !writing()) || held.some(({ commit }) => commit === undefined))
+      if (stuck() || (drafted() && !writing()) || held.some(({ commit }) => commit === undefined))
         return ask(go);
       for (const { commit } of held) commit?.();
       if (held.length === 0 && !writing()) return go();
@@ -98,7 +102,7 @@ export const createLeaving = (input: {
       void written().then(() => {
         const then = next ?? go;
         next = null;
-        if (typed() || stuck() || writing() || dirtyHolds().length > 0) ask(then);
+        if (drafted() || stuck() || writing() || dirtyHolds().length > 0) ask(then);
         else then();
       });
     },
