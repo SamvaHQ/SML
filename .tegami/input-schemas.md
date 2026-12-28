@@ -13,7 +13,8 @@ schema refuses is reported at the value.
 
 Each channel is checked against the part of the schema it reads, with the constraints on those
 fields. A field a channel always shows is required for that channel alone. A change to a field only
-the email reads leaves the WhatsApp and SMS contracts as they were. A family without `schema.json`
+the email reads leaves the WhatsApp and SMS contracts as they were. A union keeps what it
+says of the fields a channel reads and asks nothing about the others. A family without `schema.json`
 works as before.
 
 `@samva/markup/compiler` exports `inputTypes`, which writes TypeScript types for the inputs, and

@@ -1,10 +1,12 @@
-import { Validator, type OutputUnit } from "@cfworker/json-schema";
+import type { OutputUnit } from "@cfworker/json-schema";
 
 import type { Channel } from "../compiled-template";
+import { jsonValidator } from "../input-schema";
 import { isObject } from "../internal/guards";
+import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
 import type { HtmlFindings } from "./findings";
-import { inputSite, type InputKind, type InputRead } from "./lower";
+import { inputSite, type InputKind } from "./lower";
 import type { TracePreparation, TraceSource, TraceValue } from "./trace";
 
 // An HTML or text entry declares no schema. The fields it reads say what a delivery must carry, and
@@ -20,9 +22,9 @@ export interface Slot {
   readonly children: Map<string, Slot>;
   row: Slot | undefined;
   /** Reads that end here. */
-  readonly reads: InputRead[];
+  readonly reads: PrepareRead[];
   /** Reads that show nothing without this field, here or below. */
-  readonly needed: InputRead[];
+  readonly needed: PrepareRead[];
 }
 
 interface Observation {
@@ -83,14 +85,14 @@ export const KIND_NAMES: Readonly<Record<Kind, string>> = {
 export const readPath = (path: readonly string[]): string => path.join(".");
 
 /** Reads in a subtree, for a finding about a field no example has. */
-export const readsBelow = (node: Slot): readonly InputRead[] => [
+export const readsBelow = (node: Slot): readonly PrepareRead[] => [
   ...node.reads,
   ...[...node.children.values()].flatMap(readsBelow),
   ...(node.row === undefined ? [] : readsBelow(node.row)),
 ];
 
 /** The reads of a message as a tree of the input. */
-export const planReads = (reads: readonly InputRead[]): Slot => {
+export const planReads = (reads: readonly PrepareRead[]): Slot => {
   const root = slot([]);
   for (const read of reads) {
     let node = root;
@@ -119,7 +121,7 @@ export const planReads = (reads: readonly InputRead[]): Slot => {
 
 export interface InferSchemaOptions {
   readonly channel: Channel;
-  readonly reads: readonly InputRead[];
+  readonly reads: readonly PrepareRead[];
   readonly examples: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   readonly findings: HtmlFindings;
   /** Fields that hold a code or an id, which a number would shorten: `items.*.sku`. */
@@ -185,8 +187,10 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
       const optional = child.needed.length === 0;
       if (!optional) required.push(name);
       const schema = fieldSchema(child, values);
+      // A default stands in for a field that is left out, and not for one that is null.
+      const defaulted = child.reads.some((read) => read.defaulted === true);
       properties[name] =
-        optional && typeof schema.type === "string"
+        optional && !defaulted && typeof schema.type === "string"
           ? { ...schema, type: [schema.type, "null"] }
           : schema;
     }
@@ -298,7 +302,7 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
         'A number loses its leading zeros. Write it in quotes, as "048291".',
       );
     const type = first?.[0] === "number" && !exact ? "number" : "string";
-    // Meta refuses a send whose parameter is blank.
+    // A WhatsApp message is approved with words in each place, so a blank one is never meant.
     return type === "string" && channel === "whatsapp" && node.needed.length > 0
       ? { type, minLength: 1 }
       : { type };
@@ -405,7 +409,7 @@ export const constraintProblems = (
   schema: Readonly<Record<string, unknown>>,
   value: unknown,
 ): readonly InputProblem[] => {
-  const { errors } = new Validator(schema, "2020-12", false).validate(value);
+  const { errors } = jsonValidator(schema)(value);
   // What a union refuses is the union itself: no one branch is what the author meant.
   const unions = errors.filter((error) => UNIONS.has(error.keyword));
   const outside = errors.filter(
@@ -534,7 +538,7 @@ export const describeProblem = (problem: InputProblem, contract?: string): strin
         ? `${path} is absent, and this message always shows it`
         : `${path} is absent, and ${contract} requires it`;
     case "blank":
-      return `${path} is blank, and WhatsApp refuses a blank value`;
+      return `${path} is blank, and a WhatsApp message shows it`;
     case "type":
       return `${path} is ${problem.actual}, and this message needs ${problem.expected}`;
     case "constraint":

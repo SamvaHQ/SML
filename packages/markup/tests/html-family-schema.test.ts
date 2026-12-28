@@ -210,7 +210,13 @@ describe("schema.json", () => {
     expect(await schemaOf("email.html", files)).not.toEqual(await schemaOf("email.html"));
   });
 
-  it("keeps a union whole when it relates a field that is read to others", async () => {
+  const problems = ({ template, trace }: CompileResult, input: unknown) =>
+    checkInput(template!, trace!, input).map(({ code, message }) => `${code}: ${message}`);
+  /** The family's own verdict on an input, whatever a channel reads of it. */
+  const allows = (schema: unknown, input: unknown) =>
+    inputSchema(jsonSchema<unknown>(schema as Record<string, unknown>)).validate(input);
+
+  it("keeps what a union says of the fields a channel reads", async () => {
     const delivery = {
       oneOf: [
         {
@@ -231,23 +237,191 @@ describe("schema.json", () => {
       properties: { delivery },
       anyOf: [{ required: ["email"] }, { required: ["phone"] }],
     };
-    const body = `<a data-if="delivery.trackingUrl" data-bind-href="delivery.trackingUrl">Track</a>`;
+    const link = `<a data-if="delivery.trackingUrl" data-bind-href="delivery.trackingUrl">Track</a>`;
     const courier = {
       delivery: { kind: "courier", trackingUrl: "https://example.com/t/1" },
       phone: "1",
     };
-    const { template, trace, diagnostics } = await reads(schema, body, courier);
-    expect(diagnostics).toEqual([]);
-    expect(template!.schema).toMatchObject({
-      properties: { delivery: { type: "object", allOf: [delivery] } },
+    const both = await reads(schema, `<p>{{ delivery.kind }}</p>${link}`, courier);
+    expect(both.diagnostics).toEqual([]);
+    expect(both.template!.schema).toMatchObject({
+      properties: {
+        delivery: {
+          type: "object",
+          allOf: [
+            {
+              anyOf: [
+                { required: ["kind"], properties: { kind: { const: "pickup" } } },
+                {
+                  required: ["kind", "trackingUrl"],
+                  properties: { kind: { const: "courier" }, trackingUrl: { type: "string" } },
+                },
+              ],
+            },
+          ],
+        },
+      },
     });
-    expect(template!.schema).not.toHaveProperty("allOf");
-    const problems = (input: unknown) =>
-      checkInput(template!, trace!, input).map(({ code, message }) => `${code}: ${message}`);
-    expect(problems(courier)).toEqual([]);
-    expect(problems({ delivery: { kind: "pickup", shop: "Main street" } })).toEqual([]);
-    expect(problems({ delivery: { kind: "courier", shop: "Main street" } })).toEqual([
+    expect(both.template!.schema).not.toHaveProperty("allOf");
+    expect(JSON.stringify(both.template!.schema)).not.toMatch(/shop|phone/);
+    expect(problems(both, courier)).toEqual([]);
+    expect(problems(both, { delivery: { kind: "pickup" } })).toEqual([]);
+    expect(problems(both, { delivery: { kind: "courier" } })).toEqual([
       "invalid-input: `delivery` does not match the schema, which asks for one of the shapes the schema allows.",
+    ]);
+
+    // What only the kind decides says nothing to a message that never reads the kind.
+    const one = await reads(schema, link, courier);
+    expect(one.diagnostics).toEqual([]);
+    expect(JSON.stringify(one.template!.schema)).not.toMatch(/kind|shop|phone|anyOf|oneOf/);
+    expect(problems(one, { delivery: {} })).toEqual([]);
+  });
+
+  const text = { type: "string" };
+  const branch = (kind: string, field: string) => ({
+    type: "object",
+    required: ["name", "kind", field],
+    properties: { name: text, kind: { const: kind }, [field]: text },
+  });
+  const named = (more: object) => ({
+    type: "object",
+    required: ["name"],
+    properties: { name: text, note: text, gift: { type: "boolean" }, code: text },
+    ...more,
+  });
+  it.each<readonly [name: string, schema: object, body: string, input: object]>([
+    [
+      "anyOf",
+      { type: "object", anyOf: [branch("html", "html"), branch("image", "img")] },
+      "<p>{{ name }}</p>",
+      { name: "x", kind: "html", html: "x" },
+    ],
+    [
+      "oneOf, where two branches differ only in what is not read",
+      { type: "object", oneOf: [branch("html", "html"), branch("image", "img")] },
+      "<p>{{ name }}</p>",
+      { name: "x", kind: "image", img: "x" },
+    ],
+    [
+      "not",
+      named({ not: { required: ["gift", "code"] } }),
+      '<p>{{ name }}</p><p data-if="code">{{ code }}</p>',
+      { name: "x", code: "c" },
+    ],
+    [
+      "if",
+      named({
+        if: { required: ["gift"] },
+        then: { required: ["note"] },
+        else: { required: ["code"] },
+      }),
+      '<p>{{ name }}</p><p data-if="note">{{ note }}</p>',
+      { name: "x", code: "c" },
+    ],
+    [
+      "dependentSchemas",
+      named({ dependentSchemas: { note: { required: ["gift"] }, gift: { required: ["code"] } } }),
+      '<p>{{ name }}</p><p data-if="note">{{ note }}</p>',
+      { name: "x", note: "n", gift: true, code: "c" },
+    ],
+    [
+      "minProperties",
+      named({ minProperties: 3 }),
+      "<p>{{ name }}</p>",
+      { name: "x", note: "n", code: "c" },
+    ],
+  ])(
+    "asks nothing about a field a channel does not read, through %s",
+    async (_name, schema, body, input) => {
+      expect(allows(schema, input)).toBe(true);
+      const result = await reads(schema, body, input);
+      expect(result.diagnostics).toEqual([]);
+      const shown = Object.entries(input).filter(([field]) => body.includes(`{{ ${field} }}`));
+      expect(problems(result, input)).toEqual([]);
+      expect(problems(result, Object.fromEntries(shown))).toEqual([]);
+      const unread = Object.keys(input).filter((field) => !body.includes(`{{ ${field} }}`));
+      for (const field of unread)
+        expect(JSON.stringify(result.template!.schema)).not.toContain(`"${field}"`);
+    },
+  );
+
+  it("keeps a relation between fields a channel does read", async () => {
+    const schema = named({
+      if: { required: ["note"] },
+      then: { required: ["code"] },
+      not: { properties: { code: { const: "none" } }, required: ["code"] },
+    });
+    const body =
+      '<p>{{ name }}</p><p data-if="note">{{ note }}</p><p data-if="code">{{ code }}</p>';
+    const result = await reads(schema, body, { name: "x", note: "n", code: "c" });
+    expect(result.diagnostics).toEqual([]);
+    expect(problems(result, { name: "x" })).toEqual([]);
+    expect(problems(result, { name: "x", note: "n" })).toHaveLength(1);
+    expect(problems(result, { name: "x", code: "none" })).toHaveLength(1);
+  });
+
+  it("reads each position of a list as the schema describes it", async () => {
+    const row = (field: string) => ({
+      type: "object",
+      required: ["id", field],
+      properties: { id: text, [field]: text },
+    });
+    const schema = {
+      type: "object",
+      required: ["rows"],
+      properties: { rows: { type: "array", prefixItems: [row("total")], items: row("name") } },
+    };
+    const input = {
+      rows: [
+        { id: "a", total: "1" },
+        { id: "b", name: "n" },
+      ],
+    };
+    expect(allows(schema, input)).toBe(true);
+    const result = await reads(schema, '<p data-each="row in rows">{{ row.id }}</p>', input);
+    expect(result.diagnostics).toEqual([]);
+    expect(problems(result, input)).toEqual([]);
+    expect(problems(result, { rows: [{ id: "a" }, {}] })).not.toEqual([]);
+  });
+
+  it("holds a field named after what every object inherits", async () => {
+    const schema = {
+      type: "object",
+      required: ["name"],
+      properties: { name: text, constructor: text, toString: { type: "number" } },
+      additionalProperties: false,
+    };
+    const result = await reads(schema, "<p>{{ name }}</p>", { name: "x" });
+    expect(result.diagnostics).toEqual([]);
+    expect(allows(schema, { name: "x" })).toBe(true);
+    expect(allows(schema, { name: "x", constructor: 1 })).toBe(false);
+    const shown = await reads(schema, '<p>{{ name }}</p><p data-if="toString">{{ toString }}</p>', {
+      name: "x",
+      toString: 1,
+    });
+    expect(shown.diagnostics).toEqual([]);
+    expect(problems(shown, { name: "x" })).toEqual([]);
+    expect(problems(shown, { name: "x", toString: "one" })).toHaveLength(1);
+  });
+
+  it("takes a default for a field left out, and not for one the schema lets be null", async () => {
+    const files = (note: unknown) => ({
+      "templates/shipped/schema.json": { type: "object", properties: { note } },
+      "templates/shipped/prepare.js":
+        'export function prepare({ note = "none" }) {\n  return { note: note.trim() };\n}\n',
+      "templates/shipped/email.html": "<title>x</title><p>{{ view.note }}</p>",
+      "templates/shipped/examples/standard.json": {},
+    });
+    const result = await compile("email.html", files(text));
+    expect(result.diagnostics).toEqual([]);
+    expect(problems(result, {})).toEqual([]);
+    expect(problems(result, { note: null })).toHaveLength(1);
+    const { diagnostics } = await compile("email.html", files({ type: ["string", "null"] }));
+    expect(diagnostics.map((item) => [item.code, item.message])).toEqual([
+      [
+        "unguarded-optional",
+        "templates/shipped/schema.json says `note` can be null, and a default stands in only for a field that is left out.",
+      ],
     ]);
   });
 
@@ -403,6 +577,21 @@ describe("what schema.json refuses", () => {
       "a reference to a file the project lacks",
       { [SCHEMA]: object({ order: { $ref: "../../schemas/order.json" } }) },
       [["invalid-schema", SCHEMA, '"../../schemas/order.json"', /not a schema of this project/]],
+    ],
+    [
+      "a reference that is no URI",
+      { [SCHEMA]: object({ order: { $ref: "#/$defs/%E0%A4%A" } }) },
+      [["invalid-schema", SCHEMA, '"#/$defs/%E0%A4%A"', /not a valid reference/]],
+    ],
+    [
+      "a schema that is only itself",
+      {
+        [SCHEMA]: object(
+          { order: { $ref: "#/$defs/a" } },
+          { $defs: { a: { anyOf: [{ $ref: "#/$defs/b" }] }, b: { $ref: "#/$defs/a" } } },
+        ),
+      },
+      [["invalid-schema", SCHEMA, "{", /refers back to itself/]],
     ],
     [
       "a reference to the network",

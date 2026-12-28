@@ -1,16 +1,18 @@
 import type { Channel } from "../compiled-template";
 import { isObject } from "../internal/guards";
+import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
 import {
+  ANNOTATIONS,
   documentOf,
   entriesOf,
   type Definitions,
   type FamilySchema,
   type Located,
   type Schema,
+  under,
 } from "./family-schema";
 import type { HtmlFindings } from "./findings";
-import type { InputRead } from "./lower";
 import { KIND_NAMES, planReads, readPath, readsBelow, type Kind, type Slot } from "./schema";
 
 // Each channel of a family asks a delivery only for what it reads. Its schema keeps the family's
@@ -19,45 +21,48 @@ import { KIND_NAMES, planReads, readPath, readsBelow, type Kind, type Slot } fro
 
 export interface ProjectSchemaOptions {
   readonly channel: Channel;
-  readonly reads: readonly InputRead[];
+  readonly reads: readonly PrepareRead[];
   readonly findings: HtmlFindings;
   /** Fields that hold a code or an id: `items.*.sku`. */
   readonly strings?: readonly string[] | undefined;
 }
 
-/** Keywords that relate fields to each other. One that names a read field is kept whole. */
-const RELATIONS = [["anyOf"], ["oneOf"], ["not"], ["if", "then", "else"], ["dependentSchemas"]];
-const ARRAY_LIMITS = ["minItems", "maxItems", "uniqueItems"] as const;
+/** Keywords that relate fields to each other. */
+const RELATIONS = ["anyOf", "oneOf", "not", "if", "then", "else", "dependentSchemas"] as const;
+/** Keywords that relate the rows of a list to each other. */
+const ROW_RELATIONS = [...RELATIONS, "contains", "prefixItems"] as const;
+const ARRAY_LIMITS = ["minItems", "maxItems"] as const;
 
 const nameKinds = (kinds: readonly Kind[]): string =>
   kinds.map((kind) => KIND_NAMES[kind]).join(" or ");
 
-/** Whether a schema says something of one of these fields of the object it describes. */
-const mentions = (schema: unknown, names: ReadonlySet<string>): boolean => {
-  if (Array.isArray(schema)) return schema.some((item) => mentions(item, names));
-  if (!isObject(schema)) return false;
-  return Object.entries(schema).some(([key, value]) => {
-    if (key === "properties" || key === "dependentSchemas")
-      return entriesOf(value).some(
-        ([name, inner]) =>
-          names.has(name) || (key === "dependentSchemas" && mentions(inner, names)),
-      );
-    if (key === "required")
-      return (
-        Array.isArray(value) && value.some((name) => typeof name === "string" && names.has(name))
-      );
-    // A reference is followed by whoever asks; keeping the relation is the safe answer.
-    if (key === "$ref" || key === "patternProperties" || key === "propertyNames") return true;
-    return ["allOf", "anyOf", "oneOf", "not", "if", "then", "else"].includes(key)
-      ? mentions(value, names)
-      : false;
-  });
-};
+const distinct = (schemas: readonly Schema[]): readonly Schema[] => [
+  ...new Map(schemas.map((schema) => [JSON.stringify(schema), schema])).values(),
+];
+
+const isOpen = (schema: Schema): boolean => Object.keys(schema).length === 0;
 
 const all = (schemas: readonly Schema[]): Schema => {
-  const stated = schemas.filter((schema) => Object.keys(schema).length > 0);
+  const stated = distinct(schemas.filter((schema) => !isOpen(schema)));
   return stated.length === 0 ? {} : stated.length === 1 ? stated[0]! : { allOf: stated };
 };
+
+const anyOf = (schemas: readonly Schema[]): Schema => {
+  const stated = distinct(schemas);
+  return stated.length === 1 ? stated[0]! : { anyOf: stated };
+};
+
+/** What part of a contract says of the fields a message reads. */
+interface Part {
+  /** It lets through every value the part does. */
+  readonly schema: Schema;
+  /** It lets through no other, so the part says nothing of a field the message does not read. */
+  readonly exact: boolean;
+}
+const NOTHING_SAID: Part = { schema: {}, exact: true };
+const LEFT_OUT: Part = { schema: {}, exact: false };
+/** How many parts of one contract are followed; past that, what they say is left out. */
+const MAX_PARTS = 5_000;
 
 /** The same schema for a value that cannot be null. */
 const withoutNull = (schema: Schema, kinds: readonly Kind[]): Schema => {
@@ -76,6 +81,7 @@ const withoutNull = (schema: Schema, kinds: readonly Kind[]): Schema => {
 class Projection {
   private readonly definitions: Definitions = new Map();
   private readonly strings: ReadonlySet<string>;
+  private parts = 0;
 
   constructor(
     private readonly family: FamilySchema,
@@ -91,10 +97,12 @@ class Projection {
 
   private report(
     slot: Slot,
-    code: "unknown-field" | "invalid-binding-type",
+    code: "unknown-field" | "invalid-binding-type" | "unguarded-optional",
     message: string,
     fix: string,
-    reads: readonly InputRead[] = slot.reads.length > 0 ? slot.reads : readsBelow(slot).slice(0, 1),
+    reads: readonly PrepareRead[] = slot.reads.length > 0
+      ? slot.reads
+      : readsBelow(slot).slice(0, 1),
   ): void {
     for (const { where, callers } of reads)
       this.options.findings.add(where, code, message, fix, { callers });
@@ -139,11 +147,10 @@ class Projection {
   private object(slot: Slot, located: readonly Located[], optional = true): Schema {
     if (!this.expects(slot, located, "object")) return {};
     const facets = this.family.conjuncts(located);
-    const names = new Set(slot.children.keys());
     const properties: Record<string, Schema> = {};
     const required: string[] = [];
     for (const [name, child] of [...slot.children].toSorted(([a], [b]) => (a < b ? -1 : 1))) {
-      const { always, sometimes } = this.family.field(located, name);
+      const { always, sometimes, covered } = this.family.field(located, name);
       const candidates = always.length > 0 ? [always] : sometimes.map((item) => [item]);
       if (candidates.length === 0) {
         this.unknown(child, located);
@@ -165,34 +172,271 @@ class Projection {
       const shapes = (fits.length > 0 ? fits : candidates.slice(0, 1)).map((item) =>
         this.field(child, item),
       );
-      const distinct = [...new Map(shapes.map((shape) => [JSON.stringify(shape), shape])).values()];
-      properties[name] = distinct.length === 1 ? distinct[0]! : { anyOf: distinct };
+      // An object of a branch that is silent about the field can hold anything there, so it is asked
+      // only for what the message needs. What the other branches say of it is in the relation.
+      properties[name] = always.length > 0 || covered ? anyOf(shapes) : this.asked(child);
     }
-    const relations = facets.flatMap((facet): Schema[] => {
-      const { schema } = facet;
-      if (!isObject(schema)) return [];
-      const single = this.family.nullable(facet);
-      return RELATIONS.flatMap((keywords): Schema[] => {
-        const stated = keywords.filter((keyword) => schema[keyword] !== undefined);
-        if (stated.length === 0 || single?.at.at(-2) === keywords[0]) return [];
-        if (!stated.some((keyword) => mentions(schema[keyword], names))) return [];
-        const kept = Object.fromEntries(stated.map((keyword) => [keyword, schema[keyword]]));
-        return [this.whole({ ...facet, schema: kept })];
-      });
-    });
+    const type = this.type(located, "object", !optional || slot.needed.length > 0);
+    const relations = this.relations(facets, slot, RELATIONS, type);
     return {
-      ...this.type(located, "object", !optional || slot.needed.length > 0),
+      ...type,
       properties,
       ...(required.length === 0 ? {} : { required }),
       ...(relations.length === 0 ? {} : { allOf: relations }),
     };
   }
 
+  /** What these keywords of a contract say of the fields a message reads. */
+  private relations(
+    facets: readonly Located[],
+    slot: Slot,
+    keywords: readonly string[],
+    type: Schema,
+  ): readonly Schema[] {
+    const stated = facets.flatMap((facet): Schema[] => {
+      if (!isObject(facet.schema)) return [];
+      // A union of one shape with null is that shape, which is a facet of its own.
+      const single = this.family.nullable(facet)?.at.at(-2);
+      const kept = Object.fromEntries(
+        Object.entries(facet.schema).filter(
+          ([keyword]) => keywords.includes(keyword) && keyword !== single,
+        ),
+      );
+      const { schema } = this.part({ ...facet, schema: kept }, slot);
+      if (isOpen(schema)) return [];
+      return [
+        facet.nullable === true && Array.isArray(type.type)
+          ? { anyOf: [{ type: "null" }, schema] }
+          : schema,
+      ];
+    });
+    return distinct(stated);
+  }
+
+  /**
+   * A part of the contract with the fields the message does not read left out. Leaving one out can
+   * only let more through, so where a part has to refuse what another lets through (`not`, `if` and
+   * the other branches of `oneOf`) it is kept only when nothing was left out of it.
+   */
+  private part(located: Located, slot: Slot, inside: ReadonlySet<string> = new Set()): Part {
+    const { schema } = located;
+    if (schema === false) return { schema: { not: {} }, exact: true };
+    if (!isObject(schema)) return NOTHING_SAID;
+    const key = JSON.stringify([located.file, located.at, Object.keys(schema)]);
+    this.parts += 1;
+    if (inside.has(key) || this.parts > MAX_PARTS) return LEFT_OUT;
+    const { row } = slot;
+    if (row === undefined && slot.children.size === 0) return this.leaf(located, slot);
+    const within = new Set([...inside, key]);
+    const same = (...at: readonly string[]): Part => this.part(under(located, ...at), slot, within);
+
+    const own: Record<string, unknown> = {};
+    const others: Schema[] = [];
+    const fields = new Map<string, Schema[]>();
+    let exact = true;
+    const take = (part: Part): Schema => {
+      exact &&= part.exact;
+      return part.schema;
+    };
+    const field = (name: string, child: Slot, ...at: readonly string[]): void => {
+      const said = take(this.part(under(located, ...at), child));
+      if (!isOpen(said)) fields.set(name, [...(fields.get(name) ?? []), said]);
+    };
+
+    for (const [keyword, value] of Object.entries(schema)) {
+      if (ANNOTATIONS.has(keyword) || keyword === "then" || keyword === "else") continue;
+      switch (keyword) {
+        case "type":
+          own.type = value;
+          break;
+        case "$ref": {
+          const target = this.family.target(located, value);
+          others.push(take(target === undefined ? LEFT_OUT : this.part(target, slot, within)));
+          break;
+        }
+        case "enum":
+        case "const": {
+          const values: readonly unknown[] = keyword === "enum" ? [value].flat() : [value];
+          if (values.some((item) => isObject(item) || Array.isArray(item))) exact = false;
+          else own[keyword] = value;
+          break;
+        }
+        case "allOf":
+          for (const index of [value].flat().keys())
+            others.push(take(same(keyword, String(index))));
+          break;
+        case "anyOf":
+        case "oneOf": {
+          const branches = [value].flat().map((_, index) => same(keyword, String(index)));
+          others.push(take(this.union(keyword, branches, row === undefined ? "object" : "array")));
+          break;
+        }
+        case "not": {
+          const refused = same(keyword);
+          if (refused.exact) others.push({ not: refused.schema });
+          else exact = false;
+          break;
+        }
+        case "if":
+          others.push(take(this.choice(same(keyword), same("then"), same("else"))));
+          break;
+        case "dependentSchemas":
+          for (const [name] of entriesOf(value)) {
+            const child = slot.children.get(name);
+            const said = child === undefined ? LEFT_OUT : same(keyword, name);
+            if (isOpen(take(said))) continue;
+            others.push({ dependentSchemas: { [name]: said.schema } });
+          }
+          break;
+        case "properties":
+          for (const [name] of entriesOf(value)) {
+            const child = slot.children.get(name);
+            if (child === undefined) exact = false;
+            else field(name, child, keyword, name);
+          }
+          break;
+        case "patternProperties":
+          exact = false;
+          for (const [pattern] of entriesOf(value))
+            for (const [name, child] of slot.children)
+              if (new RegExp(pattern, "u").test(name)) field(name, child, keyword, pattern);
+          break;
+        case "additionalProperties": {
+          if (value === true) break;
+          const named = Object.keys(isObject(schema.properties) ? schema.properties : {});
+          const patterns = entriesOf(schema.patternProperties).map(([name]) => name);
+          for (const [name, child] of slot.children)
+            if (
+              !named.includes(name) &&
+              !patterns.some((pattern) => new RegExp(pattern, "u").test(name))
+            )
+              field(name, child, keyword);
+          exact = false;
+          break;
+        }
+        case "required": {
+          const listed = [value].flat();
+          const read = listed.filter((name) => typeof name === "string" && slot.children.has(name));
+          if (read.length < listed.length) exact = false;
+          if (read.length > 0) own.required = read;
+          break;
+        }
+        case "minItems":
+        case "maxItems":
+          if (row === undefined) exact = false;
+          else own[keyword] = value;
+          break;
+        case "items":
+        case "contains":
+          if (row === undefined) exact = false;
+          else {
+            const said = take(this.part(under(located, keyword), row));
+            if (!isOpen(said) || keyword === "contains") own[keyword] = said;
+          }
+          break;
+        case "prefixItems":
+          if (row === undefined) exact = false;
+          else {
+            const said = [value]
+              .flat()
+              .map((_, index) => take(this.part(under(located, keyword, String(index)), row)));
+            if (!said.every(isOpen)) own[keyword] = said;
+          }
+          break;
+        default:
+          // What is left limits every field, or a kind of value the message has no use for here.
+          exact = false;
+      }
+    }
+    if (fields.size > 0)
+      own.properties = Object.fromEntries([...fields].map(([name, said]) => [name, all(said)]));
+    return { schema: all([own, ...others]), exact };
+  }
+
+  /** What a contract says of a field that is read as one value. */
+  private leaf(located: Located, slot: Slot): Part {
+    if (slot.reads.length === 0) return LEFT_OUT;
+    const kinds = this.family.kinds([located]);
+    // A condition asks whether the value is there, so what is in an object or a list is not read.
+    const whole =
+      slot.reads.some((read) => read.use !== "condition" && read.use !== "key") ||
+      (kinds !== undefined && !kinds.includes("object") && !kinds.includes("array"));
+    if (whole) return { schema: this.whole(located), exact: true };
+    return kinds === undefined ? LEFT_OUT : { schema: { type: kinds }, exact: false };
+  }
+
+  /** A union of parts. One that lets every value of the kind through relates nothing. */
+  private union(
+    keyword: "anyOf" | "oneOf",
+    branches: readonly Part[],
+    kind: "object" | "array",
+  ): Part {
+    const exact = branches.every((branch) => branch.exact);
+    const schemas = branches.map((branch) => branch.schema);
+    if (exact && keyword === "oneOf") return { schema: { oneOf: schemas }, exact };
+    if (schemas.some(isOpen)) return exact ? NOTHING_SAID : LEFT_OUT;
+    const isKind = (schema: Schema): boolean =>
+      Object.keys(schema).length === 1 && [schema.type].flat().includes(kind);
+    return schemas.some(isKind) ? LEFT_OUT : { schema: anyOf(schemas), exact };
+  }
+
+  /** `if`, `then` and `else`. A test that lost a field cannot say which of the two applies. */
+  private choice(test: Part, then: Part, otherwise: Part): Part {
+    const exact = test.exact && then.exact && otherwise.exact;
+    if (isOpen(then.schema) && (isOpen(otherwise.schema) || !test.exact))
+      return exact ? NOTHING_SAID : LEFT_OUT;
+    if (!test.exact)
+      return isOpen(otherwise.schema)
+        ? LEFT_OUT
+        : { schema: anyOf([then.schema, otherwise.schema]), exact };
+    return {
+      schema: {
+        if: test.schema,
+        ...(isOpen(then.schema) ? {} : { then: then.schema }),
+        ...(isOpen(otherwise.schema) ? {} : { else: otherwise.schema }),
+      },
+      exact,
+    };
+  }
+
+  /** What the message itself needs of a field, whatever the contract says of it. */
+  private asked(slot: Slot): Schema {
+    const typed = (...kinds: readonly Kind[]): Schema => {
+      const types = slot.needed.length > 0 ? kinds : [...kinds, "null"];
+      return { type: types.length === 1 ? types[0] : types };
+    };
+    if (slot.row !== undefined) return { ...typed("array"), items: this.asked(slot.row) };
+    if (slot.children.size > 0) {
+      const required = [...slot.children].flatMap(([name, { needed }]) =>
+        needed.length > 0 ? [name] : [],
+      );
+      return {
+        ...typed("object"),
+        properties: Object.fromEntries(
+          [...slot.children].map(([name, child]) => [name, this.asked(child)]),
+        ),
+        ...(required.length === 0 ? {} : { required: required.toSorted() }),
+      };
+    }
+    if (slot.reads.some((read) => read.use === "text" || read.use === "attribute")) {
+      const shown = this.strings.has(readPath(slot.path))
+        ? typed("string")
+        : typed("string", "number");
+      return this.options.channel === "whatsapp" && slot.needed.length > 0
+        ? { ...shown, minLength: 1 }
+        : shown;
+    }
+    const needs = slot.reads.flatMap((read) => (read.use === "value" ? [read.needs ?? []] : []));
+    const [first = [], ...rest] = needs;
+    const common = first.filter((kind) => rest.every((kinds) => kinds.includes(kind)));
+    return common.length === 0 ? {} : typed(...common);
+  }
+
   private array(slot: Slot, located: readonly Located[]): Schema {
     if (!this.expects(slot, located, "array")) return {};
     const facets = this.family.conjuncts(located);
     const row = slot.row!;
-    const items = this.family.items(located);
+    const rows = this.family.rows(located);
     const limits: Record<string, unknown> = {};
     for (const { schema } of facets) {
       if (!isObject(schema)) continue;
@@ -208,23 +452,18 @@ class Projection {
             : value;
       }
     }
-    const kept = facets.flatMap((facet): Schema[] =>
-      isObject(facet.schema) &&
-      (facet.schema.contains !== undefined || facet.schema.prefixItems !== undefined)
-        ? [
-            this.whole({
-              ...facet,
-              schema: Object.fromEntries(
-                Object.entries(facet.schema).filter(([key]) =>
-                  ["contains", "prefixItems"].includes(key),
-                ),
-              ),
-            }),
-          ]
-        : [],
-    );
+    const type = this.type(located, "array", slot.needed.length > 0);
+    const kept = this.relations(facets, slot, ROW_RELATIONS, type);
+    // Two objects can differ in a field the message does not read, and nothing it reads says so.
+    const kinds = rows.map((items) => this.family.kinds(items));
+    const unique =
+      row.reads.length > 0 &&
+      kinds.every(
+        (kind) => kind?.some((item) => item === "object" || item === "array") === false,
+      ) &&
+      facets.some(({ schema }) => isObject(schema) && schema.uniqueItems === true);
     const reads = row.children.size > 0 || row.row !== undefined || row.reads.length > 0;
-    if (reads && items.length === 0)
+    if (reads && rows.length === 0)
       this.report(
         slot,
         "unknown-field",
@@ -232,9 +471,11 @@ class Projection {
         "Give the list an `items` schema.",
       );
     return {
-      ...this.type(located, "array", slot.needed.length > 0),
+      ...type,
       ...limits,
-      items: reads && items.length > 0 ? this.field(row, items, true) : {},
+      ...(unique ? { uniqueItems: true } : {}),
+      items:
+        reads && rows.length > 0 ? anyOf(rows.map((items) => this.field(row, items, true))) : {},
       ...(kept.length === 0 ? {} : { allOf: kept }),
     };
   }
@@ -253,6 +494,15 @@ class Projection {
   }
 
   private field(slot: Slot, located: readonly Located[], row = false): Schema {
+    const defaulted = slot.reads.filter((read) => read.defaulted === true);
+    if (defaulted.length > 0 && this.family.kinds(located)?.includes("null") === true)
+      this.report(
+        slot,
+        "unguarded-optional",
+        `${this.family.path} says \`${readPath(slot.path)}\` can be null, and a default stands in only for a field that is left out.`,
+        "Write ?? where the value is used, which covers both, or take null out of the schema.",
+        defaulted,
+      );
     const shown = slot.reads.filter((read) => read.use === "text" || read.use === "attribute");
     if (slot.row !== undefined) return this.array(slot, located);
     if (slot.children.size > 0) {
@@ -329,7 +579,7 @@ class Projection {
             kinds.filter((kind) => kind !== "null"),
           )
         : stated;
-    // Meta refuses a send whose parameter is blank.
+    // A WhatsApp message is approved with words in each place, so a blank one is never meant.
     const blank =
       this.options.channel === "whatsapp" &&
       shown.length > 0 &&

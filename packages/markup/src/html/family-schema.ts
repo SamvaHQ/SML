@@ -25,7 +25,7 @@ export interface Located {
 
 export const SCHEMA_FILE = "schema.json";
 
-const ANNOTATIONS: ReadonlySet<string> = new Set([
+export const ANNOTATIONS: ReadonlySet<string> = new Set([
   "$schema",
   "$defs",
   "$comment",
@@ -50,9 +50,38 @@ const VALUES: ReadonlySet<string> = new Set([
   "propertyNames",
 ]);
 
-const unescapePointer = (part: string): string => {
-  const text = part.replaceAll("~1", "/").replaceAll("~0", "~");
-  return /%[0-9a-f]{2}/i.test(text) ? decodeURIComponent(text) : text;
+/** The definitions a schema applies to the very value it describes, rather than to a part of it. */
+const applied = (schema: unknown): readonly string[] => {
+  if (!isObject(schema)) return [];
+  const { $ref: reference } = schema;
+  return [
+    ...(typeof reference === "string" ? [reference.replace("#/$defs/", "")] : []),
+    ...["allOf", "anyOf", "oneOf"].flatMap((key) => [schema[key]].flat().flatMap(applied)),
+    ...["not", "if", "then", "else"].flatMap((key) => applied(schema[key])),
+    ...entriesOf(schema.dependentSchemas).flatMap(([, inner]) => applied(inner)),
+  ];
+};
+
+/** A definition that applies itself to the value it describes, which no value could settle. */
+const circular = (definitions: Definitions): string | undefined => {
+  const reaches = new Map(
+    [...definitions.values()].map((item) => [item.name, applied(item.schema)]),
+  );
+  return [...reaches.keys()].find((name) => {
+    const seen = new Set(reaches.get(name));
+    for (const next of seen) for (const further of reaches.get(next) ?? []) seen.add(further);
+    return seen.has(name);
+  });
+};
+
+/** One name of a JSON Pointer written in a URI, or `undefined` when its `%` escapes are no text. */
+const unescapePointer = (part: string): string | undefined => {
+  // oxlint-disable-next-line samva/no-try-catch-or-throw -- The platform reports a malformed escape only by throwing.
+  try {
+    return decodeURIComponent(part).replaceAll("~1", "/").replaceAll("~0", "~");
+  } catch {
+    return undefined;
+  }
 };
 
 const step = (value: unknown, part: string): unknown => {
@@ -111,6 +140,16 @@ export const documentOf = (schema: Schema, definitions: Definitions): Schema => 
       }),
 });
 
+/** What a contract says of one field of an object. */
+export interface FieldSchemas {
+  /** What it says whatever the object holds besides. */
+  readonly always: readonly Located[];
+  /** What the branches of its unions say. */
+  readonly sometimes: readonly Located[];
+  /** Whether every object says something of the field, since each branch of some union does. */
+  readonly covered: boolean;
+}
+
 /** The input contract of a message family. */
 export class FamilySchema {
   private readonly documents = new Map<
@@ -131,13 +170,22 @@ export class FamilySchema {
     const definitions: Definitions = new Map();
     const { schema, names } = this.bundled(root, definitions, false);
     if (this.broken) return;
+    const circle = names.get(circular(definitions) ?? "");
+    if (circle !== undefined) {
+      this.refuse(
+        circle,
+        "This schema refers back to itself for the same value.",
+        "Refer to it from a field or from `items`, so each step describes a smaller value.",
+      );
+      return;
+    }
     // oxlint-disable-next-line samva/no-try-catch-or-throw -- The converter refuses a schema outside the portable subset by throwing; the finding is placed where the schema says it.
     try {
       this.input = inputSchema(jsonSchema<unknown>(documentOf(schema, definitions)));
     } catch (error) {
       if (!(error instanceof TypeError)) throw error; // oxlint-disable-line samva/no-try-catch-or-throw -- Not a statement about the schema.
       const pointer = /#((?:\/[^\s:]+)*)/.exec(error.message)?.[1] ?? "";
-      const parts = pointer.split("/").slice(1).map(unescapePointer);
+      const parts = pointer.split("/").slice(1);
       const definition = parts[0] === "$defs" ? names.get(parts[1] ?? "") : undefined;
       const where =
         definition === undefined
@@ -200,7 +248,7 @@ export class FamilySchema {
   // ── References ─────────────────────────────────────────────────────────────
 
   /** What a `$ref` names, or nothing after a finding. */
-  private target(from: Located, reference: unknown): Located | undefined {
+  target(from: Located, reference: unknown): Located | undefined {
     const where = under(from, "$ref");
     const fix =
       'Write "#/$defs/address", or "../../schemas/address.json" for a file of the project.';
@@ -221,7 +269,14 @@ export class FamilySchema {
       this.refuse(where, `\`${reference}\` names an anchor, which is not supported.`, fix);
       return undefined;
     }
-    const parts = pointer.split("/").slice(1).map(unescapePointer);
+    const parts = pointer
+      .split("/")
+      .slice(1)
+      .flatMap((part) => unescapePointer(part) ?? []);
+    if (parts.length < pointer.split("/").length - 1) {
+      this.refuse(where, `\`${reference}\` is not a valid reference.`, fix);
+      return undefined;
+    }
     const found = under({ schema: this.load(file), file, at: [] }, ...parts);
     if (found.schema === undefined && isObject(this.documents.get(file)?.value))
       this.refuse(where, `\`${reference}\` names nothing in ${file}.`, fix);
@@ -387,13 +442,11 @@ export class FamilySchema {
   }
 
   /** What a schema says of one field, and what each branch of its unions says of it. */
-  field(
-    located: readonly Located[],
-    name: string,
-    seen: Set<unknown> = new Set(),
-  ): { readonly always: readonly Located[]; readonly sometimes: readonly Located[] } {
+  field(located: readonly Located[], name: string, seen: Set<unknown> = new Set()): FieldSchemas {
     const always: Located[] = [];
     const sometimes: Located[] = [];
+    let covered = false;
+    const states = (inner: FieldSchemas): boolean => inner.always.length > 0 || inner.covered;
     for (const next of this.conjuncts(located)) {
       const { schema } = next;
       // A union can refer to itself; a branch already read says nothing new.
@@ -407,26 +460,32 @@ export class FamilySchema {
       always.push(...stated);
       if (stated.length === 0 && isObject(schema.additionalProperties))
         always.push(under(next, "additionalProperties"));
+      if (stated.length === 0 && schema.additionalProperties === false) covered = true;
       const single = this.nullable(next);
       for (const keyword of ["anyOf", "oneOf"]) {
         const branches = schema[keyword];
         if (!Array.isArray(branches) || single?.at.at(-2) === keyword) continue;
-        for (const index of branches.keys()) {
-          const inner = this.field([under(next, keyword, String(index))], name, seen);
+        const silent = [...branches.keys()].filter((index) => {
+          const branch = under(next, keyword, String(index));
+          const inner = this.field([branch], name, seen);
           sometimes.push(...inner.always, ...inner.sometimes);
-        }
+          return !states(inner) && this.kinds([branch])?.includes("object") !== false;
+        });
+        if (silent.length === 0) covered = true;
       }
-      for (const keyword of ["then", "else"]) {
-        if (schema[keyword] === undefined) continue;
+      const ways = ["then", "else"].map((keyword) => {
+        if (schema[keyword] === undefined) return false;
         const inner = this.field([under(next, keyword)], name, seen);
         sometimes.push(...inner.always, ...inner.sometimes);
-      }
+        return states(inner);
+      });
+      if (schema.if !== undefined && !ways.includes(false)) covered = true;
       for (const [key] of entriesOf(schema.dependentSchemas)) {
         const inner = this.field([under(next, "dependentSchemas", key)], name, seen);
         sometimes.push(...inner.always, ...inner.sometimes);
       }
     }
-    return { always, sometimes };
+    return { always, sometimes, covered };
   }
 
   /** Every field name a schema states, for a suggestion. */
@@ -447,17 +506,23 @@ export class FamilySchema {
     });
   }
 
-  items(located: readonly Located[]): readonly Located[] {
-    return this.conjuncts(located).flatMap((next) => {
-      if (!isObject(next.schema)) return [];
-      const { prefixItems, items } = next.schema;
-      return [
-        ...(Array.isArray(prefixItems)
-          ? [...prefixItems.keys()].map((index) => under(next, "prefixItems", String(index)))
-          : []),
-        ...(items === undefined ? [] : [under(next, "items")]),
-      ];
-    });
+  /**
+   * What a schema says of the rows of a list: once when it says the same of every row, and otherwise
+   * for each position it describes and then for the rows after those.
+   */
+  rows(located: readonly Located[]): readonly (readonly Located[])[] {
+    const lists = this.conjuncts(located).filter(({ schema }) => isObject(schema));
+    const prefix = (next: Located): number => {
+      const written = step(next.schema, "prefixItems");
+      return Array.isArray(written) ? written.length : 0;
+    };
+    return Array.from({ length: Math.max(0, ...lists.map(prefix)) + 1 }, (_, index) =>
+      lists.flatMap((next) => {
+        const row =
+          index < prefix(next) ? under(next, "prefixItems", String(index)) : under(next, "items");
+        return row.schema === undefined ? [] : [row];
+      }),
+    ).filter((row) => row.length > 0);
   }
 
   /** The type the contract gives a field, for a preparation that computes with it. */
@@ -465,7 +530,7 @@ export class FamilySchema {
     let located: readonly Located[] = [this.root];
     for (const segment of path) {
       if (segment === "*") {
-        located = this.items(located).slice(0, 1);
+        located = this.rows(located)[0] ?? [];
         continue;
       }
       const { always, sometimes } = this.field(located, segment);
