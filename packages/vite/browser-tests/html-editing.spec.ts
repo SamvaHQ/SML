@@ -413,6 +413,8 @@ test("on a phone the message comes first and is edited, compared and undone by k
   await page.keyboard.press("Enter");
   await expect.poll(() => read(EMAIL)).toContain("Follow shipment");
   await expect(words).toBeFocused();
+  // Until the editor hears the save landed, Escape takes the words back instead of closing.
+  await expect(page.getByTestId("message-value.save")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(edit).toBeFocused();
 
@@ -461,7 +463,11 @@ test("text typed in a form is all kept while it saves, and refused text is out o
   const start = await read(path);
   await openMessage(page, path);
   const body = page.getByTestId("sms-workspace.body-segment.1");
-  await body.press("End");
+  // The End key scrolls instead of moving the caret in Firefox and WebKit on macOS.
+  await body.evaluate((field: HTMLTextAreaElement) => {
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  });
   const typed = "from the workshop, packed by hand and ready for the trail, ";
   await body.pressSequentially(typed, { delay: 30 });
   await expect(body).toHaveValue(`Fieldwork order ${typed}`);
