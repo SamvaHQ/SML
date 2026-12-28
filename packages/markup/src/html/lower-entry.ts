@@ -198,23 +198,24 @@ const localAsset = (files: ProjectFiles, path: string, locale: string | undefine
 
 /**
  * How a template formats dates, numbers and plurals. Without a locale file, the language the
- * message says it is in decides, for a preparation that formats something.
+ * message says it is in decides. Only a preparation formats, so without one no reader is asked for a
+ * time zone.
  */
 const languageOf = (
   locale: EntryLocale | undefined,
   metadata: EmailMetadata | undefined,
   whatsapp: string | undefined,
-  formats: boolean,
+  prepares: boolean,
 ): Pick<CompiledTemplate, "locale" | "timeZone"> => {
   if (locale !== undefined && locale.locale !== "")
     return {
       locale: locale.locale,
-      ...(locale.timeZone === undefined ? {} : { timeZone: locale.timeZone }),
+      ...(locale.timeZone === undefined || !prepares ? {} : { timeZone: locale.timeZone }),
     };
   const written =
     whatsapp?.replaceAll("_", "-") ??
     (metadata?.lang === undefined ? undefined : literalOf(metadata.lang)?.trim());
-  return formats && written !== undefined && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(written)
+  return prepares && written !== undefined && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(written)
     ? { locale: written }
     : {};
 };

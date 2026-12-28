@@ -213,6 +213,14 @@ describe("a message in three languages", () => {
     `);
   });
 
+  it("asks a reader for the time zone only where a date is written", async () => {
+    const { template: sms } = await compiled("sms.txt");
+    expect(sms).toMatchObject({ sml: 2, locale: "en" });
+    expect(sms.timeZone).toBeUndefined();
+    const { template: email } = await compiled("email.html");
+    expect(email).toMatchObject({ sml: 3, timeZone: "America/New_York" });
+  });
+
   it("escapes a string as text and puts it where the message reads it", async () => {
     const { template } = await compiled("email.html");
     const { html } = render(template, EXAMPLE, { target: "email" });
