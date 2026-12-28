@@ -2,9 +2,9 @@ import type { CompiledSource } from "../compiled-template";
 
 // What a `prepare.js` compiles to. It is data: a fixed set of operations over lists, records, maps
 // and text, in the order the author wrote them. There is no function value, no recursion, no loop
-// without a finite collection behind it and no name that reaches outside the input, so every
-// program ends, and a reader bounds what it spends on the way. An operation this list does not name
-// cannot be written into a compiled template.
+// without a collection or a counter behind it and no name that reaches outside the input, and a
+// reader bounds what every program spends. An operation this list does not name cannot be written
+// into a compiled template.
 
 /** Methods and functions with fixed arguments. The first argument is the value a method is called on. */
 export const PREPARE_CALLS = [
@@ -83,7 +83,7 @@ export type PrepareValue =
   | { readonly concat: readonly PrepareValue[] }
   | {
       readonly call: PrepareCall;
-      readonly args: readonly PrepareValue[];
+      readonly args: readonly (PrepareValue | PrepareSpread)[];
       readonly optional?: true;
     }
   | {
@@ -123,6 +123,15 @@ export type PrepareStep = Placed &
     | { readonly let: string; readonly value: PrepareValue }
     | { readonly put: string; readonly of: PrepareValue; readonly value: PrepareValue }
     | { readonly for: string; readonly of: PrepareValue; readonly do: PrepareBlock }
+    /** Count from one number toward another, by a fixed step in that direction. */
+    | {
+        readonly count: string;
+        readonly from: PrepareValue;
+        readonly while: "lt" | "le" | "gt" | "ge";
+        readonly to: PrepareValue;
+        readonly by: number;
+        readonly do: PrepareBlock;
+      }
     | { readonly when: PrepareValue; readonly do: PrepareBlock; readonly else?: PrepareBlock }
     | { readonly do: PrepareValue }
     | { readonly return: PrepareValue }

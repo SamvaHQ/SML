@@ -486,6 +486,14 @@ export const DIAGNOSTIC_CODES = codes({
   },
 
   // Preparation
+  "prepare-missing": {
+    summary: "A prepare.js has no `export function prepare`.",
+    fix: "Export one function named prepare that takes the input and returns the values to show.",
+  },
+  "prepare-syntax": {
+    summary: "A prepare.js uses JavaScript that cannot be turned into data operations.",
+    fix: "Use the form the message names, or compute the value before the send and put it in the input.",
+  },
   "prepare-value": {
     summary:
       "A preparation uses a value in a way it does not allow, such as text where it needs a list.",

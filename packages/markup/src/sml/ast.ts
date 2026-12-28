@@ -88,15 +88,19 @@ export class SourceSyntaxError extends Error {
   }
 }
 
-/** Parse a TSX/TS project file. Throws `SourceSyntaxError` on a syntax error. */
-export const parseSource = (path: string, source: string): ParsedSource => {
+/** Parse a TSX/TS project file, or a plain JavaScript one. Throws `SourceSyntaxError` on a syntax error. */
+export const parseSource = (
+  path: string,
+  source: string,
+  language: "tsx" | "javascript" = "tsx",
+): ParsedSource => {
   const lines = buildLineMap(source);
   const position = (offset: number) => lineColumn(lines, offset);
   let program: unknown;
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- Babel throws on a syntax error; the compiler reports it as a located diagnostic.
   try {
     program = parse(source, {
-      plugins: ["typescript", "jsx"],
+      plugins: language === "tsx" ? ["typescript", "jsx"] : [],
       sourceType: "module",
     }).program;
   } catch (error) {

@@ -120,7 +120,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     transformed,
     lenient: false,
   });
-  const { template, lowerer, nodes, examples, registration } = lowered;
+  const { template, lowerer, nodes, examples, preparation, registration } = lowered;
   const serialized = template === undefined ? "" : JSON.stringify(template);
   const named = [...addressed.values()].filter((asset) => lowerer.assets.has(asset.path));
   // A stylesheet names its assets itself, so those are found by the address it was given.
@@ -151,6 +151,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
       ...themeFiles,
       ...assets.map((asset) => asset.path),
       ...examples.paths.values(),
+      ...(preparation === undefined ? [] : [preparation.file]),
     ]),
   ]
     .filter((path) => Object.hasOwn(files, path))
@@ -163,6 +164,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     files: covered,
     nodes,
     values: lowerer.values,
+    ...(preparation === undefined ? {} : { preparation }),
   };
   return {
     template,

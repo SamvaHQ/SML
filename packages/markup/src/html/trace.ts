@@ -19,7 +19,10 @@ export interface TraceSource {
 export interface TraceLoop {
   /** The loop variable the compiled template binds, `$item`. */
   readonly variable: string;
-  /** The compiled path of the list: `order.items`, or `$item.parts` inside another loop. */
+  /**
+   * The compiled path of the list: `order.items`, `$item.parts` inside another loop, or
+   * `$view.shipments` for one a preparation returned.
+   */
   readonly list: string;
   /** The compiled path of the field that identifies a row, when the author wrote `data-key`. */
   readonly key?: string | undefined;
@@ -60,6 +63,10 @@ export interface TraceValue {
   readonly text?: string | undefined;
   /** The input path the value reads, with `*` for any row: `order.items.*.price`. */
   readonly input?: string | undefined;
+  /** The prepared value it reads, with `*` for any row: `view.shipments.*.more`. */
+  readonly view?: string | undefined;
+  /** How `prepare.js` came to the value, when it is not one field of the input. */
+  readonly computed?: TraceComputed | undefined;
   /** The invocation attributes a prop was passed through, innermost first. */
   readonly through?: readonly TraceSource[] | undefined;
   /** `input` and the paths above it that a condition around the value already found present. */
@@ -69,6 +76,21 @@ export interface TraceValue {
    * its label share the number, wherever each was written.
    */
   readonly action?: number | undefined;
+}
+
+/** A value a preparation computed. */
+export interface TraceComputed {
+  /** The expression that computes it. */
+  readonly source: TraceSource;
+  /** The input paths it was computed from, with `*` for any row. */
+  readonly from: readonly string[];
+}
+
+/** The `prepare.js` a message reads `view` from. */
+export interface TracePreparation {
+  readonly file: string;
+  /** Every place it reads the input. */
+  readonly reads: readonly { readonly input: string; readonly source: TraceSource }[];
 }
 
 export interface TemplateTrace {
@@ -85,4 +107,5 @@ export interface TemplateTrace {
   /** The nodes of the compiled email body that carry a source, in document (preorder) order. */
   readonly nodes: readonly TraceNode[];
   readonly values: readonly TraceValue[];
+  readonly preparation?: TracePreparation | undefined;
 }

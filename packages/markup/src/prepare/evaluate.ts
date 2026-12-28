@@ -180,6 +180,22 @@ class Evaluation {
       }
       return undefined;
     }
+    if (has(step, "count")) {
+      const by = step.by;
+      const up = step.while === "lt" || step.while === "le";
+      if (typeof by !== "number" || !(up ? by > 0 : by < 0)) return this.malformed();
+      const name = String(step.count);
+      let at = this.number(this.value(step.from, depth + 1));
+      while (this.compare(step.while, at, this.value(step.to, depth + 1))) {
+        this.spend(depth);
+        this.variables.set(name, at);
+        const flow = this.block(step.do, depth + 1);
+        if (flow === "stop") break;
+        if (flow !== undefined && flow !== "next") return flow;
+        at += by;
+      }
+      return undefined;
+    }
     if (has(step, "when")) {
       if (this.value(step.when, depth + 1)) return this.block(step.do, depth + 1);
       return step.else === undefined ? undefined : this.block(step.else, depth + 1);
@@ -297,6 +313,12 @@ class Evaluation {
 
   private array(value: unknown): readonly unknown[] {
     return Array.isArray(value) ? (value as readonly unknown[]) : this.malformed();
+  }
+  private args(parts: readonly unknown[], depth: number): unknown[] {
+    return parts.flatMap((part) => {
+      if (!isRecord(part) || !has(part, "spread")) return [this.value(part, depth)];
+      return this.list([...this.iterate(this.value(part.spread, depth))]);
+    });
   }
   private pair(value: unknown): readonly unknown[] {
     const items = this.array(value);
@@ -504,10 +526,12 @@ class Evaluation {
   }
 
   private call(node: Dictionary, depth: number): unknown {
-    const args = this.array(node.args);
-    const on = args.length === 0 ? undefined : this.value(args[0], depth);
+    const [first, ...others] = this.array(node.args);
+    const spread = isRecord(first) && has(first, "spread");
+    const leading = first === undefined ? [] : spread ? this.args([first], depth) : undefined;
+    const on = leading === undefined ? this.value(first, depth) : leading[0];
     if (node.optional === true && (on === undefined || on === null)) return undefined;
-    const rest = args.slice(1).map((arg) => this.value(arg, depth));
+    const rest = [...(leading ?? []).slice(1), ...this.args(others, depth)];
     const name = String(node.call) as PrepareCall;
     const unfit = (): never =>
       this.refuse(
@@ -663,7 +687,11 @@ class Evaluation {
         return this.list(on.split(rest[0] as string));
       case "replaceAll": {
         if (!words || rest[0] === "") return unfit();
-        // Joined rather than replaced: `$&` in a replacement is text here, and the size is known first.
+        if (/\$[$&`']/.test(rest[1] as string))
+          return this.refuse(
+            "`$` before `$`, `&` or a quote has a meaning of its own in a replacement.",
+          );
+        // Joined rather than replaced, so the size is known first.
         return this.join(on.split(rest[0] as string), rest[1] as string);
       }
       case "padStart":

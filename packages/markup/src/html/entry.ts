@@ -70,3 +70,9 @@ export const examplePaths = (
     misnamed,
   };
 };
+
+/** The preparation of an entry's family: `prepare.js` beside it. */
+export const preparationPath = (entry: string): string => {
+  const [parent] = parts(entry);
+  return `${parent === "" ? "" : `${parent}/`}prepare.js`;
+};

@@ -43,7 +43,7 @@ import type { WebCssRule } from "./ir/nodes";
 import { validateEmailIr } from "./ir/validate";
 import { lowerEmailNodes } from "./lower/email";
 import { lowerWebNodes, webBaseStyles, webElement, type WebHeadValues } from "./lower/web";
-import { evaluatePreparation, PrepareRefusal } from "./prepare/evaluate";
+import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "./prepare/evaluate";
 import { VIEW_VARIABLE, type CompiledPreparation } from "./prepare/ir";
 import { smsSegmentInfo } from "./sms-segments";
 import { renderWhatsAppMessage } from "./whatsapp/render";
@@ -1433,7 +1433,8 @@ const prepareView = (
   ctx: Ctx,
   preparation: CompiledPreparation,
   template: CompiledTemplate,
-): Scope => {
+  origins?: PrepareOrigins,
+): Readonly<Record<string, unknown>> => {
   const missing: string[] = [];
   missingFields(ctx.schema, ctx.input, "", missing, 0);
   if (missing.length > 0)
@@ -1445,10 +1446,10 @@ const prepareView = (
       })),
     });
   try {
-    const view = evaluatePreparation(preparation, ctx.input, {
+    return evaluatePreparation(preparation, ctx.input, {
       format: (name, args) => applyFormat(ctx, name, args),
+      origins,
     });
-    return new Map([[VIEW_VARIABLE, { value: view }]]);
   } catch (error) {
     if (!(error instanceof PrepareRefusal)) throw error;
     const { src } = error;
@@ -1468,7 +1469,7 @@ const prepareView = (
   }
 };
 
-const createContext = (
+const emptyContext = (
   template: CompiledTemplate,
   input: unknown,
   options: RenderSettings,
@@ -1476,7 +1477,7 @@ const createContext = (
 ): Ctx => {
   checkVersion(template);
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
-  const ctx: Ctx = {
+  return {
     root: new Map(),
     input,
     locale: options.locale ?? template.locale,
@@ -1493,10 +1494,35 @@ const createContext = (
     preheader: undefined,
     markerUsed: false,
   };
-  return template.prepare === undefined
-    ? ctx
-    : { ...ctx, root: prepareView(ctx, template.prepare, template) };
 };
+
+const createContext = (
+  template: CompiledTemplate,
+  input: unknown,
+  options: RenderSettings,
+  plain: boolean,
+): Ctx => {
+  const ctx = emptyContext(template, input, options, plain);
+  if (template.prepare === undefined) return ctx;
+  const value = prepareView(ctx, template.prepare, template);
+  return { ...ctx, root: new Map([[VIEW_VARIABLE, { value }]]) };
+};
+
+/** The values a preparation gives, with the input row each record of them came from. */
+export const preparedView = (
+  template: CompiledTemplate,
+  input: unknown,
+  options: RenderSettings,
+  origins: PrepareOrigins,
+): Readonly<Record<string, unknown>> | undefined =>
+  template.prepare === undefined
+    ? undefined
+    : prepareView(
+        emptyContext(template, input, options, true),
+        template.prepare,
+        template,
+        origins,
+      );
 
 const settle = (ctx: Ctx): void => {
   if (ctx.diagnostics.length > 0) throw new RenderError({ diagnostics: ctx.diagnostics });

@@ -3,7 +3,9 @@ import type { BrandPlugin } from "./email/brand-plugin";
 import type { TemplateTrace, TraceLoop, TraceSource } from "./html/trace";
 import { isObject } from "./internal/guards";
 import { mapSources } from "./ir/sources";
-import { renderEmail } from "./render-template";
+import type { PrepareOrigins } from "./prepare/evaluate";
+import { VIEW_VARIABLE } from "./prepare/ir";
+import { preparedView, renderEmail } from "./render-template";
 import type { JsxSourceLocation } from "./source-locations";
 
 // A rendered email is what a visual editor points at, and source is what it edits. These are the
@@ -46,6 +48,11 @@ export interface RowIdentity {
    * position names another row as soon as the input is reordered.
    */
   readonly key?: string | undefined;
+  /**
+   * The input path of the innermost row, `order.items.3`. A row a preparation moved keeps the path
+   * it has in the input, and one it made from several rows, such as a group, has none.
+   */
+  readonly input?: string | undefined;
 }
 
 /** One rendered element, and the authoring it came from. */
@@ -178,27 +185,51 @@ const readPath = (path: string, input: unknown, rows: ReadonlyMap<string, unknow
 const getOwn = (value: unknown, name: string): unknown =>
   isObject(value) && Object.hasOwn(value, name) ? value[name] : undefined;
 
-/** Name the rows around an element by their keys, when the keys tell the rows apart. */
+/** What names a row: the input, and for a prepared message its view and where that came from. */
+interface RowSources {
+  readonly input: unknown;
+  readonly view: unknown;
+  readonly origins: PrepareOrigins;
+}
+
+/** Name the rows around an element: by their keys, when the keys tell the rows apart, and by path. */
 const rowIdentity = (
   loops: readonly TraceLoop[],
   indexes: readonly number[],
-  input: unknown,
+  { input, view, origins }: RowSources,
 ): RowIdentity => {
-  const rows = new Map<string, unknown>();
-  const keys: unknown[] = [];
+  const rows = new Map<string, unknown>([[VIEW_VARIABLE, view]]);
+  const paths = new Map<string, string | undefined>();
+  let keys: unknown[] | undefined = [];
+  let path: string | undefined;
   for (const [depth, loop] of loops.entries()) {
     const list = readPath(loop.list, input, rows);
-    if (!Array.isArray(list) || loop.key === undefined) return {};
-    const { key: path } = loop;
-    const keyOf = (item: unknown) => readPath(path, input, new Map(rows).set(loop.variable, item));
-    const item: unknown = list[indexes[depth] ?? -1];
+    if (!Array.isArray(list)) return {};
+    const index = indexes[depth] ?? -1;
+    const item: unknown = list[index];
+    const [first = "", ...rest] = loop.list.split(".");
+    const base = first.startsWith("$") ? paths.get(first) : first;
+    path =
+      (isObject(item) ? origins.get(item) : undefined) ??
+      (base === undefined ? undefined : [base, ...rest, index].join("."));
+    paths.set(loop.variable, path);
+    const keyOf = (other: unknown) =>
+      loop.key === undefined
+        ? undefined
+        : readPath(loop.key, input, new Map(rows).set(loop.variable, other));
     const key = keyOf(item);
-    if (typeof key !== "string" && typeof key !== "number") return {};
-    if (list.filter((other) => keyOf(other) === key).length !== 1) return {};
-    keys.push(key);
+    if (
+      (typeof key !== "string" && typeof key !== "number") ||
+      list.filter((other) => keyOf(other) === key).length !== 1
+    )
+      keys = undefined;
+    keys?.push(key);
     rows.set(loop.variable, item);
   }
-  return { key: JSON.stringify(keys) };
+  return {
+    ...(keys === undefined ? {} : { key: JSON.stringify(keys) }),
+    ...(path === undefined ? {} : { input: path }),
+  };
 };
 
 /** Point every source reference at its node in the trace, which lists them in the same order. */
@@ -239,6 +270,8 @@ export const previewEmail = (
     positions: true,
   });
   const sources = template.sources ?? [];
+  const inputRows: PrepareOrigins = new WeakMap();
+  const view = trace === undefined ? undefined : preparedView(template, input, settings, inputRows);
   const ordered = (rendered.positions ?? [])
     .map((position): Placed => {
       const src = position.src;
@@ -258,7 +291,10 @@ export const previewEmail = (
         src: src === undefined ? undefined : src.join(":"),
         origins,
         node,
-        row: loops.length === 0 ? undefined : rowIdentity(loops, position.rows ?? [], input),
+        row:
+          loops.length === 0
+            ? undefined
+            : rowIdentity(loops, position.rows ?? [], { input, view, origins: inputRows }),
         path: "",
         parent: undefined,
       };

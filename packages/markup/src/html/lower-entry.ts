@@ -14,12 +14,14 @@ import type { transformProject, TransformOptions } from "../email/transform";
 import { isObject } from "../internal/guards";
 import { mapSources } from "../ir/sources";
 import { lowerEmailNodes } from "../lower/email";
+import { lowerPreparation, type LoweredPreparation } from "../prepare/lower";
+import type { Shape } from "../prepare/shape";
 import type { CheckFinding } from "../sml/check";
 import { assembleEmail, reportChecks } from "../sml/email-assembly";
 import { TEMPLATE_ID_PATTERN } from "../template";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
 import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
-import { examplePaths, readHtmlEntry } from "./entry";
+import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
 import { HtmlFindings } from "./findings";
 import { entryScope, HtmlLowerer, METADATA_TAGS } from "./lower";
 import {
@@ -31,9 +33,9 @@ import {
   type HtmlElement,
   type HtmlNode,
 } from "./parse";
-import { describeProblem, inferSchema, inputProblems, problemSite } from "./schema";
+import { describeProblem, exampleKind, inferSchema, inputProblems, problemSite } from "./schema";
 import { joinPieces, oneLine } from "./text";
-import type { TemplateTrace, TraceLoop, TraceNode, TraceSource } from "./trace";
+import type { TemplateTrace, TraceLoop, TraceNode, TracePreparation, TraceSource } from "./trace";
 import { collapseWhitespace } from "./whitespace";
 
 // Lowers one channel file of a message family: `email.html`, `whatsapp.html` or `sms.txt`, with the
@@ -246,6 +248,7 @@ interface LoweredEntry {
   readonly lowerer: HtmlLowerer;
   readonly nodes: readonly TraceNode[];
   readonly examples: Examples;
+  readonly preparation: TracePreparation | undefined;
   readonly registration: WhatsAppRegistration | undefined;
 }
 
@@ -272,7 +275,26 @@ export const lowerHtmlEntry = (
   const entry = readHtmlEntry(options.entry);
   const channel = entry?.channel ?? "email";
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
+  const examples = readExamples(options.files, options.entry, findings);
+  const sources: string[] = [options.entry];
+  const preparationFile = preparationPath(options.entry);
+  const written = options.files[preparationFile];
+  let preparation: LoweredPreparation | undefined;
+  /** Compile the family's preparation once, when the message first reads it. */
+  const view = (): Shape => {
+    if (preparation !== undefined) return preparation.view;
+    preparation = lowerPreparation({
+      file: preparationFile,
+      source: textOf(written!),
+      index: sources.push(preparationFile) - 1,
+      kindOf: (path) => exampleKind(examples.inputs, path),
+    });
+    for (const { where, code, message, fix } of preparation.findings)
+      findings.add(where, code, message, fix);
+    return preparation.view;
+  };
   const lowerer = new HtmlLowerer({
+    ...(written === undefined ? {} : { view }),
     components,
     componentTags: [...componentPaths(options.files).keys()],
     findings,
@@ -281,7 +303,6 @@ export const lowerHtmlEntry = (
     lenient: inputs.lenient,
   });
   const scope = entryScope(document);
-  const examples = readExamples(options.files, options.entry, findings);
   const id = options.id ?? entry?.id ?? "";
   if (!TEMPLATE_ID_PATTERN.test(id))
     findings.add(
@@ -291,7 +312,6 @@ export const lowerHtmlEntry = (
       "Rename the directory with lowercase letters, digits and single hyphens, or set an id for this path in the project's configuration.",
     );
 
-  const sources: string[] = [options.entry];
   const nodes: TraceNode[] = [];
   /** Give each node its authored line and column, and list the trace in document order. */
   const place = (body: CompiledNode): CompiledNode =>
@@ -358,9 +378,19 @@ export const lowerHtmlEntry = (
   } else if (channel === "sms") sms = lowerSms({ lowerer, findings, scope }, document);
   else whatsapp = lowerWhatsApp({ lowerer, findings, scope }, document);
 
+  const prepared: TracePreparation | undefined =
+    preparation === undefined
+      ? undefined
+      : {
+          file: preparationFile,
+          reads: preparation.reads.map((read) => ({
+            input: read.input.join("."),
+            source: read.where,
+          })),
+        };
   const schema = inferSchema({
     channel,
-    reads: lowerer.reads,
+    reads: [...lowerer.reads, ...(preparation?.reads ?? [])],
     examples: examples.inputs,
     findings,
   });
@@ -375,7 +405,7 @@ export const lowerHtmlEntry = (
   if (!findings.blocking)
     for (const [name, input] of examples.inputs)
       for (const problem of inputProblems(schema, input)) {
-        const site = problemSite(problem, lowerer.values);
+        const site = problemSite(problem, lowerer.values, prepared);
         findings.add(
           site?.where ?? document.at({ start: 0, end: 0 }),
           "fixture-invalid",
@@ -419,12 +449,20 @@ export const lowerHtmlEntry = (
       : versioned({
           template: id,
           sources,
+          ...(preparation === undefined ? {} : { prepare: preparation.compiled }),
           ...(email === undefined ? {} : { email }),
           ...(sms === undefined ? {} : { sms }),
           ...(whatsapp === undefined ? {} : { whatsapp: whatsapp.channel }),
           schema,
         });
-  return { template, lowerer, nodes, examples, registration: whatsapp?.registration };
+  return {
+    template,
+    lowerer,
+    nodes,
+    examples,
+    preparation: prepared,
+    registration: whatsapp?.registration,
+  };
 };
 
 export const parseHtmlEntry = (
@@ -493,7 +531,7 @@ export const checkInput = (
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
   for (const problem of inputProblems(template.schema, input)) {
-    const site = problemSite(problem, trace.values);
+    const site = problemSite(problem, trace.values, trace.preparation);
     findings.add(
       site?.where ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
       problem.kind === "missing" ? "missing-input" : "invalid-input",

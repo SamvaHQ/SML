@@ -13,6 +13,17 @@ import { emailElement, isUrlAttribute, type EmailElementSpec } from "../email/el
 import { checkAttribute } from "../email/html";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import type { SemanticIntrinsic } from "../ir/nodes";
+import { VIEW_VARIABLE } from "../prepare/ir";
+import {
+  fieldNames,
+  fieldOf,
+  inputsOf,
+  itemOf,
+  mayBeAbsent,
+  membersOf,
+  present,
+  type Shape,
+} from "../prepare/shape";
 import { didYouMean } from "../sml/suggest";
 import { locationOf, type HtmlFindings } from "./findings";
 import {
@@ -33,6 +44,9 @@ import type { TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
 // slots are expanded here, so nothing about them reaches the compiled template: what remains is
 // text, elements, conditions and loops over input paths.
 
+/** A JSON type, as a schema names it. */
+export type InputKind = "string" | "number" | "boolean" | "object" | "array";
+
 /** One read of the input, for the schema an entry's examples and reads imply. */
 export interface InputRead {
   /** The absolute path, with `*` for any row: `["order", "items", "*", "price"]`. */
@@ -42,7 +56,10 @@ export interface InputRead {
    * A `*` segment is always proven: a loop only runs over rows that exist.
    */
   readonly proven: readonly boolean[];
-  readonly use: "text" | "attribute" | "list" | "condition" | "key";
+  /** `value` is a read by a preparation, which computes with the field instead of showing it. */
+  readonly use: "text" | "attribute" | "list" | "condition" | "key" | "value";
+  /** The types a `value` read works with; any when absent. */
+  readonly needs?: readonly InputKind[];
   readonly where: TraceSource;
   readonly callers: readonly TraceSource[];
 }
@@ -72,6 +89,16 @@ export const inputSite = (value: {
 interface InputPlace {
   readonly path: string;
   readonly input: readonly string[];
+  /** What a preparation put there, for a place under `view`. */
+  readonly prepared?: Prepared | undefined;
+}
+
+interface Prepared {
+  readonly shape: Shape;
+  /** The authored path: `view.shipments.*.id`. */
+  readonly view: readonly string[];
+  /** How many of the last segments of the path name fields of the input. */
+  readonly fields: number;
 }
 
 type Prop =
@@ -135,6 +162,8 @@ export interface LowerHtmlOptions {
   readonly brandPlugin: BrandPlugin;
   /** The served URL of a project asset, or `undefined` when the project has no such asset. */
   readonly assetUrl: (path: string) => string | undefined;
+  /** What `prepare.js` returns, when the family has one. Compiled when the message first reads it. */
+  readonly view?: (() => Shape) | undefined;
   /** The caller holds only part of the project: trust a component it cannot see. */
   readonly lenient?: boolean | undefined;
 }
@@ -231,6 +260,47 @@ const declaredProps = (document: HtmlDocument): readonly string[] => {
   return [...names];
 };
 
+/** The root name a message reads its prepared values by. */
+export const VIEW = "view";
+
+const isField = (shape: Shape): boolean =>
+  membersOf(shape).every((item) => item.kind === "input" || item.kind === "absent");
+
+/** The one input path a prepared value is, when it is one field passed through. */
+const passed = (shape: Shape): readonly string[] | undefined => {
+  const members = membersOf(shape).filter((item) => item.kind !== "absent");
+  const [only] = members;
+  return members.length === 1 && only?.kind === "input" ? only.path : undefined;
+};
+
+const preparedPlace = (path: string, prepared: Prepared): InputPlace => ({
+  path,
+  input: passed(prepared.shape) ?? prepared.view,
+  prepared,
+});
+
+/** The place of one row of a list, or `undefined` when a preparation returned something else. */
+const rowOf = (list: InputPlace, variable: string): InputPlace | undefined => {
+  if (list.prepared === undefined) return { path: variable, input: [...list.input, "*"] };
+  const shape = itemOf(list.prepared.shape);
+  return shape === undefined
+    ? undefined
+    : preparedPlace(variable, { shape, view: [...list.prepared.view, "*"], fields: 0 });
+};
+
+/** What a trace says a value reads. */
+const reading = (place: InputPlace): Pick<TraceValue, "input" | "view" | "computed"> => {
+  if (place.prepared === undefined) return { input: place.input.join(".") };
+  const { shape, view } = place.prepared;
+  const input = passed(shape);
+  const computed = membersOf(shape).find((item) => item.kind === "scalar");
+  return {
+    ...(input === undefined ? {} : { input: input.join(".") }),
+    view: view.join("."),
+    ...(computed === undefined ? {} : { computed: { source: computed.at, from: inputsOf(shape) } }),
+  };
+};
+
 export class HtmlLowerer {
   readonly reads: InputRead[] = [];
   readonly values: TraceValue[] = [];
@@ -293,11 +363,24 @@ export class HtmlLowerer {
   ): Prop | undefined {
     const [head = "", ...rest] = written.split(".");
     const variable = scope.variables.get(head);
-    const under = (place: InputPlace, segments: readonly string[]): InputPlace => ({
-      path: [place.path, ...segments].join("."),
-      input: [...place.input, ...segments],
-    });
-    if (variable !== undefined) return { kind: "input", place: under(variable, rest), through: [] };
+    const at = (
+      base: InputPlace,
+      segments: readonly string[],
+      through: readonly TraceSource[] = [],
+    ): Prop | undefined => {
+      const place = this.under(scope, base, segments, range);
+      return place === undefined ? undefined : { kind: "input", place, through };
+    };
+    if (variable !== undefined) return at(variable, rest);
+    if (scope.component === undefined && head === VIEW && this.options.view !== undefined)
+      return at(
+        {
+          path: VIEW_VARIABLE,
+          input: [VIEW],
+          prepared: { shape: this.options.view(), view: [VIEW], fields: 0 },
+        },
+        rest,
+      );
     if (scope.component === undefined)
       return {
         kind: "input",
@@ -318,7 +401,7 @@ export class HtmlLowerer {
     const prop = scope.component.props.get(name);
     if (prop === undefined) return undefined;
     if (fields.length === 0) return prop;
-    if (prop.kind === "input") return { ...prop, place: under(prop.place, fields) };
+    if (prop.kind === "input") return at(prop.place, fields, prop.through);
     this.error(
       scope,
       range,
@@ -327,6 +410,95 @@ export class HtmlLowerer {
       `Pass the object with data-bind-${attributeName(name)}, or read props.${name}.`,
     );
     return undefined;
+  }
+
+  /** The place of a field, or a finding when a preparation never sets it. */
+  private under(
+    scope: Scope,
+    base: InputPlace,
+    segments: readonly string[],
+    range: { readonly start: number; readonly end: number },
+  ): InputPlace | undefined {
+    if (base.prepared === undefined)
+      return {
+        path: [base.path, ...segments].join("."),
+        input: [...base.input, ...segments],
+      };
+    let place = base;
+    for (const segment of segments) {
+      const { shape, view, fields } = place.prepared!;
+      const owner = scope.proven.has(place.path) ? present(shape) : shape;
+      const found = fieldOf(owner, segment);
+      if (found === undefined) {
+        const near = didYouMean(segment, fieldNames(owner));
+        this.error(
+          scope,
+          range,
+          "unknown-field",
+          `prepare.js never sets \`${segment}\` on \`${view.join(".")}\`.`,
+          near === undefined
+            ? `Return it from prepare, or read ${
+                fieldNames(owner)
+                  .map((name) => `\`${name}\``)
+                  .join(", ") || "another value"
+              }.`
+            : `Did you mean \`${near}\`?`,
+        );
+        return undefined;
+      }
+      place = preparedPlace(`${place.path}.${segment}`, {
+        shape: found,
+        view: [...view, segment],
+        fields: isField(owner) ? fields + 1 : 0,
+      });
+    }
+    return place;
+  }
+
+  /** Refuse a prepared value where it cannot be shown or may not be there. */
+  private usable(
+    scope: Scope,
+    place: InputPlace,
+    use: "text" | "list",
+    where: TraceSource,
+    callers: readonly TraceSource[],
+  ): void {
+    if (place.prepared === undefined) return;
+    const { shape, view } = place.prepared;
+    const add = (
+      code: "unguarded-optional" | "invalid-binding-type",
+      message: string,
+      fix: string,
+    ) => this.options.findings.add(where, code, message, fix, { callers });
+    if (mayBeAbsent(shape) && !scope.proven.has(place.path))
+      add(
+        "unguarded-optional",
+        `prepare.js can leave \`${view.join(".")}\` out, and this always shows it.`,
+        `Guard this with data-if, or give it a value in prepare.js with ??.`,
+      );
+    const shown = membersOf(shape).find((item) =>
+      item.kind === "scalar"
+        ? item.type === "boolean"
+        : item.kind === "constant"
+          ? item.value instanceof Object
+          : item.kind !== "input" && item.kind !== "absent",
+    );
+    if (use === "text" && shown !== undefined)
+      add(
+        "invalid-binding-type",
+        `\`${view.join(".")}\` is ${
+          shown.kind === "scalar"
+            ? "true or false"
+            : shown.kind === "record"
+              ? "an object"
+              : "a list"
+        }, and this shows one value.`,
+        shown.kind === "scalar"
+          ? "Use data-if to choose between two elements."
+          : shown.kind === "record"
+            ? `Read one of its fields, such as ${[...view, fieldNames(shape)[0] ?? "name"].join(".")}.`
+            : `Repeat an element with data-each="item in ${view.join(".")}".`,
+      );
   }
 
   /** Whether the scope's component was given the prop a path starts with. */
@@ -348,6 +520,31 @@ export class HtmlLowerer {
     where: TraceSource,
     through: readonly TraceSource[] = [],
   ): void {
+    const site = inputSite({ source: where, callers: scope.callers, through });
+    if (place.prepared !== undefined) {
+      const { shape, fields } = place.prepared;
+      if (use === "text" || use === "attribute" || use === "list")
+        this.usable(scope, place, use === "list" ? "list" : "text", site.where, site.callers);
+      for (const item of membersOf(shape)) {
+        if (item.kind !== "input") continue;
+        const proven = item.path.map((segment, index) => {
+          if (segment === "*" || item.proven.has(item.path.slice(0, index + 1).join(".")))
+            return true;
+          const after = item.path.length - 1 - index;
+          return (
+            after <= fields &&
+            scope.proven.has(
+              place.path
+                .split(".")
+                .slice(0, after === 0 ? undefined : -after)
+                .join("."),
+            )
+          );
+        });
+        this.reads.push({ input: item.path, proven, use, ...site });
+      }
+      return;
+    }
     const compiled = prefixes(place.path);
     // A loop variable stands for the list's path and its row, so the segments before it are proven.
     const offset = place.input.length - compiled.length;
@@ -360,7 +557,7 @@ export class HtmlLowerer {
       input: place.input,
       proven,
       use,
-      ...inputSite({ source: where, callers: scope.callers, through }),
+      ...site,
     });
   }
 
@@ -398,7 +595,7 @@ export class HtmlLowerer {
         );
         this.record({
           ...traced,
-          input: prop.place.input.join("."),
+          ...reading(prop.place),
           ...(prop.through.length === 0 ? {} : { through: prop.through }),
           ...guards(scope, prop.place),
         });
@@ -546,7 +743,7 @@ export class HtmlLowerer {
       attribute: "data-each",
       source: where,
       ...around(scope),
-      input: target.place.input.join("."),
+      ...reading(target.place),
       ...(target.through.length === 0 ? {} : { through: target.through }),
       ...guards(scope, target.place),
     });
@@ -554,7 +751,17 @@ export class HtmlLowerer {
     const count = (this.loopNames.get(name) ?? 0) + 1;
     this.loopNames.set(name, count);
     const variable = count === 1 ? `$${name}` : `$${name}_${count}`;
-    const row: InputPlace = { path: variable, input: [...target.place.input, "*"] };
+    const row = rowOf(target.place, variable);
+    if (row === undefined) {
+      this.error(
+        scope,
+        each,
+        "invalid-binding-type",
+        `\`${list}\` is not a list, and a loop needs one.`,
+        "Return a list from prepare, such as [...groups.values()].",
+      );
+      return [];
+    }
     const inner: Scope = { ...scope, variables: new Map(scope.variables).set(name, row) };
     const keyPath = key === undefined ? undefined : this.directivePath(inner, key);
     let rowKey: string | undefined;
@@ -614,7 +821,7 @@ export class HtmlLowerer {
         attribute: "data-if",
         source: scope.document.at(condition),
         ...around(scope),
-        input: target.place.input.join("."),
+        ...reading(target.place),
         ...(target.through.length === 0 ? {} : { through: target.through }),
       });
       test = { present: target.place.path };

@@ -2,8 +2,8 @@ import type { Channel } from "../compiled-template";
 import { isObject } from "../internal/guards";
 import { didYouMean } from "../sml/suggest";
 import type { HtmlFindings } from "./findings";
-import { inputSite, type InputRead } from "./lower";
-import type { TraceSource, TraceValue } from "./trace";
+import { inputSite, type InputKind, type InputRead } from "./lower";
+import type { TracePreparation, TraceSource, TraceValue } from "./trace";
 
 // An HTML or text entry declares no schema. The fields it reads say what a delivery must carry, and
 // the examples beside it say what type each field has. This derives the portable JSON Schema both
@@ -49,6 +49,24 @@ const kindOf = (value: unknown): Kind | undefined => {
     default:
       return undefined;
   }
+};
+
+/** The type the first example that has a field gives it. */
+export const exampleKind = (
+  examples: ReadonlyMap<string, unknown>,
+  path: readonly string[],
+): InputKind | undefined => {
+  let values: readonly unknown[] = [...examples.values()];
+  for (const segment of path)
+    values = values.flatMap((value): readonly unknown[] => {
+      if (segment === "*") return Array.isArray(value) ? value : [];
+      return isObject(value) && Object.hasOwn(value, segment) ? [value[segment]] : [];
+    });
+  for (const value of values) {
+    const kind = kindOf(value);
+    if (kind !== undefined && kind !== "null") return kind;
+  }
+  return undefined;
 };
 
 const KIND_NAMES: Readonly<Record<Kind, string>> = {
@@ -224,6 +242,25 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
       );
     }
     const shown = node.reads.find((read) => read.use === "text" || read.use === "attribute");
+    const computed = node.reads.filter((read) => read.use === "value");
+    for (const read of computed) {
+      const { needs } = read;
+      if (first === undefined || needs === undefined || needs.some((kind) => kind === first[0]))
+        continue;
+      findings.add(
+        read.where,
+        "invalid-binding-type",
+        `\`${readPath(node.path)}\` is ${KIND_NAMES[first[0]]} in example "${first[1].example}", and this needs ${needs.map((kind) => KIND_NAMES[kind]).join(" or ")}.`,
+        "Send that type, or compute with another field.",
+        { callers: read.callers },
+      );
+    }
+    if (shown === undefined && computed.length > 0) {
+      const only = computed.flatMap((read) => (read.needs?.length === 1 ? read.needs : []))[0];
+      const type = first?.[0] ?? only;
+      if (type === undefined) return {};
+      return type === "array" ? { type, items: {} } : { type };
+    }
     if (shown === undefined) {
       // Only a condition or a row key reads it.
       if (first?.[0] === "array")
@@ -326,6 +363,7 @@ export const inputProblems = (
 export const problemSite = (
   problem: InputProblem,
   values: readonly TraceValue[],
+  preparation?: TracePreparation,
 ): { readonly where: TraceSource; readonly callers: readonly TraceSource[] } | undefined => {
   const path = problem.path.map((part) => (typeof part === "number" ? "*" : part)).join(".");
   const guarded = (value: TraceValue): number => Number(value.guarded?.includes(path) === true);
@@ -335,7 +373,11 @@ export const problemSite = (
   const found =
     shown.find((value) => value.input === path) ??
     shown.find((value) => value.input!.startsWith(`${path}.`));
-  return found === undefined ? undefined : inputSite(found);
+  if (found !== undefined) return inputSite(found);
+  const read =
+    preparation?.reads.find((item) => item.input === path) ??
+    preparation?.reads.find((item) => item.input.startsWith(`${path}.`));
+  return read === undefined ? undefined : { where: read.source, callers: [] };
 };
 
 /** `order.items.1.price is absent, and this message always shows it.` */
