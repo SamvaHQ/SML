@@ -42,13 +42,22 @@ const PART_NAMES: Readonly<Record<MessageChange["part"], string>> = {
 
 const side = (value: string | undefined): string => (value === undefined ? "Nothing" : value);
 
-function ChangeList({ result: { before, changes } }: { readonly result: MessageComparison }) {
+function ChangeList({
+  result: { before, changes },
+  broken,
+}: {
+  readonly result: MessageComparison;
+  /** The source does not compile, so no example would show the message as it is now. */
+  readonly broken: boolean;
+}) {
   if (changes === null)
     return (
       <p role="status" data-testid="compare.unknown" className="px-3 py-2.5 text-xs">
-        {before === null
-          ? "The earlier message cannot show this example, so what changed is not known. Choose an example both can show."
-          : "The message as it is now cannot show this example, so what changed is not known. Fix the example or choose another."}
+        {broken
+          ? "The source did not compile, so what changed is not known. Fix the error in Source to compare again."
+          : before === null
+            ? "The earlier message cannot show this example, so what changed is not known. Choose an example both can show."
+            : "The message as it is now cannot show this example, so what changed is not known. Fix the example or choose another."}
       </p>
     );
   if (changes.length === 0)
@@ -89,11 +98,16 @@ type Shown = "before" | "now";
  * screen, under a list of what changed. A frame too narrow for two emails shows one at a time.
  */
 export function ComparePane() {
-  const { comparison, earlier, now, device, wide } = useEditorStore(
+  const { comparison, earlier, now, behind, broken, device, wide } = useEditorStore(
     useShallow((state) => ({
       comparison: state.comparison,
       earlier: state.earlierMessages,
       now: state.render,
+      behind: state.doc?.preview.status === "stale",
+      // An example alone can keep the preview behind; the message then has the files' revision.
+      broken:
+        state.doc?.preview.status === "stale" &&
+        state.doc.message?.trace.revision !== state.doc.rev,
       device: state.previewDevice,
       wide: state.layoutMode === "wide",
     })),
@@ -124,7 +138,7 @@ export function ComparePane() {
     before !== null && "html" in before && typeof before.html === "string" ? before.html : null;
   const sides = [
     { key: "before", label: earlierName(earlier, index), html: beforeHtml },
-    { key: "now", label: "Now", html: now.html },
+    { key: "now", label: behind ? "Last good preview" : "Now", html: now.html },
   ] as const;
   return (
     <section
@@ -144,7 +158,7 @@ export function ComparePane() {
             size="sm"
             options={[
               { value: "before", label: "Before", testId: "compare.before" },
-              { value: "now", label: "Now", testId: "compare.now" },
+              { value: "now", label: behind ? "Last good" : "Now", testId: "compare.now" },
             ]}
           />
         )}
@@ -170,7 +184,7 @@ export function ComparePane() {
             Comparing…
           </p>
         ) : (
-          <ChangeList result={result} />
+          <ChangeList result={result} broken={broken} />
         )}
       </div>
       <div

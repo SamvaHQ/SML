@@ -484,6 +484,40 @@ describe("editing an HTML message where it is written", () => {
     expect(view.queryByTestId("compare.changes")).toBeNull();
   });
 
+  for (const [frame, now, stale] of [
+    ["beside it", "Now", "Last good preview"],
+    ["one at a time", "Now", "Last good"],
+  ] as const)
+    it(`says a comparison waits for source that compiles, with the earlier message ${frame}`, async () => {
+      const wide = frame === "beside it";
+      const { editor, view, state, select, type, save } = await mounted();
+      select("Open parcel");
+      type("See parcel");
+      await save();
+      await waitFor(() => expect(state().earlierMessages).toHaveLength(1));
+      act(() => state().actions.setLayoutMode(wide ? "wide" : "standard"));
+      act(() => state().actions.compareWith(state().earlierMessages[0]!.revision));
+      await waitFor(() => view.getByTestId("compare.changes"));
+      const label = () =>
+        wide
+          ? [...view.getByTestId("compare").querySelectorAll("figcaption")].at(-1)?.textContent
+          : view.getByTestId("compare.now").textContent;
+      expect(label()).toBe(now);
+
+      const good = editor.files[BUTTON]!;
+      await act(() => editor.change(BUTTON, '<p><a data-bind-href="props.href"></a></p>\n'));
+      const said = await waitFor(() => view.getByTestId("compare.unknown"));
+      expect(said.textContent).toBe(
+        "The source did not compile, so what changed is not known. Fix the error in Source to compare again.",
+      );
+      expect(label()).toBe(stale);
+
+      await act(() => editor.change(BUTTON, good));
+      await waitFor(() => view.getByTestId("compare.changes"));
+      expect(label()).toBe(now);
+      expect(view.queryByTestId("compare.unknown")).toBeNull();
+    });
+
   it("keeps a no-break space in words that are edited, and folds only what HTML folds", async () => {
     const { editor, view, state, select, input, type, save } = await mounted();
     const address = "<p>Fieldwork,&nbsp;1 Example\n    Street, Portland</p>";

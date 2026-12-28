@@ -295,10 +295,11 @@ export const htmlProjectEditor = async (
       // The earlier message under the example as it is now, as every host compares.
       const { examples } = await builtFrom({ ...then.files, [USUAL]: files[USUAL]! }, PARCEL);
       const email = examples?.find(({ name }) => name === fixture)?.email;
+      const now = await read();
       return {
         before: email === undefined ? null : { revision, ...email },
         changes:
-          email === undefined
+          email === undefined || now.message === undefined
             ? null
             : [{ part: "link", before: "Open parcel", after: "See parcel" }],
       };
