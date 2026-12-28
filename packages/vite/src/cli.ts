@@ -21,6 +21,7 @@ import {
   suggested,
   unknownTemplate,
   UNSERVED,
+  upgradesFor,
   type CliOutput,
   type CommandInput,
   type ReportedFinding,
@@ -203,6 +204,14 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
   const examples = values.examples === true;
   const templates = wanted.map((file) => checkReport(file, examples));
   const project = result.diagnostics.map((item) => reported(item));
+  const upgrades = upgradesFor([
+    ...project,
+    ...templates.flatMap((template) => [
+      ...template.findings,
+      ...template.examples.flatMap((example) => example.findings),
+    ]),
+  ]);
+  const upgradable = Object.keys(upgrades);
   const ok =
     missing.length === 0 && !hasErrors(result.diagnostics) && wanted.every((file) => file.ok);
   if (values.json === true)
@@ -214,6 +223,7 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
           // Without an address for its images a message can be checked, and not yet sent.
           assetBase: assetBase ?? null,
           findings: [...project, ...missing],
+          ...(upgradable.length === 0 ? {} : { upgrades }),
           templates,
         },
         null,
@@ -221,7 +231,13 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
       ),
     );
   else {
-    const text = [...project.map(printed), ...templates.map((t) => checkText(t, examples))];
+    const text = [
+      ...project.map(printed),
+      ...templates.map((t) => checkText(t, examples)),
+      ...(upgradable.length === 0
+        ? []
+        : [`sml check --json has steps for moving a project past ${upgradable.join(", ")}.`]),
+    ];
     if (text.length > 0) io.out(text.join("\n"));
     if (missing.length > 0) io.err(missing.map(printed).join("\n"));
   }

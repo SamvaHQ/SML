@@ -73,6 +73,21 @@ export const reported = (item: TemplateDiagnostic, trace?: TemplateTrace): Repor
   };
 };
 
+/** How to move a project off a form an older release took, once for each code that has a recipe. */
+export const upgradesFor = (
+  findings: readonly ReportedFinding[],
+): Readonly<Record<string, string>> => {
+  const known: Readonly<
+    Record<string, { readonly fix: string; readonly upgrade?: string } | undefined>
+  > = DIAGNOSTIC_CODES;
+  return Object.fromEntries(
+    findings.flatMap(({ code }) => {
+      const upgrade = known[code]?.upgrade;
+      return upgrade === undefined ? [] : [[code, upgrade]];
+    }),
+  );
+};
+
 export const printed = (item: ReportedFinding): string =>
   [
     `  ${item.severity} ${item.code}  ${item.file === undefined ? "" : `${item.file}:${item.line}:${item.column}`}`.trimEnd(),

@@ -19,3 +19,6 @@ refused, and a browser render or synthetic picture is always labeled as one.
 The `catalog.json` of an export now holds each template's revision, each example's subject and
 preheader, and the digest of every file. `sml check` warns with `email-clipped` when an example is
 longer than the 102 KB Gmail shows.
+
+`sml check --json` adds `upgrades`, the migration recipe of each code that has one, when a project
+still uses a form an older release took.
