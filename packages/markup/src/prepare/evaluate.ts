@@ -625,6 +625,8 @@ class Evaluation {
       return this.refuse(`\`${String(node.each)}\` needs a list, and this is ${describe(of)}.`);
     const names = this.array(node.as).map(String);
     const items = of as readonly unknown[];
+    // The first value of a `reduce` is an argument, so what it adds to the list is there in time.
+    let total = node.each === "reduce" ? this.value(node.from, depth) : undefined;
     // Like JavaScript's methods, each of these visits the items that were there when it started. A
     // list only ever grows, so its first `length` items are those.
     const { length } = items;
@@ -683,7 +685,6 @@ class Evaluation {
         return groups;
       }
       case "reduce": {
-        let total = this.value(node.from, depth);
         for (let index = 0; index < length; index += 1) total = run(total, items[index], index);
         this.unplace(total);
         return total;

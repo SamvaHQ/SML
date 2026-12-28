@@ -298,6 +298,10 @@ const PROGRAMS: Readonly<Record<string, string>> = {
       empty: ["ab".replace("", "$&-"), "ab".replaceAll("", "-"), "".replaceAll("", "x")],
       name: "Hi {name}".replace("{name}", order.number),
     };`),
+  "a total that starts by adding to its list": body(`
+    const list = [1, 2];
+    const sum = list.reduce((all, item) => all + item, list.push(order.items.length));
+    return { sum, list };`),
 };
 
 const INPUTS: Readonly<Record<string, unknown>> = {
