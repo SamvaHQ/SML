@@ -142,7 +142,7 @@ export const URL_PREFIX = /^https:\/\/[^/?#\s{}@\\]+[/?#]\S*$/;
 export const characterCount = (text: string): number => Array.from(text).length;
 
 /** A date and time with its zone, as ISO 8601 writes it. */
-export const ZONED_DATE_TIME =
+const ZONED_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 const DEGREES = /^-?\d{1,3}(?:\.\d+)?$/;

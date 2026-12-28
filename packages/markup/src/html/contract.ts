@@ -6,7 +6,7 @@ import {
   type WhatsAppParameterPlace,
 } from "../whatsapp/bindings";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
-import { resolvePointer } from "./input-types";
+import { byCodeUnit, list, own, resolvePointer } from "./input-types";
 
 // What each entry promises, and to whom: a delivery sends what the schema accepts, a host fills the
 // placeholders its bindings name, and the provider approved a registration. Two versions are
@@ -78,12 +78,7 @@ export interface ContractChange {
 /** A change before it is told which entry and review it belongs to. */
 type Finding = Omit<ContractChange, "review" | "entry" | "channel" | "locale">;
 
-const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 const record = (value: unknown): Json => (isObject(value) ? (value as Json) : {});
-const own = (value: Json, key: string): unknown =>
-  Object.hasOwn(value, key) ? value[key] : undefined;
 
 /** The same JSON with every object's keys in order. */
 const canonical = (value: unknown): unknown => {

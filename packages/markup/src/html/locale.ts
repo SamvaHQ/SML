@@ -25,7 +25,7 @@ import type { TraceSource } from "./trace";
 // approves each language on its own.
 
 /** The root name a message reads its locale's strings by. */
-export const STRINGS = "strings";
+const STRINGS = "strings";
 
 const LOCALE_FILE = /^locales\/([^/]+)\.json$/;
 const PLURALS = ["zero", "one", "two", "few", "many", "other"] as const;
@@ -77,7 +77,7 @@ export interface EntryLocale {
 
 const languageOf = (locale: string): string => locale.split("-")[0]!;
 
-export const directionOf = (locale: string): "ltr" | "rtl" =>
+const directionOf = (locale: string): "ltr" | "rtl" =>
   RIGHT_TO_LEFT.has(languageOf(locale)) || /-(?:Arab|Hebr)\b/.test(locale) ? "rtl" : "ltr";
 
 /** Whether a language written another way, `pt_BR` or `ar`, is the one a locale names. */
@@ -140,7 +140,7 @@ const over = (base: unknown, own: unknown): unknown =>
       : own;
 
 /** The locale files of a project, by locale. */
-export const localeFiles = (paths: Iterable<string>): ReadonlyMap<string, string> =>
+const localeFiles = (paths: Iterable<string>): ReadonlyMap<string, string> =>
   new Map(
     [...paths].flatMap((path): (readonly [string, string])[] => {
       const locale = LOCALE_FILE.exec(path)?.[1];

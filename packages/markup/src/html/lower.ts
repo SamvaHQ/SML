@@ -40,6 +40,7 @@ import {
   type ValuePart,
 } from "./parse";
 import { readInlineStyle } from "./style";
+import { EACH } from "./text";
 import type { TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
 
 // Lowers an authored HTML tree to the semantic nodes the TSX front end produces. Components and
@@ -176,7 +177,6 @@ const MAX_DEPTH = 24;
 const PRIVATE_USE = /[\uE000-\uE003]/;
 /** Attributes that place an element rather than belong to it. */
 export const STRUCTURAL: ReadonlySet<string> = new Set(["data-if", "data-each", "data-key"]);
-const EACH = /^([A-Za-z_][\w]*)\s+in\s+(\S+)$/;
 /** An address whose site is settled: its host has ended, and no `@` or `\` moves it elsewhere. */
 const URL_WITH_HOST = /^(?:https:\/\/[^/?#\s@\\]+[/?#]|mailto:|tel:)/i;
 /** `https://known.example@elsewhere.example` reads as one site and opens another. */

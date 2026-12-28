@@ -10,7 +10,7 @@ import {
   type HtmlElement,
   type HtmlNode,
 } from "../../html/parse";
-import { joinPieces, oneLine } from "../../html/text";
+import { EACH, joinPieces, oneLine } from "../../html/text";
 import type { TraceField, TraceSource } from "../../html/trace";
 import { isObject } from "../../internal/guards";
 import type { CompiledWhatsAppText, WhatsAppParameterMode } from "../message";
@@ -38,7 +38,6 @@ const FORMATTING: Readonly<Record<string, string>> = {
   a: "Use <wa-url> for a link, or write the address as text.",
 };
 
-const EACH = /^([A-Za-z_]\w*)\s+in\s+(\S+)$/;
 const VARIABLE_NAME = /^[a-z0-9_]+$/;
 
 /** `customer.firstName` as a variable Meta accepts: `customer_first_name`. */

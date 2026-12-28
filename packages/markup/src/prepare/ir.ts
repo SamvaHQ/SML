@@ -7,7 +7,7 @@ import type { CompiledSource } from "../compiled-template";
 // into a compiled template.
 
 /** Methods and functions with fixed arguments. The first argument is the value a method is called on. */
-export const PREPARE_CALLS = [
+const PREPARE_CALLS = [
   "length",
   "size",
   "slice",
@@ -47,11 +47,11 @@ export const PREPARE_CALLS = [
 export type PrepareCall = (typeof PREPARE_CALLS)[number];
 
 /** Methods whose result is visited while the collection may still change. */
-export const PREPARE_VISITS = ["keys", "values", "entries"] as const;
+const PREPARE_VISITS = ["keys", "values", "entries"] as const;
 export type PrepareVisit = (typeof PREPARE_VISITS)[number];
 
 /** Methods that run a block once per item. */
-export const PREPARE_EACH = [
+const PREPARE_EACH = [
   "forEach",
   "map",
   "flatMap",

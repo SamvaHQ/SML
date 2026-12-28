@@ -47,15 +47,18 @@ const intersection = (members: readonly Expression[]): Expression => {
 /** A schema nested deeper than this reads as `unknown`. */
 const MAX_DEPTH = 64;
 
-const own = (value: unknown, key: string): unknown =>
+/** A field of a JSON object, or `undefined` for anything else. */
+export const own = (value: unknown, key: string): unknown =>
   isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined;
 
 const entries = (value: unknown): readonly (readonly [string, unknown])[] =>
   isObject(value) ? Object.entries(value) : [];
 
-const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+/** A JSON array, or an empty one for anything else. */
+export const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/** The order that is the same in every language. */
+export const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The value a local JSON Pointer reference (`#`, `#/$defs/x`) names, or `undefined`. */
 export const resolvePointer = (root: unknown, reference: string): unknown => {

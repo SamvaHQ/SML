@@ -48,7 +48,7 @@ const TOKEN = /\s*("(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+)/y;
  * The range of the value at a path of keys and indexes, in a text that parses. A path that leaves
  * the document ends at the last value it reaches.
  */
-export const jsonRange = (
+const jsonRange = (
   source: string,
   path: readonly (string | number)[],
 ): { readonly start: number; readonly end: number } => {
