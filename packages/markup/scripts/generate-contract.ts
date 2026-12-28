@@ -17,6 +17,18 @@ import { CONTRAST_THRESHOLDS } from "../src/email/contrast";
 import { EMAIL_ELEMENTS, EMAIL_GLOBAL_ATTRIBUTES } from "../src/email/elements";
 import { PRIMITIVE_CLASSES, STACK_BREAKPOINT_PX } from "../src/email/primitive-css";
 import { FORMATTER_NAMES } from "../src/fmt";
+import { PREPARE_LIMITS } from "../src/prepare/ir";
+import {
+  GLOBALS,
+  LIST_METHODS,
+  MAP_METHODS,
+  MATH,
+  PREPARE_FORMS,
+  PREPARE_REFUSED,
+  REPLACED,
+  SET_METHODS,
+  TEXT_METHODS,
+} from "../src/prepare/language";
 import { PROFILE_FORMS, PROFILE_REJECTED } from "../src/sml/profile";
 import { TEMPLATE_ID_PATTERN } from "../src/template";
 import {
@@ -264,6 +276,23 @@ const contract = {
     },
     fonts: "WOFF2 files in the project through @font-face; a stack must end in a generic family.",
   },
+  prepare: {
+    file: "prepare.js",
+    forms: PREPARE_FORMS.map(([form, note]) => ({ form, note })),
+    methods: {
+      list: [...new Set(LIST_METHODS)],
+      Map: MAP_METHODS,
+      Set: SET_METHODS,
+      text: Object.keys(TEXT_METHODS),
+      Math: [...MATH],
+    },
+    refused: [
+      ...PREPARE_REFUSED,
+      ...Object.entries(REPLACED).map(([name, fix]) => [`.${name}()`, fix] as const),
+      ...Object.entries(GLOBALS),
+    ].map(([form, instead]) => ({ form, instead })),
+    limits: PREPARE_LIMITS,
+  },
   channels: {
     sms: { categories: SMS_CATEGORIES, attributes: SMS_ATTRIBUTES },
     whatsapp: {
@@ -445,6 +474,34 @@ ${Object.entries(EMAIL_ELEMENTS)
 Global attributes: ${Object.keys(EMAIL_GLOBAL_ATTRIBUTES)
   .map((name) => code(name))
   .join(", ")}.
+
+## prepare.js
+
+A message family of an HTML project can hold a \`prepare.js\` with one
+\`export function prepare(input, { strings })\`. The object it returns is \`view\` in every channel of
+that family. It is synchronous JavaScript that is never run: the compiler turns it into
+operations inside the compiled template, and reports what it cannot turn, where it is written. The
+second argument holds the strings of the message's language.
+
+${table(
+  ["Supported", "Notes"],
+  contract.prepare.forms.map((entry) => [code(entry.form), entry.note]),
+)}
+
+${Object.entries(contract.prepare.methods)
+  .map(([owner, names]) => `- ${owner}: ${names.map((name) => code(name)).join(", ")}`)
+  .join("\n")}
+
+\`sort\` and \`reverse\` work on a list the function made itself, such as \`[...items].sort(…)\`.
+\`.replace()\` and \`.replaceAll()\` take text for both arguments.
+
+${table(
+  ["Not supported", "Instead"],
+  contract.prepare.refused.map((entry) => [code(entry.form), entry.instead]),
+)}
+
+One send stops with \`prepare-limit\` after ${contract.prepare.limits.steps.toLocaleString("en-US")} operations, ${contract.prepare.limits.entries.toLocaleString("en-US")} entries in what it builds,
+${contract.prepare.limits.characters.toLocaleString("en-US")} characters of text, or ${contract.prepare.limits.depth} operations inside one another.
 
 ## WhatsApp entries
 

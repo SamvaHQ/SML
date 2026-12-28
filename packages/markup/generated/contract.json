@@ -1539,6 +1539,262 @@
     },
     "fonts": "WOFF2 files in the project through @font-face; a stack must end in a generic family."
   },
+  "prepare": {
+    "file": "prepare.js",
+    "forms": [
+      {
+        "form": "const, let, =, +=, ++",
+        "note": "Destructuring takes defaults, and a list can take ...rest."
+      },
+      {
+        "form": "if / else, ?:, &&, ||, !",
+        "note": "A field that may be missing is checked before it is used."
+      },
+      {
+        "form": "for (const item of items)",
+        "note": "Over a list, a Map or a Set, with break and continue."
+      },
+      {
+        "form": "for (let i = 0; i < items.length; i++)",
+        "note": "The counter moves by a fixed step to a fixed end."
+      },
+      {
+        "form": "===, !==, <, >, <=, >=, == null",
+        "note": "Text is ordered by code units, as JavaScript orders it."
+      },
+      {
+        "form": "+, -, *, /, %, `${value}`",
+        "note": "+ joins text or adds numbers, never one of each."
+      },
+      {
+        "form": "?., ??",
+        "note": "What is missing reads as undefined."
+      },
+      {
+        "form": "{ ...row, name }, [...items, item]",
+        "note": "An object names its fields literally."
+      },
+      {
+        "form": "function name() {}, (item) => …",
+        "note": "A helper of the same file that does not call itself."
+      },
+      {
+        "form": "new Map(), new Set(), Map.groupBy(items, key), Array.from(items)",
+        "note": "In insertion order."
+      },
+      {
+        "form": "String(value), Boolean(value)",
+        "note": ""
+      },
+      {
+        "form": "import { fmt } from \"@samva/markup/fmt\"",
+        "note": "The one import."
+      }
+    ],
+    "methods": {
+      "list": [
+        "map",
+        "flatMap",
+        "filter",
+        "find",
+        "some",
+        "every",
+        "forEach",
+        "reduce",
+        "toSorted",
+        "slice",
+        "at",
+        "includes",
+        "indexOf",
+        "concat",
+        "join",
+        "push",
+        "keys",
+        "values",
+        "entries",
+        "toReversed"
+      ],
+      "Map": ["get", "set", "has", "delete", "keys", "values", "entries"],
+      "Set": ["add", "has", "delete", "values"],
+      "text": [
+        "slice",
+        "at",
+        "toUpperCase",
+        "toLowerCase",
+        "trim",
+        "includes",
+        "startsWith",
+        "endsWith",
+        "indexOf",
+        "split",
+        "replace",
+        "replaceAll",
+        "padStart",
+        "padEnd"
+      ],
+      "Math": ["min", "max", "round", "floor", "ceil", "trunc", "abs"]
+    },
+    "refused": [
+      {
+        "form": "while, do, for…in",
+        "instead": "Write for…of, or a loop that counts."
+      },
+      {
+        "form": "switch",
+        "instead": "Write if and else if."
+      },
+      {
+        "form": "try, throw",
+        "instead": "Check for the value with if, or use ??."
+      },
+      {
+        "form": "async, await",
+        "instead": "Read what the message needs before the send, and put it in the input."
+      },
+      {
+        "form": "class, this, var, a function that calls itself",
+        "instead": "Write const, let and a loop."
+      },
+      {
+        "form": "/pattern/",
+        "instead": "Use .includes(), .startsWith(), .split() or .replace() with text."
+      },
+      {
+        "form": "== and != between two values",
+        "instead": "Write === or !==."
+      },
+      {
+        "form": "row[name] on an object",
+        "instead": "Name the field, or make a Map."
+      },
+      {
+        "form": "Changing the input",
+        "instead": "Build a new list or object."
+      },
+      {
+        "form": "Reading .find() or .get() without a check",
+        "instead": "Use ?., ?? or if."
+      },
+      {
+        "form": ".pop()",
+        "instead": "Read the last item with .at(-1), and take the rest with .slice(0, -1)."
+      },
+      {
+        "form": ".shift()",
+        "instead": "Read the first item with .at(0), and take the rest with .slice(1)."
+      },
+      {
+        "form": ".unshift()",
+        "instead": "Write [item, ...items]."
+      },
+      {
+        "form": ".splice()",
+        "instead": "Build the list you need with .slice() or .filter()."
+      },
+      {
+        "form": ".fill()",
+        "instead": "Build the list with .map()."
+      },
+      {
+        "form": ".localeCompare()",
+        "instead": "Order with a.name < b.name ? -1 : a.name > b.name ? 1 : 0."
+      },
+      {
+        "form": ".toLocaleString()",
+        "instead": "Use fmt from \"@samva/markup/fmt\", such as fmt.number(value)."
+      },
+      {
+        "form": ".toLocaleDateString()",
+        "instead": "Use fmt from \"@samva/markup/fmt\", such as fmt.date(value)."
+      },
+      {
+        "form": ".toFixed()",
+        "instead": "Use fmt from \"@samva/markup/fmt\", such as fmt.number(value, { minimumFractionDigits: 2 })."
+      },
+      {
+        "form": ".toString()",
+        "instead": "Write String(value)."
+      },
+      {
+        "form": ".match()",
+        "instead": "Send the parts as fields of the input."
+      },
+      {
+        "form": ".reduceRight()",
+        "instead": "Write items.toReversed().reduce(…)."
+      },
+      {
+        "form": ".findLast()",
+        "instead": "Write items.toReversed().find(…)."
+      },
+      {
+        "form": ".findIndex()",
+        "instead": "Write for (const [index, item] of items.entries())."
+      },
+      {
+        "form": "Date",
+        "instead": "A message is the same each time it is rendered. Send the date in the input and format it with fmt.date from \"@samva/markup/fmt\"."
+      },
+      {
+        "form": "Intl",
+        "instead": "Use fmt from \"@samva/markup/fmt\"."
+      },
+      {
+        "form": "fetch",
+        "instead": "Read what the message needs before the send, and put it in the input."
+      },
+      {
+        "form": "console",
+        "instead": "Remove it, and look at the prepared values in the preview."
+      },
+      {
+        "form": "Number",
+        "instead": "Send a number in the input."
+      },
+      {
+        "form": "parseInt",
+        "instead": "Send a number in the input."
+      },
+      {
+        "form": "parseFloat",
+        "instead": "Send a number in the input."
+      },
+      {
+        "form": "JSON",
+        "instead": "Read the fields the message shows."
+      },
+      {
+        "form": "Promise",
+        "instead": "Read what the message needs before the send, and put it in the input."
+      },
+      {
+        "form": "Symbol",
+        "instead": "Use text or a number."
+      },
+      {
+        "form": "RegExp",
+        "instead": "Use .includes(), .startsWith() or .split() with text."
+      },
+      {
+        "form": "globalThis",
+        "instead": "Read only the input."
+      },
+      {
+        "form": "process",
+        "instead": "Read only the input."
+      },
+      {
+        "form": "window",
+        "instead": "Read only the input."
+      }
+    ],
+    "limits": {
+      "steps": 250000,
+      "entries": 50000,
+      "characters": 1000000,
+      "depth": 128
+    }
+  },
   "channels": {
     "sms": {
       "categories": ["transactional", "promotional", "service_implicit"],

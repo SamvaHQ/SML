@@ -146,7 +146,7 @@ export class FamilySchema {
       this.refuse(
         where,
         `${error.message.replace(/ ?(?:at )?#(?:\/[^\s:]*)*/, "").trim()} in ${where.file}.`,
-        "Use the JSON Schema keywords the reference lists; express a format as a pattern.",
+        "Use the JSON Schema keywords the README lists; express a format as a pattern.",
       );
     }
   }

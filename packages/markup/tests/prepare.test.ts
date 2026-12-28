@@ -3,6 +3,15 @@ import { describe, expect, it } from "@effect/vitest";
 import { createFmt, callFormatter } from "../src/fmt";
 import type { InputKind } from "../src/html/lower";
 import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "../src/prepare/evaluate";
+import {
+  GLOBALS,
+  LIST_METHODS,
+  MAP_METHODS,
+  MATH,
+  REPLACED,
+  SET_METHODS,
+  TEXT_METHODS,
+} from "../src/prepare/language";
 import { lowerPreparation } from "../src/prepare/lower";
 import { fieldOf, inputsOf, itemOf } from "../src/prepare/shape";
 
@@ -292,6 +301,79 @@ const refusals: readonly (readonly [name: string, code: string, slice: string, k
   ],
   ["looping over a number", "for (const a of 3) {} return {};", "3", "invalid-binding-type"],
 ];
+
+/** One call of every method the reference lists, with the arguments it needs. */
+const LIST_CALLS: Readonly<Record<string, string>> = {
+  map: "(row) => row.id",
+  flatMap: "(row) => [row.id]",
+  filter: "(row) => row.price > 5",
+  find: "(row) => row.price > 5",
+  some: "(row) => row.price > 5",
+  every: "(row) => row.price > 5",
+  forEach: "(row) => { seen.push(row.id); }",
+  reduce: "(total, row) => total + row.price, 0",
+  toSorted: "(a, b) => a.price - b.price",
+  at: "0",
+  concat: "order.items",
+};
+const TEXT_LIST_CALLS: Readonly<Record<string, string>> = {
+  includes: '"a1"',
+  indexOf: '"a1"',
+  join: '", "',
+  push: '"z"',
+};
+const CALLS: readonly (readonly [name: string, code: string])[] = [
+  ...LIST_METHODS.map((name) => {
+    const list = name in TEXT_LIST_CALLS ? "ids" : "order.items";
+    const call = `${list}.${name}(${LIST_CALLS[name] ?? TEXT_LIST_CALLS[name] ?? ""})`;
+    const written = name === "forEach" || name === "push" ? `${call};` : "";
+    const read = ["keys", "values", "entries"].includes(name) ? `[...${call}]` : call;
+    return [
+      `list.${name}`,
+      `const seen = []; const ids = order.items.map((row) => row.id); ${written}
+       return { seen, ids${written === "" ? `, a: ${read}` : ""} };`,
+    ] as const;
+  }),
+  ...MAP_METHODS.map(
+    (name) =>
+      [
+        `Map.${name}`,
+        `const map = new Map([["a", 1]]); ${name === "set" ? 'map.set("b", 2);' : ""}
+         ${name === "delete" ? 'map.delete("a");' : ""}
+         return { size: map.size, a: ${name === "has" ? 'map.has("a")' : name === "get" ? 'map.get("a") ?? 0' : name === "set" || name === "delete" ? "[...map.keys()]" : `[...map.${name}()]`} };`,
+      ] as const,
+  ),
+  ...SET_METHODS.map(
+    (name) =>
+      [
+        `Set.${name}`,
+        `const set = new Set(["a"]); ${name === "add" || name === "delete" ? `set.${name}("a");` : ""}
+         return { size: set.size, has: set.has("a"), all: [...set.values()] };`,
+      ] as const,
+  ),
+  ...Object.entries(TEXT_METHODS).map(
+    ([name, method]) =>
+      [`text.${name}`, `return { a: order.number.${name}(${method.example}) };`] as const,
+  ),
+  ...[...MATH].map((name) => [`Math.${name}`, `return { a: Math.${name}(-1.5) };`] as const),
+];
+
+describe("what the reference lists", () => {
+  it.each(CALLS)("%s gives what JavaScript gives", async (_name, code) => {
+    const source = body(code);
+    expect(evaluate(source, SPLIT)).toEqual(await native(source, SPLIT));
+  });
+
+  it.each([
+    ...Object.keys(REPLACED).map((name) => `order.items.${name}()`),
+    ...Object.keys(GLOBALS),
+  ])("%s is refused with another way to write it", (code) => {
+    const [finding] = lower(body(`return { a: ${code} };`)).findings;
+    expect(finding).toMatchObject({ code: "prepare-syntax" });
+    const name = code.replace(/^order\.items\.|\(\)$/g, "");
+    expect(finding!.fix).toBe(REPLACED[name] ?? GLOBALS[name]);
+  });
+});
 
 describe("what a preparation cannot hold is reported where it is written", () => {
   it.each(refusals)("%s", (_name, code = "", slice, kind = "prepare-syntax") => {

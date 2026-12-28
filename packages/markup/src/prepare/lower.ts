@@ -26,6 +26,23 @@ import {
   type PrepareValue,
 } from "./ir";
 import {
+  ARITHMETIC,
+  COMPARISON,
+  EACH_METHODS,
+  FORBIDDEN,
+  FRESH,
+  GLOBALS,
+  GROUP,
+  isComparison,
+  LIST_METHODS,
+  MAP_METHODS,
+  MATH,
+  REPLACED,
+  SET_METHODS,
+  TEXT_METHODS,
+  TEXT_ONLY,
+} from "./language";
+import {
   ABSENT,
   fieldNames,
   fieldOf,
@@ -126,50 +143,6 @@ const MAX_CALL_DEPTH = 12;
 const EXPORT = "prepare";
 /** How the places the file itself creates values at begin; see `site`. */
 const TOP = "-1/";
-
-const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%"]);
-const COMPARISON = { "<": "lt", ">": "gt", "<=": "le", ">=": "ge" } as const;
-const isComparison = (operator: string): operator is keyof typeof COMPARISON =>
-  Object.hasOwn(COMPARISON, operator);
-const MATH: ReadonlySet<string> = new Set(["min", "max", "round", "floor", "ceil", "trunc", "abs"]);
-const FORBIDDEN: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
-
-/** Methods that change a list where it is, or that need a form this file does not have. */
-const REPLACED: Readonly<Record<string, string>> = {
-  pop: "Read the last item with .at(-1), and take the rest with .slice(0, -1).",
-  shift: "Read the first item with .at(0), and take the rest with .slice(1).",
-  unshift: "Write [item, ...items].",
-  splice: "Build the list you need with .slice() or .filter().",
-  fill: "Build the list with .map().",
-  localeCompare: "Order with a.name < b.name ? -1 : a.name > b.name ? 1 : 0.",
-  toLocaleString: 'Use fmt from "@samva/markup/fmt", such as fmt.number(value).',
-  toLocaleDateString: 'Use fmt from "@samva/markup/fmt", such as fmt.date(value).',
-  toFixed:
-    'Use fmt from "@samva/markup/fmt", such as fmt.number(value, { minimumFractionDigits: 2 }).',
-  toString: "Write String(value).",
-  match: "Send the parts as fields of the input.",
-  reduceRight: "Write items.toReversed().reduce(…).",
-  findLast: "Write items.toReversed().find(…).",
-  findIndex: "Write for (const [index, item] of items.entries()).",
-};
-
-/** Where JavaScript has a global this file does not. */
-const GLOBALS: Readonly<Record<string, string>> = {
-  Date: 'A message is the same each time it is rendered. Send the date in the input and format it with fmt.date from "@samva/markup/fmt".',
-  Intl: 'Use fmt from "@samva/markup/fmt".',
-  fetch: "Read what the message needs before the send, and put it in the input.",
-  console: "Remove it, and look at the prepared values in the preview.",
-  Number: "Send a number in the input.",
-  parseInt: "Send a number in the input.",
-  parseFloat: "Send a number in the input.",
-  JSON: "Read the fields the message shows.",
-  Promise: "Read what the message needs before the send, and put it in the input.",
-  Symbol: "Use text or a number.",
-  RegExp: "Use .includes(), .startsWith() or .split() with text.",
-  globalThis: "Read only the input.",
-  process: "Read only the input.",
-  window: "Read only the input.",
-};
 
 const describe = (shape: Shape): string => {
   const [first] = membersOf(shape).filter((item) => item.kind !== "absent");
@@ -2127,9 +2100,7 @@ class PrepareLowerer {
           node,
           name,
           "a Map",
-          name === "forEach"
-            ? ["for (const [key, value] of map)"]
-            : ["get", "set", "has", "delete", "keys", "values", "entries"],
+          name === "forEach" ? ["for (const [key, value] of map)"] : MAP_METHODS,
         );
     }
   }
@@ -2153,7 +2124,7 @@ class PrepareLowerer {
     if (name === "values" || name === "keys")
       return call(this.listOf(node, join(...sets.map((item) => item.cell.shape))));
     if (value === undefined || !["add", "has", "delete"].includes(name))
-      return this.unsupported(node, name, "a Set", ["add", "has", "delete", "values"]);
+      return this.unsupported(node, name, "a Set", SET_METHODS);
     this.read(value.shape, "value", value.node);
     if (name === "has") return call(this.scalar("boolean", node));
     for (const item of sets)
@@ -2285,18 +2256,7 @@ class PrepareLowerer {
       case "keys":
         return call(this.listOf(node, this.scalar("number", node)), []);
       default:
-        return this.unsupported(node, name, "a list", [
-          ...EACH_METHODS,
-          "slice",
-          "at",
-          "includes",
-          "indexOf",
-          "concat",
-          "join",
-          "push",
-          "entries",
-          "toReversed",
-        ]);
+        return this.unsupported(node, name, "a list", LIST_METHODS);
     }
   }
 
@@ -2575,71 +2535,6 @@ class PrepareLowerer {
 const skipping = (ir: PrepareValue): PrepareValue =>
   // oxlint-disable-next-line samva/no-unsafe-type-assertion -- Only a field, an item or a call is reached through `?.`.
   ir instanceof Object ? ({ ...ir, optional: true } as PrepareValue) : ir;
-
-const GROUP = "Write Map.groupBy(items, (item) => item.shipment).";
-
-const EACH_METHODS: ReadonlySet<string> = new Set([
-  "map",
-  "flatMap",
-  "filter",
-  "find",
-  "some",
-  "every",
-  "forEach",
-  "reduce",
-  "toSorted",
-]);
-/** List methods that make a new list. */
-const FRESH: ReadonlySet<string> = new Set([
-  "map",
-  "flatMap",
-  "filter",
-  "slice",
-  "concat",
-  "toSorted",
-  "toReversed",
-  "values",
-  "keys",
-  "entries",
-  "from",
-  "sort",
-  "reverse",
-]);
-
-interface TextMethod {
-  readonly gives: "text" | "number" | "boolean" | "list";
-  readonly min: number;
-  readonly max: number;
-  readonly args: readonly ("string" | "number")[];
-  readonly example: string;
-}
-const textMethod = (
-  gives: TextMethod["gives"],
-  min: number,
-  args: TextMethod["args"],
-  example: string,
-): TextMethod => ({ gives, min, max: args.length, args, example });
-const TEXT_METHODS: Readonly<Record<string, TextMethod>> = {
-  slice: textMethod("text", 0, ["number", "number"], "0, 10"),
-  at: textMethod("text", 1, ["number"], "0"),
-  toUpperCase: textMethod("text", 0, [], ""),
-  toLowerCase: textMethod("text", 0, [], ""),
-  trim: textMethod("text", 0, [], ""),
-  includes: textMethod("boolean", 1, ["string"], '"text"'),
-  startsWith: textMethod("boolean", 1, ["string"], '"text"'),
-  endsWith: textMethod("boolean", 1, ["string"], '"text"'),
-  indexOf: textMethod("number", 1, ["string"], '"text"'),
-  split: textMethod("list", 1, ["string"], '", "'),
-  replace: textMethod("text", 2, ["string", "string"], '"a", "b"'),
-  replaceAll: textMethod("text", 2, ["string", "string"], '"a", "b"'),
-  padStart: textMethod("text", 1, ["number", "string"], '2, "0"'),
-  padEnd: textMethod("text", 1, ["number", "string"], '2, " "'),
-};
-const TEXT_ONLY: ReadonlySet<string> = new Set(
-  Object.keys(TEXT_METHODS).filter(
-    (name) => !["slice", "at", "includes", "indexOf"].includes(name),
-  ),
-);
 
 /** Compile a `prepare.js`. Every reason it cannot be compiled is a finding in its own file. */
 export const lowerPreparation = (options: LowerPrepareOptions): LoweredPreparation => {

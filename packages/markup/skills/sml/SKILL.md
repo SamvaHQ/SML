@@ -31,12 +31,24 @@ When the project root has an `sml.json`, its messages are HTML and text files an
 skill's TSX does not apply. Each `templates/<message>/` holds `email.html`, `whatsapp.html` and
 `sms.txt`, with inputs in `examples/<name>.json`. The forms are `{{ path }}`, `data-bind-<name>`,
 `data-if`, `data-each="item in list"` with `data-key`, and components from
-`components/<two-words>.html` with `props.*` and one `<slot>`. Values are paths only: send text that
-is ready to show. `README.md`, under "HTML and text entries", is the reference.
+`components/<two-words>.html` with `props.*` and one `<slot>`. Values are paths only. `README.md`,
+under "HTML and text entries", is the guide, and `generated/reference.md` lists what `prepare.js` and
+`whatsapp.html` accept.
+
+- Group, sort, count or format in `templates/<message>/prepare.js` and read the result as `view.*`. It
+  is translated, not run, so write plain loops and list methods; no `Date`, `fetch` or patterns.
+- Lay an email out with flex, `gap` and equal grid columns; they become tables. Do not overlap or
+  reorder. Read the `adaptations` that `sml inspect` lists.
+- `schema.json` states the input when the examples cannot; share definitions with `$ref`.
+- `email.hi.html` is a language of `email.html`. Put its shared words in `locales/hi.json` and read
+  them as `strings.*`. Never fill in a translation you cannot vouch for: leave the finding.
+- WhatsApp text is fixed once Meta approves it. Samples for the review go in `whatsapp.review.json`,
+  with invented data, and never in `examples/`. Codes are text, so leading zeros survive.
 
 ```bash
 sml check shipped --examples --json          # findings with file, range and fix; every example's text
 sml inspect shipped/email --target action    # where a label or address is written
+sml contract --against before.json           # what an edit changed for senders and for Meta
 ```
 
 Change words where `inspect` says they are written: a button's label belongs to the message that
