@@ -138,6 +138,14 @@ export const URL_LITERAL = /^https:\/\/[^/?#\s{}@\\]+(?:[/?#]\S*)?$/;
 /** A literal https site whose host has ended, so that a variable after it cannot move it. */
 export const URL_PREFIX = /^https:\/\/[^/?#\s{}@\\]+[/?#]\S*$/;
 
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/**
+ * The end of an address as a send appends it, or `undefined` for text that is not well formed. Meta
+ * takes it as it stands and asks for it percent-encoded.
+ */
+export const encodedSuffix = (text: string): string | undefined =>
+  LONE_SURROGATE.test(text) ? undefined : encodeURIComponent(text);
+
 /** Characters as a reader counts them: an emoji outside the basic plane is one. */
 export const characterCount = (text: string): number => Array.from(text).length;
 

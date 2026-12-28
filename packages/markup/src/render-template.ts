@@ -46,7 +46,6 @@ import { lowerWebNodes, webBaseStyles, webElement, type WebHeadValues } from "./
 import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "./prepare/evaluate";
 import { VIEW_VARIABLE, type CompiledPreparation, type PrepareNeed } from "./prepare/ir";
 import { smsSegmentInfo } from "./sms-segments";
-import { appendedParts, encodedSuffix } from "./whatsapp/address";
 import { messageOf } from "./whatsapp/normalize";
 import { renderWhatsAppMessage } from "./whatsapp/render";
 import { URL_LITERAL } from "./whatsapp/rules";
@@ -1901,14 +1900,7 @@ const resolveButtons = (
         out.push({ type: "quick-reply", text: value(node.text) });
         break;
       case "url": {
-        const appended = appendedParts(node.url);
-        const url =
-          appended === undefined
-            ? value(node.url)
-            : `${appended.url}${
-                encodedSuffix(value(appended.suffix)) ??
-                invalid("The value at the end of a button's URL is not well-formed text.")
-              }`;
+        const url = value(node.url);
         if (!isSafeUrl(url) && !unsent(ctx, url))
           invalid("A button URL must be an absolute https URL.");
         out.push({ type: "url", text: value(node.text), url });

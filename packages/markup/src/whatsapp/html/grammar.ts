@@ -160,7 +160,7 @@ export const WHATSAPP_ELEMENTS = elements({
         required: true,
         example: 'href="https://example.com/t/{{ order.trackingId }}"',
         summary:
-          "A literal https site, which may end in one placeholder. A send percent-encodes it.",
+          "A literal https site, which may end in one placeholder. The value there is percent-encoded in a preview, a send and the example Meta reviews. Write the rest of the address as it should be sent.",
       },
       "tap-target": {
         kind: "value",

@@ -11,7 +11,12 @@ import type {
   CompiledWhatsAppUrl,
   WhatsAppParameterMode,
 } from "./message";
-import { WHATSAPP_FIXED_LABELS, WHATSAPP_RULES_SNAPSHOT, type WhatsAppMediaType } from "./rules";
+import {
+  encodedSuffix,
+  WHATSAPP_FIXED_LABELS,
+  WHATSAPP_RULES_SNAPSHOT,
+  type WhatsAppMediaType,
+} from "./rules";
 
 // What Meta reviews: the fixed text, the parameter mode and the submitted examples of one template
 // in one language. It is written beside a compiled template and never inside it, because a send
@@ -78,8 +83,13 @@ export const registrationOf = (input: RegistrationInput): WhatsAppRegistration =
   const flows = new Set<string>();
   const parameters = message.type === "template" ? message.parameters : "positional";
 
-  const example = (value: CompiledValue, place: WhatsAppParameterPlace): string | undefined => {
-    const text = input.example(value);
+  const example = (
+    value: CompiledValue,
+    place: WhatsAppParameterPlace,
+    sent: (text: string) => string | undefined = (text) => text,
+  ): string | undefined => {
+    const given = input.example(value);
+    const text = given === undefined ? undefined : sent(given);
     if (text === undefined) {
       const source = input.source?.(value);
       missing.push({
@@ -122,19 +132,22 @@ export const registrationOf = (input: RegistrationInput): WhatsAppRegistration =
     };
   };
 
-  /** An address with its `{{1}}`, and what Meta's example for the form shows in its place. */
+  /**
+   * An address with its `{{1}}`, and an example of it. Meta's pages disagree on whether the example
+   * is the value alone or the whole address, so each form follows the example printed for it: `whole`
+   * for an offer, the value for the others. They do not say whether the value is encoded; it is
+   * written here as a send must write it, so that what is reviewed is what is sent.
+   */
   const url = (
     { url: site, suffix }: CompiledWhatsAppUrl,
     place: WhatsAppParameterPlace,
     whole: boolean,
   ): Json => {
     if (suffix === undefined) return { url: site };
-    const shown = example(suffix, place);
+    const shown = example(suffix, place, encodedSuffix);
     return {
       url: `${site}{{1}}`,
-      ...(shown === undefined
-        ? {}
-        : { example: [whole ? `${site}${encodeURIComponent(shown)}` : shown] }),
+      ...(shown === undefined ? {} : { example: [whole ? `${site}${shown}` : shown] }),
     };
   };
 

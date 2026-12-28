@@ -37,7 +37,7 @@ const FORMS: readonly Form[] = [
     name: "a plain message, which stays a version 2 template",
     source: template(
       "utility",
-      `<wa-header>Order {{ order.id }}</wa-header>${BODY}<wa-footer>Reply STOP to opt out</wa-footer><wa-url href="https://example.com/t/{{ order.id }}">Track</wa-url><wa-phone number="+15550100123">Call</wa-phone><wa-reply>Stop</wa-reply>`,
+      `<wa-header>Order {{ order.id }}</wa-header>${BODY}<wa-footer>Reply STOP to opt out</wa-footer><wa-url href="https://example.com/a%20b">Help</wa-url><wa-phone number="+15550100123">Call</wa-phone><wa-reply>Stop</wa-reply>`,
     ),
     input: { name: "Ada", order: { id: "A 7:1" } },
     version: 2,
@@ -53,14 +53,37 @@ const FORMS: readonly Form[] = [
       {
         type: "buttons",
         buttons: [
-          { type: "URL", text: "Track", url: "https://example.com/t/{{1}}", example: ["A 7:1"] },
+          { type: "URL", text: "Help", url: "https://example.com/a%20b" },
           { type: "PHONE_NUMBER", text: "Call", phone_number: "+15550100123" },
           { type: "QUICK_REPLY", text: "Stop" },
         ],
       },
     ],
+    send: [{ type: "header", parameters: [{ type: "text", text: "A 7:1" }] }, BODY_SENT],
+  },
+  {
+    name: "a link that ends in a value, which a version 2 reader would leave unencoded",
+    source: template(
+      "utility",
+      `${BODY}<wa-url href="https://example.com/a%20b/{{ order.id }}">Track</wa-url>`,
+    ),
+    input: { name: "Ada", order: { id: "A 7:1" } },
+    version: 3,
+    components: [
+      BODY_REVIEWED,
+      {
+        type: "buttons",
+        buttons: [
+          {
+            type: "URL",
+            text: "Track",
+            url: "https://example.com/a%20b/{{1}}",
+            example: ["A%207%3A1"],
+          },
+        ],
+      },
+    ],
     send: [
-      { type: "header", parameters: [{ type: "text", text: "A 7:1" }] },
       BODY_SENT,
       {
         type: "button",
@@ -69,6 +92,7 @@ const FORMS: readonly Form[] = [
         parameters: [{ type: "text", text: "A%207%3A1" }],
       },
     ],
+    shows: { buttons: [{ url: "https://example.com/a%20b/A%207%3A1" }] },
   },
   {
     name: "named variables, by path or by their own name",
@@ -382,7 +406,7 @@ const FORMS: readonly Form[] = [
         buttons: [
           {
             type: "booking_status",
-            booking_url: { url: "https://example.com/j/{{1}}", example: ["r 1"] },
+            booking_url: { url: "https://example.com/j/{{1}}", example: ["r%201"] },
             booking_management_url: { url: "https://example.com/bookings" },
             notes: {
               text: "See you soon, {{name}}.",

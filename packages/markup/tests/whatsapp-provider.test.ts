@@ -16,6 +16,7 @@ import {
 } from "../src/whatsapp/provider";
 import { REVIEW_FILE } from "../src/whatsapp/review";
 import { WHATSAPP_SUPPORT } from "../src/whatsapp/support";
+import { version2Urls } from "./support/version-2-reader";
 import { compiled, lower, REVIEW, template } from "./support/whatsapp";
 
 /** One input every example of the support table can be sent with. */
@@ -267,15 +268,18 @@ describe("a send", () => {
     ]);
   });
 
-  it.each([
-    ["a version 2 template", "", 2],
-    ["a version 3 template", ' payload="p"', 3],
-  ])("shows and sends one end of an address, in %s", (_, payload, version) => {
-    const parts = `<wa-body>Hello there.</wa-body><wa-url href="https://example.com/a%20b/{{ q }}">Open</wa-url><wa-reply${payload}>Stop</wa-reply>`;
-    const { template: result } = compiled(template("utility", parts), {
+  it("reviews, shows and sends one end of an address", () => {
+    const parts =
+      '<wa-body>Hello there.</wa-body><wa-url href="https://example.com/a%20b/{{ q }}">Open</wa-url><wa-reply>Stop</wa-reply>';
+    const { template: result, registration } = compiled(template("utility", parts), {
       example: { q: "a b/c" },
+      review: { q: "x y/z" },
     });
-    expect(result.sml).toBe(version);
+    expect(result).toMatchObject({ sml: 3, requires: ["whatsapp-message"] });
+    // Meta reviews the value of `whatsapp.review.json`, written as a send writes one.
+    expect(registration.components[1]).toMatchObject({
+      buttons: [{ url: "https://example.com/a%20b/{{1}}", example: ["x%20y%2Fz"] }, {}],
+    });
     const shown = render(result, { q: "a b/c" }, { target: "whatsapp" });
     // What the author wrote stays as written; the value is encoded once.
     expect(shown.buttons[0]).toEqual({
@@ -289,6 +293,39 @@ describe("a send", () => {
     expect(() => render(result, { q: "\uD800" }, { target: "whatsapp" })).toThrow(
       "The value at the end of a button's URL is not well-formed text.",
     );
+  });
+
+  it("has no example of an address for a review value that is not well-formed text", () => {
+    const { lowered } = lower(
+      template(
+        "utility",
+        '<wa-body>Hello there.</wa-body><wa-url href="https://example.com/{{ q }}">Open</wa-url>',
+      ),
+      { example: { q: "a" }, review: { q: "\uD800" } },
+    );
+    expect(lowered!.registration).toMatchObject({ complete: false });
+    expect(JSON.stringify(lowered!.registration!.components)).not.toContain('example"');
+  });
+
+  it.each([
+    ["a link that ends in a value", "https://example.com/order/{{ n }}", undefined],
+    ["a fixed link", "https://example.com/a%20b", ["https://example.com/a%20b"]],
+  ])("leaves a version 2 reader no other address for %s", (_, href, urls) => {
+    const input = { n: "a b/c" };
+    const { template: result } = compiled(
+      template(
+        "utility",
+        `<wa-body>Order {{ n }} is ready.</wa-body><wa-url href="${href}">See</wa-url>`,
+      ),
+      { example: input },
+    );
+    expect(version2Urls(result, input)).toEqual(
+      urls === undefined ? { refused: "unsupported-version" } : { urls },
+    );
+    if (urls !== undefined)
+      expect(render(result, input, { target: "whatsapp" }).buttons).toMatchObject(
+        urls.map((url) => ({ url })),
+      );
   });
 
   it("refuses a blank wherever a text parameter goes, and nothing else about its spaces", () => {

@@ -475,15 +475,21 @@ Three things stay apart:
   account, listing the media and ids still to supply.
 - `whatsappSend` gives the parameters of one send, and `whatsappBindings` the input behind each.
 
+The value at the end of a link, as in `<wa-url href="https://example.com/t/{{ order.id }}">`, is
+percent-encoded in all three. What is written before it is left alone. Meta requires the encoding of
+a send. Its pages do not say whether the example it reviews is encoded, and disagree on whether that
+example is the value or the whole address. SML encodes it as a send does and follows the example Meta
+prints for each form: the whole address for a limited-time offer, the value alone for the others.
+
 Nothing here talks to Meta, so whether an account may register a form is reported as unknown.
 
 ### Versions
 
 A template that uses only what every reader knows compiles to version 2. One with a preparation, an
-email layout, words its styles hide, a time zone of its language or a WhatsApp form beyond text and
-buttons compiles to version 3 and names what it needs in `requires`. A renderer that does not know
-the version refuses it with `unsupported-version`, and one that lacks a requirement with
-`unsupported-capability`.
+email layout, words its styles hide, a time zone of its language, a WhatsApp form beyond text and
+buttons or a `wa-url` that ends in a value compiles to version 3 and names what it needs in
+`requires`. A renderer that does not know the version refuses it with `unsupported-version`, and one
+that lacks a requirement with `unsupported-capability`.
 
 The result's `trace` names the file, the range and the component invocations behind each part of the
 message, and the `revision` of the files it was read from. It is beside the compiled template, never

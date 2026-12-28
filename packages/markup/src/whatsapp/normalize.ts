@@ -6,7 +6,6 @@ import type {
   CompiledWhatsAppButtonNode,
 } from "../compiled-template";
 import { isObject } from "../internal/guards";
-import { appendedUrl } from "./address";
 import type {
   CompiledWhatsAppHeader,
   CompiledWhatsAppMessage,
@@ -31,7 +30,11 @@ const joined = (values: readonly CompiledValue[]): CompiledValue =>
 const isLiteral = (value: CompiledValue): value is string | number =>
   typeof value === "string" || typeof value === "number";
 
-/** The fields a version 2 template holds the message in, or `undefined` when they cannot. */
+/**
+ * The fields a version 2 template holds the message in, or `undefined` when they cannot. A version 2
+ * reader joins the parts of an address as they are, so an address a send appends an encoded value to
+ * is not one of them: it would name another page there.
+ */
 export const plainWhatsApp = (
   message: CompiledWhatsAppMessage,
 ): Pick<CompiledWhatsApp, "header" | "body" | "footer" | "buttons"> | undefined => {
@@ -49,11 +52,11 @@ export const plainWhatsApp = (
   for (const button of message.buttons ?? []) {
     if (button.type === "quick-reply" && button.payload === undefined)
       buttons.push({ type: button.type, text: button.text });
-    else if (button.type === "url" && button.tapTarget === undefined)
+    else if (button.type === "url" && button.tapTarget === undefined && button.suffix === undefined)
       buttons.push({
         type: button.type,
         text: button.text,
-        url: button.suffix === undefined ? button.url : appendedUrl(button.url, button.suffix),
+        url: button.url,
       });
     else if (button.type === "phone" || button.type === "copy-code") buttons.push(button);
     else if (button.type === "flow" && button.token === undefined && button.data === undefined)

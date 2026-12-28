@@ -117,7 +117,9 @@ describe("whatsapp.html", () => {
   ] as const)
     it(`delivers every part of a ${name} file`, async () => {
       const { template } = await usable(WHATSAPP, source, EXAMPLE);
-      expect(render(template, EXAMPLE, { target: "whatsapp" })).toEqual({
+      const { message, ...parts } = render(template, EXAMPLE, { target: "whatsapp" });
+      expect(message).toMatchObject({ type: "template", parameters: "positional" });
+      expect(parts).toEqual({
         language: "en_US",
         category: "utility",
         header: { type: "text", text: "Parcel 7" },

@@ -27,8 +27,13 @@ is rendered, not only when it is sent.
 
 `whatsappSend` refuses a body, header, card or booking note whose variable is blank or only spaces,
 in every form and in a TSX template too, because Meta does. It says nothing about spaces and line
-breaks inside a value. The preview of a link in `whatsapp.html` shows the value at its end encoded,
-as a send carries it.
+breaks inside a value.
+
+A link in `whatsapp.html` that ends in a value, such as
+`<wa-url href="https://example.com/t/{{ order.id }}">`, shows that value percent-encoded in a preview
+and in the example Meta reviews, as a send carries it. Such a template compiles to version 3, so an
+earlier `@samva/markup` refuses it with `unsupported-version` instead of showing another address. One
+whose links are all fixed still compiles to version 2, and a TSX template is unchanged.
 
 The editor previews every form. A message with a part its visual form cannot hold is edited in
 Source.

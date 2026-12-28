@@ -6,7 +6,6 @@ import type {
   RenderedWhatsAppButton,
 } from "../compiled-template";
 import { isObject } from "../internal/guards";
-import { encodedSuffix } from "./address";
 import type {
   CompiledWhatsAppMessage,
   RenderedWhatsAppAuthenticationMessage,
@@ -22,6 +21,7 @@ import type {
 import {
   AUTHENTICATION_PRESETS,
   characterCount,
+  encodedSuffix,
   FULL_PRESET,
   URL_LITERAL,
   URL_PREFIX,

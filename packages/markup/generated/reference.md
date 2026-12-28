@@ -439,7 +439,7 @@ Meta documented on 2026-12-28. Whether a host or an account can send a form is t
 - `<wa-reply>`: A quick reply button. Content: The label.
   - `payload`, value: What the webhook of a tap carries back. `payload="stop-{{ order.id }}"`
 - `<wa-url>`: A button that opens an https address. Content: The label.
-  - `href` (required), value: A literal https site, which may end in one placeholder. A send percent-encodes it. `href="https://example.com/t/{{ order.trackingId }}"`
+  - `href` (required), value: A literal https site, which may end in one placeholder. The value there is percent-encoded in a preview, a send and the example Meta reviews. Write the rest of the address as it should be sent. `href="https://example.com/t/{{ order.trackingId }}"`
   - `tap-target`, value: Tapping the message opens the address too, under this title. First URL only. `tap-target="Offer details"`
   - `meta-app-id`, fixed: The Meta app of a deep link. Marketing only. `meta-app-id="634974688087057"`
   - `android-href`, fixed: The deep link Android opens instead. `android-href="example://deals"`

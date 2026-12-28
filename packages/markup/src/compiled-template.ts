@@ -234,7 +234,8 @@ export interface CompiledWhatsApp {
   readonly buttons?: readonly CompiledWhatsAppButtonNode[];
   /**
    * A form the fields above cannot hold: named parameters, a location, an authentication preset, an
-   * offer, cards, products. It is then the whole message, and `body` is empty.
+   * offer, cards, products, a link whose last value is percent-encoded. It is then the whole message,
+   * and `body` is empty.
    */
   readonly message?: CompiledWhatsAppMessage;
 }
