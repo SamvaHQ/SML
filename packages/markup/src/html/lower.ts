@@ -914,6 +914,8 @@ export class HtmlLowerer {
       ? this.content(element.children, scope)
       : this.content(component.slot.nodes, {
           ...component.slot.scope,
+          // The caller's names, under every condition the component shows its slot on.
+          proven: scope.proven,
           slots: [component.invocation, ...component.slot.scope.slots],
         });
   }

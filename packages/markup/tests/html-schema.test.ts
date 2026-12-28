@@ -149,6 +149,95 @@ describe("the inferred schema", () => {
     expect(template.schema).not.toHaveProperty("required");
   });
 
+  describe("content written in a component that shows its slot on a condition", () => {
+    const CARD = {
+      "components/x-card.html": '<div data-if="props.note"><slot></slot></div>\n',
+    };
+
+    it("lets the guarded field be absent, in the examples, a delivery and the render", async () => {
+      const { template, trace, diagnostics } = await usable(
+        visit(
+          '<x-card data-bind-note="note"><p>{{ note }}</p></x-card>',
+          { standard: { note: "Bring his card" }, plain: {} },
+          CARD,
+        ),
+      );
+      const html = (input: object) => render(template, input, { target: "email" }).html;
+      expect(diagnostics).toEqual([]);
+      expect(template.schema).not.toHaveProperty("required");
+      expect(checkInput(template, trace, {})).toEqual([]);
+      expect(html({})).not.toContain("Bring");
+      expect(html({ note: "Bring his card" })).toContain("Bring his card");
+    });
+
+    it("holds through a second component that passes its own slot on", async () => {
+      const { template } = await usable(
+        visit(
+          '<x-outer data-bind-note="note"><p>{{ note }}</p></x-outer>',
+          { standard: { note: "n" }, plain: {} },
+          {
+            "components/x-outer.html":
+              '<x-card data-bind-note="props.note"><section><slot></slot></section></x-card>\n',
+            ...CARD,
+          },
+        ),
+      );
+      expect(template.schema).not.toHaveProperty("required");
+    });
+
+    it("covers a field of the caller's own row, under the caller's name for it", async () => {
+      const { template, trace } = await usable(
+        visit(
+          '<div data-each="pet in pets"><x-list data-bind-note="pet.note" data-bind-rows="pet.visits"><p>{{ pet.note }} {{ pet.name }}</p></x-list></div>',
+          {
+            standard: {
+              pets: [
+                { name: "Miso", note: "n", visits: [{ day: "Mon" }] },
+                { name: "Biscuit", visits: [{ day: "Tue" }] },
+              ],
+            },
+          },
+          {
+            // Its row has the caller's name, and the slot still means the caller's.
+            "components/x-list.html":
+              '<div data-if="props.note"><div data-each="pet in props.rows">{{ pet.day }}<slot></slot></div></div>\n',
+          },
+        ),
+      );
+      const html = (input: object) => render(template, input, { target: "email" }).html;
+      const row = { name: "Biscuit", visits: [{ day: "Tue" }] };
+      expect(checkInput(template, trace, { pets: [row] })).toEqual([]);
+      expect(html({ pets: [row] })).not.toContain("Biscuit");
+      expect(html({ pets: [{ ...row, note: "Shy" }] })).toContain("Shy Biscuit");
+      // The guard is for the note alone: the name is still always read.
+      expect(
+        checkInput(template, trace, { pets: [{ note: "Shy", visits: [{ day: "Tue" }] }] }),
+      ).toEqual([expect.objectContaining({ code: "missing-input" })]);
+    });
+
+    it("proves nothing for what stands beside the component, or outside its condition", async () => {
+      for (const [body, card] of [
+        [
+          '<x-card data-bind-note="note"><p>{{ note }}</p></x-card>\n<p>{{ note }}</p>',
+          CARD["components/x-card.html"],
+        ],
+        [
+          '<x-card data-bind-note="note"><p>{{ note }}</p></x-card>',
+          '<p data-if="props.note">{{ props.note }}</p>\n<slot></slot>\n',
+        ],
+        [
+          '<x-card data-bind-note="other"><p>{{ note }}</p></x-card>',
+          CARD["components/x-card.html"],
+        ],
+      ] as const) {
+        const { template } = await usable(
+          visit(body, { standard: { note: "n", other: "o" } }, { "components/x-card.html": card }),
+        );
+        expect(template.schema).toHaveProperty("required", ["note"]);
+      }
+    });
+  });
+
   it("keeps a field required when one of its reads is unguarded", async () => {
     const { template } = await usable(
       visit('<p data-if="note">{{ note }}</p>\n<p>{{ note }}</p>', { standard: { note: "n" } }),
