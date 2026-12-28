@@ -118,7 +118,8 @@ With the `project` capability those edits are saved where they are written. The 
 first and shows which messages change, or why the edit is refused; `apply` is bound to the revision
 it was read from. The host keeps the history, so Undo covers every file the message reads, names the
 file when it is not the open one, and refuses to step over a newer change. Unsaved text survives a
-change elsewhere, and a change to the same words asks which to keep. `earlier` and `compare` put a
+change elsewhere, and a change to the same words asks which to keep. So does a change to an image
+that has a replacement picked, told apart by the digests in `message.images`. `earlier` and `compare` put a
 **Compare** menu above the canvas: what changed as a list, then both messages at the same example,
 width and appearance. `changes` is null when either message cannot show the example, and the editor
 then says that what changed is not known. Comparison covers email.

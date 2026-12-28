@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { previewEmail, previewPage, type EmailElementSelection } from "@samva/markup/edit";
 import type { TemplateTrace } from "@samva/markup/edit";
 import type { RenderedWhatsApp } from "@samva/markup/render";
@@ -51,6 +53,8 @@ export interface EditorMessageSource {
   readonly template: string;
   readonly trace: TemplateTrace;
   readonly files: Readonly<Record<string, string>>;
+  /** A digest of each image it reads. */
+  readonly images: Readonly<Record<string, string>>;
   readonly readers: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -78,6 +82,14 @@ export const messageSource = (
           trace.files.flatMap((path) => {
             const source = files[path];
             return typeof source === "string" ? [[path, source]] : [];
+          }),
+        ),
+        images: Object.fromEntries(
+          trace.files.flatMap((path) => {
+            const source = files[path];
+            return source === undefined || typeof source === "string"
+              ? []
+              : [[path, createHash("sha256").update(source).digest("hex")]];
           }),
         ),
         readers: Object.fromEntries(trace.files.map((path) => [path, readers.get(path) ?? []])),

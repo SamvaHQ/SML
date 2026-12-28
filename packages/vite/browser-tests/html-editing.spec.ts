@@ -290,6 +290,66 @@ test("a shared image is replaced after another change to its file, for every mes
   expect(await read(SHELL)).toBe(footer);
 });
 
+test("a picked image never replaces a newer one without asking", async ({ page }) => {
+  const MARK = "assets/mark.png";
+  const bytes = (path: string) => readFile(join(root, path));
+  const picture = async (name: string) => ({
+    name,
+    mimeType: "image/png",
+    buffer: await bytes(`assets/${name}`),
+  });
+  const newer = await bytes(MARK);
+  const theirs = await bytes("assets/mark-dark.png");
+  const mine = await bytes("assets/first-light.png");
+  const frame = await openMessage(page, EMAIL);
+  const mark = frame.locator("img.mark-light");
+  await mark.click();
+  await showInspector(page);
+  const pick = page.getByTestId("message-value.file");
+  const save = page.getByTestId("message-value.save");
+  const changed = page.getByTestId("message-value.moved");
+  await pick.setInputFiles(await picture("first-light.png"));
+  await expect(save).toBeEnabled();
+
+  // A change to something else is no reason to ask.
+  const footer = (await read(SHELL)).replace("Reply to this email.", "We answer every email.");
+  await writeFile(join(root, SHELL), footer);
+  await expect(frame.getByText("We answer every email.")).toBeVisible();
+  await expect(save).toBeEnabled();
+  await expect(changed).toHaveCount(0);
+
+  const shown = await mark.getAttribute("src");
+  await writeFile(join(root, MARK), theirs);
+  await expect.poll(() => mark.getAttribute("src")).not.toBe(shown);
+  await expect(changed).toBeVisible();
+  await expect(save).toHaveCount(0);
+  expect((await bytes(MARK)).equals(theirs)).toBe(true);
+
+  // Leaving the change alone lets go of the picked image.
+  await page.getByTestId("message-value.use-current").click();
+  await expect(page.getByTestId("message-value.replace")).toBeFocused();
+  await expect(changed).toHaveCount(0);
+  expect((await bytes(MARK)).equals(theirs)).toBe(true);
+
+  // Picked again over that image, and changed again: keeping the choice is checked and then saved.
+  await pick.setInputFiles(await picture("first-light.png"));
+  await expect(save).toBeEnabled();
+  await writeFile(join(root, MARK), newer);
+  await expect(changed).toBeVisible();
+  await page.getByTestId("message-value.keep").click();
+  await expect(page.getByTestId("message-value.cancel")).toBeFocused();
+  await expect(save).toBeEnabled();
+  expect((await bytes(MARK)).equals(newer)).toBe(true);
+  await save.click();
+  await expect.poll(async () => (await bytes(MARK)).equals(mine)).toBe(true);
+  await expect(page.getByTestId("message-value.replace")).toBeFocused();
+  expect(await read(SHELL)).toBe(footer);
+
+  // The undo goes back to the image that was there when the author chose to replace it.
+  await page.getByTestId("topbar.undo").click();
+  await expect.poll(async () => (await bytes(MARK)).equals(newer)).toBe(true);
+});
+
 test("on a phone the message comes first and is edited, compared and undone by keyboard", async ({
   page,
 }) => {

@@ -1,6 +1,7 @@
 import type { MessageSource, ProjectEdit } from "@samva/editor/host";
 import type { EmailElementSelection } from "@samva/markup/edit";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
@@ -203,6 +204,8 @@ interface PickedImage {
   readonly name: string;
   readonly content: Uint8Array;
   readonly url: string;
+  /** Which image it was picked to replace. */
+  readonly over: string;
 }
 
 function EditableImage({
@@ -219,13 +222,20 @@ function EditableImage({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const choice = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const settled = useRef(false);
   const [picked, setPicked] = useState<PickedImage>();
+  const [saving, setSaving] = useState(false);
+  const current = message.images?.[file] ?? message.trace.revision;
+  /** The image on screen when the author went to choose another. */
+  const replacing = useRef<string>(undefined);
+  // The author's own save changes the image too, before the answer to it arrives.
+  const moved = picked !== undefined && picked.over !== current && !saving;
   useHeldText(picked !== undefined);
   const { applyProjectEdit } = useEditorStore((state) => state.actions);
   const busy = useEditorStore((state) => state.projectBusy);
   const project: ProjectEdit | null =
-    picked === undefined || block !== null
+    picked === undefined || moved || block !== null
       ? null
       : {
           template: message.template,
@@ -254,8 +264,11 @@ function EditableImage({
     [url],
   );
   const choose = async (next: File | undefined) => {
+    const over = replacing.current ?? current;
+    replacing.current = undefined;
     if (next === undefined) return;
     setPicked({
+      over,
       name: next.name,
       content: new Uint8Array(await next.arrayBuffer()),
       url: URL.createObjectURL(next),
@@ -298,11 +311,42 @@ function EditableImage({
           data-testid="message-value.replace"
           data-editor-control=""
           disabled={block !== null || busy}
-          onClick={() => input.current?.click()}
+          onClick={() => {
+            replacing.current = current;
+            input.current?.click();
+          }}
           className="justify-self-start"
         >
           Choose a new image…
         </Button>
+      ) : moved ? (
+        <div role="alert" data-testid="message-value.moved" className="grid gap-1.5 text-xs">
+          <p>This image changed while you were choosing a replacement.</p>
+          <div className="flex gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="message-value.keep"
+              data-editor-control=""
+              onClick={() => {
+                // This button leaves with the question; Save waits for a new check.
+                flushSync(() => setPicked({ ...picked, over: current }));
+                cancel.current?.focus();
+              }}
+            >
+              Keep my choice
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="message-value.use-current"
+              data-editor-control=""
+              onClick={settle}
+            >
+              Use current image
+            </Button>
+          </div>
+        </div>
       ) : (
         <>
           <CheckLine check={check} invalid={null} />
@@ -314,7 +358,9 @@ function EditableImage({
               disabled={!ready}
               onClick={() => {
                 if (project === null) return;
+                setSaving(true);
                 void applyProjectEdit(project).then((result) => {
+                  setSaving(false);
                   if (result.ok) settle();
                 });
               }}
@@ -326,6 +372,7 @@ function EditableImage({
               variant="ghost"
               data-testid="message-value.cancel"
               data-editor-control=""
+              ref={cancel}
               disabled={busy}
               onClick={settle}
             >

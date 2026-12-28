@@ -69,6 +69,21 @@ describe("an HTML message in the local editor", () => {
     ]);
   });
 
+  it("tells a change to an image it reads from a change to anything else", async () => {
+    const { root, email, store, replace, apply } = await started();
+    const first = (await email()).message.images;
+    expect(Object.keys(first)).toEqual([MARK]);
+    expect(
+      await apply(await replace(SHELL, "Written by hand.", "Written together.")),
+    ).toMatchObject({
+      ok: true,
+    });
+    expect((await email()).message.images).toEqual(first);
+    await writeFile(join(root, MARK), new Uint8Array([...LOGO, 9]));
+    await store.refreshAll();
+    expect((await email()).message.images[MARK]).not.toBe(first[MARK]);
+  });
+
   it("is edited in the file that owns the words, and only its own page hears it as its own", async () => {
     const { store, replace, apply, email, text } = await started();
     const before = await email();

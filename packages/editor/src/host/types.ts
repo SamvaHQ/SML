@@ -185,6 +185,12 @@ export interface MessageSource {
   readonly trace: TemplateTrace;
   /** The text files it reads, by project-relative path. */
   readonly files: Readonly<Record<string, string>>;
+  /**
+   * A digest of each image it reads, by project-relative path. The editor asks before a picked
+   * replacement overwrites an image that changed since; without digests, any change to the
+   * message's files counts as one.
+   */
+  readonly images?: Readonly<Record<string, string>> | undefined;
   /** For every file it reads, the ids of the messages that read it, this one included. */
   readonly readers: Readonly<Record<string, ReadonlyArray<string>>>;
 }
