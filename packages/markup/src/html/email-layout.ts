@@ -11,12 +11,14 @@ import {
 import { drawEmailLayout, type CellPaint } from "../lower/email-layout";
 import {
   areEven,
+  breaksWords,
   contentOf,
   evenColumn,
   fontSizeOf,
   FONT_SPREAD,
   spanOf,
   wordsOf,
+  type Extent,
 } from "./content-width";
 import {
   bordersOf,
@@ -77,6 +79,8 @@ export interface PlannedLayout {
   readonly adaptations: readonly EmailAdaptation[];
 }
 
+/** The narrowest phone a message has to fit. */
+const NARROWEST_PHONE = 320;
 /** The reading panes and the phone a message is measured in. */
 const SCREEN: Room = { narrow: 640, wide: 1920, phone: 375 };
 
@@ -100,7 +104,7 @@ const CROWDED =
 /** Pixels a reader may see a column move by. */
 const SEEN = 4;
 const WIDENS =
-  "A phone has no room for these columns: a word or a picture is wider than its own, which makes the email wider than the screen. Show fewer columns on a phone, or stack them.";
+  "The narrowest phones have no room for these columns, so the email gets wider than the screen. Show fewer of them there, as grid-cols-1 sm:grid-cols-2 or flex-col sm:flex-row does, or let long words break with overflow-wrap: anywhere.";
 const FULL_WIDTH = "On a phone each of these takes the width of the screen, whatever its own.";
 
 /** Whether a box this wide would make a phone scroll once it stands on a line of its own. */
@@ -132,6 +136,8 @@ interface Place {
   readonly hugs?: "self" | "around" | undefined;
   /** Nothing around it squeezes it below what its content asks for. */
   readonly roomy?: boolean | undefined;
+  /** Pixels it has on the narrowest phone, at most, whether or not `room` is known. */
+  readonly small?: number;
   /** It holds one element and nothing else. */
   readonly only?: boolean;
 }
@@ -143,6 +149,10 @@ interface Flow extends Place {
   readonly text: Side;
   /** Pixels its text is tall. */
   readonly font: number;
+  /** An element around it breaks its words at any letter. */
+  readonly breaks?: boolean;
+  /** A table around it, which is measured with all it holds, keeps its columns on a phone. */
+  readonly held?: boolean;
   /** A cell around it keeps its text on one line. */
   readonly nowrap?: boolean;
   /** What the nearest layout around it is. */
@@ -182,6 +192,8 @@ class Planner {
   private readonly rooms = new Map<CompiledElement, Place>();
   /** Items whose cell keeps their text on one line. */
   private readonly nowrap = new Set<CompiledElement>();
+  /** Items whose cell gives way before their width in pixels does. */
+  private readonly yielding = new Set<CompiledElement>();
   /** Containers that stand on one line on a phone, whether or not the web breaks them there. */
   private readonly unbroken = new Set<CompiledElement>();
   /** Items as tall as the row they stand in. */
@@ -219,6 +231,8 @@ class Planner {
             sideOf(desktop.get("text-align"), direction) ??
             (node.el === "center" ? "center" : flow.text),
           font: fontSizeOf(node, desktop, flow.font),
+          breaks: breaksWords(desktop, flow.breaks === true),
+          held: flow.held === true,
           only: (node.children ?? []).filter((child) => !isBlank(child)).length === 1,
           nowrap: this.nowrap.has(node) || flow.nowrap === true,
           ...(flow.within === undefined ? {} : { within: flow.within }),
@@ -232,42 +246,67 @@ class Planner {
         this.element(node, inside);
         const layout = this.layouts.get(node);
         const holds = layout !== undefined && layout.kind !== "button";
+        const stacks = holds && layout.kind === "row" && layout.stack;
         this.visit(
           node.children ?? [],
-          holds ? { ...inside, within: isGrid(desktop) ? "grid" : "flex" } : inside,
+          holds
+            ? {
+                ...inside,
+                within: isGrid(desktop) ? "grid" : "flex",
+                held: !stacks || inside.held === true,
+              }
+            : inside,
         );
-        if (holds && flow.within === undefined) this.widens(node, inside, layout);
+        if (holds && !stacks && flow.held !== true) this.widens(node, inside);
       }
     }
   }
 
-  /** Say where a table needs more than a phone has, though a browser finds a way to fit. */
-  private widens(element: CompiledElement, { room, font }: Flow, layout: EmailLayout): void {
-    if (room === undefined || (layout.kind === "row" && layout.stack)) return;
+  /** The least pixels a container takes on a phone, as a browser or as its table lays it out. */
+  private least(
+    element: CompiledElement,
+    { font, small, breaks }: Pick<Flow, "font" | "small" | "breaks">,
+    drawn: boolean,
+  ): Extent {
+    const style = (child: CompiledElement): Declarations => {
+      const { phone } = this.view(child);
+      if (!drawn) return phone;
+      const layout = this.layouts.get(child);
+      return new Map([
+        ...[...phone].filter(([property]) => property !== "width" || !this.yielding.has(child)),
+        ...(this.nowrap.has(child) ? [["white-space", "nowrap"] as const] : []),
+        ...(this.unbroken.has(child) ? [["flex-wrap", "nowrap"] as const] : []),
+        ...(layout?.kind === "row" && layout.stack
+          ? ([
+              ["display", "flex"],
+              ["flex-direction", "column"],
+            ] as const)
+          : []),
+      ]);
+    };
+    return contentOf(element, { style, atLeast: true, breaks: breaks === true }, font, small)!;
+  }
+
+  /** Pixels an element has on the narrowest phone, with its own padding and borders. */
+  private phoneRoom(element: CompiledElement, small: number): number {
     const { phone } = this.view(element);
-    const read = (child: CompiledElement): Declarations => this.view(child).phone;
-    const web = contentOf(element, read, font, room.phone);
-    const email = contentOf(
-      element,
-      (child) =>
-        new Map([
-          ...read(child),
-          ...(this.nowrap.has(child) ? [["white-space", "nowrap"] as const] : []),
-          ...(this.unbroken.has(child) ? [["flex-wrap", "nowrap"] as const] : []),
-        ]),
-      font,
-      room.phone,
-    );
-    if (web === undefined || email === undefined) return;
     const padding = edgesOf(phone, "padding", "ltr");
-    const given =
-      room.phone +
+    return (
+      small +
       (lengthOf(padding.left) ?? 0) +
       (lengthOf(padding.right) ?? 0) +
-      bordersOf(phone).across;
+      bordersOf(phone).across
+    );
+  }
+
+  /** Say where a table needs more than a phone has, though a browser finds a way to fit. */
+  private widens(element: CompiledElement, flow: Flow): void {
+    if (flow.small === undefined) return;
+    const given = this.phoneRoom(element, flow.small);
+    const email = this.least(element, flow, true).firm;
     // What hangs over on the web may do so in the space beside the message.
-    const beside = (SCREEN.phone - given) / 2;
-    if (email.firm > given + 1 && email.firm > web.least - beside + 1)
+    const beside = (NARROWEST_PHONE - given) / 2;
+    if (email > given + 1 && email > this.least(element, flow, false).least - beside + 1)
       this.edits.note(element, "loss", "phone width", WIDENS);
   }
 
@@ -304,15 +343,37 @@ class Planner {
       wide: within(desktop, around.wide),
       phone: within(phone, around.phone),
     };
+    const small =
+      outer.small === undefined ? {} : { small: this.smallest(phone, outer.small, direction) };
     // The width of a cell the author drew is the table's to decide.
     if (element.el === "tr") return { room: undefined };
     if (room.narrow > 0 && room.wide > 0)
-      return { room: { ...room, phone: Math.max(1, room.phone || Math.min(room.narrow, 320)) } };
+      return {
+        ...small,
+        room: { ...room, phone: Math.max(1, room.phone || Math.min(room.narrow, 320)) },
+      };
     if (own?.hugs === "self" || isInline(desktop))
-      return { room: undefined, hugs: "self", roomy: own?.roomy };
-    if (outer.hugs === undefined) return { room: undefined, roomy: false };
+      return { ...small, room: undefined, hugs: "self", roomy: own?.roomy };
+    if (outer.hugs === undefined) return { ...small, room: undefined, roomy: false };
     const self = outer.hugs === "self" && outer.only === true;
-    return { room: undefined, hugs: self ? "self" : "around", roomy: self && outer.roomy };
+    return {
+      ...small,
+      room: undefined,
+      hugs: self ? "self" : "around",
+      roomy: self && outer.roomy,
+    };
+  }
+
+  /**
+   * The most an element can take for its content on the narrowest phone before the message gets
+   * wider than the screen. A width of its own is no limit: a table in it grows past that.
+   */
+  private smallest(style: Declarations, around: number, direction: Direction): number {
+    const sides = ["margin", "padding"].map((edge) => edgesOf(style, edge as "margin", direction));
+    return sides.reduce(
+      (room, { left, right }) => room - (lengthOf(left) ?? 0) - (lengthOf(right) ?? 0),
+      around - bordersOf(style).across,
+    );
   }
 
   private element(element: CompiledElement, flow: Flow): void {
@@ -388,12 +449,15 @@ class Planner {
   private item(
     { element, words, certain, looped }: Leaf,
     screen: "desktop" | "phone",
-    { direction, font }: Container,
+    { direction, font, breaks = false }: Container,
     main: Direction = direction,
   ): RowItem {
     const read = (child: CompiledElement): Declarations => this.view(child)[screen];
+    const reading = { style: read, breaks };
     const extent =
-      element === undefined ? wordsOf([words ?? ""], read, font) : contentOf(element, read, font);
+      element === undefined
+        ? wordsOf([words ?? ""], reading, font)
+        : contentOf(element, reading, font);
     const nothing = {
       basis: undefined,
       grow: 0,
@@ -1069,18 +1133,21 @@ class Planner {
     const mark =
       leaves.length === 2 &&
       items.filter(({ basis }) => basis?.share === 0 && basis.px <= 64).length === 1;
+    // The author wants one line, or a line is all this can be.
+    const kept =
+      isInline(desktop) ||
+      /\bnowrap\b/.test(desktop.get("flex-wrap") ?? desktop.get("flex-flow") ?? "");
+    // Measured on one line, which is how it is drawn unless it stacks.
+    this.unbroken.add(element);
+    const cramped =
+      container.small !== undefined &&
+      this.least(element, container, true).firm > this.phoneRoom(element, container.small) + 1;
     const stack =
       several &&
       (phone.kind !== "same" ||
-        !(
-          flexible ||
-          isInline(desktop) ||
-          /\bnowrap\b/.test(desktop.get("flex-wrap") ?? desktop.get("flex-flow") ?? "") ||
-          steady <= PHONE_LINE ||
-          mark
-        ));
+        !(kept || (!cramped && (flexible || steady <= PHONE_LINE || mark))));
     this.phoneLosses(container, leaves, phone, stack);
-    if (!stack) this.unbroken.add(element);
+    if (stack) this.unbroken.delete(element);
     const widths = rowWidths(items, {
       gap,
       justify: sideOf(justify, main) ?? justify,
@@ -1193,6 +1260,9 @@ class Planner {
           (typeof width === "number" && basis !== undefined && !rigid[at]!),
       };
     });
+    for (const [at, { element: child }] of leaves.entries())
+      if (child !== undefined && drawn[at]!.sized === true && boxes[at]!.box === undefined)
+        this.yielding.add(child);
     this.draw(container, spread(drawn, { fills: false }), {
       kind: "row",
       cells: spread<EmailLayoutCell>(cells, { joined: true }),
@@ -1210,7 +1280,7 @@ class Planner {
       element,
       "fallback",
       "flex",
-      `Email draws this row as a table${stack ? ", which stacks on a phone" : ""}.`,
+      `Email draws this row as a table${stack ? `, which stacks on a phone${cramped && phone.kind === "same" ? ", where its words and pictures do not fit beside each other" : ""}` : ""}.`,
     );
   }
 
@@ -1954,7 +2024,7 @@ export const planEmailLayout = (input: LayoutPlanning): PlannedLayout => {
       "Move the layout to a <div> inside <body>.",
     );
   planner.visit(cell.children ?? [], {
-    ...planner.placeIn(cell, { room: SCREEN }, direction),
+    ...planner.placeIn(cell, { room: SCREEN, small: NARROWEST_PHONE }, direction),
     direction,
     text: sideOf(readDeclarations(cell.style).get("text-align"), direction) ?? "start",
     font: 16,

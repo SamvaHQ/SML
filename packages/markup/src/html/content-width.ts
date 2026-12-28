@@ -71,14 +71,44 @@ const OPAQUE: ReadonlySet<string> = new Set(["table", "ul", "ol", "dl", "hr", "p
 export const fontSizeOf = (element: CompiledElement, style: Declarations, around: number): number =>
   lengthOf(style.get("font-size")) ?? around * (HEADINGS[element.el] ?? 1);
 
-type Read = (element: CompiledElement) => Declarations;
+/** How the elements of a message are read when their content is measured. */
+export interface Reading {
+  readonly style: (element: CompiledElement) => Declarations;
+  /**
+   * Count what the source does not say as nothing, and what an input repeats or may leave out as
+   * there once, so the result is what the content takes at least.
+   */
+  readonly atLeast?: true;
+  /** Words break at any letter, as an element around these asks. */
+  readonly breaks?: boolean;
+}
+
+/** Whether the words of an element break at any letter when their line has no room for them. */
+export const breaksWords = (style: Declarations, around: boolean): boolean => {
+  const wrap = style.get("overflow-wrap") ?? style.get("word-wrap");
+  const word = style.get("word-break");
+  if (wrap === undefined && word === undefined) return around;
+  return wrap === "anywhere" || word === "break-word" || word === "break-all";
+};
 
 const NOTHING: Extent = { least: 0, firm: 0, most: 0, single: true };
+
+/** The elements and values among some nodes, with what a condition or a list shows at its fullest. */
+const shown = (nodes: readonly CompiledNode[]): readonly CompiledNode[] =>
+  nodes.flatMap((node) =>
+    isValueNode(node) || "el" in node
+      ? [node]
+      : "if" in node
+        ? shown(node.then)
+        : "each" in node
+          ? shown(node.children)
+          : [],
+  );
 
 /** The words and pictures directly in a box, line by line. */
 export const wordsOf = (
   nodes: readonly CompiledNode[],
-  read: Read,
+  reading: Reading,
   size: number,
 ): Extent | undefined => {
   let least = 0;
@@ -86,6 +116,7 @@ export const wordsOf = (
   let most = 0;
   let line = 0;
   let lines = 0;
+  const { style: read, atLeast = false, breaks = false } = reading;
   const end = (): void => {
     if (line > 0) lines++;
     most = Math.max(most, line);
@@ -94,19 +125,22 @@ export const wordsOf = (
   const words = (text: string): void => {
     const flat = text.replace(/\s+/g, " ");
     line += lettersWidth(line === 0 ? flat.trimStart() : flat, size);
-    for (const word of flat.split(/[ -]/)) least = Math.max(least, lettersWidth(word, size));
-    firm = Math.max(firm, least);
+    for (const word of breaks ? flat : flat.split(/[ -]/))
+      least = Math.max(least, lettersWidth(word, size));
+    // Table cells are whole pixels wide.
+    firm = Math.max(firm, Math.ceil(least));
   };
-  for (const node of nodes) {
+  for (const node of atLeast ? shown(nodes) : nodes) {
     if (typeof node === "string" || typeof node === "number") words(String(node));
-    else if (isValueNode(node) || !("el" in node)) return undefined;
-    else if (node.el === "br") end();
+    else if (isValueNode(node) || !("el" in node)) {
+      if (!atLeast) return undefined;
+    } else if (node.el === "br") end();
     else {
       const display = read(node).get("display") ?? "inline";
       const flows = PHRASES.has(node.el) && !/^(?:block|flex|grid)$/.test(display);
       // Text that runs on with the rest has no width of its own.
       const plain = flows && node.el !== "img" && !display.startsWith("inline-");
-      const inner = plain ? contentOf(node, read, size) : extentOf(node, read, size);
+      const inner = plain ? contentOf(node, reading, size) : extentOf(node, reading, size);
       if (inner === undefined) return undefined;
       if (!flows) end();
       line += inner.most;
@@ -176,11 +210,13 @@ export const spanOf = (style: Declarations | undefined, columns: number): number
 const layoutExtent = (
   element: CompiledElement,
   style: Declarations,
-  read: Read,
+  reading: Reading,
   size: number,
   shrinks: number | undefined,
 ): Extent | undefined => {
-  const children = (element.children ?? []).filter(
+  const { style: read, atLeast = false } = reading;
+  const nodes = element.children ?? [];
+  const children = (atLeast ? shown(nodes) : nodes).filter(
     (node) => !(typeof node === "string" && node.trim() === ""),
   );
   const { column: gap = 0 } = gapsOf(style);
@@ -191,10 +227,10 @@ const layoutExtent = (
   for (const node of children) {
     const found =
       isValueNode(node) || !("el" in node)
-        ? wordsOf([node], read, size)
+        ? wordsOf([node], reading, size)
         : shrinks !== undefined && flexes
-          ? itemExtent(node, read, size, shrinks)
-          : extentOf(node, read, size);
+          ? itemExtent(node, reading, size, shrinks)
+          : extentOf(node, reading, size);
     if (found === undefined) return undefined;
     inner.push(found);
   }
@@ -210,13 +246,14 @@ const layoutExtent = (
   };
   if (style.get("display")!.endsWith("grid")) {
     const tracks = tracksOf(style.get("grid-template-columns"));
-    if (typeof tracks === "string") return undefined;
+    if (typeof tracks === "string") return atLeast ? below : undefined;
     if (tracks.length <= 1) return below;
-    if (!areEven(tracks)) return undefined;
+    if (!areEven(tracks) && !atLeast) return undefined;
     const spans = children.flatMap(
-      (node) => spanOf(read(node as CompiledElement), tracks.length) ?? [],
+      (node) =>
+        spanOf(isValueNode(node) || !("el" in node) ? undefined : read(node), tracks.length) ?? [],
     );
-    if (spans.length < children.length) return undefined;
+    if (spans.length < children.length) return atLeast ? below : undefined;
     const gaps = gap * (tracks.length - 1);
     const needed = inner.map(({ firm }) => firm);
     const wanted = inner.map(({ most }) => most);
@@ -247,11 +284,12 @@ const layoutExtent = (
  */
 export const contentOf = (
   element: CompiledElement,
-  read: Read,
+  reading: Reading,
   around: number,
   shrinks?: number,
 ): Extent | undefined => {
-  const style = read(element);
+  const style = reading.style(element);
+  const unknown = reading.atLeast === true ? NOTHING : undefined;
   if (style.get("display") === "none") return NOTHING;
   if (element.el === "img") {
     const width = sizeOf(style.get("width"));
@@ -262,19 +300,20 @@ export const contentOf = (
         : width === undefined && /^\d+$/.test(String(attribute))
           ? Number(attribute)
           : undefined;
-    return px === undefined ? undefined : { least: px, firm: px, most: px, single: true };
+    return px === undefined ? unknown : { least: px, firm: px, most: px, single: true };
   }
-  if (OPAQUE.has(element.el)) return undefined;
+  if (OPAQUE.has(element.el)) return unknown;
   const size = fontSizeOf(element, style, around);
   const children = element.children ?? [];
+  const inside = { ...reading, breaks: breaksWords(style, reading.breaks === true) };
   const content = /(?:flex|grid)$/.test(style.get("display") ?? "")
-    ? layoutExtent(element, style, read, size, shrinks)
+    ? layoutExtent(element, style, inside, size, shrinks)
     : wordsOf(
         style.get("text-transform") === "uppercase" ? uppercase(children) : children,
-        read,
+        inside,
         size,
       );
-  if (content === undefined) return undefined;
+  if (content === undefined) return unknown;
   const padding = edgesOf(style, "padding", "ltr");
   const edges =
     (lengthOf(padding.left) ?? 0) + (lengthOf(padding.right) ?? 0) + bordersOf(style).across;
@@ -290,15 +329,27 @@ export const contentOf = (
 };
 
 /** How wide an element is with its margins, or `undefined` when the input decides. */
-const extentOf = (element: CompiledElement, read: Read, around: number): Extent | undefined => {
-  const style = read(element);
+const extentOf = (
+  element: CompiledElement,
+  reading: Reading,
+  around: number,
+): Extent | undefined => {
+  const style = reading.style(element);
   const margin = edgesOf(style, "margin", "ltr");
   const outside = (lengthOf(margin.left) ?? 0) + (lengthOf(margin.right) ?? 0);
   const width = sizeOf(style.get("width"));
+  const content = contentOf(element, reading, around);
+  const wide = reading.atLeast === true ? (content ?? NOTHING) : NOTHING;
   const inner =
     width?.share === 0 && style.get("display") !== "none"
-      ? { least: width.px, firm: width.px, most: width.px, single: element.el === "img" }
-      : contentOf(element, read, around);
+      ? {
+          // What does not fit in a width of its own stands out of it all the same.
+          least: Math.max(width.px, wide.least),
+          firm: Math.max(width.px, wide.firm),
+          most: width.px,
+          single: element.el === "img",
+        }
+      : content;
   return inner === undefined
     ? undefined
     : {
@@ -312,14 +363,14 @@ const extentOf = (element: CompiledElement, read: Read, around: number): Extent 
 /** How wide an item of a row is, which gives up a width of its own before it breaks a word. */
 const itemExtent = (
   element: CompiledElement,
-  read: Read,
+  reading: Reading,
   around: number,
   room: number,
 ): Extent | undefined => {
-  const written = extentOf(element, read, around);
-  const style = read(element);
+  const written = extentOf(element, reading, around);
+  const style = reading.style(element);
   if (element.el === "img" || !style.has("width") || flexItem(style).shrink === 0) return written;
-  const content = contentOf(element, read, around);
+  const content = contentOf(element, reading, around);
   if (written === undefined || content === undefined) return written;
   const width = sizeOf(style.get("width"));
   if (width === undefined) return written;

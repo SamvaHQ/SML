@@ -342,7 +342,7 @@ describe("a flex row", () => {
     ],
     [
       "its columns need more than a phone has",
-      '<div class="flex gap-4"><div class="shrink-0 w-[200px]">a</div><div class="shrink-0 w-[200px]">b</div><div class="flex-1">c</div></div>',
+      '<div class="flex flex-nowrap gap-4"><div class="shrink-0 w-[200px]">a</div><div class="shrink-0 w-[200px]">b</div><div class="flex-1">c</div></div>',
       "phone width",
     ],
     [
@@ -357,6 +357,40 @@ describe("a flex row", () => {
     ],
   ])("says that %s", async (_, body, feature) => {
     expect(await losses(`<div class="max-w-[600px]">${body}</div>`)).toContain(feature);
+  });
+
+  it("stacks on a phone the row whose words and pictures do not fit one", async () => {
+    const stacks = async (body: string, input?: unknown) => {
+      const { html, adaptations } = await show(body, input ?? {});
+      const said = adaptations?.some(({ message }) => message.includes("do not fit beside"));
+      expect(html.includes("sml-stack"), body).toBe(said);
+      return said;
+    };
+    const picture = '<img src="https://x.example/a.png" width="90" height="60" alt="">';
+    const four = picture.repeat(4);
+    expect(await stacks(`<div class="flex">${four}<p class="flex-1">a</p></div>`)).toBe(true);
+    // What the input decides counts as nothing, so only what is certain to be too wide stacks.
+    const data = { name: "Trail pack", rows: ["a"] };
+    expect(
+      await stacks(`<div class="flex">${four}<p class="flex-1">{{ name }}</p></div>`, data),
+    ).toBe(true);
+    expect(
+      await stacks(`<div class="flex">${picture}<p class="flex-1">{{ name }}</p></div>`, data),
+    ).toBe(false);
+    expect(
+      await stacks(
+        '<div class="flex justify-between"><p>{{ name }}</p><p>$1,234.00</p></div>',
+        data,
+      ),
+    ).toBe(false);
+    // Words that may break anywhere give way.
+    const word = "Alpenüberquerungsrucksackhülle";
+    expect(await stacks(`<div class="flex">${picture}<p class="flex-1">${word}</p></div>`)).toBe(
+      true,
+    );
+    expect(
+      await stacks(`<div class="flex">${picture}<p class="flex-1 wrap-anywhere">${word}</p></div>`),
+    ).toBe(false);
   });
 
   it("finds nothing to say about ordinary rows", async () => {

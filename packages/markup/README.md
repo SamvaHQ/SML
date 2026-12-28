@@ -341,7 +341,7 @@ project's CSS when it compiles. The web render keeps the CSS as written.
 | Written                                          | In email                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `display: flex` in a row, with `gap`             | A table row with sized images                                                                                                                                                                                                                                                                                                                    |
-| The same row on a phone                          | It stacks when its phone styles stack it, when the phone has another number of columns, or when nothing keeps it a row: growing or shared widths, `nowrap`, or short content                                                                                                                                                                     |
+| The same row on a phone                          | It stacks when its phone styles stack it, when the phone has another number of columns, or when nothing keeps it a row: growing or shared widths, `nowrap`, or short content. A row whose words and pictures need more than a 320 px phone has stacks too, unless `flex-nowrap` holds it                                                         |
 | `flex-wrap: wrap`                                | One table row per line, when the lines follow from percentages, `calc(50% - 8px)`, a basis, `min-width` or pixels in a container of a fixed greatest width. A few short pieces that fit a phone stay on one line. Otherwise blocks side by side, which Outlook on Windows stacks, and the gap also stands below the last line, which is a `loss` |
 | `justify-content`, `align-items`, `margin: auto` | The place of the cells, mirrored for `dir="rtl"`; free space becomes empty cells                                                                                                                                                                                                                                                                 |
 | `height` or `min-height` with centered content   | A cell of that height                                                                                                                                                                                                                                                                                                                            |
@@ -350,10 +350,13 @@ project's CSS when it compiles. The web render keeps the CSS as written.
 | A gradient                                       | The gradient over a solid color                                                                                                                                                                                                                                                                                                                  |
 | A padded, filled link                            | A button that keeps its space in Outlook                                                                                                                                                                                                                                                                                                         |
 
-Widths of text are estimated from the words in the source, because no mail client's font is known. A
-long text can break one word earlier or later than on the web. A word wider than its column, a share
-of a container that is as wide as its content, and columns too wide for a phone are each a `loss`.
-Give text that comes from the input a width of its own, or let it grow, where its place matters.
+Widths of text are estimated from the words in the source, because no mail client's font is known, so
+a row can be a few pixels off and a long text can break one word earlier or later than on the web. A
+word wider than its column, a share of a container that is as wide as its content, and columns too
+wide for a phone are each a `loss`. What the input holds is unknown when the message compiles and
+counts as no width: give it a width of its own or let it grow where its place matters, and
+`min-width: 0` with `overflow-wrap: anywhere` (`min-w-0 wrap-anywhere`) where a name, code or address
+may be longer than its line.
 
 `position: absolute`, `order`, a reversed column, a row only a phone reverses, a cell
 placed on a grid line or spanning columns its grid does not have, and growing items whose lines

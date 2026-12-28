@@ -230,3 +230,35 @@ test("colors fill the cells of a row to one height, and end below each other on 
   expect(below!.top - above!.bottom).toBe(16);
   expect(below!.width).toBe(above!.width);
 });
+
+const PRICE = "$1,234.00";
+const LONG = "Forty litres, one zip, and a frame you can leave at home on short trips";
+/** Rows whose words and pictures need more than the narrowest phone has, whatever gives way. */
+const WIDE: Readonly<Record<string, string>> = {
+  "shares beside a fixed width, in a cell that spans a grid": `<div class="grid grid-cols-2 gap-2"><div class="col-span-2"><div class="flex justify-end"><div class="shrink-0 w-[80px]">a</div><p class="flex-1 p-3">${PRICE}</p><p class="w-1/3 p-3">${PRICE}</p><p class="flex-1">${PRICE}</p></div></div></div>`,
+  "a row inside a share of a row": `<div class="flex justify-between"><p>${PRICE}</p><span class="w-[120px] p-3">Go</span><div class="w-1/3 border"><div class="flex gap-2 justify-center p-4"><span class="w-1/3">Trail pack</span><span class="shrink-0 w-[80px]">${PRICE}</span></div></div><div>${PRICE}</div></div>`,
+  "pictures around a row of shares": `<div class="flex gap-2 justify-end p-4"><div>Go</div>${IMAGE}<div class="w-1/3"><div class="flex justify-between"><span class="w-1/2">${LONG}</span><span class="w-1/3 p-3">${LONG}</span></div></div><img src="./pack.png" width="80" height="60" alt="" class="shrink-0"></div>`,
+  "growing cells with padding and a border": `<div class="flex items-center"><span class="flex-1 p-3">${PRICE}</span><div class="grow p-3 border">${PRICE}</div><div>${PRICE}</div><p class="shrink-0 w-[80px]">Go</p></div>`,
+  "a row inside a wrapping row": `<div class="flex flex-wrap justify-center"><div class="grow"><div class="flex items-center">${IMAGE}<p class="w-[120px]">${LONG}</p><span class="flex-1 p-3">${PRICE}</span><img src="./pack.png" width="80" height="60" alt=""></div></div><div class="w-[120px]">Go</div></div>`,
+};
+
+for (const [name, body] of Object.entries(WIDE))
+  test(`${name} fits a phone`, async ({ page }) => {
+    const { email } = await compile(body, "");
+    await page.setContent(email);
+    for (const width of [320, 374, 375, 376, 479, 480, 481, 600, 1000]) {
+      await page.setViewportSize({ width, height: 800 });
+      const found = await page.evaluate(() => {
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        const cut: string[] = [];
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const { left, right } of range.getClientRects())
+            if (left < 0 || right > window.innerWidth) cut.push(node.textContent ?? "");
+        }
+        return { over: document.documentElement.scrollWidth - window.innerWidth, cut };
+      });
+      expect(found, `at ${width}`).toEqual({ over: 0, cut: [] });
+    }
+  });
