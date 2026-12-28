@@ -1,5 +1,5 @@
 /* oxlint-disable samva/no-hand-rolled-object-guard, samva/no-unsafe-type-assertion -- Target lowering discriminates JSON IR; renderEmail validates and bounds it before entering here. */
-import type { CompiledNode } from "../compiled-template";
+import type { CompiledElement, CompiledNode } from "../compiled-template";
 import { brandComponents } from "../email/brand";
 import type { BrandPlugin } from "../email/brand-plugin";
 import {
@@ -23,6 +23,7 @@ import { PRIMITIVE_CLASSES } from "../email/primitive-css";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
 import { isValueNode, type SemanticProp } from "../ir/nodes";
 import { emailNodeToIr, propFor, Tokens } from "../ir/tokens";
+import { drawEmailLayout } from "./email-layout";
 
 const prop = (tokens: Tokens, value: SemanticProp): unknown => {
   if (typeof value === "object" && value !== null && "object" in value)
@@ -64,15 +65,14 @@ export const lowerEmailNodes = (
       if (isValueNode(node)) return [node];
       if ("type" in node) {
         if (node.type !== "component") {
-          const { type: _type, tag, children, ...rest } = node;
+          const { type: _type, tag, children, emailLayout, ...rest } = node;
           void _type;
-          return [
-            {
-              el: tag,
-              ...rest,
-              ...(children === undefined ? {} : { children: walk(children) }),
-            },
-          ];
+          const element: CompiledElement = {
+            el: tag,
+            ...rest,
+            ...(children === undefined ? {} : { children: walk(children) }),
+          };
+          return [emailLayout === undefined ? element : drawEmailLayout(element, emailLayout)];
         }
         const kids = walk(node.children ?? []);
         const tokens = new Tokens();

@@ -13,6 +13,7 @@ import { mergeStylesheets } from "../email/stylesheets";
 import { emailPresentationOverrides } from "../ir/email-presentation";
 import { isValueNode } from "../ir/nodes";
 import { webPresentation } from "../ir/web-presentation";
+import { lowerEmailNodes } from "../lower/email";
 import { checkBindings, checkStructure, type CheckFinding } from "./check";
 import type { Findings } from "./diagnostics";
 import { applyStyles } from "./styles";
@@ -90,6 +91,16 @@ const externalImages = (
   return found;
 };
 
+/** A body with its styles resolved, before email's own markup is final. */
+export interface StyledBody {
+  readonly body: CompiledNode;
+  readonly styled: CompiledNode;
+  readonly sheet: Stylesheet;
+  /** The same elements, resolved against another stylesheet. */
+  readonly resolve: (sheet: Stylesheet) => CompiledNode;
+}
+export type ArrangedBody = Pick<StyledBody, "body" | "styled">;
+
 export interface EmailAssembly {
   readonly subject: CompiledValue;
   readonly preheader: CompiledValue | undefined;
@@ -108,13 +119,15 @@ export interface EmailAssembly {
   readonly findings: Findings;
   readonly checks: CheckFinding[];
   readonly preheaderWithoutShell: () => void;
+  /** Decides, from the resolved styles, how email draws a layout this language leaves to CSS. */
+  readonly arrange?: ((styled: StyledBody) => ArrangedBody) | undefined;
   /** How this authoring language brings an image into the project. */
   readonly externalImageFix: string;
 }
 
 /** Style, check and package one lowered email body. */
 export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
-  const { subject, preheader, body, expanded, findings, checks, sources } = input;
+  const { subject, preheader, findings, checks, sources } = input;
   // Tailwind first, then the project's stylesheets in the order the front end resolved.
   const sheets = [
     ...(input.tailwindSheet === undefined ? [] : [input.tailwindSheet]),
@@ -128,13 +141,24 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
       columnNumber: source[1],
     };
   };
-  const styled = applyStyles(expanded, mergeStylesheets(sheets), {
+  const sheet = mergeStylesheets(sheets);
+  const styled = applyStyles(input.expanded, sheet, {
     locate,
     report: (diagnostic) => {
       findings.items.push(diagnostic);
     },
   });
-  let root: CompiledNode = styled.root;
+  const arranged = input.arrange?.({
+    body: input.body,
+    styled: styled.root,
+    sheet,
+    resolve: (other) =>
+      applyStyles(input.expanded, other, { locate, report: () => undefined }).root,
+  }) ?? { body: input.body, styled: styled.root };
+  const { body } = arranged;
+  const expanded =
+    body === input.body ? input.expanded : lowerEmailNodes([body], input.brandPlugin)[0]!;
+  let root: CompiledNode = arranged.styled;
   if (styled.headCss !== "" || styled.fontFaceCss !== "") {
     const additions: CompiledNode[] = [
       ...(styled.headCss === ""
@@ -204,7 +228,7 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
     body,
     web: webPresentation(sheets, input.tailwindSheet, body),
     presentation: {
-      nodes: emailPresentationOverrides(expanded, styled.root),
+      nodes: emailPresentationOverrides(expanded, arranged.styled),
       headCss: styled.headCss,
       fontFaceCss: styled.fontFaceCss,
       brandPlugin: input.brandPlugin,

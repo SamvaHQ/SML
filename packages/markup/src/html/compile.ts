@@ -1,5 +1,6 @@
 import { assetUrl, isAssetPath, type AssetEntry } from "../email/assets";
 import { EmailCompileError } from "../email/diagnostics";
+import { imageSize, type ImageSize } from "../email/image-size";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
 import { resolveThemeImports } from "../email/theme-imports";
 import { transformProject } from "../email/transform";
@@ -130,15 +131,22 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
   const addressed = new Map(
     (transformed?.assets ?? []).map((asset): readonly [string, AssetEntry] => [asset.path, asset]),
   );
+  const sizes = new Map(
+    [...addressed.values()].flatMap((asset): (readonly [string, ImageSize])[] => {
+      const size = imageSize(bytesOf(files[asset.path]!));
+      return size === undefined ? [] : [[assetUrl(asset, options.assetBase), size]];
+    }),
+  );
   const lowered = lowerHtmlEntry(options, parsed, findings, {
     assetUrl: (path) => {
       const asset = addressed.get(path);
       return asset === undefined ? undefined : assetUrl(asset, options.assetBase);
     },
+    imageSize: (url) => sizes.get(url),
     transformed,
     lenient: false,
   });
-  const { template, lowerer, nodes, examples, preparation, registration } = lowered;
+  const { template, lowerer, nodes, examples, preparation, registration, adaptations } = lowered;
   const serialized = template === undefined ? "" : JSON.stringify(template);
   const named = [...addressed.values()].filter((asset) => lowerer.assets.has(asset.path));
   // A stylesheet names its assets itself, so those are found by the address it was given.
@@ -190,6 +198,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     assets,
     diagnostics: findings.items,
     trace,
+    ...(adaptations.length === 0 ? {} : { adaptations }),
     ...(template === undefined || registration === undefined ? {} : { registration }),
   };
 };

@@ -77,6 +77,12 @@ describe("a whole HTML document", () => {
     expect(DOCUMENT.slice(root!.source.start, root!.source.end)).toMatch(/^<body[\s\S]*<\/body>$/);
   });
 
+  it("paints the whole page with the background of the body", async () => {
+    const { email } = await outputs(project(DOCUMENT));
+    expect(tagOf(email.html, /<body[^>]*>/)).toMatch(/background-color:#f4f1ea/);
+    expect(tagOf(email.html, /<table[^>]*bgcolor[^>]*>/)).toMatch(/bgcolor="#f4f1ea"/);
+  });
+
   it("says the same as the message written alone", async () => {
     const whole = await outputs(project(DOCUMENT));
     const alone = await outputs(project(FRAGMENT));

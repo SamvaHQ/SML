@@ -7,6 +7,7 @@ import type {
 } from "../compiled-template";
 import { buildLineMap, lineColumn } from "../diagnostic-model";
 import type { TemplateDiagnostic } from "../email/diagnostics";
+import type { ImageSize } from "../email/image-size";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
 import { projectDirectory } from "../email/theme-imports";
 import type { transformProject, TransformOptions } from "../email/transform";
@@ -22,6 +23,7 @@ import { TEMPLATE_ID_PATTERN } from "../template";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
 import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
 import { componentStyles, readEmailDocument, type EmailMetadata, type ReportAt } from "./document";
+import { planEmailLayout } from "./email-layout";
 import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
 import { HtmlFindings } from "./findings";
 import { entryScope, HtmlLowerer } from "./lower";
@@ -30,7 +32,14 @@ import { describeProblem, exampleKind, inferSchema, inputProblems, problemSite }
 import { documentStylesheet } from "./shell-css";
 import { readInlineStyle } from "./style";
 import { joinPieces, oneLine } from "./text";
-import type { TemplateTrace, TraceLoop, TraceNode, TracePreparation, TraceSource } from "./trace";
+import type {
+  Adaptation,
+  TemplateTrace,
+  TraceLoop,
+  TraceNode,
+  TracePreparation,
+  TraceSource,
+} from "./trace";
 import { collapseWhitespace } from "./whitespace";
 
 // Lowers one channel file of a message family: `email.html`, `whatsapp.html` or `sms.txt`, with the
@@ -138,11 +147,13 @@ interface LoweredEntry {
   readonly examples: Examples;
   readonly preparation: TracePreparation | undefined;
   readonly registration: WhatsAppRegistration | undefined;
+  readonly adaptations: readonly Adaptation[];
 }
 
 /** What the project's stylesheets and assets came to; a structural check has neither. */
 interface EntryInputs {
   readonly assetUrl: (path: string) => string | undefined;
+  readonly imageSize?: ((url: string) => ImageSize | undefined) | undefined;
   readonly transformed: Awaited<ReturnType<typeof transformProject>> | undefined;
   readonly lenient: boolean;
 }
@@ -346,6 +357,16 @@ export const lowerHtmlEntry = (
       }
 
   let email: CompiledTemplate["email"];
+  let adaptations: readonly Adaptation[] = [];
+  /** The authored range behind a node of the body, or the start of the entry. */
+  const sourceAt = (src: CompiledSource | undefined): TraceSource =>
+    nodes.find(
+      ({ kind, source }) =>
+        (kind === "element" || kind === "document") &&
+        source.line === src?.[0] &&
+        source.column === src[1] &&
+        source.file === sources[src[2] ?? 0],
+    )?.source ?? document.at({ start: 0, end: 0 });
   if (subject !== undefined && body !== undefined && inputs.transformed !== undefined) {
     const { stylesheets, tailwindSheet } = inputs.transformed;
     const checks: CheckFinding[] = [];
@@ -358,6 +379,22 @@ export const lowerHtmlEntry = (
         const sheet = stylesheets.get(path);
         return sheet === undefined ? [] : [documentStylesheet(sheet)];
       }),
+      arrange: ({ body, styled, sheet, resolve }) => {
+        const planned = planEmailLayout({
+          body,
+          styled,
+          sheet,
+          resolve,
+          imageSize: inputs.imageSize ?? (() => undefined),
+          refuse: (src, code, message, fix, severity) =>
+            findings.add(sourceAt(src), code, message, fix, { severity }),
+        });
+        adaptations = planned.adaptations.map(({ src, ...adaptation }) => ({
+          ...adaptation,
+          source: sourceAt(src),
+        }));
+        return planned;
+      },
       tailwindSheet,
       sources,
       schema: undefined,
@@ -390,6 +427,7 @@ export const lowerHtmlEntry = (
     examples,
     preparation: prepared,
     registration: whatsapp?.registration,
+    adaptations,
   };
 };
 

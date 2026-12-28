@@ -2,14 +2,56 @@
 import { emailElement } from "../email/elements";
 import { COMPONENT_DEGRADATIONS } from "./degradations";
 
+const record = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const absent = (value: unknown, valid: (value: unknown) => boolean): boolean =>
+  value === undefined || valid(value);
+const isPixels = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000;
+const isCount = (value: unknown): boolean =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 24;
+const oneOf =
+  (...values: readonly unknown[]) =>
+  (value: unknown): boolean =>
+    values.includes(value);
+const isAlign = oneOf("left", "center", "right");
+const isWidth = (value: unknown): boolean =>
+  isPixels(value) || (typeof value === "string" && /^\d{1,3}(?:\.\d{1,6})?%$/.test(value));
+
+const isLayoutCell = (cell: unknown): boolean =>
+  record(cell) &&
+  absent(cell.width, isWidth) &&
+  absent(cell.align, isAlign) &&
+  absent(cell.valign, oneOf("top", "middle", "bottom")) &&
+  absent(cell.span, isCount) &&
+  absent(cell.nowrap, oneOf(true));
+
+/** Whether a layout holds only the closed set of numbers and words the table is drawn from. */
+const isEmailLayout = (layout: unknown): boolean => {
+  if (!record(layout)) return false;
+  if (layout.kind === "button") return isPixels(layout.paddingX) && isPixels(layout.paddingY);
+  if (!Array.isArray(layout.cells) || !layout.cells.every(isLayoutCell)) return false;
+  if (layout.kind === "column") return absent(layout.gap, isPixels);
+  return (
+    layout.kind === "row" &&
+    absent(layout.columns, isCount) &&
+    absent(layout.gap, isPixels) &&
+    absent(layout.rowGap, isPixels) &&
+    absent(layout.stackGap, isPixels) &&
+    typeof layout.stack === "boolean" &&
+    typeof layout.full === "boolean" &&
+    absent(layout.align, isAlign) &&
+    absent(layout.reverse, oneOf("ltr", "rtl"))
+  );
+};
+
 /** Bound the static artifact as well as the renderer's dynamic iteration and expression limits. */
 export const validateEmailIr = (
   body: unknown,
   presentation: unknown,
   reject: (message: string, code?: string) => never,
 ): void => {
-  const record = (value: unknown): value is Readonly<Record<string, unknown>> =>
-    typeof value === "object" && value !== null && !Array.isArray(value);
   let visited = 0;
   const bound = (value: unknown, depth: number): void => {
     // JSON arrays/objects add envelope depth independently of semantic nodes or expressions.
@@ -71,6 +113,8 @@ export const validateEmailIr = (
           reject("Unknown semantic intrinsic.");
         if (value.attrs !== undefined && !record(value.attrs))
           reject("Intrinsic attributes must be an object.");
+        if (value.emailLayout !== undefined && !isEmailLayout(value.emailLayout))
+          reject("Invalid email layout.");
       } else reject("Unknown semantic node kind.");
       if (value.children !== undefined) list(value.children);
     } else if ("each" in value) {

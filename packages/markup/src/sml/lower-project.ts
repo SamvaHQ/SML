@@ -12,7 +12,7 @@ import type { BrandPlugin } from "../email/brand-plugin";
 import type { Stylesheet } from "../email/css";
 import type { TemplateDiagnostic } from "../email/diagnostics";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
-import type { TemplateTrace } from "../html/trace";
+import type { Adaptation, TemplateTrace } from "../html/trace";
 import { inputSchema, jsonSchema } from "../input-schema";
 import { lowerEmailNodes } from "../lower/email";
 import { TEMPLATE_ID_PATTERN, TEMPLATE_NAME_PATTERN } from "../template";
@@ -46,6 +46,8 @@ export interface CompileResult {
   readonly trace?: TemplateTrace | undefined;
   /** What Meta reviews before an HTML WhatsApp entry can be sent. No send reads it. */
   readonly registration?: WhatsAppRegistration | undefined;
+  /** What email draws another way, or without, in an HTML entry. A TSX entry has none. */
+  readonly adaptations?: readonly Adaptation[] | undefined;
 }
 
 const ENTRY_CALL = "defineTemplate";

@@ -93,6 +93,19 @@ export interface TracePreparation {
   readonly reads: readonly { readonly input: string; readonly source: TraceSource }[];
 }
 
+/** What email shows in place of something the author wrote. */
+export interface Adaptation {
+  /**
+   * `fallback`: the message looks the same or close to it, drawn another way. `loss`: the message
+   * shows without it. `unknown`: the compiler cannot say what a client does with it.
+   */
+  readonly kind: "fallback" | "loss" | "unknown";
+  /** What was written, such as `flex` or `gradient`. */
+  readonly feature: string;
+  readonly message: string;
+  readonly source: TraceSource;
+}
+
 export interface TemplateTrace {
   /**
    * SHA-256 of every project file this compile read, by path and content. Two hosts that hold the

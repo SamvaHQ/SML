@@ -440,6 +440,15 @@ export const DIAGNOSTIC_CODES = codes({
       "A data-each, data-key or data-bind directive is not written in a form the compiler reads.",
     fix: 'Write data-each="item in order.items", data-key="item.id" or data-bind-href="order.trackingUrl".',
   },
+  "layout-unsupported": {
+    summary:
+      "A flex or grid layout that email cannot draw as a table, because its order, wrapping or sizes are not settled when the message is compiled.",
+    fix: "Use a row, a column, or a grid with a number of equal columns, written in the order it is read.",
+  },
+  "layout-overlap": {
+    summary: "A style that puts one thing on top of another, which mail clients do not do.",
+    fix: "Place each thing in the flow, in its own row or column, or make what overlaps one image.",
+  },
   "unsupported-head": {
     summary:
       "A document's <head> holds something no mail client honors: a script, a refresh, a remote stylesheet, or metadata of a web page.",

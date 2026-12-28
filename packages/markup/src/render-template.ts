@@ -202,6 +202,8 @@ type CNode = CText | CRaw | CElement;
 interface Bound {
   readonly value: unknown;
   readonly path?: string | undefined;
+  /** For a slice of a list, the place of its first item. */
+  readonly from?: number | undefined;
 }
 type Scope = ReadonlyMap<string, Bound>;
 
@@ -1022,6 +1024,13 @@ const evalEach = (
     items = slices;
   }
   const itemKey = loopKey(String(node.as));
+  const slices = node.slices === true && node.chunk !== undefined ? node.chunk : undefined;
+  // The rows of a slice are rows of the list it was cut from.
+  const cut =
+    typeof node.each === "object" && node.each !== null && "bind" in node.each
+      ? scope.get(node.each.bind)?.from
+      : undefined;
+  const from = cut ?? 0;
   const indexKey = node.index === undefined ? undefined : loopKey(String(node.index));
   for (const [index, item] of items.entries()) {
     if (++ctx.iterations > MAX_ITERATIONS) {
@@ -1030,14 +1039,23 @@ const evalEach = (
     const inner = new Map(scope);
     inner.set(itemKey, {
       value: item,
-      ...(list === undefined ? {} : { path: `${list}.${index}` }),
+      ...(slices === undefined
+        ? list === undefined
+          ? {}
+          : { path: `${list}.${from + index}` }
+        : {
+            from: index * slices,
+            ...(typeof node.each === "object" && node.each !== null && "bind" in node.each
+              ? { path: inputPath(scope, node.each.bind) }
+              : {}),
+          }),
     });
     if (indexKey !== undefined) inner.set(indexKey, { value: index });
-    ctx.rows.push(index);
+    if (slices === undefined) ctx.rows.push(from + index);
     for (const child of asArray(node.children)) {
       evalNode(ctx, inner, child as CompiledNode, depth + 1, out);
     }
-    ctx.rows.pop();
+    if (slices === undefined) ctx.rows.pop();
   }
 };
 

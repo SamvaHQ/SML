@@ -29,7 +29,7 @@ export const EXTENDED_TEMPLATE_VERSION = 3;
 export const TEMPLATE_CAPABILITIES = [
   /** `prepare` computes the values the message shows. */
   "preparation",
-  /** An element carries an `email` layout, which email draws as a table. */
+  /** An element carries an `emailLayout`, which email draws as a table. */
   "email-layout",
   /** Dates are written in the template's `timeZone`. */
   "time-zone",
@@ -144,6 +144,8 @@ export interface CompiledEach {
   readonly index?: string;
   readonly where?: CompiledPredicate;
   readonly chunk?: number;
+  /** The groups are rows of a drawn layout: an item keeps its own place in the list. */
+  readonly slices?: true;
   readonly children: readonly CompiledNode[];
   readonly src?: CompiledSource;
 }

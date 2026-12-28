@@ -32,11 +32,61 @@ export interface SemanticComponent {
   readonly src?: CompiledSource;
 }
 
+/** What one child of a drawn layout takes. The cells follow the children in source order. */
+export interface EmailLayoutCell {
+  /** Pixels, or a percentage of the row. */
+  readonly width?: number | string;
+  readonly align?: "left" | "center" | "right";
+  readonly valign?: "top" | "middle" | "bottom";
+  /** Columns of a grid the cell covers. */
+  readonly span?: number;
+  /** The text of a narrow cell beside a growing one stays on its line. */
+  readonly nowrap?: true;
+}
+
+/** Children side by side, in one row or in rows of `columns`. */
+export interface EmailRowLayout {
+  readonly kind: "row";
+  readonly cells: readonly EmailLayoutCell[];
+  readonly columns?: number;
+  /** Pixels between two cells of a row. */
+  readonly gap?: number;
+  /** Pixels between two rows. */
+  readonly rowGap?: number;
+  /** The cells follow each other down the page on a phone. */
+  readonly stack: boolean;
+  /** Pixels between stacked cells, when they are not `gap`. */
+  readonly stackGap?: number;
+  /** The row fills its container; otherwise it is as wide as its cells. */
+  readonly full: boolean;
+  readonly align?: "left" | "center" | "right";
+  /** The direction of the text, when the row runs against it. */
+  readonly reverse?: "ltr" | "rtl";
+}
+
+/** Children below each other, with space between them. */
+export interface EmailColumnLayout {
+  readonly kind: "column";
+  readonly cells: readonly EmailLayoutCell[];
+  readonly gap?: number;
+}
+
+/** A padded link, whose padding Outlook has to be shown another way. */
+export interface EmailButtonLayout {
+  readonly kind: "button";
+  readonly paddingX: number;
+  readonly paddingY: number;
+}
+
+/** A layout only email draws; a web page keeps the author's CSS. */
+export type EmailLayout = EmailRowLayout | EmailColumnLayout | EmailButtonLayout;
+
 interface SemanticIntrinsicBase {
   readonly tag: string;
   readonly attrs?: Readonly<Record<string, CompiledValue>>;
   readonly style?: CompiledStyle;
   readonly children?: readonly CompiledNode[];
+  readonly emailLayout?: EmailLayout;
   readonly src?: CompiledSource;
 }
 
