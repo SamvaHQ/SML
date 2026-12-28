@@ -1,5 +1,8 @@
 import type { CompiledTemplate } from "./compiled-template";
 import type { BrandPlugin } from "./email/brand-plugin";
+import type { TemplateTrace, TraceLoop, TraceSource } from "./html/trace";
+import { isObject } from "./internal/guards";
+import { mapSources } from "./ir/sources";
 import { renderEmail } from "./render-template";
 import type { JsxSourceLocation } from "./source-locations";
 
@@ -29,6 +32,20 @@ export interface EmittedPosition {
   readonly tag: string;
   /** False when a compiler primitive generated this element. */
   readonly authored: boolean;
+  /** Index of the authored node in `TemplateTrace.nodes`. */
+  readonly node?: number | undefined;
+  /** The repeated row the element is in. */
+  readonly row?: RowIdentity | undefined;
+}
+
+/** Which row of the input a repeated element shows. */
+export interface RowIdentity {
+  /**
+   * The `data-key` values of the rows around the element, outermost first. Absent when a loop has
+   * no key or two rows share one: the element's position is then all that tells rows apart, and a
+   * position names another row as soon as the input is reordered.
+   */
+  readonly key?: string | undefined;
 }
 
 /** One rendered element, and the authoring it came from. */
@@ -64,6 +81,10 @@ export interface EmailElementSelection {
   /** Offset range in the rendered HTML this selection was taken from. */
   readonly start: number;
   readonly end: number;
+  /** Index of the authored node in `TemplateTrace.nodes`, for a preview given a trace. */
+  readonly node?: number;
+  /** The repeated row the element is in, for a preview given a trace. */
+  readonly row?: RowIdentity;
 }
 
 /** A render of one fixture for an editor: the delivered content plus the identity of every element. */
@@ -75,6 +96,8 @@ export interface EmailPreview {
   readonly text: string;
   /** Every rendered element in document order. */
   readonly selections: readonly EmailElementSelection[];
+  /** The revision of the source every selection points into, for a preview given a trace. */
+  readonly revision?: string;
 }
 
 const locationKey = (origin: JsxSourceLocation): string =>
@@ -121,6 +144,8 @@ export const emailSelections = (
       ...(parentPath === undefined ? {} : { parentPath }),
       start: position.start,
       end: position.end,
+      ...(position.node === undefined ? {} : { node: position.node }),
+      ...(position.row === undefined ? {} : { row: position.row }),
     };
   });
 };
@@ -131,9 +156,62 @@ interface Placed {
   readonly tag: string;
   readonly src: string | undefined;
   readonly origins: readonly JsxSourceLocation[];
+  readonly node: number | undefined;
+  readonly row: RowIdentity | undefined;
   path: string;
   parent: Placed | undefined;
 }
+
+const locationOf = (source: TraceSource): JsxSourceLocation => ({
+  fileName: source.file,
+  lineNumber: source.line,
+  columnNumber: source.column,
+});
+
+/** Read a compiled path, whose first segment may be a loop variable. */
+const readPath = (path: string, input: unknown, rows: ReadonlyMap<string, unknown>): unknown => {
+  const [first = "", ...rest] = path.split(".");
+  const start = first.startsWith("$") ? rows.get(first) : getOwn(input, first);
+  return rest.reduce(getOwn, start);
+};
+
+const getOwn = (value: unknown, name: string): unknown =>
+  isObject(value) && Object.hasOwn(value, name) ? value[name] : undefined;
+
+/** Name the rows around an element by their keys, when the keys tell the rows apart. */
+const rowIdentity = (
+  loops: readonly TraceLoop[],
+  indexes: readonly number[],
+  input: unknown,
+): RowIdentity => {
+  const rows = new Map<string, unknown>();
+  const keys: unknown[] = [];
+  for (const [depth, loop] of loops.entries()) {
+    const list = readPath(loop.list, input, rows);
+    if (!Array.isArray(list) || loop.key === undefined) return {};
+    const { key: path } = loop;
+    const keyOf = (item: unknown) => readPath(path, input, new Map(rows).set(loop.variable, item));
+    const item: unknown = list[indexes[depth] ?? -1];
+    const key = keyOf(item);
+    if (typeof key !== "string" && typeof key !== "number") return {};
+    if (list.filter((other) => keyOf(other) === key).length !== 1) return {};
+    keys.push(key);
+    rows.set(loop.variable, item);
+  }
+  return { key: JSON.stringify(keys) };
+};
+
+/** Point every source reference at its node in the trace, which lists them in the same order. */
+const indexSources = (template: CompiledTemplate): CompiledTemplate => {
+  if (template.email === undefined) return template;
+  let next = 0;
+  const body = mapSources(
+    template.email.body,
+    () => ({ src: [next++, 0] as const, inner: undefined }),
+    undefined,
+  );
+  return { ...template, email: { ...template.email, body } };
+};
 
 /**
  * Render one fixture with an instance path stamped on every element, and the selection each path
@@ -147,23 +225,40 @@ export const previewEmail = (
     readonly locale?: string | undefined;
     readonly timeZone?: string | undefined;
     readonly brandPlugin?: BrandPlugin | undefined;
+    /**
+     * The trace the compile returned beside this template. With it, each selection's origins run
+     * from the authored element out through every component that placed it, and a repeated element
+     * says which row it shows.
+     */
+    readonly trace?: TemplateTrace | undefined;
   } = {},
 ): EmailPreview => {
-  const rendered = renderEmail(template, input, { ...options, positions: true });
+  const { trace, ...settings } = options;
+  const rendered = renderEmail(trace === undefined ? template : indexSources(template), input, {
+    ...settings,
+    positions: true,
+  });
   const sources = template.sources ?? [];
   const ordered = (rendered.positions ?? [])
     .map((position): Placed => {
       const src = position.src;
+      const node = trace === undefined ? undefined : src?.[0];
+      const traced = node === undefined ? undefined : trace?.nodes[node];
+      const loops = traced?.loops ?? [];
       const origins: readonly JsxSourceLocation[] =
-        src === undefined
-          ? []
-          : [{ fileName: sources[src[2] ?? 0] ?? "", lineNumber: src[0], columnNumber: src[1] }];
+        traced !== undefined
+          ? [traced.source, ...traced.callers].map(locationOf)
+          : src === undefined
+            ? []
+            : [{ fileName: sources[src[2] ?? 0] ?? "", lineNumber: src[0], columnNumber: src[1] }];
       return {
         start: position.start,
         end: position.end,
         tag: position.tag,
         src: src === undefined ? undefined : src.join(":"),
         origins,
+        node,
+        row: loops.length === 0 ? undefined : rowIdentity(loops, position.rows ?? [], input),
         path: "",
         parent: undefined,
       };
@@ -215,6 +310,8 @@ export const previewEmail = (
     origins: element.origins,
     instancePath: element.path,
     tag: element.tag,
+    node: element.node,
+    row: element.row,
     // A primitive lowers to several elements that all carry the call site's span; the outermost
     // stands for what the author wrote and the ones inside it are generated.
     authored:
@@ -228,6 +325,7 @@ export const previewEmail = (
     html,
     text: rendered.text,
     selections,
+    ...(trace === undefined ? {} : { revision: trace.revision }),
   };
 };
 

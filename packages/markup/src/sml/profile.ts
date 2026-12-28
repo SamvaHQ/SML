@@ -1,6 +1,7 @@
 import type { BrandPlugin } from "../email/brand-plugin";
 import type { TemplateDiagnostic } from "../email/diagnostics";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
+import { checkHtmlSource } from "../html/lower-entry";
 import { Findings } from "./diagnostics";
 import { lowerProject } from "./lower-project";
 import { loadProject } from "./project";
@@ -37,6 +38,8 @@ export const checkTemplate = (
 ): readonly TemplateDiagnostic[] => {
   const entry = options.entry ?? DEFAULT_ENTRY;
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
+  if (/\.(?:html|txt)$/.test(entry))
+    return checkHtmlSource(asFiles(files, entry), entry, { brandPlugin });
   const findings = new Findings();
   const project = loadProject(asFiles(files, entry), entry, findings, {
     brandPlugin,

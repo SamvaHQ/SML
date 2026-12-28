@@ -1552,6 +1552,11 @@
   },
   "diagnostics": [
     {
+      "code": "binding-syntax",
+      "summary": "A placeholder or directive holds something other than one input path.",
+      "fix": "Write one dotted path, such as {{ order.number }} or data-bind-href=\"order.trackingUrl\"."
+    },
+    {
       "code": "brand-import-conflict",
       "summary": "The project imports two different brands.",
       "fix": "Import one brand specifier everywhere."
@@ -1575,6 +1580,11 @@
       "code": "caniemail/unknown-coverage",
       "summary": "A feature has no client-support data.",
       "fix": "Verify it in the target clients."
+    },
+    {
+      "code": "component-scope",
+      "summary": "A component reads the input directly; it sees only the props it is given.",
+      "fix": "Read props.name in the component and pass data-bind-name where it is used."
     },
     {
       "code": "css-conditional-variable",
@@ -1673,6 +1683,11 @@
       "fix": "Remove the handler; use a link for interaction."
     },
     {
+      "code": "example-type-conflict",
+      "summary": "Two examples give one field values of different types.",
+      "fix": "Use one type for the field in every example."
+    },
+    {
       "code": "fixture-invalid",
       "summary": "A fixture does not match the schema.",
       "fix": "Change the fixture, or the schema, so every fixture is a payload a send could carry."
@@ -1691,6 +1706,11 @@
       "code": "hook-call",
       "summary": "A hook was called; templates have no state, effects or context.",
       "fix": "Read the input through the function's parameter and send anything else in the payload."
+    },
+    {
+      "code": "html-structure",
+      "summary": "An HTML file has a tag that is not closed, not opened, or not part of a message.",
+      "fix": "Close each element where it ends, and leave out the doctype."
     },
     {
       "code": "invalid-asset-base",
@@ -1749,9 +1769,24 @@
       "fix": "Move the child to a parent that accepts it."
     },
     {
+      "code": "invalid-directive",
+      "summary": "A data-each, data-key or data-bind directive is not written in a form the compiler reads.",
+      "fix": "Write data-each=\"item in order.items\", data-key=\"item.id\" or data-bind-href=\"order.trackingUrl\"."
+    },
+    {
+      "code": "invalid-example",
+      "summary": "An example file is not a JSON object.",
+      "fix": "Write one JSON object holding the input a send would carry."
+    },
+    {
       "code": "invalid-fixture-name",
       "summary": "A fixture key is not a single path segment.",
       "fix": "Use letters, digits, '.', '_' and '-', starting with a letter or digit."
+    },
+    {
+      "code": "invalid-input",
+      "summary": "A delivery sends a field in a type the message cannot show.",
+      "fix": "Send the type the examples use."
     },
     {
       "code": "invalid-locale",
@@ -1772,6 +1807,11 @@
       "code": "invalid-schema",
       "summary": "The schema uses JSON Schema keywords the compiler cannot validate against.",
       "fix": "Use only the JSON Schema keywords the package README lists."
+    },
+    {
+      "code": "invalid-slot",
+      "summary": "A slot is missing, repeated, named, or written outside a component.",
+      "fix": "Keep one <slot></slot> in the component that takes content."
     },
     {
       "code": "invalid-style",
@@ -1840,6 +1880,11 @@
       "fix": "Write Markdown prose and supported SML component tags."
     },
     {
+      "code": "misplaced-metadata",
+      "summary": "A title, meta or link element sits inside the content, or is not one a message uses.",
+      "fix": "Keep <title>, <meta name=\"preheader\"> and <link rel=\"stylesheet\"> at the top level of email.html."
+    },
+    {
       "code": "missing-attribute",
       "summary": "An element is missing a required attribute.",
       "fix": "Add the attribute, for example alt on img."
@@ -1858,6 +1903,16 @@
       "code": "missing-head",
       "summary": "Styles that cannot be inlined need a <head> to live in.",
       "fix": "Wrap the message in <Email>, or write those declarations inline."
+    },
+    {
+      "code": "missing-input",
+      "summary": "A delivery leaves out a field the message always shows.",
+      "fix": "Send the field, or guard the content that reads it with data-if."
+    },
+    {
+      "code": "missing-prop",
+      "summary": "A component is used without a prop it reads.",
+      "fix": "Add the attribute where the component is used."
     },
     {
       "code": "missing-schema",
@@ -1988,9 +2043,24 @@
       "fix": "Use fmt.money, number, date, time, plural or list."
     },
     {
+      "code": "unknown-prop",
+      "summary": "A component is given an attribute it never reads.",
+      "fix": "Remove the attribute, correct its name, or read it as a prop in the component."
+    },
+    {
       "code": "unmatched-class",
       "summary": "A class produced no styles.",
       "fix": "Use a class the theme or Tailwind defines, or write the style inline."
+    },
+    {
+      "code": "unproven-binding",
+      "summary": "No example shows the value a binding reads, so its type is assumed to be text.",
+      "fix": "Add the field to an example."
+    },
+    {
+      "code": "unresolved-asset",
+      "summary": "A relative URL names no asset in the project.",
+      "fix": "Correct the path; it resolves from the file that writes it."
     },
     {
       "code": "unresolved-import",
@@ -2090,6 +2160,12 @@
       "summary": "A <WhatsApp> names its Meta template; the name comes from the template's handle.",
       "fix": "Remove `name` from <WhatsApp>.",
       "upgrade": "Remove the `name` attribute from every <WhatsApp> element in the project, templates and partials alike. Samva registers each WhatsApp template with Meta under its handle, with hyphens as underscores, so the attribute has no replacement. Change nothing else.\n\nIf an authored name differs from the name the handle produces and the template is already registered with Meta under it, tell the user: keeping that Meta name means renaming the template's handle, which you do not do yourself.\n\nCompile each entry and render every declared fixture to confirm the WhatsApp output is otherwise unchanged. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-url-variable",
+      "summary": "A WhatsApp button URL has a variable anywhere but at its end.",
+      "fix": "Write the site literally and end with one variable: href=\"https://example.com/t/{{ order.trackingId }}\".",
       "channelOnly": true
     },
     {

@@ -15,4 +15,5 @@ export {
   type EmailElementSelection,
   type EmailPreview,
   type EmittedPosition,
+  type RowIdentity,
 } from "./preview";

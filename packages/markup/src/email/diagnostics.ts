@@ -41,6 +41,8 @@ export interface EmailDiagnostic {
 /** A finding of the static compiler: an `EmailDiagnostic` plus the change that resolves it. */
 export interface TemplateDiagnostic extends EmailDiagnostic {
   readonly fix?: string | undefined;
+  /** JavaScript string offsets of the finding in the file `origins[0]` names. */
+  readonly span?: { readonly start: number; readonly end: number } | undefined;
   /** Agent instructions for migrating a template made incompatible by a compiler change. */
   readonly upgrade?: string | undefined;
 }

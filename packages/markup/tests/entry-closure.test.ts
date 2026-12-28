@@ -7,8 +7,8 @@ import { describe, expect, it } from "@effect/vitest";
 // the compiler's libraries so the send path never bundles Tailwind, css-tree, caniemail or Babel.
 // `./brand` is imported by the send path and the dashboard as well. It parses `theme.css` with
 // css-tree, but compiling (Tailwind, Babel, caniemail) stays behind `./compiler`.
-// `./edit` runs in the editor's browser bundle: Babel's parser reads the source it edits, and the
-// profile guard it applies (`sml/profile`) reads theme imports with css-tree. Tailwind and
+// `./edit` runs in the editor's browser bundle: Babel's parser and parse5's tokenizer read the source
+// it edits, and the profile guard it applies (`sml/profile`) reads theme imports with css-tree. Tailwind and
 // caniemail never load.
 // `./compiler` runs in the browser too (the dashboard's brand preview). caniemail's glob dependency
 // reads Node's `process` when it loads, so caniemail lives behind `./compatibility` alone
@@ -26,6 +26,7 @@ const COMPILER_LIBRARIES = [
   "@babel/parser",
   "caniemail",
   "css-tree",
+  "parse5",
   "tailwindcss",
   ...MARKDOWN_LIBRARIES,
 ];
@@ -59,13 +60,13 @@ const closure = (entry: string) => {
 describe("entry import closure", () => {
   it.each([
     { entry: "render.ts", allowed: [] },
-    { entry: "edit.ts", allowed: ["@babel/parser", "css-tree", ...MARKDOWN_LIBRARIES] },
+    { entry: "edit.ts", allowed: ["@babel/parser", "css-tree", "parse5", ...MARKDOWN_LIBRARIES] },
     {
       entry: "markdown.ts",
-      allowed: ["@babel/parser", "css-tree", "tailwindcss", ...MARKDOWN_LIBRARIES],
+      allowed: ["@babel/parser", "css-tree", "parse5", "tailwindcss", ...MARKDOWN_LIBRARIES],
     },
     { entry: "brand.ts", allowed: ["css-tree"] },
-    { entry: "compiler.ts", allowed: ["@babel/parser", "css-tree", "tailwindcss"] },
+    { entry: "compiler.ts", allowed: ["@babel/parser", "css-tree", "parse5", "tailwindcss"] },
   ])("keeps $entry free of the compiler's libraries", ({ entry, allowed }) => {
     const packages = [...closure(entry)];
     for (const name of COMPILER_LIBRARIES.filter((library) => !allowed.includes(library)))

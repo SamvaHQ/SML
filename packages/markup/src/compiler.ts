@@ -7,9 +7,24 @@
 
 export { compileTemplate, type CompileResult, type CompileTemplateOptions } from "./sml/compile";
 export { checkTemplate, introducedErrors } from "./sml/profile";
+export { checkInput } from "./html/lower-entry";
+export {
+  DEFAULT_FAMILIES_DIRECTORY,
+  isHtmlEntryPath,
+  readHtmlEntry,
+  type HtmlEntry,
+} from "./html/entry";
+export type {
+  TemplateTrace,
+  TraceField,
+  TraceLoop,
+  TraceNode,
+  TraceSource,
+  TraceValue,
+} from "./html/trace";
 export { compileFooter, type CompiledFooter, type FooterCompile } from "./email/footer";
 export { previewBrand, type BrandPreview } from "./email/brand-preview";
 export { parseBrandSpecifier } from "./email/brand-plugin";
 export { projectBrandSpecifier } from "./email/transform";
 export type { TailwindOptions } from "./email/tailwind";
-export { TEMPLATE_NAME_PATTERN } from "./template";
+export { TEMPLATE_ID_PATTERN, TEMPLATE_NAME_PATTERN } from "./template";

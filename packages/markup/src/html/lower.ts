@@ -1,0 +1,1034 @@
+import type {
+  CompiledEach,
+  CompiledIf,
+  CompiledNode,
+  CompiledPredicate,
+  CompiledStyle,
+  CompiledValue,
+} from "../compiled-template";
+// oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
+import { DIAGNOSTIC_CODES } from "../diagnostic-codes";
+import { reservedBrandAttributes, type BrandPlugin } from "../email/brand-plugin";
+import { emailElement, isUrlAttribute, type EmailElementSpec } from "../email/elements";
+import { checkAttribute } from "../email/html";
+import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
+import type { SemanticIntrinsic } from "../ir/nodes";
+import { didYouMean } from "../sml/suggest";
+import { locationOf, type HtmlFindings } from "./findings";
+import {
+  elementsOf,
+  isInputPath,
+  literalOf,
+  pathOf,
+  type HtmlAttribute,
+  type HtmlDocument,
+  type HtmlElement,
+  type HtmlNode,
+  type ValuePart,
+} from "./parse";
+import { readInlineStyle } from "./style";
+import type { TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
+
+// Lowers an authored HTML tree to the semantic nodes the TSX front end produces. Components and
+// slots are expanded here, so nothing about them reaches the compiled template: what remains is
+// text, elements, conditions and loops over input paths.
+
+/** One read of the input, for the schema an entry's examples and reads imply. */
+export interface InputRead {
+  /** The absolute path, with `*` for any row: `["order", "items", "*", "price"]`. */
+  readonly input: readonly string[];
+  /**
+   * For each segment of `input`, whether a condition around this read already proved it present.
+   * A `*` segment is always proven: a loop only runs over rows that exist.
+   */
+  readonly proven: readonly boolean[];
+  readonly use: "text" | "attribute" | "list" | "condition" | "key";
+  readonly where: TraceSource;
+  readonly callers: readonly TraceSource[];
+}
+
+const REGISTRY: Readonly<Record<string, { readonly fix: string } | undefined>> = DIAGNOSTIC_CODES;
+
+/** The invocations around a scope, as a trace states them. */
+const around = (scope: Scope): Pick<TraceNode, "callers" | "slots"> => ({
+  callers: scope.callers,
+  ...(scope.slots.length === 0 ? {} : { slots: scope.slots }),
+});
+
+/**
+ * Where a read names its input path: the placeholder itself, or for a prop the attribute that
+ * passed the path into the outermost component.
+ */
+export const inputSite = (value: {
+  readonly source: TraceSource;
+  readonly callers: readonly TraceSource[];
+  readonly through?: readonly TraceSource[] | undefined;
+}): { readonly where: TraceSource; readonly callers: readonly TraceSource[] } => {
+  const { through = [] } = value;
+  return { where: through.at(-1) ?? value.source, callers: value.callers.slice(through.length) };
+};
+
+/** A place in the input: how the compiled template spells it, and its absolute path. */
+interface InputPlace {
+  readonly path: string;
+  readonly input: readonly string[];
+}
+
+type Prop =
+  | {
+      readonly kind: "input";
+      readonly place: InputPlace;
+      readonly through: readonly TraceSource[];
+    }
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      readonly document: HtmlDocument;
+      readonly source: TraceSource;
+      readonly callers: readonly TraceSource[];
+    }
+  | { readonly kind: "value"; readonly value: CompiledValue }
+  | { readonly kind: "flag" };
+
+interface ComponentFrame {
+  readonly tag: string;
+  readonly invocation: TraceSource;
+  readonly props: ReadonlyMap<string, Prop>;
+  readonly slot: { readonly nodes: readonly HtmlNode[]; readonly scope: Scope };
+}
+
+export interface Scope {
+  readonly document: HtmlDocument;
+  readonly component: ComponentFrame | undefined;
+  readonly variables: ReadonlyMap<string, InputPlace>;
+  /** Component invocations around the node, innermost first. */
+  readonly callers: readonly TraceSource[];
+  /** Component invocations whose slot this content was written in, innermost first. */
+  readonly slots: readonly TraceSource[];
+  /** Compiled paths a surrounding condition proved present, prefixes included. */
+  readonly proven: ReadonlySet<string>;
+  /** Component files being expanded, to refuse a cycle. */
+  readonly stack: readonly string[];
+}
+
+export const entryScope = (document: HtmlDocument): Scope => ({
+  document,
+  component: undefined,
+  variables: new Map(),
+  callers: [],
+  slots: [],
+  proven: new Set(),
+  stack: [],
+});
+
+export interface LowerHtmlOptions {
+  /** The parsed component files, by tag. */
+  readonly components: ReadonlyMap<string, HtmlDocument>;
+  /** The tag of every component in the project, to suggest one for a misspelling. */
+  readonly componentTags: readonly string[];
+  readonly findings: HtmlFindings;
+  readonly brandPlugin: BrandPlugin;
+  /** The served URL of a project asset, or `undefined` when the project has no such asset. */
+  readonly assetUrl: (path: string) => string | undefined;
+  /** The caller holds only part of the project: trust a component it cannot see. */
+  readonly lenient?: boolean | undefined;
+}
+
+const MAX_DEPTH = 24;
+const PRIVATE_USE = /[\uE000-\uE003]/;
+/** Metadata an entry writes once, outside its content. */
+export const METADATA_TAGS: ReadonlySet<string> = new Set(["title", "meta", "link"]);
+const SHELL_TAGS: ReadonlySet<string> = new Set(["html", "head", "body", "base"]);
+const STRUCTURAL = new Set(["data-if", "data-each", "data-key"]);
+const EACH = /^([A-Za-z_][\w]*)\s+in\s+(\S+)$/;
+const URL_WITH_HOST = /^(?:https:\/\/[^/?#\s]+[/?#]|mailto:|tel:)/i;
+const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** `track-href` as the component reads it: `props.trackHref`. */
+export const propName = (attribute: string): string =>
+  attribute.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
+
+const attributeName = (prop: string): string =>
+  prop.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
+const prefixes = (path: string): readonly string[] => {
+  const segments = path.split(".");
+  return segments.map((_, index) => segments.slice(0, index + 1).join("."));
+};
+
+const joined = (parts: readonly CompiledValue[]): CompiledValue =>
+  parts.length === 0 ? "" : parts.length === 1 ? parts[0]! : { concat: parts };
+
+const isBlank = (nodes: readonly HtmlNode[]): boolean =>
+  nodes.every(
+    (node) =>
+      node.kind === "text" &&
+      node.parts.every((part) => part.kind === "text" && part.text.trim() === ""),
+  );
+
+/** The `props.*` names a component file reads, in the order it reads them. */
+const declaredProps = (document: HtmlDocument): readonly string[] => {
+  const names = new Set<string>();
+  const note = (path: string): void => {
+    const [head, name] = path.trim().split(".");
+    if (head === "props" && name !== undefined) names.add(name);
+  };
+  const parts = (list: readonly ValuePart[]): void => {
+    for (const part of list) if (part.kind === "path") note(part.path);
+  };
+  const visit = (nodes: readonly HtmlNode[]): void => {
+    for (const node of nodes) {
+      if (node.kind === "text") {
+        parts(node.parts);
+        continue;
+      }
+      for (const attribute of node.attributes) {
+        parts(attribute.parts);
+        const literal = literalOf(attribute) ?? "";
+        if (attribute.name === "data-if" || attribute.name.startsWith("data-bind-")) note(literal);
+        if (attribute.name === "data-each") note(EACH.exec(literal.trim())?.[2] ?? "");
+      }
+      visit(node.children);
+    }
+  };
+  visit(document.children);
+  return [...names];
+};
+
+export class HtmlLowerer {
+  readonly reads: InputRead[] = [];
+  readonly values: TraceValue[] = [];
+  private actions = 0;
+  private currentAction: number | undefined;
+
+  /** Lower one link or button: every value recorded on the way belongs to it. */
+  action<Result>(lower: () => Result): Result {
+    const outer = this.currentAction;
+    this.currentAction = this.actions++;
+    const result = lower();
+    this.currentAction = outer;
+    return result;
+  }
+
+  private record(value: TraceValue): void {
+    this.values.push(
+      this.currentAction === undefined ? value : { ...value, action: this.currentAction },
+    );
+  }
+  /** Assets a relative URL named. */
+  readonly assets = new Set<string>();
+  private readonly nodes: TraceNode[] = [];
+  private readonly loopNames = new Map<string, number>();
+  private readonly reserved: ReadonlySet<string>;
+
+  constructor(private readonly options: LowerHtmlOptions) {
+    this.reserved = reservedBrandAttributes(options.brandPlugin);
+  }
+
+  /** The traced node a provisional `src` names; see `stamp`. */
+  traced(id: number): TraceNode | undefined {
+    return this.nodes[id];
+  }
+
+  /**
+   * Register an authored node and return the provisional `src` that names it. The compile replaces
+   * it with the node's line and column once the tree is final and the trace is in document order.
+   */
+  stamp(kind: TraceNode["kind"], source: TraceSource, scope: Scope): readonly [number, number] {
+    this.nodes.push({ kind, source, ...around(scope) });
+    return [this.nodes.length - 1, 0];
+  }
+
+  error(
+    scope: Scope,
+    range: { readonly start: number; readonly end: number },
+    ...finding: readonly [code: Parameters<HtmlFindings["add"]>[1], message: string, fix: string]
+  ): void {
+    this.options.findings.add(scope.document.at(range), ...finding, { callers: scope.callers });
+  }
+
+  // ── Values ────────────────────────────────────────────────────────────────
+
+  /** What a written path means where it is written. Reports a path the scope cannot see. */
+  private lookup(
+    scope: Scope,
+    written: string,
+    range: { readonly start: number; readonly end: number },
+  ): Prop | undefined {
+    const [head = "", ...rest] = written.split(".");
+    const variable = scope.variables.get(head);
+    const under = (place: InputPlace, segments: readonly string[]): InputPlace => ({
+      path: [place.path, ...segments].join("."),
+      input: [...place.input, ...segments],
+    });
+    if (variable !== undefined) return { kind: "input", place: under(variable, rest), through: [] };
+    if (scope.component === undefined)
+      return {
+        kind: "input",
+        place: { path: written, input: written.split(".") },
+        through: [],
+      };
+    const [name, ...fields] = rest;
+    if (head !== "props" || name === undefined) {
+      this.error(
+        scope,
+        range,
+        "component-scope",
+        `\`${written}\` is not visible inside <${scope.component.tag}>, which reads only its props.`,
+        `Read props.${propName(rest.at(-1) ?? head)} here, and pass data-bind-${attributeName(rest.at(-1) ?? head)}="${written}" where the component is used.`,
+      );
+      return undefined;
+    }
+    const prop = scope.component.props.get(name);
+    if (prop === undefined) return undefined;
+    if (fields.length === 0) return prop;
+    if (prop.kind === "input") return { ...prop, place: under(prop.place, fields) };
+    this.error(
+      scope,
+      range,
+      "invalid-binding-type",
+      `\`props.${name}\` is text where <${scope.component.tag}> is used, so it has no \`${fields.join(".")}\`.`,
+      `Pass the object with data-bind-${attributeName(name)}, or read props.${name}.`,
+    );
+    return undefined;
+  }
+
+  /** Whether the scope's component was given the prop a path starts with. */
+  private missingProp(scope: Scope, written: string): string | undefined {
+    const [head = "", name] = written.split(".");
+    return scope.component !== undefined &&
+      !scope.variables.has(head) &&
+      head === "props" &&
+      name !== undefined &&
+      !scope.component.props.has(name)
+      ? name
+      : undefined;
+  }
+
+  private read(
+    scope: Scope,
+    place: InputPlace,
+    use: InputRead["use"],
+    where: TraceSource,
+    through: readonly TraceSource[] = [],
+  ): void {
+    const compiled = prefixes(place.path);
+    // A loop variable stands for the list's path and its row, so the segments before it are proven.
+    const offset = place.input.length - compiled.length;
+    const proven = place.input.map((segment, index) => {
+      if (segment === "*" || index < offset) return true;
+      const prefix = compiled[index - offset]!;
+      return prefix.startsWith("$") && !prefix.includes(".") ? true : scope.proven.has(prefix);
+    });
+    this.reads.push({
+      input: place.input,
+      proven,
+      use,
+      ...inputSite({ source: where, callers: scope.callers, through }),
+    });
+  }
+
+  /** One `{{ path }}` or `data-bind-*` read, as a value. */
+  private bound(
+    scope: Scope,
+    written: string,
+    range: { readonly start: number; readonly end: number },
+    use: { readonly field: TraceField; readonly attribute?: string | undefined },
+  ): CompiledValue | undefined {
+    const missing = this.missingProp(scope, written);
+    if (missing !== undefined) {
+      const { tag, invocation } = scope.component!;
+      this.options.findings.add(
+        invocation,
+        "missing-prop",
+        `<${tag}> needs \`${attributeName(missing)}\`, which it reads as props.${missing}.`,
+        `Add ${attributeName(missing)}="…", or data-bind-${attributeName(missing)}="order.field" to read the input.`,
+        { callers: [scope.document.at(range), ...scope.callers.slice(1)] },
+      );
+      return undefined;
+    }
+    const prop = this.lookup(scope, written, range);
+    if (prop === undefined) return undefined;
+    const source = scope.document.at(range);
+    const traced = { ...use, source, ...around(scope) };
+    switch (prop.kind) {
+      case "input":
+        this.read(
+          scope,
+          prop.place,
+          use.attribute === undefined ? "text" : "attribute",
+          source,
+          prop.through,
+        );
+        this.record({
+          ...traced,
+          input: prop.place.input.join("."),
+          ...(prop.through.length === 0 ? {} : { through: prop.through }),
+        });
+        return { bind: prop.place.path };
+      case "text":
+        this.record({
+          ...traced,
+          source: prop.source,
+          callers: prop.callers,
+          text: prop.text,
+          through: [source],
+        });
+        return prop.text;
+      case "value":
+        return prop.value;
+      case "flag":
+        return "";
+    }
+  }
+
+  private literal(scope: Scope, part: Extract<ValuePart, { kind: "text" }>): string {
+    if (PRIVATE_USE.test(part.text))
+      this.error(
+        scope,
+        part,
+        "reserved-character",
+        "This text contains a private-use character the compiler reserves.",
+        "Remove the characters U+E000 to U+E003.",
+      );
+    return part.text;
+  }
+
+  /** Literal text and placeholders, each as its own value. */
+  parts(
+    scope: Scope,
+    parts: readonly ValuePart[],
+    use: { readonly field: TraceField; readonly attribute?: string | undefined },
+  ): CompiledValue[] {
+    return parts.flatMap((part): CompiledValue[] => {
+      if (part.kind === "path") {
+        const value = this.bound(scope, part.path, part, use);
+        return value === undefined ? [] : [value];
+      }
+      const text = this.literal(scope, part);
+      if (text.trim() !== "")
+        this.record({
+          ...use,
+          source: scope.document.at(part),
+          ...around(scope),
+          text,
+        });
+      return [text];
+    });
+  }
+
+  /** Literal text and placeholders as one value: a subject, or an attribute. */
+  value(
+    scope: Scope,
+    parts: readonly ValuePart[],
+    use: { readonly field: TraceField; readonly attribute?: string | undefined },
+  ): CompiledValue {
+    return joined(this.parts(scope, parts, use));
+  }
+
+  /** The path a `data-*` directive names, or a finding. */
+  private directivePath(scope: Scope, attribute: HtmlAttribute): string | undefined {
+    const written = literalOf(attribute)?.trim();
+    if (written !== undefined && isInputPath(written)) return written;
+    this.error(
+      scope,
+      attribute,
+      "binding-syntax",
+      `\`${attribute.name}\` takes one input path, without braces or an expression.`,
+      `Write ${attribute.name}="order.field".`,
+    );
+    return undefined;
+  }
+
+  // ── Structure ─────────────────────────────────────────────────────────────
+
+  content(nodes: readonly HtmlNode[], scope: Scope): CompiledNode[] {
+    return nodes.flatMap((node) =>
+      node.kind === "text"
+        ? this.parts(scope, node.parts, { field: "body" })
+        : this.element(node, scope),
+    );
+  }
+
+  private element(element: HtmlElement, scope: Scope): CompiledNode[] {
+    const each = element.attributes.find((attribute) => attribute.name === "data-each");
+    const key = element.attributes.find((attribute) => attribute.name === "data-key");
+    if (each === undefined) {
+      if (key !== undefined)
+        this.error(
+          scope,
+          key,
+          "invalid-directive",
+          "`data-key` identifies the rows of a `data-each`, and this element does not repeat.",
+          'Remove it, or add data-each="item in order.items".',
+        );
+      return this.conditional(element, scope);
+    }
+    const match = EACH.exec(literalOf(each)?.trim() ?? "");
+    const [, name = "", list = ""] = match ?? [];
+    if (match === null || !isInputPath(list)) {
+      this.error(
+        scope,
+        each,
+        "invalid-directive",
+        "`data-each` names one row and the list it comes from.",
+        'Write data-each="item in order.items".',
+      );
+      return [];
+    }
+    if (name === "props" || scope.variables.has(name)) {
+      this.error(
+        scope,
+        each,
+        "invalid-directive",
+        `\`${name}\` already has a meaning here, so a row cannot take that name.`,
+        "Choose another name for the row.",
+      );
+      return [];
+    }
+    if (this.missingProp(scope, list) !== undefined) {
+      this.bound(scope, list, each, { field: "body" });
+      return [];
+    }
+    const target = this.lookup(scope, list, each);
+    if (target === undefined) return [];
+    if (target.kind !== "input") {
+      this.error(
+        scope,
+        each,
+        "invalid-binding-type",
+        `\`${list}\` is text here, and a loop needs a list from the input.`,
+        `Pass the list with data-bind-${attributeName(list.split(".")[1] ?? "items")}.`,
+      );
+      return [];
+    }
+    const where = scope.document.at(each);
+    this.read(scope, target.place, "list", where, target.through);
+    this.record({
+      field: "body",
+      attribute: "data-each",
+      source: where,
+      ...around(scope),
+      input: target.place.input.join("."),
+      ...(target.through.length === 0 ? {} : { through: target.through }),
+    });
+    // Names are unique across the template: a slot's content runs inside its component's loops.
+    const count = (this.loopNames.get(name) ?? 0) + 1;
+    this.loopNames.set(name, count);
+    const variable = count === 1 ? `$${name}` : `$${name}_${count}`;
+    const row: InputPlace = { path: variable, input: [...target.place.input, "*"] };
+    const inner: Scope = { ...scope, variables: new Map(scope.variables).set(name, row) };
+    const keyPath = key === undefined ? undefined : this.directivePath(inner, key);
+    let rowKey: string | undefined;
+    if (key !== undefined && keyPath !== undefined) {
+      if (keyPath !== name && !keyPath.startsWith(`${name}.`))
+        this.error(
+          scope,
+          key,
+          "invalid-directive",
+          `\`data-key\` identifies a row by one of its own fields, and \`${keyPath}\` is not one.`,
+          `Write data-key="${name}.id".`,
+        );
+      else {
+        const place = this.lookup(inner, keyPath, key);
+        if (place?.kind === "input") {
+          rowKey = place.place.path;
+          this.read(inner, place.place, "key", scope.document.at(key));
+        }
+      }
+    }
+    const src = this.stamp("loop", scope.document.at(element), scope);
+    this.nodes[src[0]] = {
+      ...this.nodes[src[0]]!,
+      loops: [
+        {
+          variable,
+          list: target.place.path,
+          ...(rowKey === undefined ? {} : { key: rowKey }),
+        },
+      ],
+    };
+    return [
+      {
+        each: { bind: target.place.path },
+        as: variable,
+        children: this.conditional(element, inner),
+        src,
+      } satisfies CompiledEach,
+    ];
+  }
+
+  private conditional(element: HtmlElement, scope: Scope): CompiledNode[] {
+    const condition = element.attributes.find((attribute) => attribute.name === "data-if");
+    if (condition === undefined) return this.rendered(element, scope);
+    const written = this.directivePath(scope, condition);
+    if (written === undefined) return [];
+    // A component's optional prop that was not given: the element is not there.
+    if (this.missingProp(scope, written) !== undefined) return [];
+    const target = this.lookup(scope, written, condition);
+    if (target === undefined) return [];
+    let test: CompiledPredicate;
+    let inner = scope;
+    if (target.kind === "input") {
+      this.read(scope, target.place, "condition", scope.document.at(condition), target.through);
+      this.record({
+        field: "condition",
+        attribute: "data-if",
+        source: scope.document.at(condition),
+        ...around(scope),
+        input: target.place.input.join("."),
+        ...(target.through.length === 0 ? {} : { through: target.through }),
+      });
+      test = { present: target.place.path };
+      inner = { ...scope, proven: new Set([...scope.proven, ...prefixes(target.place.path)]) };
+    } else if (target.kind === "value") test = { truthy: target.value };
+    else {
+      const shown = target.kind === "flag" || target.text !== "";
+      return shown ? this.rendered(element, scope) : [];
+    }
+    const src = this.stamp("condition", scope.document.at(element), scope);
+    return [{ if: test, then: this.rendered(element, inner), src } satisfies CompiledIf];
+  }
+
+  private rendered(element: HtmlElement, scope: Scope): CompiledNode[] {
+    const { tag } = element;
+    if (tag === "slot") return this.slot(element, scope);
+    if (tag.includes("-")) return this.component(element, scope);
+    if (METADATA_TAGS.has(tag)) {
+      this.error(
+        scope,
+        element,
+        "misplaced-metadata",
+        `<${tag}> describes the message, so it sits at the top of email.html and not inside its content.`,
+        `Move <${tag}> to the top level of the entry.`,
+      );
+      return [];
+    }
+    const spec = SHELL_TAGS.has(tag) || tag === "style" ? undefined : emailElement(tag);
+    if (spec === undefined) {
+      this.error(
+        scope,
+        { start: element.start, end: element.openEnd },
+        "unsupported-element",
+        SHELL_TAGS.has(tag)
+          ? `The compiler writes <${tag}>; an entry holds the message only.`
+          : `<${tag}> is not part of the supported email vocabulary.`,
+        SHELL_TAGS.has(tag)
+          ? "Remove it and keep its content."
+          : tag === "style"
+            ? 'Move the rules to theme.css, or to a stylesheet named by <link rel="stylesheet" href="./styles.css">.'
+            : "Use an element such as div, p, h1, a, img or table.",
+      );
+      return [];
+    }
+    const lower = () => [this.intrinsic(element, spec, scope)];
+    return tag === "a" ? this.action(lower) : lower();
+  }
+
+  private intrinsic(element: HtmlElement, spec: EmailElementSpec, scope: Scope): CompiledNode {
+    const src = this.stamp("element", scope.document.at(element), scope);
+    const attrs: Record<string, CompiledValue> = {};
+    let style: CompiledStyle | undefined;
+    for (const attribute of element.attributes) {
+      if (STRUCTURAL.has(attribute.name)) continue;
+      const bindTo = attribute.name.startsWith("data-bind-")
+        ? attribute.name.slice("data-bind-".length)
+        : undefined;
+      const name = bindTo ?? attribute.name;
+      if (this.refusedAttribute(element, attribute, name, bindTo !== undefined, scope)) continue;
+      if (name === "style") {
+        style = readInlineStyle(literalOf(attribute) ?? "", (message) =>
+          this.error(scope, attribute, "invalid-style", message, "Write property: value pairs."),
+        );
+        continue;
+      }
+      if (name === "class") {
+        const classes = (literalOf(attribute) ?? "").split(/\s+/).filter((item) => item !== "");
+        if (classes.length > 0) attrs.class = classes.join(" ");
+        continue;
+      }
+      if (Object.hasOwn(attrs, name)) {
+        this.error(
+          scope,
+          attribute,
+          "duplicate-attribute",
+          `<${element.tag}> sets \`${name}\` both literally and from the input.`,
+          "Keep one of them.",
+        );
+        continue;
+      }
+      const value = this.attribute(element, attribute, name, bindTo !== undefined, scope);
+      if (value !== undefined) attrs[name] = value;
+    }
+    const refused = this.options.findings.blocking;
+    for (const [name, attribute] of Object.entries(spec.attributes))
+      if (attribute.required === true && !Object.hasOwn(attrs, name)) {
+        const written = element.attributes.some(
+          (item) => item.name === name || item.name === `data-bind-${name}`,
+        );
+        if (written && refused) continue;
+        this.error(
+          scope,
+          { start: element.start, end: element.openEnd },
+          "missing-attribute",
+          `<${element.tag}> requires the ${name} attribute.`,
+          name === "alt"
+            ? 'Describe the image with alt="…", or write alt="" when it is decoration.'
+            : `Add ${name}="…", or data-bind-${name}="order.field".`,
+        );
+      }
+    const children = spec.content === "void" ? [] : this.content(element.children, scope);
+    return {
+      type: ["inline", "link", "image", "break"].includes(spec.layout) ? "inline" : "block",
+      tag: element.tag,
+      ...(Object.keys(attrs).length === 0 ? {} : { attrs }),
+      ...(style === undefined ? {} : { style }),
+      ...(children.length === 0 ? {} : { children }),
+      src,
+    } satisfies SemanticIntrinsic;
+  }
+
+  /** Report an attribute the message can never carry. */
+  private refusedAttribute(
+    element: HtmlElement,
+    attribute: HtmlAttribute,
+    name: string,
+    bound: boolean,
+    scope: Scope,
+  ): boolean {
+    const refuse = (
+      code: Parameters<HtmlFindings["add"]>[1],
+      message: string,
+      fix: string,
+    ): true => {
+      this.error(scope, attribute, code, message, fix);
+      return true;
+    };
+    if (/^on/.test(name))
+      return refuse(
+        "event-handler",
+        `\`${name}\` is an event handler; a message cannot run scripts.`,
+        "Remove it.",
+      );
+    if (this.reserved.has(name) || name.startsWith("data-samva"))
+      return refuse(
+        "reserved-attribute",
+        `\`${name}\` is written by the compiler and cannot be authored.`,
+        "Remove it.",
+      );
+    if ((name === "class" || name === "style") && (bound || literalOf(attribute) === undefined))
+      return refuse(
+        name === "class" ? "dynamic-class" : "invalid-style",
+        `\`${name}\` is fixed when the message is compiled, so it cannot read the input.`,
+        `Write the ${name === "class" ? "classes" : "declarations"} literally, and use data-if to choose between two elements.`,
+      );
+    if (name === "" || attribute.name === "data-bind")
+      return refuse(
+        "invalid-directive",
+        "`data-bind-` names the attribute it fills.",
+        'Write data-bind-href="order.trackingUrl".',
+      );
+    void element;
+    return false;
+  }
+
+  private attribute(
+    element: HtmlElement,
+    attribute: HtmlAttribute,
+    name: string,
+    bound: boolean,
+    scope: Scope,
+  ): CompiledValue | undefined {
+    const use = { field: "body" as const, attribute: name };
+    let value: CompiledValue | undefined;
+    // The file a relative URL is written in, which a literal prop keeps from its caller.
+    let author = scope.document;
+    const written = bound ? this.directivePath(scope, attribute) : pathOf(attribute);
+    if (written !== undefined && this.missingProp(scope, written) === undefined) {
+      const prop = this.propAt(scope, written);
+      if (prop?.kind === "text") author = prop.document;
+    }
+    if (bound) {
+      if (written === undefined) return undefined;
+      value = this.bound(scope, written, attribute, use);
+    } else value = this.value(scope, attribute.parts, use);
+    if (value === undefined) return undefined;
+    const url = isUrlAttribute(element.tag, name);
+    if (typeof value !== "string") {
+      if (url && typeof value === "object" && value !== null && "concat" in value) {
+        const [first] = value.concat;
+        if (typeof first !== "string" || !URL_WITH_HOST.test(first)) {
+          this.error(
+            scope,
+            attribute,
+            "unsafe-url",
+            `The destination of this ${name} would come from the input, so its site cannot be checked.`,
+            `Write the site literally, as in https://example.com/t/{{ order.trackingId }}, or read a whole URL with data-bind-${name}.`,
+          );
+          return undefined;
+        }
+      }
+      return value;
+    }
+    if (value === this.options.brandPlugin.unsubscribeUrlPlaceholder) {
+      this.error(
+        scope,
+        attribute,
+        "reserved-url",
+        "That URL is the unsubscribe placeholder, which only a brand footer can write.",
+        "Remove it.",
+      );
+      return undefined;
+    }
+    if (url && !HAS_SCHEME.test(value) && !value.startsWith("#")) {
+      const path = resolveFromDirectory(
+        projectDirectory(author.file),
+        value.replace(/[?#].*$/, ""),
+      );
+      const served = path === undefined ? undefined : this.options.assetUrl(path);
+      if (path === undefined || served === undefined) {
+        this.error(
+          scope,
+          attribute,
+          "unresolved-asset",
+          path === undefined
+            ? `\`${value}\` leaves the project.`
+            : `\`${value}\` is not an asset in the project; ${author.file} resolves it to ${path}.`,
+          "Point at a file such as ./assets/logo.png, relative to the file that names it, or at an https URL.",
+        );
+        return undefined;
+      }
+      this.assets.add(path);
+      return served;
+    }
+    const checked = checkAttribute(element.tag, name, value, [
+      locationOf(scope.document.at(attribute)),
+    ]);
+    if (checked.text === undefined && checked.diagnostics.length === 0) {
+      const spec = emailElement(element.tag);
+      const known = [...Object.keys(spec?.attributes ?? {}), "id", "title", "lang", "dir", "role"];
+      const near = didYouMean(name, known);
+      this.error(
+        scope,
+        attribute,
+        "unsupported-attribute",
+        `<${element.tag}> does not support the ${name} attribute.`,
+        near === undefined
+          ? `Supported: ${known.join(", ")}, class, style, data-* and aria-*.`
+          : `Did you mean \`${near}\`?`,
+      );
+      return undefined;
+    }
+    for (const diagnostic of checked.diagnostics)
+      this.options.findings.shared.items.push({
+        ...diagnostic,
+        fix: REGISTRY[diagnostic.code]?.fix,
+        origins: [...diagnostic.origins, ...scope.callers.map(locationOf)],
+        span: { start: attribute.start, end: attribute.end },
+      });
+    return value;
+  }
+
+  /** The prop a path names, without recording a read. */
+  private propAt(scope: Scope, written: string): Prop | undefined {
+    const [head = "", name = "", ...rest] = written.split(".");
+    return head === "props" && !scope.variables.has(head) && rest.length === 0
+      ? scope.component?.props.get(name)
+      : undefined;
+  }
+
+  // ── Components ────────────────────────────────────────────────────────────
+
+  private slot(element: HtmlElement, scope: Scope): CompiledNode[] {
+    const { component } = scope;
+    if (component === undefined) {
+      this.error(
+        scope,
+        element,
+        "invalid-slot",
+        "<slot> marks where a component places its caller's content, and this is not a component.",
+        "Write the content here, or move this markup to components/.",
+      );
+      return [];
+    }
+    const extra = element.attributes.find((attribute) => !STRUCTURAL.has(attribute.name));
+    if (extra !== undefined) {
+      this.error(
+        scope,
+        extra,
+        "invalid-slot",
+        "A component has one unnamed slot, so <slot> takes no attributes.",
+        "Remove the attribute, and pass a second piece of content as a prop.",
+      );
+      return [];
+    }
+    return isBlank(component.slot.nodes)
+      ? this.content(element.children, scope)
+      : this.content(component.slot.nodes, {
+          ...component.slot.scope,
+          slots: [component.invocation, ...component.slot.scope.slots],
+        });
+  }
+
+  private component(element: HtmlElement, scope: Scope): CompiledNode[] {
+    const { tag } = element;
+    const opening = { start: element.start, end: element.openEnd };
+    if (tag.startsWith("wa-")) {
+      this.error(
+        scope,
+        opening,
+        "wrong-channel",
+        `<${tag}> belongs in whatsapp.html.`,
+        "Write the email with HTML elements and your own components.",
+      );
+      return [];
+    }
+    const document = this.options.components.get(tag);
+    if (document === undefined) {
+      if (this.options.lenient === true) return this.content(element.children, scope);
+      const near = didYouMean(tag, this.options.componentTags);
+      this.error(
+        scope,
+        opening,
+        "unknown-component",
+        `<${tag}> has no file at components/${tag}.html.`,
+        near === undefined
+          ? `Create components/${tag}.html, or use an HTML element.`
+          : `Did you mean <${near}>?`,
+      );
+      return [];
+    }
+    const path = document.file;
+    if (scope.stack.includes(path)) {
+      this.error(
+        scope,
+        opening,
+        "recursive-partial",
+        `<${tag}> contains itself through ${[...scope.stack.slice(scope.stack.indexOf(path)), path].join(" → ")}.`,
+        "Remove one of the uses; a component cannot render itself.",
+      );
+      return [];
+    }
+    if (scope.stack.length >= MAX_DEPTH) {
+      this.error(
+        scope,
+        opening,
+        "nesting-limit",
+        `Components nest at most ${MAX_DEPTH} deep.`,
+        "Flatten the components.",
+      );
+      return [];
+    }
+    const invocation = scope.document.at(element);
+    const declared = declaredProps(document);
+    const props = this.props(element, scope, declared);
+    const slots = elementsOf(document.children).filter((item) => item.tag === "slot");
+    if (slots.length > 1)
+      this.options.findings.add(
+        document.at(slots[1]!),
+        "invalid-slot",
+        "This component has two slots, so its caller's content would appear twice.",
+        "Keep one <slot></slot>.",
+      );
+    if (slots.length === 0 && !isBlank(element.children))
+      this.error(
+        scope,
+        element,
+        "invalid-slot",
+        `<${tag}> has no <slot>, so the content written here would disappear.`,
+        `Add <slot></slot> to ${path}, or remove the content.`,
+      );
+    return this.content(document.children, {
+      document,
+      component: {
+        tag,
+        invocation,
+        props,
+        slot: { nodes: element.children, scope },
+      },
+      variables: new Map(),
+      callers: [invocation, ...scope.callers],
+      slots: [],
+      proven: scope.proven,
+      stack: [...scope.stack, path],
+    });
+  }
+
+  private props(
+    element: HtmlElement,
+    scope: Scope,
+    declared: readonly string[],
+  ): ReadonlyMap<string, Prop> {
+    const props = new Map<string, Prop>();
+    for (const attribute of element.attributes) {
+      if (STRUCTURAL.has(attribute.name)) continue;
+      const directive = attribute.name.startsWith("data-bind-");
+      // One placeholder passes the field itself, as data-bind does, so the component can guard it.
+      const bound = directive || pathOf(attribute) !== undefined;
+      const written = directive ? attribute.name.slice("data-bind-".length) : attribute.name;
+      const name = propName(written);
+      if (!declared.includes(name)) {
+        const near = didYouMean(name, declared);
+        this.error(
+          scope,
+          attribute,
+          "unknown-prop",
+          `<${element.tag}> does not read \`${written}\`${declared.length === 0 ? "; it takes no props" : ` (it reads ${declared.map((item) => `\`${attributeName(item)}\``).join(", ")})`}.`,
+          near === undefined
+            ? `Remove it, or read props.${name} in the component.`
+            : `Did you mean \`${directive ? "data-bind-" : ""}${attributeName(near)}\`?`,
+        );
+        // The prop the author meant is not also missing.
+        if (near !== undefined && !props.has(near)) props.set(near, { kind: "flag" });
+        continue;
+      }
+      if (props.has(name)) {
+        this.error(
+          scope,
+          attribute,
+          "duplicate-attribute",
+          `<${element.tag}> is given \`${written}\` twice, once literally and once from the input.`,
+          "Keep one of them.",
+        );
+        continue;
+      }
+      const prop = bound
+        ? this.boundProp(scope, attribute)
+        : this.literalProp(scope, attribute, written);
+      if (prop !== undefined) props.set(name, prop);
+      // An invalid prop is already reported; the component must not also call it missing.
+      else props.set(name, { kind: "flag" });
+    }
+    return props;
+  }
+
+  private boundProp(scope: Scope, attribute: HtmlAttribute): Prop | undefined {
+    const path = pathOf(attribute) ?? this.directivePath(scope, attribute);
+    if (path === undefined) return undefined;
+    if (this.missingProp(scope, path) !== undefined) {
+      this.bound(scope, path, attribute, { field: "body" });
+      return undefined;
+    }
+    const target = this.lookup(scope, path, attribute);
+    if (target?.kind !== "input") return target;
+    return { ...target, through: [scope.document.at(attribute), ...target.through] };
+  }
+
+  private literalProp(scope: Scope, attribute: HtmlAttribute, name: string): Prop {
+    if (!attribute.hasValue) return { kind: "flag" };
+    const text = literalOf(attribute);
+    if (text === undefined)
+      return {
+        kind: "value",
+        value: this.value(scope, attribute.parts, { field: "body", attribute: name }),
+      };
+    for (const part of attribute.parts) if (part.kind === "text") this.literal(scope, part);
+    return {
+      kind: "text",
+      text,
+      document: scope.document,
+      source: scope.document.at({ start: attribute.valueStart, end: attribute.valueEnd }),
+      callers: scope.callers,
+    };
+  }
+}
