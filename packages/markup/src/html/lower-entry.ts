@@ -1,9 +1,9 @@
-import {
-  COMPILED_TEMPLATE_VERSION,
-  type CompiledNode,
-  type CompiledSource,
-  type CompiledTemplate,
-  type CompiledValue,
+import { versioned } from "../capabilities";
+import type {
+  CompiledNode,
+  CompiledSource,
+  CompiledTemplate,
+  CompiledValue,
 } from "../compiled-template";
 import type { DiagnosticCode } from "../diagnostic-codes";
 import { buildLineMap, lineColumn } from "../diagnostic-model";
@@ -17,7 +17,8 @@ import { lowerEmailNodes } from "../lower/email";
 import type { CheckFinding } from "../sml/check";
 import { assembleEmail, reportChecks } from "../sml/email-assembly";
 import { TEMPLATE_ID_PATTERN } from "../template";
-import { lowerSms, lowerWhatsApp } from "./channels";
+import type { WhatsAppRegistration } from "../whatsapp/registration";
+import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
 import { examplePaths, readHtmlEntry } from "./entry";
 import { HtmlFindings } from "./findings";
 import { entryScope, HtmlLowerer, METADATA_TAGS } from "./lower";
@@ -245,6 +246,7 @@ interface LoweredEntry {
   readonly lowerer: HtmlLowerer;
   readonly nodes: readonly TraceNode[];
   readonly examples: Examples;
+  readonly registration: WhatsAppRegistration | undefined;
 }
 
 /** What the project's stylesheets and assets came to; a structural check has neither. */
@@ -312,7 +314,7 @@ export const lowerHtmlEntry = (
   let preheader: CompiledValue | undefined;
   let body: CompiledNode | undefined;
   let sms: CompiledTemplate["sms"];
-  let whatsapp: CompiledTemplate["whatsapp"];
+  let whatsapp: LoweredWhatsApp | undefined;
   if (metadata !== undefined) {
     if (metadata.title !== undefined) {
       const parts = metadata.title.children.flatMap((node) =>
@@ -414,16 +416,15 @@ export const lowerHtmlEntry = (
   const template: CompiledTemplate | undefined =
     findings.blocking || (email === undefined && sms === undefined && whatsapp === undefined)
       ? undefined
-      : {
-          sml: COMPILED_TEMPLATE_VERSION,
+      : versioned({
           template: id,
           sources,
           ...(email === undefined ? {} : { email }),
           ...(sms === undefined ? {} : { sms }),
-          ...(whatsapp === undefined ? {} : { whatsapp }),
+          ...(whatsapp === undefined ? {} : { whatsapp: whatsapp.channel }),
           schema,
-        };
-  return { template, lowerer, nodes, examples };
+        });
+  return { template, lowerer, nodes, examples, registration: whatsapp?.registration };
 };
 
 export const parseHtmlEntry = (

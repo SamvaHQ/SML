@@ -4,6 +4,9 @@
 export { render, RenderError, type RenderDiagnostic } from "./render-template";
 export {
   COMPILED_TEMPLATE_VERSION,
+  EXTENDED_TEMPLATE_VERSION,
+  TEMPLATE_CAPABILITIES,
+  type TemplateCapability,
   type Channel,
   type Target,
   type CompiledArithmetic,
@@ -49,6 +52,8 @@ export {
   type EmailStyle,
   type EmailTag,
 } from "./email/elements";
+export type { CompiledPreparation } from "./prepare/ir";
+export type { CompiledWhatsAppMessage, RenderedWhatsAppMessage } from "./whatsapp/message";
 export { smsSegmentInfo, type SmsEncoding, type SmsSegmentInfo } from "./sms-segments";
 
 export type {

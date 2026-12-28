@@ -439,7 +439,7 @@ describe("subject, preheader and document assembly", () => {
   it.each(["email", "sms", "whatsapp"] as const)(
     "refuses a template compiled as another version on the %s channel",
     (channel) => {
-      const future = { ...tpl(el("p")), sml: 3 } as unknown as CompiledTemplate;
+      const future = { ...tpl(el("p")), sml: 4 } as unknown as CompiledTemplate;
       expect(codes(() => render(future, {}, { target: channel }))).toEqual(["unsupported-version"]);
     },
   );

@@ -485,6 +485,17 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Send the type the examples use.",
   },
 
+  // Preparation
+  "prepare-value": {
+    summary:
+      "A preparation uses a value in a way it does not allow, such as text where it needs a list.",
+    fix: "Check for the value first, or read the field that holds what the operation needs.",
+  },
+  "prepare-limit": {
+    summary: "A preparation did more work, or made more data, than one message may.",
+    fix: "Loop over the rows once, group with a Map, and return only what the message shows.",
+  },
+
   // Client compatibility
   "email-component-degradation": {
     summary: "A component loses content or behavior when lowered to email.",

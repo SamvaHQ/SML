@@ -8,6 +8,7 @@ import type {
 import type { DiagnosticCode } from "../diagnostic-codes";
 import { staticLength } from "../sml/static-length";
 import { whatsappTemplate } from "../whatsapp-template";
+import type { WhatsAppRegistration } from "../whatsapp/registration";
 import type { HtmlFindings } from "./findings";
 import type { HtmlLowerer, Scope } from "./lower";
 import {
@@ -72,10 +73,16 @@ const FORMATTING: Readonly<Record<string, string>> = {
   a: "Use <wa-url> for a link, or write the address as text.",
 };
 
+/** A WhatsApp entry: what a send renders, and what Meta reviews. */
+export interface LoweredWhatsApp {
+  readonly channel: CompiledWhatsApp;
+  readonly registration: WhatsAppRegistration | undefined;
+}
+
 export const lowerWhatsApp = (
   { lowerer, findings, scope }: ChannelInput,
   document: HtmlDocument,
-): CompiledWhatsApp | undefined => {
+): LoweredWhatsApp | undefined => {
   type Range = { readonly start: number; readonly end: number };
   const error = (
     range: Range,
@@ -408,7 +415,7 @@ export const lowerWhatsApp = (
   limit("buttons", WHATSAPP_LIMITS.buttons, () => true);
 
   if (language === undefined || category === undefined || body === undefined) return undefined;
-  return {
+  const channel: CompiledWhatsApp = {
     category,
     language,
     ...(header === undefined || header.length === 0
@@ -418,4 +425,5 @@ export const lowerWhatsApp = (
     ...(footer === undefined || footer.length === 0 ? {} : { footer }),
     ...(buttons.length === 0 ? {} : { buttons: buttons.map(({ button }) => button) }),
   };
+  return { channel, registration: undefined };
 };

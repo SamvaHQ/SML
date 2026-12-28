@@ -3,6 +3,7 @@
 /* oxlint-disable samva/no-try-catch-or-throw, samva/no-error-constructor -- The send-time renderer is a synchronous security boundary: unsafe IR or data rejects the whole render with one RenderError. */
 import { TaggedError } from "better-result";
 
+import { capabilitiesOf } from "./capabilities";
 import type {
   Target,
   CompiledArithmetic,
@@ -27,7 +28,11 @@ import type {
   RenderedWhatsApp,
   RenderedWhatsAppButton,
 } from "./compiled-template";
-import { COMPILED_TEMPLATE_VERSION } from "./compiled-template";
+import {
+  COMPILED_TEMPLATE_VERSION,
+  EXTENDED_TEMPLATE_VERSION,
+  TEMPLATE_CAPABILITIES,
+} from "./compiled-template";
 import { reservedBrandAttributes, type BrandPlugin } from "./email/brand-plugin";
 import { emailElement, EMAIL_GLOBAL_ATTRIBUTES, type EmailAttributeSpec } from "./email/elements";
 import type { EmailElementSpec, EmailLayout } from "./email/elements";
@@ -38,7 +43,10 @@ import type { WebCssRule } from "./ir/nodes";
 import { validateEmailIr } from "./ir/validate";
 import { lowerEmailNodes } from "./lower/email";
 import { lowerWebNodes, webBaseStyles, webElement, type WebHeadValues } from "./lower/web";
+import { evaluatePreparation, PrepareRefusal } from "./prepare/evaluate";
+import { VIEW_VARIABLE, type CompiledPreparation } from "./prepare/ir";
 import { smsSegmentInfo } from "./sms-segments";
+import { renderWhatsAppMessage } from "./whatsapp/render";
 
 // Rendering a compiled template is a pure function of the template and the input. Untrusted data
 // flows through here into markup, so every value is escaped for its context, every attribute is
@@ -51,6 +59,8 @@ export interface RenderDiagnostic {
   readonly message: string;
   /** The input path the finding is about, with row indexes: `order.items.1.price`. */
   readonly path?: string | undefined;
+  /** The operation of a preparation that was refused, when the template kept its sources. */
+  readonly src?: CompiledSource | undefined;
 }
 
 export class RenderError extends TaggedError("RenderError")<{
@@ -207,6 +217,8 @@ interface Ctx {
   readonly schema: unknown;
   /** The row each enclosing loop is on. */
   readonly rows: number[];
+  /** What every expression of the message can read besides the input: the prepared `$view`. */
+  readonly root: Scope;
   iterations: number;
   /** A condition is being tested: it decides what is shown, and shows nothing itself. */
   testing: boolean;
@@ -1358,22 +1370,117 @@ const normalize = (value: string): string =>
 
 // ── Entry points ──────────────────────────────────────────────────────────────
 
+/** Refuse a template this renderer would read differently from the compiler that wrote it. */
+const checkVersion = (template: CompiledTemplate): void => {
+  if (template.sml !== COMPILED_TEMPLATE_VERSION && template.sml !== EXTENDED_TEMPLATE_VERSION)
+    fail(
+      "unsupported-version",
+      `The template was compiled as version ${String(template.sml)}; this renderer reads versions ${COMPILED_TEMPLATE_VERSION} and ${EXTENDED_TEMPLATE_VERSION}.`,
+    );
+  const requires: unknown = template.requires;
+  if (
+    template.sml === COMPILED_TEMPLATE_VERSION ? requires !== undefined : !Array.isArray(requires)
+  )
+    return fail("invalid-ir", "A template names the capabilities it requires in version 3 alone.");
+  const named: readonly unknown[] = Array.isArray(requires) ? requires : [];
+  if (template.sml === EXTENDED_TEMPLATE_VERSION && named.length === 0)
+    fail("invalid-ir", "A version 3 template requires at least one capability.");
+  const unknown = named.find(
+    (name) => !(TEMPLATE_CAPABILITIES as readonly unknown[]).includes(name),
+  );
+  if (unknown !== undefined)
+    fail(
+      "unsupported-capability",
+      `The template requires ${JSON.stringify(unknown)}, which this renderer does not have. Render it with a newer @samva/markup.`,
+    );
+  const undeclared = capabilitiesOf(template).find((name) => !named.includes(name));
+  if (undeclared !== undefined)
+    fail("invalid-ir", `The template uses ${undeclared} and does not require it.`);
+};
+
+/** The fields the schema requires and the input leaves out, wherever the schema says so plainly. */
+const missingFields = (
+  schema: unknown,
+  value: unknown,
+  path: string,
+  out: string[],
+  depth: number,
+): void => {
+  if (depth > MAX_DEPTH || out.length >= 20 || !isRecord(schema)) return;
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries())
+      missingFields(schema.items, item, `${path}.${index}`, out, depth + 1);
+    return;
+  }
+  if (!isRecord(value)) return;
+  const required = Array.isArray(schema.required) ? (schema.required as readonly unknown[]) : [];
+  for (const [name, field] of Object.entries(
+    isRecord(schema.properties) ? schema.properties : {},
+  )) {
+    const at = path === "" ? name : `${path}.${name}`;
+    const item = step(value, name);
+    if (item === undefined) {
+      if (required.includes(name)) out.push(at);
+    } else missingFields(field, item, at, out, depth + 1);
+  }
+};
+
+/**
+ * Compute the prepared view. A preparation reads any field its schema promises, so an input that
+ * leaves one out is refused by name first, rather than by whichever operation met the gap.
+ */
+const prepareView = (
+  ctx: Ctx,
+  preparation: CompiledPreparation,
+  template: CompiledTemplate,
+): Scope => {
+  const missing: string[] = [];
+  missingFields(ctx.schema, ctx.input, "", missing, 0);
+  if (missing.length > 0)
+    throw new RenderError({
+      diagnostics: missing.map((path) => ({
+        code: "missing-input",
+        message: `The input has no ${path}, which this message needs.`,
+        path,
+      })),
+    });
+  try {
+    const view = evaluatePreparation(preparation, ctx.input, {
+      format: (name, args) => applyFormat(ctx, name, args),
+    });
+    return new Map([[VIEW_VARIABLE, { value: view }]]);
+  } catch (error) {
+    if (!(error instanceof PrepareRefusal)) throw error;
+    const { src } = error;
+    const file = src === undefined ? undefined : template.sources?.[src[2] ?? 0];
+    throw new RenderError({
+      diagnostics: [
+        {
+          code: error.code,
+          message:
+            src === undefined || file === undefined
+              ? error.message
+              : `${error.message} (${file}:${src[0]}:${src[1]})`,
+          ...(src === undefined ? {} : { src }),
+        },
+      ],
+    });
+  }
+};
+
 const createContext = (
   template: CompiledTemplate,
   input: unknown,
   options: RenderSettings,
   plain: boolean,
 ): Ctx => {
-  if (template.sml !== COMPILED_TEMPLATE_VERSION)
-    fail(
-      "unsupported-version",
-      `The template was compiled as version ${String(template.sml)}; this renderer reads version ${COMPILED_TEMPLATE_VERSION}.`,
-    );
+  checkVersion(template);
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
-  return {
+  const ctx: Ctx = {
+    root: new Map(),
     input,
     locale: options.locale ?? template.locale,
-    timeZone: options.timeZone,
+    timeZone: options.timeZone ?? template.timeZone,
     plain,
     brandPlugin,
     reservedAttributes: reservedBrandAttributes(brandPlugin),
@@ -1386,6 +1493,9 @@ const createContext = (
     preheader: undefined,
     markerUsed: false,
   };
+  return template.prepare === undefined
+    ? ctx
+    : { ...ctx, root: prepareView(ctx, template.prepare, template) };
 };
 
 const settle = (ctx: Ctx): void => {
@@ -1404,14 +1514,14 @@ const renderEmailBody = (
   const ctx = createContext(template, input, options, false);
   const email = template.email;
   if (email === undefined) return fail("missing-channel", "The template has no email channel.");
-  const empty: Scope = new Map();
+  const { root } = ctx;
 
-  const subject = textOf(evalValue(ctx, empty, email.subject, 0));
+  const subject = textOf(evalValue(ctx, root, email.subject, 0));
   if (/[\r\n\u0000]/.test(subject)) {
     fail("invalid-subject", "Invalid email subject: it must be one line of text.");
   }
   if (email.preheader !== undefined) {
-    const value = evalValue(ctx, empty, email.preheader, 0);
+    const value = evalValue(ctx, root, email.preheader, 0);
     if (value !== undefined && value !== null) ctx.preheader = textOf(value);
   }
   const preheader = ctx.preheader;
@@ -1432,7 +1542,7 @@ const renderEmailBody = (
     email.presentation === undefined
       ? expanded
       : applyEmailPresentation(expanded, email.presentation);
-  for (const node of lowered) evalNode(ctx, empty, node, 0, nodes);
+  for (const node of lowered) evalNode(ctx, root, node, 0, nodes);
   tree = nodes;
   if (preheader !== undefined && !ctx.markerUsed) {
     const block = preheaderBlock(ctx, preheader);
@@ -1480,7 +1590,7 @@ const webCss = (
   ctx: Ctx,
   rules: readonly WebCssRule[],
   depth = 0,
-  scope: Scope = new Map(),
+  scope: Scope = ctx.root,
 ): string => {
   checkDepth(depth);
   if (!Array.isArray(rules)) invalid("Web CSS rules must be an array.");
@@ -1573,8 +1683,8 @@ const renderWeb = (
       reservedAttributes: reservedBrandAttributes(plugin),
     };
     const nodes: CNode[] = [];
-    for (const node of lowered.nodes) evalNode(webCtx, new Map(), node, 0, nodes);
-    const title = web.title ?? textOf(evalValue(webCtx, new Map(), email.subject, 0));
+    for (const node of lowered.nodes) evalNode(webCtx, webCtx.root, node, 0, nodes);
+    const title = web.title ?? textOf(evalValue(webCtx, webCtx.root, email.subject, 0));
     const componentLayer = email.web?.componentLayer;
     const specificity = email.web?.inlineSpecificity ?? 1;
     if (
@@ -1628,7 +1738,7 @@ const renderWeb = (
 
 const plainText = (ctx: Ctx, nodes: readonly CompiledNode[]): string => {
   const out: CNode[] = [];
-  for (const node of asArray(nodes)) evalNode(ctx, new Map(), node as CompiledNode, 0, out);
+  for (const node of asArray(nodes)) evalNode(ctx, ctx.root, node as CompiledNode, 0, out);
   return out
     .map((node) => (node.t === "text" ? node.v : node.t === "raw" ? node.text : ""))
     .join("");
@@ -1654,7 +1764,7 @@ const resolveButtons = (
   depth: number,
 ): void => {
   checkDepth(depth);
-  const scope: Scope = new Map();
+  const scope = ctx.root;
   const value = (part: CompiledValue): string => textOf(evalValue(ctx, scope, part, 0));
   for (const node of asArray(nodes) as readonly CompiledWhatsAppButtonNode[]) {
     if ("if" in node) {
@@ -1704,6 +1814,18 @@ const renderWhatsApp = (
   const whatsapp = template.whatsapp;
   if (whatsapp === undefined)
     return fail("missing-channel", "The template has no WhatsApp channel.");
+  const { message } = whatsapp;
+  if (message !== undefined) {
+    const rendered = renderWhatsAppMessage(message, {
+      text: (nodes) => plainText(ctx, nodes),
+      value: (value) => evalValue(ctx, ctx.root, value, 0),
+      holds: (predicate) => evalPredicate(ctx, ctx.root, predicate, 0),
+      refuse: (text, code) => report(ctx, code ?? "invalid-value", text),
+      safeUrl: isSafeUrl,
+    });
+    settle(ctx);
+    return { ...rendered, language: whatsapp.language, category: whatsapp.category };
+  }
   const header =
     whatsapp.header === undefined
       ? undefined
