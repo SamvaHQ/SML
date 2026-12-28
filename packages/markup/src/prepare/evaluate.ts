@@ -313,9 +313,11 @@ class Evaluation {
       if (typeof by !== "number" || !(up ? by > 0 : by < 0)) return this.malformed();
       const name = String(step.count);
       let at = this.number(this.value(step.from, depth + 1));
-      while (this.compare(step.while, at, this.value(step.to, depth + 1))) {
-        this.spend(depth);
+      for (;;) {
+        // The limit can read the counter, and reads the one it is compared with.
         this.variables.set(name, at);
+        if (!this.compare(step.while, at, this.value(step.to, depth + 1))) break;
+        this.spend(depth);
         const flow = this.block(step.do, depth + 1);
         if (flow === "stop") break;
         if (flow !== undefined && flow !== "next") return flow;
@@ -737,12 +739,13 @@ class Evaluation {
   }
 
   private call(node: Dictionary, depth: number): unknown {
-    const [first, ...others] = this.array(node.args);
-    const spread = isRecord(first) && has(first, "spread");
-    const leading = first === undefined ? [] : spread ? this.args([first], depth) : undefined;
-    const on = leading === undefined ? this.value(first, depth) : leading[0];
-    if (node.optional === true && (on === undefined || on === null)) return undefined;
-    const rest = [...(leading ?? []).slice(1), ...this.args(others, depth)];
+    const written = this.array(node.args);
+    // `?.` asks about the receiver before the rest is read. A spread can put nothing first.
+    let given: readonly unknown[] = [];
+    let read = 0;
+    while (given.length === 0 && read < written.length) given = this.args([written[read++]], depth);
+    if (node.optional === true && (given[0] === undefined || given[0] === null)) return undefined;
+    const [on, ...rest] = [...given, ...this.args(written.slice(read), depth)];
     const name = String(node.call) as PrepareCall;
     const unfit = (): never =>
       this.refuse(

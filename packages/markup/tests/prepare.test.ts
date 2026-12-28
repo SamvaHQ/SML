@@ -125,6 +125,34 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     }
     for (let j = order.items.length - 1; j >= 0; j--) pairs.push({ first: order.items[j].id, second: "" });
     return { pairs };`),
+  "a limit that reads the counter": body(`
+    const turns = []; const checked = [];
+    let met = 0;
+    for (let i = 0; i < 10 - i; i++) met++;
+    const limit = (at) => { checked.push(at); return order.items.length - at; };
+    for (let i = 0; i < limit(i); i++) {
+      if (order.items[i].price > 100) continue;
+      for (let j = 6; j > i + j / 2; j -= 2) { if (j === 2) break; turns.push(i * 10 + j); }
+    }
+    return { met, turns, checked };`),
+  "an empty spread before other numbers": body(`
+    const prices = order.items.filter((item) => item.price > 100).map((item) => item.price);
+    const qtys = order.items.map((item) => item.qty);
+    const read = [];
+    const note = (value) => { read.push(value); return value; };
+    return {
+      most: Math.max(...prices, 0), least: Math.min(...prices, ...qtys, 7), none: Math.max(...[], ...[], -2),
+      after: Math.max(note(1), ...prices, note(2)), before: Math.max(...prices.map(note), note(3), note(4)),
+      rounded: Math.round(...[], 2.6), read,
+    };`),
+  "a method that is not reached, whatever it is given": body(`
+    const read = [];
+    const note = (value) => { read.push(value); return value; };
+    const missing = order.items.find((item) => item.id === "none");
+    const list = [];
+    list.push(...[], ...[]);
+    list.push(...[], note(5));
+    return { skipped: missing?.title.slice(note(1)) ?? "-", joined: [].concat(...[], [note(2)]), list, read };`),
   "list methods": body(`
     const sorted = order.items.toSorted((a, b) => b.price - a.price);
     const copy = [...order.items].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
@@ -871,6 +899,14 @@ describe("a preparation stops at its limits", () => {
       "let a = [1]; for (const i of order.items) a = [...a, ...a]; return { a };",
     );
     expect(refusal(source, rows(80)).message).toContain("50000 list");
+    const spread = body(`const ids = order.items.map((item) => item.qty);
+      let n = 0; for (const i of order.items) n += Math.max(...[], ...ids); return { n };`);
+    expect(evaluate(spread, rows(200))).toEqual({ n: 200 });
+    expect(refusal(spread, rows(230)).message).toContain("50000 list");
+  });
+  it("of numbers, when every list it takes the largest of is empty", () => {
+    const source = body("return { most: Math.max(...order.items, ...order.items) };");
+    expect(refusal(source, rows(0)).code).toBe("prepare-value");
   });
   it("of text", () => {
     const source = body('let a = "ab"; for (const i of order.items) a = a + a; return { a };');
