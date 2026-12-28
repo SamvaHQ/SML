@@ -623,22 +623,17 @@ class Evaluation {
   private each(node: Dictionary, depth: number): unknown {
     const of = this.value(node.of, depth);
     if (node.optional === true && (of === undefined || of === null)) return undefined;
+    if (node.each === "group") return this.group(this.iterate(of), node, depth);
     if (!Array.isArray(of))
       return this.refuse(`\`${String(node.each)}\` needs a list, and this is ${describe(of)}.`);
-    const names = this.array(node.as).map(String);
     const items = of as readonly unknown[];
     // The first value of a `reduce` is an argument, so what it adds to the list is there in time.
     let total = node.each === "reduce" ? this.value(node.from, depth) : undefined;
     // Like JavaScript's methods, each of these visits the items that were there when it started. A
     // list only ever grows, so its first `length` items are those.
     const { length } = items;
-    const run = (...args: readonly unknown[]): unknown => {
-      for (const [index, name] of names.entries()) this.variables.set(name, args[index]);
-      const flow = this.turn(args[node.each === "reduce" ? 1 : 0], () =>
-        this.block(node.do, depth + 1),
-      );
-      return typeof flow === "object" ? flow.value : undefined;
-    };
+    const run = (...args: readonly unknown[]): unknown =>
+      this.run(node, args, args[node.each === "reduce" ? 1 : 0], depth);
     /** The first item whose turn comes to `wanted`, after which no turn runs. */
     const first = (wanted: boolean): number => {
       for (let index = 0; index < length; index += 1)
@@ -674,18 +669,6 @@ class Evaluation {
         return first(true) >= 0;
       case "every":
         return first(false) < 0;
-      case "group": {
-        const groups = this.own(new Map<unknown, unknown[]>());
-        for (let index = 0; index < length; index += 1) {
-          const item = items[index];
-          const key = this.key(run(item, index));
-          const rows = groups.get(key);
-          this.store();
-          if (rows === undefined) groups.set(key, this.own([item]));
-          else rows.push(item);
-        }
-        return groups;
-      }
       case "reduce": {
         for (let index = 0; index < length; index += 1) total = run(total, items[index], index);
         this.unplace(total);
@@ -705,6 +688,28 @@ class Evaluation {
       default:
         return this.malformed();
     }
+  }
+
+  /** Run a function given to a method once, for the item its turn is over. */
+  private run(node: Dictionary, args: readonly unknown[], item: unknown, depth: number): unknown {
+    for (const [index, name] of this.array(node.as).entries())
+      this.variables.set(String(name), args[index]);
+    const flow = this.turn(item, () => this.block(node.do, depth + 1));
+    return typeof flow === "object" ? flow.value : undefined;
+  }
+
+  /** `Map.groupBy`, which visits what its function adds on the way, as a loop does. */
+  private group(items: Iterable<unknown>, node: Dictionary, depth: number): unknown {
+    const groups = this.own(new Map<unknown, unknown[]>());
+    let index = 0;
+    for (const item of items) {
+      const key = this.key(this.run(node, [item, index++], item, depth));
+      const rows = groups.get(key);
+      this.store();
+      if (rows === undefined) groups.set(key, this.own([item]));
+      else rows.push(item);
+    }
+    return groups;
   }
 
   /**

@@ -302,6 +302,10 @@ class PrepareLowerer {
   /** What a loop or a spread is written over, the only place for the `values()` of a collection. */
   private readonly visited = new WeakSet<Node>();
   private readonly cells = new Map<string, Cell>();
+  /** The collections a list was made to go over, by the list. */
+  private readonly origins = new Map<string, readonly string[]>();
+  /** The collections changed since the innermost pattern began. */
+  private altered = new Set<string>();
   private readonly added = new Map<string, Map<string, Cell>>();
   private readonly heads = new Map<string, State | undefined>();
   private readonly ids = new Map<string, string>();
@@ -377,6 +381,7 @@ class PrepareLowerer {
     this.notes.collections.push(...collectionsOf(shape));
   }
   private changes(shape: Shape): void {
+    for (const id of collectionsOf(shape)) this.altered.add(id);
     if (this.demand?.collection(shape) === true) this.notes.effect = true;
   }
   /**
@@ -1030,6 +1035,12 @@ class PrepareLowerer {
             }
             // Holes keep their place in the list.
             const index = this.position(pattern, part);
+            if (this.isAltered(value.shape))
+              this.refuse(
+                part,
+                "A default before this one changes the list they are taken from.",
+                "Read each item in its own const, such as const first = items[0] ?? 0.",
+              );
             if (part.type === "RestElement") {
               const ir: PrepareValue = { call: "slice", args: [held.ir, index] };
               const [shape, given] = this.apart(() =>
@@ -1042,7 +1053,10 @@ class PrepareLowerer {
             const [item, given] = this.apart(() => this.itemAt(held, index, from));
             return this.using(item.ir, given, () => this.bind(part, item, scope, constant, part));
           });
+        const { altered } = this;
+        this.altered = new Set();
         const [taken, rest] = this.apart(parts);
+        for (const id of altered) this.altered.add(id);
         if (taken.length > 0) this.keep(owned);
         else this.leave(owned);
         this.keep(rest);
@@ -1054,15 +1068,29 @@ class PrepareLowerer {
     }
   }
 
+  /** Whether a list, or what it goes over, changed since the innermost pattern began. */
+  private isAltered(shape: Shape): boolean {
+    const from = (id: string): readonly string[] => [
+      id,
+      ...(this.origins.get(id) ?? []).flatMap(from),
+    ];
+    return collectionsOf(shape)
+      .flatMap(from)
+      .some((id) => this.altered.has(id));
+  }
+
   private position(pattern: Node, part: Node): number {
     const { elements } = pattern;
     return Array.isArray(elements) ? elements.indexOf(part) : 0;
   }
 
-  /** Name a value that is read more than once, so it is computed once. */
-  private hold(node: Node, value: Lowered): readonly [PrepareStep[], Lowered] {
-    if (value.ir instanceof Object && "get" in value.ir) return [[], value];
-    const id = this.unique(node, "_value");
+  /**
+   * Name the value a pattern takes apart, so it is computed once. A variable is its own name unless
+   * the pattern has a default, which can give that variable another value before the next part.
+   */
+  private hold(pattern: Node, value: Lowered): readonly [PrepareStep[], Lowered] {
+    if (value.ir instanceof Object && "get" in value.ir && !hasDefault(pattern)) return [[], value];
+    const id = this.unique(pattern, "_value");
     return [[{ let: id, value: value.ir }], { ir: { get: id }, shape: value.shape }];
   }
 
@@ -1243,8 +1271,14 @@ class PrepareLowerer {
     const item = this.items(value, node);
     return {
       ir: { list: [{ spread: value.ir }] },
-      shape: this.listOf(node, item ?? NONE, "gathered"),
+      shape: this.over(this.listOf(node, item ?? NONE, "gathered"), value.shape),
     };
+  }
+
+  /** Remember that a list goes over a collection. */
+  private over(list: Shape, collection: Shape): Shape {
+    for (const id of collectionsOf(list)) this.origins.set(id, collectionsOf(collection));
+    return list;
   }
 
   /** What a loop or a spread visits, once for each turn. */
@@ -2138,7 +2172,7 @@ class PrepareLowerer {
       const lambda = this.callback(node, key, scope, [item ?? NONE, this.scalar("number", node)]);
       this.read(lambda.shape, "value", key);
       return {
-        ir: { each: "group", of: this.listed(rows), as: lambda.as, do: lambda.do },
+        ir: { each: "group", of: rows.ir, as: lambda.as, do: lambda.do },
         shape: this.mapOf(node, lambda.shape, this.listOf(node, item ?? NONE, "rows")),
       };
     }
@@ -2197,12 +2231,6 @@ class PrepareLowerer {
         join(...pairs.map((pair) => pair![1]!.shape)),
       ),
     };
-  }
-
-  /** A Map or a Set where a list method needs a list. */
-  private listed(value: Lowered): PrepareValue {
-    const kind = this.kindOf(value.shape);
-    return kind === "map" || kind === "set" ? { list: [{ spread: value.ir }] } : value.ir;
   }
 
   /** Expand a function where it is called. */
@@ -2418,7 +2446,7 @@ class PrepareLowerer {
           : `Write [...${written}].`,
       );
     }
-    const shape = this.listOf(node, item);
+    const shape = this.over(this.listOf(node, item), owner.shape);
     if (ignored.length === 0) return { ir: { visit: name, of: owner.ir }, shape };
     // The method uses none of its arguments, and they are computed before it is called.
     const id = this.unique(node, "_visited");
@@ -3010,6 +3038,14 @@ class PrepareLowerer {
     };
   }
 }
+
+/** Whether a pattern, or one inside it, computes a value where a part is missing. */
+const hasDefault = (pattern: Node): boolean =>
+  pattern.type === "AssignmentPattern" ||
+  [
+    ...children(pattern, "elements"),
+    ...children(pattern, "properties").map((part) => child(part, "value") ?? part),
+  ].some(hasDefault);
 
 /** The same operation, which gives nothing when the value it applies to is missing. */
 const skipping = (ir: PrepareValue): PrepareValue =>

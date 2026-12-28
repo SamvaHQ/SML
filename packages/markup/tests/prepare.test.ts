@@ -425,6 +425,38 @@ const ENTANGLED: Readonly<Record<string, string>> = {
     const members = [...set.values(add("set values")), ...set.keys(add("set keys"))];
     for (const item of order.items) map.set(item.id, item.qty, add(item.title ?? "none"));
     return { got, has, gone, keys, values, entries, held, left, members, size: map.size, calls };`),
+  "defaults that give what they are taken from another value": body(`
+    let pair = [undefined, order.items.length]; let named = { a: undefined, b: order.number, in: { c: undefined }, d: 4 };
+    const pairs = () => { pair = [0, -1]; return 0; };
+    const names = (value) => { named = { a: "-", b: "-", in: { c: "-" }, d: -1 }; return value; };
+    const [a = pairs(), b] = pair;
+    const { a: first = names("a"), b: second, in: { c = names("c") }, d } = named;
+    pair = [undefined, 7]; named = { a: undefined, b: "b", in: { c: undefined }, d: 5 };
+    const read = ([one = pairs(), two], { in: { c: three = names("late") }, d: four }) => [one, two, three, four].join("-");
+    const given = read(pair, named);
+    let row = { note: undefined, id: "none" }; const ids = [];
+    for (const item of order.items) {
+      row = { note: undefined, id: item.id };
+      const other = () => { row = { note: "", id: "other" }; return "x"; };
+      const { note = other(), id } = row; ids.push(note + id);
+    }
+    return { a, b, joined: [a, b].join("-"), first, second, c, d, given, ids, left: pair[1], after: named.d };`),
+  "Map.groupBy of what its function changes": body(`
+    const items = [1]; const set = new Set([1, 2, 3]); const map = new Map([["a", 1]]); const at = [];
+    const sizes = (groups) => [...groups.entries()].map(([key, rows]) => key + ":" + rows.length);
+    const list = Map.groupBy(items, (item, index) => {
+      at.push(index); if (item < 4) items.push(item + 1); return item > 2 ? "late" : "early";
+    });
+    const members = Map.groupBy(set, (item) => { if (item === 1) { set.delete(2); set.add(9); } return "all"; });
+    const entries = Map.groupBy(map, ([key]) => { if (key === "a") map.set("b", 2); return key; });
+    const added = [1]; const kept = added.map((item) => { added.push(item + 1); return item; });
+    const rows = []; for (const item of order.items) rows.push(item);
+    const grouped = Map.groupBy(rows, (item) => { if (rows.length < 6) rows.push(item); return item.shipment ?? "-"; });
+    return {
+      list: sizes(list), joined: [...list.values()].flatMap((part) => part).join("-"), at,
+      members: [...members.values()].flatMap((part) => part), entries: sizes(entries), kept, added,
+      grouped: [...grouped.values()].map((part) => ({ count: part.length, ids: part.map((item) => item.id) })),
+    };`),
   "a list looked through while it is filled": body(`
     const seen = new Set(); const kept = []; let twice = 0;
     for (const item of order.items) {
@@ -636,6 +668,27 @@ describe("what a helper is given", () => {
   });
 });
 
+describe("what a pattern takes from a variable its default replaces", () => {
+  const source = body(`
+    let held = { note: order.items[0]?.note, count: order.items.length, number: order.number.toUpperCase() };
+    const replace = () => { held = { note: "", count: 0, number: "" }; return "none"; };
+    const { note = replace(), count, number } = held;
+    return { note, count, number };`);
+
+  it.each([
+    ["count", ["order.items", "order.items.*", "order.items.*.note"]],
+    ["number", ["order.items", "order.items.*", "order.items.*.note", "order.number"]],
+  ])("asks a message that shows `%s` only for that and the default", (path, fields) => {
+    const program = projected(source, SPLIT, [path])!;
+    const read = new Set(program.reads.map(({ input }) => input.join(".")));
+    read.delete("order");
+    expect([...read].sort()).toEqual(fields);
+    expect(valueAt(run(program, SPLIT), path)).toEqual(
+      path === "count" ? SPLIT.order.items.length : SPLIT.order.number,
+    );
+  });
+});
+
 describe("the grouped shipment", () => {
   const { view } = lower(GROUPED);
   const group = itemOf(fieldOf(view, "shipments")!)!;
@@ -833,6 +886,26 @@ const refusals: readonly (readonly [name: string, code: string, slice: string, k
     "let t = { count: 0 }; for (const i of order.items) t = { ...t, count: t.count + 1 }; return { a: t.cuont };",
     "cuont",
     "unknown-field",
+  ],
+  [
+    "a default that fills the list it is taken from",
+    "const a = []; const add = () => { a.push(1); a.push(2); return 0; }; const [b = add(), c] = a; return { b, c };",
+    "c",
+  ],
+  [
+    "a default that fills the list the rest is taken from",
+    "const a = []; const add = () => { a.push(1); a.push(2); return 0; }; const [b = add(), ...c] = a; return { b, c };",
+    "...c",
+  ],
+  [
+    "a default that changes the Set it is taken from",
+    "const s = new Set([1]); const add = () => { s.delete(1); return 0; }; const [b = add(), c = 1] = s; return { b, c };",
+    "c = 1",
+  ],
+  [
+    "a default that changes the Map whose values it is taken from",
+    "const m = new Map(); const add = () => { m.set(1, 2); return 0; }; const [b = add(), c = 1] = m.values(); return { b, c };",
+    "c = 1",
   ],
   ["a second value for a Map", "return { a: new Map([], order.items).size };", "order.items"],
   ["a second value for a Set", "return { a: new Set([], order.items).size };", "order.items"],
@@ -1035,6 +1108,14 @@ describe("a preparation stops at its limits", () => {
       });`;
     expect(evaluate<{ rows: readonly unknown[] }>(code(4), rows(1000)).rows).toHaveLength(1000);
     expect(refusal(code(40), rows(1000)).code).toBe("prepare-limit");
+  });
+  it("of a list, a Set or a Map that grows while it is grouped", () => {
+    for (const code of [
+      "const a = [1]; const m = Map.groupBy(a, (i) => { a.push(i); return 1; });",
+      "const a = new Set([1]); const m = Map.groupBy(a, (i) => { a.add(i + 1); return 1; });",
+      "const a = new Map([[1, 1]]); const m = Map.groupBy(a, ([i]) => { a.set(i + 1, i); return 1; });",
+    ])
+      expect(refusal(body(`${code} return { n: m.size };`), rows(1)).code).toBe("prepare-limit");
   });
   it("of a list that grows while it is visited", () => {
     const source = body("const a = [1]; for (const i of a) a.push(i); return { a };");
