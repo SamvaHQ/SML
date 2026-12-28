@@ -1,3 +1,4 @@
+// oxlint-disable no-await-in-loop -- One page is resized and measured at a time.
 import type { Page } from "@playwright/test";
 import type { LoadedProject } from "@samva/vite/project";
 

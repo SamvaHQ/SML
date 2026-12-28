@@ -127,7 +127,7 @@ describe("an order in several parcels", () => {
     expect(rendered(input, compiled).text).toMatch(/Parcel B.*Parcel A/);
     const { selections } = previewEmail(compiled, input, { trace });
     const drawn = new Map(
-      selections.flatMap(({ row }) => (row?.input === undefined ? [] : [[row.input, row.key]])),
+      selections.flatMap(({ row: at }) => (at?.input === undefined ? [] : [[at.input, at.key]])),
     );
     // Each drawn row names the row of the input it came from, wherever it was moved to.
     expect([...drawn.keys()]).toEqual([

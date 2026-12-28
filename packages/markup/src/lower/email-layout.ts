@@ -81,7 +81,7 @@ class Placement {
 
   place(nodes: readonly CompiledNode[]): CompiledNode[] {
     const shown = nodes.filter((node) => !isBlank(node));
-    return shown.flatMap((node, index): CompiledNode[] => {
+    return shown.flatMap((node, position): CompiledNode[] => {
       if (!isValueNode(node) && "if" in node) {
         const { before } = this;
         const then = this.place(node.then);
@@ -105,7 +105,7 @@ class Placement {
       }
       const cell = this.cells[Math.min(this.at++, this.cells.length - 1)] ?? {};
       if (cell.joined === true) return [];
-      const beside = shown.slice(index + 1);
+      const beside = shown.slice(position + 1);
       const alone = beside.findIndex((_, next) => this.cells[this.at + next]?.joined !== true);
       const placed = this.draw(
         [node, ...beside.slice(0, alone < 0 ? beside.length : alone)],
