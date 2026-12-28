@@ -17,13 +17,14 @@ import { replaceFile } from "./replace-file";
 export const EDIT_LOCK = `${SAMVA_DIR}/edit.lock`;
 
 const RETRY_MS = 15;
+const LONGEST_RETRY_MS = 500;
 
 interface Timing {
   /** How often a holder shows that it is alive. */
   readonly heartbeat: number;
   /** How long a lock may go without a heartbeat before it counts as abandoned. */
   readonly abandoned: number;
-  /** How long to wait for writers that are alive. */
+  /** How long to wait in all, whatever the lock's state. */
   readonly giveUp: number;
 }
 const TIMING: Timing = { heartbeat: 2_000, abandoned: 15_000, giveUp: 30_000 };
@@ -62,22 +63,27 @@ const create = async (path: string, content: string): Promise<boolean> => {
 };
 
 /**
- * Take away a lock whose holder ended. The rename moves whatever is there now, so when another
+ * Take away a lock whose holder ended, and say whether that happened. The rename moves whatever is there now, so when another
  * writer recovered it first and this took theirs, that writer finds its lock gone and writes nothing.
  */
-const recover = async (path: string, abandoned: string): Promise<void> => {
-  if ((await read(path)) !== abandoned) return;
+const recover = async (path: string, abandoned: string): Promise<boolean> => {
+  if ((await read(path)) !== abandoned) return false;
   const aside = `${path}.${randomUUID()}`;
-  await rename(path, aside).catch(() => undefined);
-  await rm(aside, { force: true });
+  const moved = await rename(path, aside).then(
+    () => true,
+    () => false,
+  );
+  if (moved) await rm(aside, { force: true });
+  return moved;
 };
 
 /* oxlint-disable eslint/no-await-in-loop -- each attempt depends on what the last one found. */
-/** Wait for the lock and create it; `false` when a live writer kept it for too long. */
+/** Wait for the lock and create it; `false` when it could not be had in time. */
 const acquire = async (path: string, content: string, timing: Timing): Promise<boolean> => {
-  const started = performance.now();
+  const deadline = performance.now() + timing.giveUp;
   let seen = "";
-  let seenAt = started;
+  let seenAt = performance.now();
+  let retry = RETRY_MS;
   while (!(await create(path, content))) {
     const lock = (await read(path)) ?? "";
     // The holder's clock may not be ours, so only a heartbeat that stands still counts.
@@ -86,15 +92,18 @@ const acquire = async (path: string, content: string, timing: Timing): Promise<b
       () => "",
     );
     const now = performance.now();
+    if (now >= deadline) return false;
     if (beat !== seen) {
       seen = beat;
       seenAt = now;
     }
-    if (beat !== "" && (holderIsGone(lock) || now - seenAt > timing.abandoned))
-      await recover(path, lock);
-    // A lock that has gone quiet is about to be recovered, so it is worth the rest of the wait.
-    else if (now - started > timing.giveUp && now - seenAt < timing.heartbeat * 2) return false;
-    else await sleep(RETRY_MS + Math.random() * RETRY_MS);
+    if (beat !== "" && (holderIsGone(lock) || now - seenAt > timing.abandoned)) {
+      if (await recover(path, lock)) continue;
+      // A lock that cannot be taken away now is unlikely to be a moment later.
+      retry = Math.min(retry * 2, LONGEST_RETRY_MS);
+    }
+    const wait = retry + Math.random() * RETRY_MS;
+    await sleep(Math.max(0, Math.min(wait, deadline - performance.now())));
   }
   return true;
 };
@@ -102,7 +111,7 @@ const acquire = async (path: string, content: string, timing: Timing): Promise<b
 
 /**
  * Run one read-check-write of a project while no other cooperating writer runs one. Everything the
- * decision rests on must be read inside `task`. `undefined` when another writer never finished.
+ * decision rests on must be read inside `task`. `undefined` when the lock could not be had in time.
  */
 export const withProjectWriter = async <T>(
   root: string,

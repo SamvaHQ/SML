@@ -226,7 +226,8 @@ otherwise `result.kind` is `"stale"` (read the source again) or `"refused"`, wit
 
 Edits and the local editor's saves take turns on one project root, across processes, through
 `.samva/edit.lock`. Of two edits read from the same revision, the second is `"stale"`. The lock is
-removed after each write and recovered when its process has ended. Other programs do not take part
+removed after each write and recovered when its process has ended. An edit that cannot have it within
+30 seconds is refused and writes nothing. Other programs do not take part
 in it: a change they make while an edit is checked is noticed and kept, but one made in the instant
 the file is replaced is not.
 

@@ -1,15 +1,22 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, utimes, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vitest";
 
 import { EditorFileStore } from "../src/editor-store";
 import { EDIT_LOCK, withProjectWriter } from "../src/internal/project-writer";
 import { editProject, loadProject, type ProjectEdit } from "../src/project";
 import { cleanupProjects, htmlProject, tempProject } from "./support/project";
+
+// Every call goes through unless a test says otherwise.
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof import("node:fs/promises")>();
+  return { ...actual, rename: vi.fn(actual.rename) };
+});
 
 afterEach(cleanupProjects);
 
@@ -158,6 +165,45 @@ describe("writers of one project", () => {
     expect(await read(root, EDIT_LOCK)).toContain("elsewhere");
     clearInterval(beats);
     expect(await enter()).toEqual({ value: "in" });
+    expect(await left(root)).toEqual([]);
+  });
+
+  it("gives up in time on a lock that stays quiet for less than an abandoned one", async () => {
+    const { root } = await started();
+    await mkdir(join(root, ".samva"));
+    await writeFile(join(root, EDIT_LOCK), "elsewhere\n1\nanother-host");
+    const task = vi.fn(() => Promise.resolve("in"));
+    const begun = performance.now();
+    const timing = { heartbeat: 20, abandoned: 60_000, giveUp: 200 };
+    expect(await withProjectWriter(root, task, timing)).toBeUndefined();
+    expect(performance.now() - begun).toBeLessThan(5_000);
+    expect(task).not.toHaveBeenCalled();
+    expect(await read(root, EDIT_LOCK)).toContain("elsewhere");
+  });
+
+  it("gives up in time, trying less and less often, on a lock it cannot take away", async () => {
+    const { root } = await started();
+    const { stdout } = await run(process.execPath, ["--print", "process.pid"]);
+    await mkdir(join(root, ".samva"));
+    const lock = `gone\n${stdout.trim()}\n${hostname()}`;
+    await writeFile(join(root, EDIT_LOCK), lock);
+    const task = vi.fn(() => Promise.resolve("in"));
+    const timing = { heartbeat: 20, abandoned: 50, giveUp: 600 };
+    const refused = vi.mocked(rename);
+    const passes = refused.getMockImplementation()!;
+    refused.mockClear();
+    refused.mockImplementation(() => Promise.reject(new Error("EACCES")));
+    expect(await withProjectWriter(root, task, timing)).toBeUndefined();
+    const attempts = refused.mock.calls.length;
+    refused.mockImplementation(passes);
+    // Waits of at least 30, 60, 120, 240 and 480 ms leave room for no more than this in 600 ms.
+    expect(attempts).toBeGreaterThan(0);
+    expect(attempts).toBeLessThanOrEqual(5);
+    expect(task).not.toHaveBeenCalled();
+    expect(await read(root, EDIT_LOCK)).toBe(lock);
+    expect(await left(root)).toEqual(["edit.lock"]);
+
+    expect(await withProjectWriter(root, task, timing)).toEqual({ value: "in" });
     expect(await left(root)).toEqual([]);
   });
 
