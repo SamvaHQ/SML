@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { render, RenderError } from "../src/render-template";
 import { compileTemplate } from "../src/sml/compile";
 import { smsSegmentInfo } from "../src/sms-segments";
-import { whatsappTemplate } from "../src/whatsapp-template";
+import { whatsappText } from "../src/whatsapp/text";
 
 const SCHEMA = `jsonSchema<{
   name: string;
@@ -452,29 +452,39 @@ describe("channel components in the wrong place", () => {
   });
 });
 
-describe("whatsappTemplate", () => {
+describe("whatsappText", () => {
   it("numbers distinct values in order of first appearance and keeps text literal", () => {
-    const result = whatsappTemplate([
+    expect(
+      whatsappText([
+        "Hi ",
+        { bind: "name" },
+        ", order ",
+        { concat: ["#", { bind: "order.id" }, " for ", { bind: "name" }] },
+        ". ",
+        { format: "money", args: [{ bind: "order.total" }, "USD"] },
+      ]),
+    ).toEqual([
       "Hi ",
-      { bind: "name" },
+      { variable: "1", value: { bind: "name" } },
       ", order ",
-      { concat: ["#", { bind: "order.id" }, " for ", { bind: "name" }] },
+      "#",
+      { variable: "2", value: { bind: "order.id" } },
+      " for ",
+      { variable: "1", value: { bind: "name" } },
       ". ",
-      { format: "money", args: [{ bind: "order.total" }, "USD"] },
-    ]);
-    expect(result.template).toBe("Hi {{1}}, order #{{2}} for {{1}}. {{3}}");
-    expect(result.params).toEqual([
-      { bind: "name" },
-      { bind: "order.id" },
-      { format: "money", args: [{ bind: "order.total" }, "USD"] },
+      { variable: "3", value: { format: "money", args: [{ bind: "order.total" }, "USD"] } },
     ]);
   });
 
-  it("derives the registration text from a compiled body", async () => {
+  it("reads the values of a compiled body", async () => {
     const compiled = await ok(WHATSAPP);
-    const derived = whatsappTemplate(compiled.template!.whatsapp!.body);
-    expect(derived.template).toBe("Hi {{1}}, your order {{2}} has shipped.");
-    expect(derived.params).toEqual([{ bind: "name" }, { bind: "order.id" }]);
+    expect(whatsappText(compiled.template!.whatsapp!.body)).toEqual([
+      "Hi ",
+      { variable: "1", value: { bind: "name" } },
+      ", your order ",
+      { variable: "2", value: { bind: "order.id" } },
+      " has shipped.",
+    ]);
   });
 });
 

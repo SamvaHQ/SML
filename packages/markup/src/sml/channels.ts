@@ -17,7 +17,7 @@ import type {
   CompiledWhatsAppButtonNode,
 } from "../compiled-template";
 import type { DiagnosticCode } from "../diagnostic-codes";
-import { whatsappTemplate } from "../whatsapp-template";
+import { whatsappText } from "../whatsapp/text";
 import { child, children, text, unwrap, type Node } from "./ast";
 import { bindingValue, isValueNode } from "./bindings";
 import { checkBindings, type CheckFinding } from "./check";
@@ -451,7 +451,10 @@ const whatsappChannel = (input: ChannelInput, field: Node): CompiledWhatsApp | u
       );
       if (content !== undefined) {
         if (type === "text") {
-          if (whatsappTemplate(content).params.length > 1)
+          const variables = (whatsappText(content) ?? []).flatMap((piece) =>
+            typeof piece === "string" ? [] : [piece.variable],
+          );
+          if (new Set(variables).size > 1)
             lowerer.error(
               ctx,
               headerNode,

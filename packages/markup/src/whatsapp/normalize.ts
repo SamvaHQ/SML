@@ -6,7 +6,6 @@ import type {
   CompiledWhatsAppButtonNode,
 } from "../compiled-template";
 import { isObject } from "../internal/guards";
-import { whatsappText } from "../whatsapp-template";
 import type {
   CompiledWhatsAppHeader,
   CompiledWhatsAppMessage,
@@ -14,6 +13,7 @@ import type {
   CompiledWhatsAppTemplateMessage,
   CompiledWhatsAppText,
 } from "./message";
+import { whatsappText } from "./text";
 
 // A plain WhatsApp template keeps the fields every reader of the compiled template knows, and any
 // other form is one `message`. Both directions are here, so the send, the bindings and the
