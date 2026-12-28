@@ -41,11 +41,13 @@ const captured = (side: string, base: string, capture: ClientCapture | undefined
       : `<img src="${address(base, CAPTURE_DIRECTORY, capture.image.file)}" alt="${escape(`${side}: ${capture.message.template} in ${capture.client.name}`)}">`
   }</figure>`;
 
+// The frame runs no script. It keeps its origin because a page without one may not load its images
+// from disk.
 const shown = (side: string, base: string, file: string | undefined): string =>
   `<figure><figcaption>${side}${file === undefined ? ": not in this export" : ""}</figcaption>${
     file === undefined
       ? ""
-      : `<iframe sandbox title="${escape(`${side}: ${file}`)}" src="${address(base, file)}"></iframe><p><a href="${address(base, file)}">Open the page</a></p>`
+      : `<iframe sandbox="allow-same-origin" title="${escape(`${side}: ${file}`)}" src="${address(base, file)}"></iframe><p><a href="${address(base, file)}">Open the page</a></p>`
   }</figure>`;
 
 const section = (message: ComparedMessage, before: string, after: string): string => `<section>
