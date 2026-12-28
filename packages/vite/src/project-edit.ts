@@ -70,7 +70,7 @@ export interface EditedExample {
   readonly changes: readonly MessageChange[];
 }
 
-/** A template that reads an edited file, before and after the edit. */
+/** A template or newsletter issue that reads an edited file, before and after the edit. */
 export interface EditedTemplate {
   readonly id: string;
   readonly entryPath: string;
@@ -90,9 +90,9 @@ export type ProjectEditResult =
       /** False for a dry run, which describes the edit and leaves the files alone. */
       readonly written: boolean;
       readonly file: string;
-      /** Every template whose revision the edit moves. */
+      /** Every template or issue whose revision the edit moves. */
       readonly templates: readonly EditedTemplate[];
-      /** The ids of the templates it does not reach. */
+      /** The ids of the templates and issues it does not reach. */
       readonly unaffected: readonly string[];
     }
   | {
@@ -136,9 +136,19 @@ const refusal = (
 const revisionOf = (entry: CompiledEntry): string =>
   entry.trace?.revision ?? digestOf(JSON.stringify([entry.compiled, entry.fixtures]));
 
+/** Only an HTML template can start an edit, but shared files also reach newsletter issues. */
+const messagesOf = (project: CompiledProject): readonly CompiledEntry[] => [
+  ...project.templates,
+  ...project.issues,
+];
+
+/** An issue slug can also be a template id. */
+const byPath = (project: CompiledProject) =>
+  new Map(messagesOf(project).map((entry) => [entry.entryPath, entry]));
+
 const errorsIn = (project: CompiledProject): readonly EmailDiagnostic[] => [
   ...project.failures.flatMap((entry) => entry.diagnostics),
-  ...project.templates.flatMap((entry) => [
+  ...messagesOf(project).flatMap((entry) => [
     ...entry.diagnostics,
     ...Object.values(entry.fixtureDiagnostics ?? {}).flat(),
   ]),
@@ -170,9 +180,10 @@ const errorsShown = (entry: CompiledEntry): readonly EmailDiagnostic[] => {
 const introducedInExamples = (
   before: CompiledProject,
   after: CompiledProject,
-): readonly EmailDiagnostic[] =>
-  after.templates.flatMap((now) => {
-    const old = before.templates.find((entry) => entry.entryPath === now.entryPath);
+): readonly EmailDiagnostic[] => {
+  const previous = byPath(before);
+  return messagesOf(after).flatMap((now) => {
+    const old = previous.get(now.entryPath);
     if (old !== undefined && revisionOf(old) === revisionOf(now)) return [];
     const errors = errorsShown(now);
     if (errors.length === 0) return [];
@@ -183,6 +194,7 @@ const introducedInExamples = (
       ({ code }) => count(errors, code) > count(known, code),
     );
   });
+};
 
 /** The first of these files that no longer holds the bytes the project was read with. */
 const changedFile = async (
@@ -247,20 +259,20 @@ const withFile = (
     : {}),
 });
 
-/** What every template says before and after one file changes. */
+/** What every message says before and after one file changes. */
 const describe = (
   before: CompiledProject,
   after: CompiledProject,
   assetBase: string,
 ): Pick<Extract<ProjectEditResult, { readonly ok: true }>, "templates" | "unaffected"> => {
-  const paths = [
-    ...new Set([...before.templates, ...after.templates].map((entry) => entry.entryPath)),
-  ].toSorted();
+  const previous = byPath(before);
+  const current = byPath(after);
+  const paths = [...new Set([...previous.keys(), ...current.keys()])].toSorted();
   const templates: EditedTemplate[] = [];
   const unaffected: string[] = [];
   for (const path of paths) {
-    const old = before.templates.find((entry) => entry.entryPath === path);
-    const now = after.templates.find((entry) => entry.entryPath === path);
+    const old = previous.get(path);
+    const now = current.get(path);
     const entry = now ?? old;
     if (entry === undefined) continue;
     const [from, to] = [old && revisionOf(old), now && revisionOf(now)];

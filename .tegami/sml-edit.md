@@ -7,7 +7,8 @@ packages:
 ## Edit, undo and compare messages from the command line
 
 `sml edit` replaces text or an image in an HTML project after compiling the whole project with the
-change, and lists every message it reaches with what each example says differently. `--dry-run`
+change, and lists every message it reaches with what each example says differently. A shared theme
+change also checks Markdown newsletters and reports which issues look different. `--dry-run`
 answers without writing, and `--patch` takes the ranges `sml inspect --json` reports. `sml undo`
 takes back the last edit made by the command or the local editor, unless the file has changed since.
 
