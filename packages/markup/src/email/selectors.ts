@@ -48,7 +48,7 @@ const attributeOf = (element: EmailElementNode, name: string): string | undefine
   return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
 };
 
-const matchesAttribute = (element: EmailElementNode, test: AttributeTest): boolean => {
+export const matchesAttribute = (element: EmailElementNode, test: AttributeTest): boolean => {
   const actual =
     test.name === "class" ? classListOf(element).join(" ") : attributeOf(element, test.name);
   if (actual === undefined) return false;

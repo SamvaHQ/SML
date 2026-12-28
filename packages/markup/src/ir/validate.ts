@@ -25,22 +25,36 @@ const isLayoutCell = (cell: unknown): boolean =>
   absent(cell.align, isAlign) &&
   absent(cell.valign, oneOf("top", "middle", "bottom")) &&
   absent(cell.span, isCount) &&
+  absent(cell.height, isPixels) &&
+  absent(cell.rigid, oneOf(true)) &&
+  absent(cell.joined, oneOf(true)) &&
   absent(cell.nowrap, oneOf(true));
+
+const isLayoutFrame = (frame: unknown): boolean =>
+  record(frame) && isPixels(frame.height) && oneOf("top", "middle", "bottom")(frame.valign);
+/** The columns of a layout: each a width, or `null` where content decides. */
+const areTracks = (tracks: unknown): boolean =>
+  Array.isArray(tracks) &&
+  isCount(tracks.length) &&
+  tracks.every((track) => track === null || isWidth(track));
 
 /** Whether a layout holds only the closed set of numbers and words the table is drawn from. */
 const isEmailLayout = (layout: unknown): boolean => {
   if (!record(layout)) return false;
   if (layout.kind === "button") return isPixels(layout.paddingX) && isPixels(layout.paddingY);
   if (!Array.isArray(layout.cells) || !layout.cells.every(isLayoutCell)) return false;
+  if (!absent(layout.frame, isLayoutFrame)) return false;
   if (layout.kind === "column") return absent(layout.gap, isPixels);
   return (
     layout.kind === "row" &&
-    absent(layout.columns, isCount) &&
+    absent(layout.tracks, areTracks) &&
+    absent(layout.apart, oneOf(true)) &&
     absent(layout.gap, isPixels) &&
     absent(layout.rowGap, isPixels) &&
     absent(layout.stackGap, isPixels) &&
     typeof layout.stack === "boolean" &&
-    typeof layout.full === "boolean" &&
+    absent(layout.between, isWidth) &&
+    absent(layout.width, isWidth) &&
     absent(layout.align, isAlign) &&
     absent(layout.reverse, oneOf("ltr", "rtl"))
   );

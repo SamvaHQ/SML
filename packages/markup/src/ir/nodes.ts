@@ -36,6 +36,10 @@ export interface SemanticComponent {
 export interface EmailLayoutCell {
   /** Pixels, or a percentage of the row. */
   readonly width?: number | string;
+  /** A width in pixels that what stands beside the cell may not squeeze. */
+  readonly rigid?: true;
+  /** Pixels a cell is tall at least, for a color that fills it. */
+  readonly height?: number;
   readonly align?: "left" | "center" | "right";
   readonly valign?: "top" | "middle" | "bottom";
   /** Columns of a grid the cell covers. */
@@ -46,22 +50,34 @@ export interface EmailLayoutCell {
   readonly joined?: true;
 }
 
-/** Children side by side, in one row or in rows of `columns`. */
+/** The space a container keeps around a layout that is smaller, and where in it the layout sits. */
+export interface EmailLayoutFrame {
+  readonly height: number;
+  readonly valign: "top" | "middle" | "bottom";
+}
+
+/** Children side by side, in one row or in rows of columns. */
 export interface EmailRowLayout {
   readonly kind: "row";
   readonly cells: readonly EmailLayoutCell[];
-  readonly columns?: number;
-  /** Pixels between two cells of a row. */
+  /** The width of each column, when the cells fill rows of them; `null` when content decides. */
+  readonly tracks?: readonly (number | string | null)[];
+  /** Each row is a table of its own, as its cells cover other columns than the ones above. */
+  readonly apart?: true;
+  /** Pixels between two cells of a row, at least. */
   readonly gap?: number;
+  /** The share of the row that stands between two cells, where that is more than `gap`. */
+  readonly between?: string;
   /** Pixels between two rows. */
   readonly rowGap?: number;
   /** The cells follow each other down the page on a phone. */
   readonly stack: boolean;
   /** Pixels between stacked cells, when they are not `gap`. */
   readonly stackGap?: number;
-  /** The row fills its container; otherwise it is as wide as its cells. */
-  readonly full: boolean;
+  /** The percentage of its container the row takes; otherwise it is as wide as its cells. */
+  readonly width?: string;
   readonly align?: "left" | "center" | "right";
+  readonly frame?: EmailLayoutFrame;
   /** The direction of the text, when the row runs against it. */
   readonly reverse?: "ltr" | "rtl";
 }
@@ -71,6 +87,7 @@ export interface EmailColumnLayout {
   readonly kind: "column";
   readonly cells: readonly EmailLayoutCell[];
   readonly gap?: number;
+  readonly frame?: EmailLayoutFrame;
 }
 
 /** A padded link, whose padding Outlook has to be shown another way. */

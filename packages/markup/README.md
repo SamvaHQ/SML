@@ -338,19 +338,28 @@ hold a `<style>` too. A script, a remote stylesheet or font and `<base>` are err
 Mail clients do not agree on flex and grid, so an email shows them as tables, resolved from the
 project's CSS when it compiles. The web render keeps the CSS as written.
 
-| Written                                     | In email                                                                                                                                                                    |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `display: flex` in a row, with `gap`        | A table row with sized images. It stacks on a phone when the phone styles say column, or when neither a growing cell, `space-between`, `nowrap` nor its size keeps it a row |
-| `justify-content`, `align-items`            | The place of the cells, mirrored for `dir="rtl"`                                                                                                                            |
-| `flex-direction: column` with `gap`         | A table of one column, or ordinary blocks when nothing needs one                                                                                                            |
-| `display: grid` with fixed or equal columns | A table, one row per line; `col-span-*` spans                                                                                                                               |
-| A gradient                                  | The gradient over a solid color                                                                                                                                             |
-| A padded, filled link                       | A button that keeps its space in Outlook                                                                                                                                    |
+| Written                                          | In email                                                                                                                                                                                                                   |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `display: flex` in a row, with `gap`             | A table row with sized images                                                                                                                                                                                              |
+| The same row on a phone                          | It stacks when its phone styles stack it, when the phone has another number of columns, or when nothing keeps it a row: growing or shared widths, `nowrap`, or short content                                               |
+| `flex-wrap: wrap`                                | One table row per line, when the lines follow from percentages, `calc(50% - 8px)`, a basis, `min-width` or pixels in a container of a fixed greatest width. Otherwise blocks side by side, which Outlook on Windows stacks |
+| `justify-content`, `align-items`, `margin: auto` | The place of the cells, mirrored for `dir="rtl"`                                                                                                                                                                           |
+| `height` or `min-height` with centered content   | A cell of that height                                                                                                                                                                                                      |
+| `flex-direction: column` with `gap`              | A table of one column, or ordinary blocks when nothing needs one                                                                                                                                                           |
+| `display: grid` with fixed or equal columns      | A table, one row per line; `col-span-*` spans                                                                                                                                                                              |
+| A gradient                                       | The gradient over a solid color                                                                                                                                                                                            |
+| A padded, filled link                            | A button that keeps its space in Outlook                                                                                                                                                                                   |
 
-`position: absolute`, `order`, a cell placed on a grid line, and a row whose wrapping depends on the
-width are errors with another way to write them. The result's `adaptations` lists each change: a
-`fallback` keeps the meaning, a `loss` leaves something out, and `unknown` depends on the client. It
-comes from the CSS, not from a test in an inbox.
+`position: absolute`, `order`, a reversed column, a row only a phone
+reverses, a cell placed on a grid line, and growing items whose
+lines depend on the width are errors with another way to write them. `display: flex` on a link or a
+paragraph places its text; pieces spread apart need a `<div>`. The result's `adaptations` lists each
+change: a `fallback` keeps the meaning, a `loss` leaves something out, and `unknown` depends on the
+client. It comes from the CSS, not from a test in an inbox.
+
+Styles for a width or for dark mode, and selectors such as `:first-child` and `>`, are settled against
+the whole stylesheet when the message compiles, so they hold in the tables too. One that depends on
+what the input repeats or leaves out stays with the client, and is a `loss` where a cell ends it.
 
 ### prepare.js
 

@@ -511,6 +511,7 @@ export const lowerHtmlEntry = (
         const sheet = stylesheets.get(path);
         return sheet === undefined ? [] : [documentStylesheet(sheet)];
       }),
+      settle: true,
       arrange: (resolved) => {
         const planned = planEmailLayout({
           ...resolved,

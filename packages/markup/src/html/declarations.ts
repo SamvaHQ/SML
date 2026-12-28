@@ -61,6 +61,176 @@ export const percent = (value: string | undefined): number | undefined => {
   return match === null ? undefined : Number(match[1]);
 };
 
+/** A length along a line: a percentage of the room there is, and pixels added to it. */
+export interface Size {
+  readonly share: number;
+  readonly px: number;
+}
+
+/** A length, a percentage, or a `calc()` of the two; `undefined` for any other size. */
+export const sizeOf = (value: string | undefined): Size | undefined => {
+  const tokens =
+    (value ?? "").match(/calc\(|[()*/]|[+-](?=\s)|[+-]?\d*\.?\d+(?:%|[a-z]+)?|\S/gi) ?? [];
+  let next = 0;
+  // A plain number stands apart, since only a number can scale a length.
+  type Term = Size & { readonly number: boolean };
+  const factor = (): Term | undefined => {
+    const token = tokens[next++] ?? "";
+    if (token === "(" || token.toLowerCase() === "calc(") {
+      const inner = sum();
+      return tokens[next++] === ")" ? inner : undefined;
+    }
+    if (/^[+-]?\d*\.?\d+$/.test(token)) return { share: 0, px: Number(token), number: true };
+    const negative = token.startsWith("-");
+    const share = percent(token.replace(/^[+-]/, ""));
+    if (share !== undefined) return { share: negative ? -share : share, px: 0, number: false };
+    const px = pixels(token);
+    return px === undefined ? undefined : { share: 0, px, number: false };
+  };
+  const product = (): Term | undefined => {
+    let left = factor();
+    while (left !== undefined && /^[*/]$/.test(tokens[next] ?? "")) {
+      const divides = tokens[next++] === "/";
+      const right = factor();
+      if (right === undefined || (divides ? !right.number : !left.number && !right.number))
+        return undefined;
+      const scale: number = divides ? 1 / right.px : right.number ? right.px : left.px;
+      const scaled: Term = divides || right.number ? left : right;
+      left = { share: scaled.share * scale, px: scaled.px * scale, number: scaled.number };
+    }
+    return left;
+  };
+  const sum = (): Term | undefined => {
+    let left = product();
+    while (left !== undefined && /^[+-]$/.test(tokens[next] ?? "")) {
+      const sign = tokens[next++] === "-" ? -1 : 1;
+      const right = product();
+      if (right === undefined || right.number !== left.number) return undefined;
+      left = {
+        share: left.share + sign * right.share,
+        px: left.px + sign * right.px,
+        number: left.number,
+      };
+    }
+    return left;
+  };
+  const size = sum();
+  if (size === undefined || next !== tokens.length) return undefined;
+  if (size.number && size.px !== 0) return undefined;
+  return Number.isFinite(size.share) && Number.isFinite(size.px)
+    ? { share: size.share, px: size.px }
+    : undefined;
+};
+
+/** A length in pixels, worked out where it is a `calc()` of lengths alone. */
+export const lengthOf = (value: string | undefined): number | undefined => {
+  const size = pixels(value) ?? sizeOf(value);
+  return typeof size === "number" ? size : size?.share === 0 ? size.px : undefined;
+};
+
+export type Direction = "ltr" | "rtl";
+export interface Edges {
+  readonly top: string | undefined;
+  readonly right: string | undefined;
+  readonly bottom: string | undefined;
+  readonly left: string | undefined;
+}
+
+/** `margin` or `padding` on each side, whichever way it is written. */
+export const edgesOf = (
+  style: Declarations,
+  name: "margin" | "padding",
+  direction: Direction,
+): Edges => {
+  const edges: Record<keyof Edges, string | undefined> = {
+    top: undefined,
+    right: undefined,
+    bottom: undefined,
+    left: undefined,
+  };
+  const [start, end] =
+    direction === "ltr" ? (["left", "right"] as const) : (["right", "left"] as const);
+  for (const [property, value] of style) {
+    if (property !== name && !property.startsWith(`${name}-`)) continue;
+    const parts = splitTop(value, /\s/);
+    const [first, second = first, third = first, fourth = second] = parts;
+    switch (property.slice(name.length + 1)) {
+      case "":
+        Object.assign(edges, { top: first, right: second, bottom: third, left: fourth });
+        break;
+      case "inline":
+        edges[start] = first;
+        edges[end] = second;
+        break;
+      case "block":
+        edges.top = first;
+        edges.bottom = second;
+        break;
+      case "inline-start":
+        edges[start] = value;
+        break;
+      case "inline-end":
+        edges[end] = value;
+        break;
+      case "block-start":
+      case "top":
+        edges.top = value;
+        break;
+      case "block-end":
+      case "bottom":
+        edges.bottom = value;
+        break;
+      case "left":
+      case "right":
+        edges[property.endsWith("left") ? "left" : "right"] = value;
+        break;
+    }
+  }
+  return edges;
+};
+
+const BORDER_WIDTHS: Readonly<Record<string, number>> = { thin: 1, medium: 3, thick: 5 };
+
+/** How many pixels the borders take across an element and down it. */
+export const bordersOf = (
+  style: Declarations,
+): { readonly across: number; readonly down: number } => {
+  const width = { top: 0, right: 0, bottom: 0, left: 0 };
+  const drawn = { top: false, right: false, bottom: false, left: false };
+  const sides = ["top", "right", "bottom", "left"] as const;
+  const measured = (part: string | undefined): number | undefined =>
+    BORDER_WIDTHS[part ?? ""] ?? lengthOf(part);
+  for (const [property, value] of style) {
+    const match =
+      /^border(?:-(top|right|bottom|left|inline|block)(?:-(?:start|end))?)?(?:-(width|style))?$/.exec(
+        property,
+      );
+    if (match === null) continue;
+    const [, side, part] = match;
+    const parts = splitTop(value, /\s/);
+    for (const [at, name] of sides.entries()) {
+      if (
+        side === "inline"
+          ? at % 2 === 0
+          : side === "block"
+            ? at % 2 === 1
+            : side !== undefined && side !== name
+      )
+        continue;
+      // Four values run clockwise from the top; with fewer, a side takes the one across from it.
+      const own = parts[at] ?? parts[at - 2] ?? parts[0];
+      if (part === "width") width[name] = measured(own) ?? 0;
+      else if (part === "style") drawn[name] = own !== "none" && own !== "hidden";
+      else {
+        width[name] = parts.map(measured).find((length) => length !== undefined) ?? 3;
+        drawn[name] = !/\b(?:none|hidden)\b/.test(value) && /\s|^\w+$/.test(value) && value !== "0";
+      }
+    }
+  }
+  const taken = (side: (typeof sides)[number]): number => (drawn[side] ? width[side] : 0);
+  return { across: taken("left") + taken("right"), down: taken("top") + taken("bottom") };
+};
+
 /** `gap` and its longhands in pixels; `undefined` for a length email cannot draw. */
 export const gapsOf = (
   style: Declarations,
@@ -80,7 +250,11 @@ export const gapsOf = (
   return { row, column };
 };
 
-export type Track = { readonly px: number } | { readonly fr: number } | "auto";
+export type Track =
+  | { readonly px: number }
+  | { readonly fr: number }
+  | { readonly share: number }
+  | "auto";
 
 /** The columns of a grid, or why they cannot be read. */
 export const tracksOf = (value: string | undefined): readonly Track[] | string => {
@@ -103,7 +277,7 @@ export const tracksOf = (value: string | undefined): readonly Track[] | string =
     const length = pixels(minmax);
     const share = percent(minmax);
     if (fraction !== null) tracks.push({ fr: Number(fraction[1]) });
-    else if (share !== undefined) tracks.push({ fr: share / 100 });
+    else if (share !== undefined) tracks.push({ share });
     else if (length !== undefined) tracks.push({ px: length });
     else if (["auto", "min-content", "max-content"].includes(minmax)) tracks.push("auto");
     else return `email cannot size a column as \`${part}\``;
@@ -114,28 +288,33 @@ export const tracksOf = (value: string | undefined): readonly Track[] | string =
 /** How a flex item sizes itself along its row. */
 export const flexItem = (
   style: Declarations,
-): { readonly grow: number; readonly basis: string | undefined } => {
+): { readonly grow: number; readonly shrink: number; readonly basis: string | undefined } => {
   let grow = 0;
+  let shrink = 1;
   let basis: string | undefined;
   for (const [property, value] of style) {
     if (property === "flex-grow") grow = Number(value) || 0;
+    else if (property === "flex-shrink") shrink = Number(value) || 0;
     else if (property === "flex-basis") basis = value;
     else if (property === "flex") {
       const parts = splitTop(value, /\s/);
       if (value === "none" || value === "initial") {
         grow = 0;
+        shrink = value === "none" ? 0 : 1;
         basis = "auto";
       } else if (value === "auto") {
         grow = 1;
+        shrink = 1;
         basis = "auto";
       } else {
-        grow = Number(parts[0]) || 0;
-        const last = parts.at(-1) ?? "";
-        basis = /^\d*\.?\d+$/.test(last) ? "0%" : last;
+        const factors = parts.filter((part) => /^\d*\.?\d+$/.test(part));
+        grow = Number(factors[0] ?? 1);
+        shrink = Number(factors[1] ?? 1);
+        basis = parts.find((part) => !factors.includes(part)) ?? "0%";
       }
     }
   }
-  return { grow, basis: basis === "auto" || basis === "content" ? undefined : basis };
+  return { grow, shrink, basis: basis === "auto" || basis === "content" ? undefined : basis };
 };
 
 const COLOR = /#[0-9a-f]{3,8}\b|(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^()]*\)|\b[a-z]+\b/gi;

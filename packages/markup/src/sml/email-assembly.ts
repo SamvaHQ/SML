@@ -8,6 +8,7 @@ import type {
 } from "../compiled-template";
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
 import type { BrandPlugin } from "../email/brand-plugin";
+import { conditionalClass, joinBlocks, renderConditional } from "../email/conditional";
 import type { Stylesheet } from "../email/css";
 import { mergeStylesheets } from "../email/stylesheets";
 import { emailPresentationOverrides } from "../ir/email-presentation";
@@ -98,6 +99,10 @@ export interface StyledBody {
   readonly sheet: Stylesheet;
   /** The same elements, resolved against another stylesheet. */
   readonly resolve: (sheet: Stylesheet) => CompiledNode;
+  /** The generated conditional class without the properties a pattern names, if any is left. */
+  readonly narrow: (className: string, without: RegExp) => string | undefined;
+  /** The rules about an element's place among others that the client still has to apply. */
+  readonly positional: ReadonlyMap<CompiledElement, readonly string[]>;
 }
 export type ArrangedBody = Pick<StyledBody, "body" | "styled">;
 
@@ -119,6 +124,8 @@ export interface EmailAssembly {
   readonly findings: Findings;
   readonly checks: CheckFinding[];
   readonly preheaderWithoutShell: () => void;
+  /** Settle conditional styles per element while compiling, instead of leaving them to the client. */
+  readonly settle?: boolean | undefined;
   /** Decides, from the resolved styles, how email draws a layout this language leaves to CSS. */
   readonly arrange?: ((styled: StyledBody) => ArrangedBody) | undefined;
   /** How this authoring language brings an image into the project. */
@@ -142,28 +149,48 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
     };
   };
   const sheet = mergeStylesheets(sheets);
+  const { settle } = input;
   const styled = applyStyles(input.expanded, sheet, {
+    settle,
     locate,
     report: (diagnostic) => {
       findings.items.push(diagnostic);
     },
   });
+  const conditional = new Map(styled.conditional);
   const arranged = input.arrange?.({
     body: input.body,
     styled: styled.root,
     sheet,
     resolve: (other) =>
-      applyStyles(input.expanded, other, { locate, report: () => undefined }).root,
+      applyStyles(input.expanded, other, { settle, locate, report: () => undefined }).root,
+    narrow: (className, without) => {
+      const blocks = conditional.get(className);
+      if (blocks === undefined) return className;
+      const kept = joinBlocks(
+        blocks.map(({ conditions, declarations }) => ({
+          conditions,
+          declarations: declarations.filter(([property]) => !without.test(property)),
+        })),
+      );
+      if (kept.length === 0) return undefined;
+      const name = conditionalClass(kept);
+      conditional.set(name, kept);
+      return name;
+    },
+    positional: styled.positional,
   }) ?? { body: input.body, styled: styled.root };
   const { body } = arranged;
   const expanded =
     body === input.body ? input.expanded : lowerEmailNodes([body], input.brandPlugin)[0]!;
   let root: CompiledNode = arranged.styled;
-  if (styled.headCss !== "" || styled.fontFaceCss !== "") {
+  const drawn = conditional.size === 0 ? "" : JSON.stringify(root);
+  const headCss = `${styled.headCss}${renderConditional(
+    new Map([...conditional].filter(([name]) => drawn.includes(name))),
+  )}`;
+  if (headCss !== "" || styled.fontFaceCss !== "") {
     const additions: CompiledNode[] = [
-      ...(styled.headCss === ""
-        ? []
-        : [{ el: "style", children: [styled.headCss] } satisfies CompiledElement]),
+      ...(headCss === "" ? [] : [{ el: "style", children: [headCss] } satisfies CompiledElement]),
       ...(styled.fontFaceCss === ""
         ? []
         : [
@@ -229,7 +256,7 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
     web: webPresentation(sheets, input.tailwindSheet, body),
     presentation: {
       nodes: emailPresentationOverrides(expanded, arranged.styled),
-      headCss: styled.headCss,
+      headCss,
       fontFaceCss: styled.fontFaceCss,
       brandPlugin: input.brandPlugin,
     },

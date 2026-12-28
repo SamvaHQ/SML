@@ -68,7 +68,7 @@ describe("a whole HTML document", () => {
     expect(cell).toMatch(/line-height:1\.5/);
     expect(cell).toMatch(/class="sml-email wide/);
     expect(tagOf(email.html, /<div class="card"[^>]*>/)).toMatch(/color:#123456/);
-    expect(email.html).toMatch(/@media[^{]*max-width:\s*600px[^{]*\{[^}]*\.sml-email\{/);
+    expect(email.html).toMatch(/@media[^{]*max-width:\s*600px[^{]*\{[^}]*\.sml-at-\w+\{/);
     expect(web.html).not.toMatch(/<(?:html|head|body|title|meta)\b/);
     expect(web.html).toMatch(/lang="ar"/);
     expect(JSON.stringify(web.headHints)).toMatch(/main:where\(\.sml-email\)/);
