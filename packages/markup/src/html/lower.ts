@@ -87,7 +87,12 @@ type Prop =
       readonly source: TraceSource;
       readonly callers: readonly TraceSource[];
     }
-  | { readonly kind: "value"; readonly value: CompiledValue }
+  | {
+      readonly kind: "value";
+      readonly value: CompiledValue;
+      /** The file the value starts in. */
+      readonly document: HtmlDocument;
+    }
   | { readonly kind: "flag" };
 
 interface ComponentFrame {
@@ -141,7 +146,10 @@ export const METADATA_TAGS: ReadonlySet<string> = new Set(["title", "meta", "lin
 const SHELL_TAGS: ReadonlySet<string> = new Set(["html", "head", "body", "base"]);
 const STRUCTURAL = new Set(["data-if", "data-each", "data-key"]);
 const EACH = /^([A-Za-z_][\w]*)\s+in\s+(\S+)$/;
-const URL_WITH_HOST = /^(?:https:\/\/[^/?#\s]+[/?#]|mailto:|tel:)/i;
+/** An address whose site is settled: its host has ended, and no `@` or `\` moves it elsewhere. */
+const URL_WITH_HOST = /^(?:https:\/\/[^/?#\s@\\]+[/?#]|mailto:|tel:)/i;
+/** `https://known.example@elsewhere.example` reads as one site and opens another. */
+const NAMES_USER = /^https:\/\/[^/?#]*@/i;
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /** `track-href` as the component reads it: `props.trackHref`. */
@@ -158,6 +166,23 @@ const prefixes = (path: string): readonly string[] => {
 
 const joined = (parts: readonly CompiledValue[]): CompiledValue =>
   parts.length === 0 ? "" : parts.length === 1 ? parts[0]! : { concat: parts };
+
+const pieces = (value: CompiledValue): readonly CompiledValue[] =>
+  typeof value === "object" && value !== null && "concat" in value
+    ? value.concat.flatMap(pieces)
+    : [value];
+
+/** A value with its neighboring literal pieces joined, so one written in parts reads as a whole. */
+const folded = (value: CompiledValue): CompiledValue => {
+  const parts: CompiledValue[] = [];
+  for (const piece of pieces(value)) {
+    const last = parts.at(-1);
+    if (typeof piece === "string" && typeof last === "string")
+      parts[parts.length - 1] = last + piece;
+    else parts.push(piece);
+  }
+  return joined(parts);
+};
 
 const isBlank = (nodes: readonly HtmlNode[]): boolean =>
   nodes.every(
@@ -741,18 +766,18 @@ export class HtmlLowerer {
   ): CompiledValue | undefined {
     const use = { field: "body" as const, attribute: name };
     let value: CompiledValue | undefined;
-    // The file a relative URL is written in, which a literal prop keeps from its caller.
-    let author = scope.document;
-    const written = bound ? this.directivePath(scope, attribute) : pathOf(attribute);
-    if (written !== undefined && this.missingProp(scope, written) === undefined) {
-      const prop = this.propAt(scope, written);
-      if (prop?.kind === "text") author = prop.document;
-    }
+    let author: HtmlDocument;
     if (bound) {
-      if (written === undefined) return undefined;
-      value = this.bound(scope, written, attribute, use);
-    } else value = this.value(scope, attribute.parts, use);
+      const path = this.directivePath(scope, attribute);
+      if (path === undefined) return undefined;
+      value = this.bound(scope, path, attribute, use);
+      author = this.author(scope, [{ kind: "path", path, start: 0, end: 0 }]);
+    } else {
+      value = this.value(scope, attribute.parts, use);
+      author = this.author(scope, attribute.parts);
+    }
     if (value === undefined) return undefined;
+    value = folded(value);
     const url = isUrlAttribute(element.tag, name);
     if (typeof value !== "string") {
       if (url && typeof value === "object" && value !== null && "concat" in value) {
@@ -801,6 +826,16 @@ export class HtmlLowerer {
       this.assets.add(path);
       return served;
     }
+    if (url && NAMES_USER.test(value)) {
+      this.error(
+        scope,
+        attribute,
+        "unsafe-url",
+        `The part of this ${name} before \`@\` looks like its site and is not.`,
+        "Write the address without a user name.",
+      );
+      return undefined;
+    }
     const checked = checkAttribute(element.tag, name, value, [
       locationOf(scope.document.at(attribute)),
     ]);
@@ -827,6 +862,18 @@ export class HtmlLowerer {
         span: { start: attribute.start, end: attribute.end },
       });
     return value;
+  }
+
+  /** The file a value starts in, which a relative URL is resolved from: a prop's is its caller's. */
+  private author(scope: Scope, parts: readonly ValuePart[]): HtmlDocument {
+    for (const part of parts) {
+      if (part.kind === "text") return scope.document;
+      const prop = this.propAt(scope, part.path);
+      if (prop?.kind === "text" && prop.text !== "") return prop.document;
+      if (prop?.kind === "value" && prop.value !== "") return prop.document;
+      if (prop === undefined || prop.kind === "input") return scope.document;
+    }
+    return scope.document;
   }
 
   /** The prop a path names, without recording a read. */
@@ -1020,7 +1067,8 @@ export class HtmlLowerer {
     if (text === undefined)
       return {
         kind: "value",
-        value: this.value(scope, attribute.parts, { field: "body", attribute: name }),
+        value: folded(this.value(scope, attribute.parts, { field: "body", attribute: name })),
+        document: this.author(scope, attribute.parts),
       };
     for (const part of attribute.parts) if (part.kind === "text") this.literal(scope, part);
     return {
