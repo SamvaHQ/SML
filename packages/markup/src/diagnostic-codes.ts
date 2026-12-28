@@ -428,8 +428,8 @@ export const DIAGNOSTIC_CODES = codes({
   // HTML and text entries
   "html-structure": {
     summary:
-      "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a doctype.",
-    fix: "Close each element, quote and comment where it ends, and leave out the doctype.",
+      "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a document put together out of order.",
+    fix: "Close each element, quote and comment where it ends. A whole email document is <!doctype html>, then <html> holding one <head> and one <body>.",
   },
   "binding-syntax": {
     summary: "A placeholder or directive holds something other than one input path.",
@@ -440,9 +440,18 @@ export const DIAGNOSTIC_CODES = codes({
       "A data-each, data-key or data-bind directive is not written in a form the compiler reads.",
     fix: 'Write data-each="item in order.items", data-key="item.id" or data-bind-href="order.trackingUrl".',
   },
+  "unsupported-head": {
+    summary:
+      "A document's <head> holds something no mail client honors: a script, a refresh, a remote stylesheet, or metadata of a web page.",
+    fix: 'Remove it. An entry sets <title>, <meta name="preheader">, <link rel="stylesheet"> and <style>; the compiler writes the rest.',
+  },
+  "conditional-comment": {
+    summary: "An Outlook conditional comment, which the compiled message leaves out.",
+    fix: "Remove it; the compiler writes the Outlook markup its layouts and buttons need.",
+  },
   "misplaced-metadata": {
     summary: "A title, meta or link element sits inside the content, or is not one a message uses.",
-    fix: 'Keep <title>, <meta name="preheader"> and <link rel="stylesheet"> at the top level of email.html.',
+    fix: 'Keep <title>, <meta name="preheader">, <link rel="stylesheet"> and <style> in <head>, or at the top level of an email.html without one.',
   },
   "component-scope": {
     summary: "A component reads the input directly; it sees only the props it is given.",

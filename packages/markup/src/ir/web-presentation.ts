@@ -66,7 +66,7 @@ export const webPresentation = (
     for (const rule of sheet.rules) {
       if (sheet === tailwind && defaults.has(signature(rule))) continue;
       let out: WebCssRule = {
-        selector: rule.selector,
+        selector: rule.webSelector ?? rule.selector,
         style: rule.declarations
           .filter(({ property }) => !/^mso-/i.test(property))
           .map(({ property, value, important }) => [

@@ -57,10 +57,19 @@ export class HtmlFindings {
     });
   }
 
-  /** The structural findings of a parsed file. */
-  document(document: HtmlDocument): void {
+  /** The structural findings of a parsed file. Only an email entry can be a `whole` document. */
+  document(document: HtmlDocument, options: { readonly whole?: boolean } = {}): void {
     for (const finding of document.findings)
-      this.add(document.at(finding), finding.code, finding.message, finding.fix);
+      this.add(document.at(finding), finding.code, finding.message, finding.fix, {
+        severity: finding.severity,
+      });
+    if (document.doctype !== undefined && options.whole !== true)
+      this.add(
+        document.at(document.doctype),
+        "html-structure",
+        "Only email.html can be a whole document; this file is a part of a message.",
+        "Remove the doctype.",
+      );
     this.damaged.set(document.file, document.damage);
   }
 

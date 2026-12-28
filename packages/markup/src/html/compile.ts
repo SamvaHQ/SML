@@ -5,7 +5,7 @@ import { resolveThemeImports } from "../email/theme-imports";
 import { transformProject } from "../email/transform";
 import type { CompileResult } from "../sml/lower-project";
 import { readHtmlEntry } from "./entry";
-import { HtmlFindings } from "./findings";
+import { HtmlFindings, locationOf } from "./findings";
 import { lowerHtmlEntry, parseHtmlEntry, textOf, type HtmlCompileOptions } from "./lower-entry";
 import { elementsOf, literalOf, type HtmlDocument } from "./parse";
 import type { TemplateTrace } from "./trace";
@@ -82,11 +82,16 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     // oxlint-disable-next-line samva/no-try-catch-or-throw -- The project transform refuses a theme or brand it cannot resolve with a typed error; its findings become this compile's.
     try {
       transformed = await transformProject(
-        Object.fromEntries(
-          Object.entries(files).filter(
-            ([path]) => path.endsWith(".css") || (isAssetPath(path) && !path.endsWith(".txt")),
+        {
+          ...Object.fromEntries(
+            Object.entries(files).filter(
+              ([path]) => path.endsWith(".css") || (isAssetPath(path) && !path.endsWith(".txt")),
+            ),
           ),
-        ),
+          ...Object.fromEntries(
+            (parsed.metadata?.blocks ?? []).map(({ path, css }) => [path, css]),
+          ),
+        },
         {
           ...options,
           tailwind:
@@ -107,7 +112,20 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
       findings.shared.items.push(...error.diagnostics);
       return failed();
     }
-    findings.shared.items.push(...transformed.diagnostics);
+    for (const diagnostic of transformed.diagnostics) {
+      const block = parsed.metadata?.blocks.find(({ path }) => diagnostic.message.includes(path));
+      if (block === undefined) findings.shared.items.push(diagnostic);
+      // Reading the block reported these where they are written.
+      else if (!["css-import-unresolved", "css-parse-error"].includes(diagnostic.code)) {
+        const { document, element } = block;
+        findings.shared.items.push({
+          ...diagnostic,
+          message: diagnostic.message.replaceAll(block.path, `The <style> in ${document.file}`),
+          origins: [locationOf(document.at(element))],
+          span: { start: element.start, end: element.openEnd },
+        });
+      }
+    }
   }
   const addressed = new Map(
     (transformed?.assets ?? []).map((asset): readonly [string, AssetEntry] => [asset.path, asset]),

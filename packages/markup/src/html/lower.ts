@@ -25,8 +25,10 @@ import {
   type Shape,
 } from "../prepare/shape";
 import { didYouMean } from "../sml/suggest";
+import { METADATA_TAGS, SHELL_TAGS } from "./document";
 import { locationOf, type HtmlFindings } from "./findings";
 import {
+  blankNode,
   elementsOf,
   isInputPath,
   literalOf,
@@ -170,9 +172,6 @@ export interface LowerHtmlOptions {
 
 const MAX_DEPTH = 24;
 const PRIVATE_USE = /[\uE000-\uE003]/;
-/** Metadata an entry writes once, outside its content. */
-export const METADATA_TAGS: ReadonlySet<string> = new Set(["title", "meta", "link"]);
-const SHELL_TAGS: ReadonlySet<string> = new Set(["html", "head", "body", "base"]);
 /** Attributes that place an element rather than belong to it. */
 export const STRUCTURAL: ReadonlySet<string> = new Set(["data-if", "data-each", "data-key"]);
 const EACH = /^([A-Za-z_][\w]*)\s+in\s+(\S+)$/;
@@ -223,13 +222,6 @@ const folded = (value: CompiledValue): CompiledValue => {
   }
   return joined(parts);
 };
-
-const isBlank = (nodes: readonly HtmlNode[]): boolean =>
-  nodes.every(
-    (node) =>
-      node.kind === "text" &&
-      node.parts.every((part) => part.kind === "text" && part.text.trim() === ""),
-  );
 
 /** The `props.*` names a component file reads, in the order it reads them. */
 const declaredProps = (document: HtmlDocument): readonly string[] => {
@@ -844,8 +836,8 @@ export class HtmlLowerer {
         scope,
         element,
         "misplaced-metadata",
-        `<${tag}> describes the message, so it sits at the top of email.html and not inside its content.`,
-        `Move <${tag}> to the top level of the entry.`,
+        `<${tag}> describes the message, so it sits in the <head> of email.html and not inside its content.`,
+        `Move <${tag}> to <head>, or to the top level of an entry without one.`,
       );
       return [];
     }
@@ -856,12 +848,14 @@ export class HtmlLowerer {
         { start: element.start, end: element.openEnd },
         "unsupported-element",
         SHELL_TAGS.has(tag)
-          ? `The compiler writes <${tag}>; an entry holds the message only.`
-          : `<${tag}> is not part of the supported email vocabulary.`,
-        SHELL_TAGS.has(tag)
-          ? "Remove it and keep its content."
+          ? `<${tag}> belongs to the document around the message, and this is inside it.`
           : tag === "style"
-            ? 'Move the rules to theme.css, or to a stylesheet named by <link rel="stylesheet" href="./styles.css">.'
+            ? "A stylesheet applies to the whole message, so <style> does not sit inside its content."
+            : `<${tag}> is not part of the supported email vocabulary.`,
+        SHELL_TAGS.has(tag)
+          ? "Remove it and keep its content. Only email.html holds a whole document."
+          : tag === "style"
+            ? "Move it to <head>, or to the top level of this file."
             : `Use an element such as div, p, h1, a, img or table. A component's name has a hyphen, as in components/my-${tag}.html.`,
       );
       return [];
@@ -1129,7 +1123,7 @@ export class HtmlLowerer {
       );
       return [];
     }
-    return isBlank(component.slot.nodes)
+    return component.slot.nodes.every(blankNode)
       ? this.content(element.children, scope)
       : this.content(component.slot.nodes, {
           ...component.slot.scope,
@@ -1199,7 +1193,7 @@ export class HtmlLowerer {
         "This component has two slots, so its caller's content would appear twice.",
         "Keep one <slot></slot>.",
       );
-    if (slots.length === 0 && !isBlank(element.children))
+    if (slots.length === 0 && !element.children.every(blankNode))
       this.error(
         scope,
         element,
@@ -1207,7 +1201,9 @@ export class HtmlLowerer {
         `<${tag}> has no <slot>, so the content written here would disappear.`,
         `Add <slot></slot> to ${path}, or remove the content.`,
       );
-    return this.content(document.children, {
+    // The component's own stylesheet is part of the message's, not of its content.
+    const shown = document.children.filter((node) => node.kind === "text" || node.tag !== "style");
+    return this.content(shown, {
       document,
       component: {
         tag,

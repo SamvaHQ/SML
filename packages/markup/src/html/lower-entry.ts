@@ -5,13 +5,13 @@ import type {
   CompiledTemplate,
   CompiledValue,
 } from "../compiled-template";
-import type { DiagnosticCode } from "../diagnostic-codes";
 import { buildLineMap, lineColumn } from "../diagnostic-model";
 import type { TemplateDiagnostic } from "../email/diagnostics";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
-import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
+import { projectDirectory } from "../email/theme-imports";
 import type { transformProject, TransformOptions } from "../email/transform";
 import { isObject } from "../internal/guards";
+import type { SemanticProp } from "../ir/nodes";
 import { mapSources } from "../ir/sources";
 import { lowerEmailNodes } from "../lower/email";
 import { lowerPreparation, type LoweredPreparation } from "../prepare/lower";
@@ -21,19 +21,14 @@ import { assembleEmail, reportChecks } from "../sml/email-assembly";
 import { TEMPLATE_ID_PATTERN } from "../template";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
 import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
+import { componentStyles, readEmailDocument, type EmailMetadata, type ReportAt } from "./document";
 import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
 import { HtmlFindings } from "./findings";
-import { entryScope, HtmlLowerer, METADATA_TAGS } from "./lower";
-import {
-  elementsOf,
-  literalOf,
-  parseHtml,
-  type HtmlAttribute,
-  type HtmlDocument,
-  type HtmlElement,
-  type HtmlNode,
-} from "./parse";
+import { entryScope, HtmlLowerer } from "./lower";
+import { elementsOf, literalOf, parseHtml, type HtmlAttribute, type HtmlDocument } from "./parse";
 import { describeProblem, exampleKind, inferSchema, inputProblems, problemSite } from "./schema";
+import { documentStylesheet } from "./shell-css";
+import { readInlineStyle } from "./style";
 import { joinPieces, oneLine } from "./text";
 import type { TemplateTrace, TraceLoop, TraceNode, TracePreparation, TraceSource } from "./trace";
 import { collapseWhitespace } from "./whitespace";
@@ -82,113 +77,6 @@ const reachableComponents = (
       queue.push(component);
     }
   return found;
-};
-
-interface Metadata {
-  readonly title: HtmlElement | undefined;
-  readonly preheader: HtmlAttribute | undefined;
-  readonly stylesheets: readonly string[];
-  readonly content: readonly HtmlNode[];
-}
-
-/** Separate what describes an email from what it shows. */
-const readMetadata = (
-  document: HtmlDocument,
-  files: ProjectFiles,
-  findings: HtmlFindings,
-  lenient: boolean,
-): Metadata => {
-  let title: HtmlElement | undefined;
-  let preheader: HtmlAttribute | undefined;
-  const stylesheets: string[] = [];
-  const report = (
-    range: { readonly start: number; readonly end: number },
-    code: DiagnosticCode,
-    message: string,
-    fix: string,
-  ): void => findings.add(document.at(range), code, message, fix);
-  const take = (element: HtmlElement): void => {
-    const attribute = (name: string) => element.attributes.find((item) => item.name === name);
-    const literal = (name: string): string | undefined => {
-      const found = attribute(name);
-      return found === undefined ? undefined : literalOf(found);
-    };
-    const allowed = { title: [], meta: ["name", "content"], link: ["rel", "href"] }[element.tag];
-    for (const item of element.attributes)
-      if (allowed !== undefined && !(allowed as readonly string[]).includes(item.name))
-        report(
-          item,
-          "unsupported-attribute",
-          `<${element.tag}> does not take \`${item.name}\` here.`,
-          "Remove it.",
-        );
-    if (element.tag === "title") {
-      if (title === undefined) title = element;
-      else
-        report(element, "misplaced-metadata", "The email has two subjects.", "Keep one <title>.");
-      return;
-    }
-    if (element.tag === "meta") {
-      if (literal("name") !== "preheader")
-        report(
-          element,
-          "misplaced-metadata",
-          'The compiler writes the document\'s metadata; an entry sets only <meta name="preheader">.',
-          "Remove it.",
-        );
-      else if (preheader !== undefined)
-        report(
-          element,
-          "misplaced-metadata",
-          "The email has two preheaders.",
-          'Keep one <meta name="preheader">.',
-        );
-      else {
-        preheader = attribute("content");
-        if (preheader === undefined)
-          report(
-            element,
-            "missing-attribute",
-            "The preheader has no text.",
-            'Write <meta name="preheader" content="…">.',
-          );
-      }
-      return;
-    }
-    const href = attribute("href");
-    const reference = literal("href");
-    if (literal("rel") !== "stylesheet" || href === undefined || reference === undefined) {
-      report(
-        element,
-        "misplaced-metadata",
-        "A <link> names one of the project's stylesheets.",
-        'Write <link rel="stylesheet" href="./styles.css">.',
-      );
-      return;
-    }
-    const path = resolveFromDirectory(projectDirectory(document.file), reference);
-    if (path?.endsWith(".css") === true && Object.hasOwn(files, path)) stylesheets.push(path);
-    else if (!lenient)
-      report(
-        href,
-        "unresolved-asset",
-        `\`${reference}\` is not a stylesheet in the project.`,
-        "Name a .css file by its path from this file.",
-      );
-  };
-  const content = document.children.filter((node) => {
-    if (node.kind !== "element" || !METADATA_TAGS.has(node.tag)) return true;
-    take(node);
-    return false;
-  });
-  if (title === undefined)
-    report(
-      { start: 0, end: 0 },
-      "missing-subject",
-      "The email has no subject.",
-      "Add <title>Order {{ order.number }} has shipped</title> at the top.",
-    );
-  return { title, preheader, stylesheets, content };
 };
 
 interface Examples {
@@ -262,8 +150,43 @@ interface EntryInputs {
 interface ParsedEntry {
   readonly document: HtmlDocument;
   readonly components: ReadonlyMap<string, HtmlDocument>;
-  readonly metadata: Metadata | undefined;
+  readonly metadata: EmailMetadata | undefined;
 }
+
+/** What the author set on the document itself, as the props of the element that stands for it. */
+const documentProps = (
+  { lang, dir, body }: EmailMetadata,
+  document: HtmlDocument,
+  findings: HtmlFindings,
+): Readonly<Record<string, SemanticProp>> => {
+  const literal = (attribute: HtmlAttribute | undefined): string | undefined => {
+    const value = attribute === undefined ? undefined : literalOf(attribute)?.trim();
+    return value === "" ? undefined : value;
+  };
+  const own = (name: string) => body?.attributes.find((attribute) => attribute.name === name);
+  const styled = own("style");
+  const style =
+    styled === undefined
+      ? undefined
+      : readInlineStyle(literalOf(styled) ?? "", (message) =>
+          findings.add(
+            document.at(styled),
+            "invalid-style",
+            message,
+            "Write property: value pairs.",
+          ),
+        );
+  const props = {
+    lang: literal(lang),
+    dir: literal(dir)?.toLowerCase(),
+    className: literal(own("class"))?.replace(/\s+/g, " "),
+    backgroundColor: literal(own("bgcolor")),
+  };
+  return {
+    ...Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined)),
+    ...(Array.isArray(style) ? { style: { object: Object.fromEntries(style) } } : {}),
+  };
+};
 
 export const lowerHtmlEntry = (
   options: Omit<HtmlCompileOptions, "assetBase"> & { readonly assetBase?: string | undefined },
@@ -357,7 +280,7 @@ export const lowerHtmlEntry = (
     }
     const src = lowerer.stamp(
       "document",
-      document.at({ start: 0, end: document.source.length }),
+      document.at(metadata.body ?? { start: 0, end: document.source.length }),
       scope,
     );
     const content = collapseWhitespace(lowerer.content(metadata.content, scope));
@@ -366,12 +289,17 @@ export const lowerHtmlEntry = (
         document.at({ start: 0, end: document.source.length }),
         "missing-body",
         "The email shows nothing.",
-        "Add the content under the metadata.",
+        metadata.body === undefined
+          ? "Add the content under the metadata."
+          : "Add the content to <body>.",
       );
     body = place({
       type: "component",
       name: "Email",
-      props: { ...(subject === undefined ? {} : { title: subject }) },
+      props: {
+        ...(subject === undefined ? {} : { title: subject }),
+        ...documentProps(metadata, document, findings),
+      },
       children: content,
       src,
     });
@@ -428,7 +356,7 @@ export const lowerHtmlEntry = (
       expanded: lowerEmailNodes([body], brandPlugin)[0]!,
       sheets: (metadata?.stylesheets ?? []).flatMap((path) => {
         const sheet = stylesheets.get(path);
-        return sheet === undefined ? [] : [sheet];
+        return sheet === undefined ? [] : [documentStylesheet(sheet)];
       }),
       tailwindSheet,
       sources,
@@ -491,11 +419,29 @@ export const parseHtmlEntry = (
     };
   }
   const document = parseHtml(path, source);
-  findings.document(document);
+  findings.document(document, { whole: channel === "email" });
   if (channel === "whatsapp") return { document, components: new Map(), metadata: undefined };
   const components = reachableComponents(document, files);
   for (const component of components.values()) findings.document(component);
-  return { document, components, metadata: readMetadata(document, files, findings, lenient) };
+  const report: ReportAt = (where, range, code, message, fix, severity) =>
+    findings.add(where.at(range), code, message, fix, { severity });
+  const shared = [...components.values()].flatMap((component) =>
+    componentStyles(component, report),
+  );
+  const metadata = readEmailDocument(
+    document,
+    lenient ? undefined : (name) => Object.hasOwn(files, name),
+    report,
+  );
+  return {
+    document,
+    components,
+    metadata: {
+      ...metadata,
+      blocks: [...shared, ...metadata.blocks],
+      stylesheets: [...shared.map((block) => block.path), ...metadata.stylesheets],
+    },
+  };
 };
 
 /** The structural findings of an entry or a component, without its stylesheets or assets. */

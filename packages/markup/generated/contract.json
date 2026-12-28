@@ -1587,6 +1587,11 @@
       "fix": "Read props.name in the component and pass data-bind-name where it is used."
     },
     {
+      "code": "conditional-comment",
+      "summary": "An Outlook conditional comment, which the compiled message leaves out.",
+      "fix": "Remove it; the compiler writes the Outlook markup its layouts and buttons need."
+    },
+    {
       "code": "css-conditional-variable",
       "summary": "A custom property is redefined inside a conditional at-rule.",
       "fix": "Keep the override on a class rule."
@@ -1709,8 +1714,8 @@
     },
     {
       "code": "html-structure",
-      "summary": "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a doctype.",
-      "fix": "Close each element, quote and comment where it ends, and leave out the doctype."
+      "summary": "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a document put together out of order.",
+      "fix": "Close each element, quote and comment where it ends. A whole email document is <!doctype html>, then <html> holding one <head> and one <body>."
     },
     {
       "code": "invalid-asset-base",
@@ -1882,7 +1887,7 @@
     {
       "code": "misplaced-metadata",
       "summary": "A title, meta or link element sits inside the content, or is not one a message uses.",
-      "fix": "Keep <title>, <meta name=\"preheader\"> and <link rel=\"stylesheet\"> at the top level of email.html."
+      "fix": "Keep <title>, <meta name=\"preheader\">, <link rel=\"stylesheet\"> and <style> in <head>, or at the top level of an email.html without one."
     },
     {
       "code": "missing-attribute",
@@ -2111,6 +2116,11 @@
       "code": "unsupported-element",
       "summary": "An element outside the supported email vocabulary.",
       "fix": "Use an element from the contract's element table."
+    },
+    {
+      "code": "unsupported-head",
+      "summary": "A document's <head> holds something no mail client honors: a script, a refresh, a remote stylesheet, or metadata of a web page.",
+      "fix": "Remove it. An entry sets <title>, <meta name=\"preheader\">, <link rel=\"stylesheet\"> and <style>; the compiler writes the rest."
     },
     {
       "code": "unsupported-pattern",

@@ -426,7 +426,7 @@ const METADATA_REFUSALS: readonly Refusal[] = [
   {
     name: "another meta",
     files: note('<meta name="viewport" content="x">\n<p>x</p>'),
-    code: "misplaced-metadata",
+    code: "unsupported-head",
     slice: '<meta name="viewport" content="x">',
   },
   {
@@ -524,20 +524,20 @@ const ELEMENT_REFUSALS: readonly Refusal[] = [
   },
   {
     name: "a script",
-    files: note("<script>if (a < b) {}</script>"),
+    files: note("<div><script>if (a < b) {}</script></div>"),
     code: "unsupported-element",
     slice: "<script>",
   },
   {
-    name: "a style element",
-    files: note("<style>p { color: red }</style>\n<p>x</p>"),
+    name: "a style element inside the content",
+    files: note("<div><style>p { color: red }</style><p>x</p></div>"),
     code: "unsupported-element",
     slice: "<style>",
-    fix: /theme\.css/,
+    fix: /<head>/,
   },
   {
     name: "a document shell element",
-    files: note("<body><p>x</p></body>"),
+    files: note("<div><body><p>x</p></body></div>"),
     code: "unsupported-element",
     slice: "<body>",
   },

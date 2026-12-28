@@ -189,7 +189,7 @@ describe("parseHtml damage", () => {
   it("accepts markup that is unusual and complete", () => {
     for (const source of [
       "<!-- a -- b > c --><p>x</p>",
-      "<!----><!--[if mso]>x<![endif]--><!--[if !mso]><!--><p>x</p><!--<![endif]-->",
+      "<!----><!--[if !mso]><!--><p>x</p><!--<![endif]-->",
       "<p>1 < 2 & 3 <4</p>",
       `<a href=https://example.com/?a=b title="it's > <b>">x</a>`,
       "<p\n  title = 'a'\n>x</p\n>",
@@ -248,11 +248,11 @@ const STRUCTURE: readonly Refusal[] = [
     message: /ignores the slash/,
   },
   {
-    name: "a doctype",
-    source: "<!doctype html>\n<p>x</p>",
+    name: "a doctype after the content",
+    source: "<p>x</p>\n<!doctype html>",
     code: "html-structure",
     slice: "<!doctype html>",
-    message: /doctype/,
+    message: /doctype comes once/,
   },
 ];
 
@@ -266,6 +266,22 @@ describe("parseHtml structure findings", () => {
       expect(findings[0]!.fix).not.toBe("");
       expect(slices(refusal.source, findings[0]!)).toBe(refusal.slice);
     });
+
+  it("reads the doctype of a whole document, and warns of markup only Outlook sees", () => {
+    const source = "<!doctype html>\n<!--[if mso]><b>x</b><![endif]-->\n<p>x</p>";
+    const { doctype, findings } = parse(source);
+    expect(slices(source, doctype!)).toBe("<!doctype html>");
+    expect(findings).toMatchObject([{ code: "conditional-comment", severity: "warning" }]);
+  });
+
+  it("reads a style element as CSS, where braces and ampersands are its own", () => {
+    const source = "<style>@media print{p{color:red}}\na&b{}</style>";
+    const { children, findings } = parse(source);
+    expect(findings).toEqual([]);
+    expect(children).toMatchObject([
+      { tag: "style", children: [{ parts: [{ text: "@media print{p{color:red}}\na&b{}" }] }] },
+    ]);
+  });
 
   it("accepts a self-closed void element", () => {
     expect(parse("<p>a<br/>b<hr /></p>").findings).toEqual([]);

@@ -24,6 +24,8 @@ export type Specificity = readonly [number, number, number];
 export interface CssRule {
   /** Exactly one selector; a selector list is split into one rule each. */
   readonly selector: string;
+  /** The selector a web page needs instead, when its document differs from the email's. */
+  readonly webSelector?: string | undefined;
   /** Decoded class identifiers mentioned by this selector, including nested pseudo selectors. */
   readonly classes: readonly string[];
   readonly specificity: Specificity;

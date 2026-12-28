@@ -13,8 +13,10 @@ import { WHATSAPP_CATEGORIES } from "../channel-specs";
 import { buildLineMap } from "../diagnostic-model";
 import type { SourceElement, SourceProperty, SourceRange, SourceReplacement } from "../source-edit";
 import type { JsxSourceLocation } from "../source-locations";
-import { METADATA_TAGS, STRUCTURAL } from "./lower";
+import { METADATA_TAGS, SHELL_TAGS } from "./document";
+import { STRUCTURAL } from "./lower";
 import {
+  blankNode,
   literalOf,
   parseHtml,
   plainText,
@@ -51,6 +53,10 @@ export const encodeText = (value: string): string =>
 /** Literal text as the inside of a quoted attribute. */
 export const encodeAttribute = (value: string, quote: string): string =>
   encodeText(value).replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
+
+/** Whether an element is part of what the message shows, and so can move, be copied or go. */
+const isContent = (element: HtmlElement): boolean =>
+  !METADATA_TAGS.has(element.tag) && !SHELL_TAGS.has(element.tag) && element.tag !== "style";
 
 /** The characters around an attribute value, or `undefined` for an unquoted one. */
 const quoteBefore = (source: string, start: number): string | undefined => {
@@ -103,10 +109,6 @@ const attributeProperty = (attribute: HtmlAttribute): SourceProperty | undefined
   };
 };
 
-const blankText = (node: HtmlNode): boolean =>
-  node.kind === "text" &&
-  node.parts.every((part) => part.kind === "text" && part.text.trim() === "");
-
 /** The component calls in a file, each as its tag, the props it passes and whether it holds content. */
 const callsIn = (
   nodes: readonly HtmlNode[],
@@ -120,7 +122,7 @@ const callsIn = (
       .filter((name) => !STRUCTURAL.has(name))
       .toSorted()
       .join(" ");
-    return [{ tag: node.tag, props, filled: !node.children.every(blankText) }, ...inside];
+    return [{ tag: node.tag, props, filled: !node.children.every(blankNode) }, ...inside];
   });
 
 /**
@@ -196,9 +198,9 @@ export const inspectHtmlElement = (
       if (node.start !== offset) return find(node.children);
       const sibling = (step: 1 | -1): SourceRange | null => {
         let at = index + step;
-        while (nodes[at] !== undefined && blankText(nodes[at]!)) at += step;
+        while (nodes[at] !== undefined && blankNode(nodes[at]!)) at += step;
         const found = nodes[at];
-        return found?.kind === "element" && !METADATA_TAGS.has(found.tag)
+        return found?.kind === "element" && isContent(found)
           ? { start: found.start, end: found.end }
           : null;
       };
@@ -215,7 +217,7 @@ export const inspectHtmlElement = (
           ...node.attributes.flatMap((attribute) => attributeProperty(attribute) ?? []),
           ...textProperties(source, node),
         ],
-        structural: !METADATA_TAGS.has(node.tag),
+        structural: isContent(node),
         previous: sibling(-1),
         next: sibling(1),
         language: "html",
