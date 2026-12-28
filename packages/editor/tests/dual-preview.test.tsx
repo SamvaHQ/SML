@@ -316,7 +316,7 @@ describe("Email differences", () => {
   it("says the two match when nothing differs", async () => {
     const view = await mount();
     expect(view.getByTestId("checks.email-differences.empty").textContent).toBe(
-      "This looks the same in email and on the web.",
+      "The compiler found no differences. Email apps may still render this differently.",
     );
     await toWeb(view);
     expect(view.queryByTestId("preview-bar.differences")).toBeNull();

@@ -109,6 +109,6 @@ test("switching targets preserves authored source and shows the host's email dif
   await expect(page.getByTestId("checks.report")).toContainText("caniemail/border-radius");
   await page.getByTestId("checks.report.close").click();
   await expect(page.getByTestId("checks.email-differences.empty")).toHaveText(
-    "This looks the same in email and on the web.",
+    "The compiler found no differences. Email apps may still render this differently.",
   );
 });

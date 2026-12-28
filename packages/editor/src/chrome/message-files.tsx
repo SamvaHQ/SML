@@ -75,19 +75,19 @@ export function MessageFiles({ message }: { readonly message: MessageSource }) {
       </p>
       <FileGroup
         title="This message"
-        note="Its words and order."
+        note="Edit the text and structure here."
         message={message}
         files={[entry, ...text.filter((file) => file.endsWith("/prepare.js"))]}
       />
       <FileGroup
         title="Shared"
-        note="Change the look or a part here once, and every message that uses it follows."
+        note="Changes here affect every message that uses these files."
         message={message}
         files={text.filter((file) => file.endsWith(".css") || file.startsWith("components/"))}
       />
       <FileGroup
         title="Example"
-        note="Stands in for what your app sends."
+        note="Sample data from your app."
         message={message}
         files={shown === undefined ? [] : [shown]}
       />

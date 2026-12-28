@@ -55,6 +55,46 @@ test("every example, and a longer order nobody wrote down, fits at every width",
         expect(await sweep(page, html(compiled, input), WIDTHS), `${id} ${name}`).toEqual({});
 });
 
+/** One product code with nowhere to wrap, as a shop's own data can hold. */
+const UNBROKEN = "UltralightExpeditionPack_2026_Spring_Replacement";
+
+for (const id of ["shipped", "order-confirmed"])
+  test(`a product name with nowhere to wrap leaves the price and the button of ${id} on screen`, async ({
+    page,
+  }) => {
+    const entry = project.catalog.templates.find(
+      (item) => item.entryPath === `templates/${id}/email.html`,
+    )!;
+    const given = entry.fixtures["standard"] as {
+      readonly order: { readonly items: readonly { readonly name: string }[] };
+    };
+    const [first, ...rest] = given.order.items;
+    const input = {
+      ...given,
+      order: { ...given.order, items: [{ ...first, name: UNBROKEN }, ...rest] },
+    };
+    expect(await sweep(page, html(entry.compiled, input), WIDTHS)).toEqual({});
+    for (const width of [320, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByText(UNBROKEN)).toBeVisible();
+      for (const part of [page.locator(".item-price").first(), page.locator(".action a")]) {
+        const box = (await part.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      // The price is one line beside the name, however many lines that takes.
+      const lines = await page
+        .locator(".item-price")
+        .first()
+        .evaluate((cell) => {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          return range.getClientRects().length;
+        });
+      expect(lines).toBe(1);
+    }
+  });
+
 test("the sweep catches spacing that ends one pixel before the widest phone needs it", async ({
   page,
 }) => {

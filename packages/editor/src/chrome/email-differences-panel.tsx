@@ -52,7 +52,7 @@ export function EmailDifferences(props: PartProps<"section", EmailDifferencesSta
                 data-testid="checks.email-differences.empty"
                 className="text-muted-foreground text-xs"
               >
-                This looks the same in email and on the web.
+                The compiler found no differences. Email apps may still render this differently.
               </p>
             ) : (
               <ul className="border-border-subtle divide-border-subtle divide-y rounded-md border">

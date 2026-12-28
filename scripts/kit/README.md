@@ -1,4 +1,4 @@
-# Samva templates: local test kit
+# SML local test kit
 
 Version `{{version}}`, packed from commit `{{commit}}` ({{tree}}).
 

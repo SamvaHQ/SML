@@ -46,10 +46,15 @@
   display: none;
 }
 
+/*
+ * A word longer than a phone is wide, such as a product code, breaks instead of widening the email.
+ * Gmail reads this property and not overflow-wrap.
+ */
 .content {
   font-size: 16px;
   line-height: 26px;
   color: var(--color-foreground);
+  word-break: break-word;
 }
 
 .content h1 {
@@ -91,7 +96,7 @@
   vertical-align: top;
 }
 
-/* The name gives way first: it wraps between words, and the price keeps its line. */
+/* The name gives way first: it wraps, and the price keeps its line. */
 .item-price {
   padding-left: 16px;
   white-space: nowrap;
