@@ -18,12 +18,12 @@ export type WhatsAppCategory = (typeof WHATSAPP_CATEGORIES)[number];
 /** The header kinds `<WhatsApp.Header type>` accepts. */
 export type WhatsAppHeaderType = (typeof WHATSAPP_HEADER_TYPES)[number];
 
-/** Meta's published limits for a WhatsApp template. */
+/** Meta's published limits for a WhatsApp template. Narrower ones for one form are in `whatsapp/rules`. */
 export const WHATSAPP_LIMITS = {
   header: 60,
   body: 1024,
   footer: 60,
-  buttonText: 25,
+  buttonText: 40,
   urlButtons: 2,
   phoneButtons: 1,
   quickReplies: 10,

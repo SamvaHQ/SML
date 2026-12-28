@@ -1,8 +1,9 @@
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
 import type { CompiledNode, CompiledValue } from "./compiled-template";
+import type { CompiledWhatsAppText } from "./whatsapp/message";
 
-// Meta registers a template with positional placeholders (`{{1}}`) and a send supplies one
-// parameter per placeholder. This derives both from the IR of a text part.
+// Meta registers a template with placeholders (`{{1}}`) and a send supplies one parameter per
+// placeholder. This derives both from the IR of a text part.
 
 export interface WhatsAppTemplateText {
   /** The registration text: literal pieces with `{{n}}` where a value is read at send time. */
@@ -11,54 +12,46 @@ export interface WhatsAppTemplateText {
   readonly params: readonly CompiledValue[];
 }
 
-const isConcat = (value: CompiledValue): value is { readonly concat: readonly CompiledValue[] } =>
-  typeof value === "object" && value !== null && "concat" in value;
-
 /**
- * Number the non-literal values of a header, body or footer in order of first appearance. A value
- * that appears twice (by JSON identity) shares its placeholder. Text pieces stay literal.
+ * The literal text and the variables of a header, body or footer, or `undefined` for a part that
+ * holds structure Meta cannot register. Variables are numbered in order of first appearance; a
+ * value that appears twice (by JSON identity) keeps its number.
  */
-export const whatsappTemplate = (part: readonly CompiledNode[]): WhatsAppTemplateText => {
-  const params: CompiledValue[] = [];
+export const whatsappText = (part: readonly CompiledNode[]): CompiledWhatsAppText | undefined => {
+  const pieces: CompiledWhatsAppText[number][] = [];
   const keys: string[] = [];
-  let template = "";
-  const visit = (node: CompiledNode): void => {
-    if (node === null || typeof node === "boolean") return;
-    if (typeof node === "string") {
-      template += node;
-      return;
+  const visit = (node: CompiledNode): boolean => {
+    if (node === null || typeof node === "boolean") return true;
+    if (typeof node === "string" || typeof node === "number") {
+      pieces.push(String(node));
+      return true;
     }
-    if (typeof node === "number") {
-      template += String(node);
-      return;
-    }
-    if (typeof node === "object" && isConcat(node as CompiledValue)) {
-      for (const inner of (node as { readonly concat: readonly CompiledValue[] }).concat)
-        visit(inner);
-      return;
-    }
-    if (typeof node === "object" && ("el" in node || "each" in node || "raw" in node)) {
-      // oxlint-disable-next-line samva/no-try-catch-or-throw, samva/no-error-constructor -- The compiler refuses structure in a text part before this runs; reaching it is a caller bug.
-      throw new TypeError("A WhatsApp text part holds text and values only.");
-    }
-    if (
-      typeof node === "object" &&
-      "if" in node &&
-      Array.isArray((node as { then?: unknown }).then)
-    ) {
-      // oxlint-disable-next-line samva/no-try-catch-or-throw, samva/no-error-constructor -- Same contract as above.
-      throw new TypeError("A WhatsApp text part cannot branch.");
-    }
-    const value = node as CompiledValue;
-    const key = JSON.stringify(value);
+    if ("concat" in node) return node.concat.every(visit);
+    if ("el" in node || "each" in node || "raw" in node || "type" in node || "preheader" in node)
+      return false;
+    if ("if" in node && Array.isArray(node.then)) return false;
+    const key = JSON.stringify(node);
     let index = keys.indexOf(key);
-    if (index < 0) {
-      index = keys.length;
-      keys.push(key);
-      params.push(value);
-    }
-    template += `{{${index + 1}}}`;
+    if (index < 0) index = keys.push(key) - 1;
+    pieces.push({ variable: String(index + 1), value: node as CompiledValue });
+    return true;
   };
-  for (const node of part) visit(node);
-  return { template, params };
+  return part.every(visit) ? pieces : undefined;
+};
+
+/** The placeholder text of a part Meta can register, and the value behind each placeholder. */
+export const whatsappTemplate = (part: readonly CompiledNode[]): WhatsAppTemplateText => {
+  const pieces = whatsappText(part);
+  if (pieces === undefined)
+    // oxlint-disable-next-line samva/no-try-catch-or-throw, samva/no-error-constructor -- The compiler refuses structure in a text part before this runs; reaching it is a caller bug.
+    throw new TypeError("A WhatsApp text part holds text and values only, and cannot branch.");
+  const params = new Map<string, CompiledValue>();
+  const template = pieces
+    .map((piece) => {
+      if (typeof piece === "string") return piece;
+      params.set(piece.variable, piece.value);
+      return `{{${piece.variable}}}`;
+    })
+    .join("");
+  return { template, params: [...params.values()] };
 };

@@ -26,6 +26,11 @@ import {
   THEME_COLORS,
   THEME_TOKENS,
 } from "../src/theme-css";
+import { WHATSAPP_DEFERRALS } from "../src/whatsapp/deferrals";
+import { WHATSAPP_ELEMENTS } from "../src/whatsapp/html/grammar";
+import { REVIEW_FILE } from "../src/whatsapp/review";
+import { WHATSAPP_RULES_SNAPSHOT } from "../src/whatsapp/rules";
+import { WHATSAPP_SUPPORT } from "../src/whatsapp/support";
 
 // `generated/contract.json` and `generated/reference.md` are written from the modules that own
 // each fact: interface declarations for component props and formatters, the profile table, the
@@ -265,6 +270,14 @@ const contract = {
       categories: WHATSAPP_CATEGORIES,
       attributes: WHATSAPP_ATTRIBUTES,
       headerTypes: WHATSAPP_HEADER_TYPES,
+      html: {
+        entry: "whatsapp.html",
+        reviewFile: REVIEW_FILE,
+        rules: WHATSAPP_RULES_SNAPSHOT,
+        elements: WHATSAPP_ELEMENTS,
+        support: WHATSAPP_SUPPORT,
+        deferrals: WHATSAPP_DEFERRALS,
+      },
     },
   },
   diagnostics,
@@ -284,6 +297,8 @@ const table = (headers: string[], rows: string[][]) =>
     ...rows.map((row) => `| ${row.map((cell) => cell.replaceAll("|", "\\|")).join(" | ")} |`),
   ].join("\n");
 
+/** Prose with the WhatsApp elements it names set as code. */
+const tagged = (text: string): string => text.replace(/<wa-[a-z-]+>/g, "`$&`");
 const code = (value: string) => (value.includes("`") ? `\`\` ${value} \`\`` : `\`${value}\``);
 
 const reference = `# Template authoring reference
@@ -430,6 +445,71 @@ ${Object.entries(EMAIL_ELEMENTS)
 Global attributes: ${Object.keys(EMAIL_GLOBAL_ATTRIBUTES)
   .map((name) => code(name))
   .join(", ")}.
+
+## WhatsApp entries
+
+\`whatsapp.html\` holds one \`<wa-template>\` or one \`<wa-authentication>\`. It is checked against what
+Meta documented on ${WHATSAPP_RULES_SNAPSHOT}. Whether a host or an account can send a form is theirs to say.
+
+- Meta registers the words once, so nothing in them branches. A placeholder reads one input field.
+- \`${REVIEW_FILE}\` beside the entry holds the examples Meta reviews, shaped like the input. It is
+  neither a preview example nor a send, and only an edit to it changes what is submitted. Use
+  invented data.
+- A code and a product id are text: send \`"048291"\`, not \`48291\`.
+- Keep the quick replies together, before or after every other button.
+
+### Elements
+
+${Object.entries(WHATSAPP_ELEMENTS)
+  .map(([tag, spec]) => {
+    const attributes = Object.entries(spec.attributes);
+    return `- ${code(`<${tag}>`)}: ${tagged(spec.summary)} Content: ${tagged(spec.content)}${attributes
+      .map(
+        ([name, attribute]) =>
+          `\n  - ${code(name)}${"required" in attribute ? " (required)" : ""}, ${attribute.kind}: ${tagged(attribute.summary)} ${code(attribute.example)}`,
+      )
+      .join("")}`;
+  })
+  .join("\n")}
+
+### Forms
+
+${table(
+  ["Form", "Category", "Meta's component", "Review payload", "Send", "Preview", "Host"],
+  WHATSAPP_SUPPORT.map((entry) => [
+    `${entry.feature}${entry.action === undefined ? "" : `: ${entry.action}`}`,
+    entry.categories.join(", "),
+    code(entry.component),
+    entry.review,
+    entry.send,
+    entry.preview,
+    entry.host,
+  ]),
+)}
+
+${WHATSAPP_SUPPORT.map(
+  (entry) =>
+    // A formatter would wrap the text of a body, where a line break is part of the message.
+    `${entry.feature}:\n\n<!-- prettier-ignore -->\n\`\`\`html\n${entry.example.trimEnd()}\n\`\`\`${
+      entry.open === undefined ? "" : `\n\nMeta leaves open: ${entry.open}`
+    }`,
+).join("\n\n")}
+
+### Not supported
+
+${table(
+  ["Feature", "Reason", "Meta's page"],
+  WHATSAPP_DEFERRALS.map((entry) => [entry.feature, tagged(entry.reason), entry.source]),
+)}
+
+### WhatsApp findings
+
+${table(
+  ["Code", "Meaning", "Fix"],
+  diagnostics
+    .filter((entry) => entry.code.startsWith("whatsapp-"))
+    .map((entry) => [code(entry.code), entry.summary, entry.fix]),
+)}
 
 ## Diagnostics
 

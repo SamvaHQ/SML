@@ -6,12 +6,7 @@ import type { CssRule, Stylesheet } from "../email/css";
 import type { ImageSize } from "../email/image-size";
 import { PRIMITIVE_CLASSES } from "../email/primitive-css";
 import { mapEmailPresentation } from "../ir/email-presentation";
-import {
-  isValueNode,
-  type EmailLayout,
-  type EmailLayoutCell,
-  type EmailRowLayout,
-} from "../ir/nodes";
+import { isValueNode, type EmailLayout, type EmailLayoutCell } from "../ir/nodes";
 import { drawEmailLayout } from "../lower/email-layout";
 import {
   firstStop,

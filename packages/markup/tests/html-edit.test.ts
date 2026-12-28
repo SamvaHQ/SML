@@ -651,14 +651,15 @@ describe("whatsapp.html form", () => {
   });
 
   it("writes body lines at the body's indentation and encodes what HTML would read", async () => {
-    const next = whatsapp(WHATSAPP, {
+    const source = WHATSAPP.replace("  <wa-reply>Cancel</wa-reply>\r\n", "");
+    const next = whatsapp(source, {
       kind: "text",
       part: "body",
       segment: 2,
       text: ",\nA <b> & {{x}}\nbye.",
     });
     expect(next).toBe(
-      WHATSAPP.replace(
+      source.replace(
         ",\r\n    your table &amp; chairs are ready.",
         ",\r\n    A &lt;b> & &#123;&#123;x&#125;&#125;\r\n    bye.",
       ),
@@ -899,7 +900,10 @@ describe("whatsapp.html form", () => {
   });
 
   it("keeps a label as it is written when the button's type changes", () => {
-    const source = WHATSAPP.replace(">Cancel<", ">Yes &amp;&nbsp;no &#39;ok&#39;<");
+    const source = WHATSAPP.replace(">Cancel<", ">Yes &amp;&nbsp;no &#39;ok&#39;<").replace(
+      "  <wa-copy-code>{{ code }}</wa-copy-code>\r\n",
+      "",
+    );
     expect(whatsapp(source, { kind: "buttonType", button: 1, type: "copy-code" })).toBe(
       source.replace(
         "<wa-reply>Yes &amp;&nbsp;no &#39;ok&#39;</wa-reply>",

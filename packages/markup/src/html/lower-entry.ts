@@ -17,10 +17,12 @@ import { mapSources } from "../ir/sources";
 import { lowerEmailNodes } from "../lower/email";
 import { lowerPreparation, type LoweredPreparation } from "../prepare/lower";
 import type { Shape } from "../prepare/shape";
+import { preparedView, RenderError } from "../render-template";
 import type { CheckFinding } from "../sml/check";
 import { assembleEmail, reportChecks } from "../sml/email-assembly";
 import { TEMPLATE_ID_PATTERN } from "../template";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
+import { REVIEW_FILE } from "../whatsapp/review";
 import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
 import { componentStyles, readEmailDocument, type EmailMetadata, type ReportAt } from "./document";
 import { planEmailLayout } from "./email-layout";
@@ -148,6 +150,8 @@ interface LoweredEntry {
   readonly preparation: TracePreparation | undefined;
   readonly registration: WhatsAppRegistration | undefined;
   readonly adaptations: readonly Adaptation[];
+  /** The review file and the samples a registration was read from. */
+  readonly reviewed: readonly string[];
 }
 
 /** What the project's stylesheets and assets came to; a structural check has neither. */
@@ -197,6 +201,24 @@ const documentProps = (
     ...Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined)),
     ...(Array.isArray(style) ? { style: { object: Object.fromEntries(style) } } : {}),
   };
+};
+
+/** What a preparation computes from the review file, or nothing when the file lacks what it reads. */
+const reviewView = (preparation: LoweredPreparation | undefined, input: unknown): unknown => {
+  if (preparation === undefined) return undefined;
+  // oxlint-disable-next-line samva/no-try-catch-or-throw -- The evaluator refuses an input with a typed error; each value it leaves unreviewed is reported where it is read.
+  try {
+    return preparedView(
+      versioned({ template: "review", prepare: preparation.compiled, schema: {} }),
+      input,
+      {},
+      new WeakMap(),
+    );
+  } catch (error) {
+    if (error instanceof RenderError) return undefined;
+    // oxlint-disable-next-line samva/no-try-catch-or-throw -- Anything else is a defect of the evaluator.
+    throw error;
+  }
 };
 
 export const lowerHtmlEntry = (
@@ -315,7 +337,24 @@ export const lowerHtmlEntry = (
       src,
     });
   } else if (channel === "sms") sms = lowerSms({ lowerer, findings, scope }, document);
-  else whatsapp = lowerWhatsApp({ lowerer, findings, scope }, document);
+  else {
+    const reviewPath = `${projectDirectory(options.entry)}/${REVIEW_FILE}`;
+    const review = options.files[reviewPath];
+    whatsapp = lowerWhatsApp(
+      { lowerer, findings, scope },
+      document,
+      inputs.lenient
+        ? undefined
+        : {
+            review: {
+              path: reviewPath,
+              text: review === undefined ? undefined : textOf(review),
+              view: (input) => reviewView(preparation, input),
+            },
+            has: (path) => Object.hasOwn(options.files, path),
+          },
+    );
+  }
 
   const prepared: TracePreparation | undefined =
     preparation === undefined
@@ -330,6 +369,7 @@ export const lowerHtmlEntry = (
   const schema = inferSchema({
     channel,
     reads: [...lowerer.reads, ...(preparation?.reads ?? [])],
+    strings: whatsapp?.strings ?? [],
     examples: examples.inputs,
     findings,
   });
@@ -379,12 +419,9 @@ export const lowerHtmlEntry = (
         const sheet = stylesheets.get(path);
         return sheet === undefined ? [] : [documentStylesheet(sheet)];
       }),
-      arrange: ({ body, styled, sheet, resolve }) => {
+      arrange: (resolved) => {
         const planned = planEmailLayout({
-          body,
-          styled,
-          sheet,
-          resolve,
+          ...resolved,
           imageSize: inputs.imageSize ?? (() => undefined),
           refuse: (src, code, message, fix, severity) =>
             findings.add(sourceAt(src), code, message, fix, { severity }),
@@ -428,6 +465,7 @@ export const lowerHtmlEntry = (
     preparation: prepared,
     registration: whatsapp?.registration,
     adaptations,
+    reviewed: whatsapp?.files ?? [],
   };
 };
 

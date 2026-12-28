@@ -102,11 +102,11 @@ const FULL = wrap(
     "  </wa-footer>",
     '  <wa-url href="https://example.com/t/{{ id }}">Track</wa-url>',
     '  <wa-url href="https://example.com/help">Help</wa-url>',
+    '  <wa-phone number="+15550100123">Call us</wa-phone>',
+    "  <wa-copy-code>{{ code }}</wa-copy-code>",
     "  <wa-reply>",
     "    Stop",
     "  </wa-reply>",
-    '  <wa-phone number="+15550100123">Call us</wa-phone>',
-    "  <wa-copy-code>{{ code }}</wa-copy-code>",
   ].join("\n"),
 );
 
@@ -126,9 +126,9 @@ describe("whatsapp.html", () => {
         buttons: [
           { type: "url", text: "Track", url: "https://example.com/t/7" },
           { type: "url", text: "Help", url: "https://example.com/help" },
-          { type: "quick-reply", text: "Stop" },
           { type: "phone", text: "Call us", phone: "+15550100123" },
           { type: "copy-code", code: "X1" },
+          { type: "quick-reply", text: "Stop" },
         ],
       });
     });
@@ -150,7 +150,7 @@ describe("whatsapp.html", () => {
     ["header", `<wa-header>${"h".repeat(61)}</wa-header><wa-body>b</wa-body>`, "h".repeat(61)],
     ["body", `<wa-body>${"b".repeat(1025)}</wa-body>`, "b".repeat(1025)],
     ["footer", `<wa-body>b</wa-body><wa-footer>${"f".repeat(61)}</wa-footer>`, "f".repeat(61)],
-    ["button label", `<wa-body>b</wa-body><wa-reply>${"r".repeat(26)}</wa-reply>`, "r".repeat(26)],
+    ["button label", `<wa-body>b</wa-body><wa-reply>${"r".repeat(41)}</wa-reply>`, "r".repeat(41)],
   ] as const)
     it(`warns about a ${name} over Meta's limit and still compiles`, async () => {
       const source = wrap(parts);
@@ -171,7 +171,7 @@ describe("whatsapp.html", () => {
           `<wa-header>${"h".repeat(60)}</wa-header>`,
           `<wa-body>${"b".repeat(1024)}</wa-body>`,
           `<wa-footer>${"f".repeat(60)}</wa-footer>`,
-          `<wa-reply>${"r".repeat(25)}</wa-reply>`,
+          `<wa-reply>${"r".repeat(40)}</wa-reply>`,
         ].join(""),
       ),
     );
@@ -418,7 +418,7 @@ describe("whatsapp.html refusals", () => {
 });
 
 describe("blank values", () => {
-  const source = wrap("<wa-body>Hi {{ name }}</wa-body>");
+  const source = wrap("<wa-body>Hi {{ name }}.</wa-body>");
 
   for (const name of ["", "  \n "])
     it(`rejects ${JSON.stringify(name)} for a WhatsApp variable in checkInput`, async () => {
@@ -438,7 +438,9 @@ describe("blank values", () => {
 
   it("refuses an example that leaves a WhatsApp variable blank", async () => {
     const result = await compile(WHATSAPP, source, { name: " " });
-    expect(result.diagnostics).toMatchObject([{ code: "fixture-invalid", fixtures: ["standard"] }]);
+    expect(result.diagnostics.filter((item) => item.severity === "error")).toMatchObject([
+      { code: "fixture-invalid", fixtures: ["standard"] },
+    ]);
   });
 });
 

@@ -15,6 +15,7 @@ export {
   type HtmlEntry,
 } from "./html/entry";
 export type {
+  Adaptation,
   TemplateTrace,
   TraceField,
   TraceLoop,
@@ -26,5 +27,7 @@ export { compileFooter, type CompiledFooter, type FooterCompile } from "./email/
 export { previewBrand, type BrandPreview } from "./email/brand-preview";
 export { parseBrandSpecifier } from "./email/brand-plugin";
 export { projectBrandSpecifier } from "./email/transform";
+export { WHATSAPP_DEFERRALS, type WhatsAppDeferral } from "./whatsapp/deferrals";
+export { WHATSAPP_SUPPORT, type WhatsAppFamily, type WhatsAppSupport } from "./whatsapp/support";
 export type { TailwindOptions } from "./email/tailwind";
 export { TEMPLATE_ID_PATTERN, TEMPLATE_NAME_PATTERN } from "./template";

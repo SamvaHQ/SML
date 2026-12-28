@@ -68,3 +68,4 @@ export type {
   WebPresentation,
   WebCssRule,
 } from "./ir/nodes";
+export * from "./whatsapp/provider";

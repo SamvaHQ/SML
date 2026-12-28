@@ -1863,9 +1863,9 @@ const renderWhatsApp = (
     const rendered = renderWhatsAppMessage(message, {
       text: (nodes) => plainText(ctx, nodes),
       value: (value) => evalValue(ctx, ctx.root, value, 0),
-      holds: (predicate) => evalPredicate(ctx, ctx.root, predicate, 0),
       refuse: (text, code) => report(ctx, code ?? "invalid-value", text),
       safeUrl: isSafeUrl,
+      missing: (value) => unsent(ctx, value),
     });
     settle(ctx);
     return { ...rendered, language: whatsapp.language, category: whatsapp.category };

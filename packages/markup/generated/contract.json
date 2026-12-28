@@ -1547,7 +1547,921 @@
     "whatsapp": {
       "categories": ["marketing", "utility", "authentication"],
       "attributes": ["language", "category"],
-      "headerTypes": ["text", "image", "video", "document"]
+      "headerTypes": ["text", "image", "video", "document"],
+      "html": {
+        "entry": "whatsapp.html",
+        "reviewFile": "whatsapp.review.json",
+        "rules": "2026-12-28",
+        "elements": {
+          "wa-template": {
+            "summary": "A message you word yourself.",
+            "content": "The parts below. <wa-body> is required.",
+            "attributes": {
+              "language": {
+                "kind": "fixed",
+                "required": true,
+                "example": "language=\"en_US\"",
+                "summary": "Meta's language code."
+              },
+              "category": {
+                "kind": "fixed",
+                "required": true,
+                "example": "category=\"utility\"",
+                "summary": "utility or marketing. A one-time code is a <wa-authentication>."
+              },
+              "parameters": {
+                "kind": "fixed",
+                "example": "parameters=\"named\"",
+                "summary": "positional (default) registers {{1}}; named registers {{first_name}}."
+              },
+              "ttl-seconds": {
+                "kind": "fixed",
+                "example": "ttl-seconds=\"600\"",
+                "summary": "How long Meta tries to deliver a send, within the range of its category."
+              }
+            }
+          },
+          "wa-header": {
+            "summary": "One line of text, a media asset or a place, above the body.",
+            "content": "Text with at most one placeholder, or nothing for another `type`.",
+            "attributes": {
+              "type": {
+                "kind": "fixed",
+                "example": "type=\"image\"",
+                "summary": "text (default), image, video, document or location."
+              },
+              "src": {
+                "kind": "value",
+                "example": "src=\"{{ order.photoUrl }}\"",
+                "summary": "The https address of the asset a send delivers. Media only."
+              },
+              "sample": {
+                "kind": "fixed",
+                "example": "sample=\"./assets/parcel.jpg\"",
+                "summary": "The asset Meta reviews: a project file or an https address. Media only."
+              },
+              "latitude": {
+                "kind": "value",
+                "example": "latitude=\"{{ depot.latitude }}\"",
+                "summary": "Degrees. Location only."
+              },
+              "longitude": {
+                "kind": "value",
+                "example": "longitude=\"{{ depot.longitude }}\"",
+                "summary": "Degrees. Location only."
+              },
+              "name": {
+                "kind": "value",
+                "example": "name=\"{{ depot.name }}\"",
+                "summary": "The place's name. Location only."
+              },
+              "address": {
+                "kind": "value",
+                "example": "address=\"{{ depot.address }}\"",
+                "summary": "The place's address. Location only."
+              }
+            }
+          },
+          "wa-body": {
+            "summary": "The message. Line breaks are kept; it cannot start or end with a placeholder.",
+            "content": "Text with placeholders. Formatting is WhatsApp's own: `*bold*`, `_italic_`, `~struck~`.",
+            "attributes": {}
+          },
+          "wa-var": {
+            "summary": "Names the variable a placeholder registers, in a parameters=\"named\" template.",
+            "content": "One placeholder.",
+            "attributes": {
+              "name": {
+                "kind": "fixed",
+                "required": true,
+                "example": "name=\"first_name\"",
+                "summary": "Lowercase letters and underscores. Without a <wa-var> the input path names it."
+              }
+            }
+          },
+          "wa-footer": {
+            "summary": "One line of fixed text under the body.",
+            "content": "Text without placeholders.",
+            "attributes": {}
+          },
+          "wa-offer": {
+            "summary": "A limited-time offer.",
+            "content": "The offer in at most 16 fixed characters.",
+            "attributes": {
+              "expires": {
+                "kind": "value",
+                "example": "expires=\"{{ offer.endsAt }}\"",
+                "summary": "When it ends: ISO 8601 with a zone, or milliseconds since 1970."
+              }
+            }
+          },
+          "wa-reply": {
+            "summary": "A quick reply button.",
+            "content": "The label.",
+            "attributes": {
+              "payload": {
+                "kind": "value",
+                "example": "payload=\"stop-{{ order.id }}\"",
+                "summary": "What the webhook of a tap carries back."
+              }
+            }
+          },
+          "wa-url": {
+            "summary": "A button that opens an https address.",
+            "content": "The label.",
+            "attributes": {
+              "href": {
+                "kind": "value",
+                "required": true,
+                "example": "href=\"https://example.com/t/{{ order.trackingId }}\"",
+                "summary": "A literal https site, which may end in one placeholder. A send percent-encodes it."
+              },
+              "tap-target": {
+                "kind": "value",
+                "example": "tap-target=\"Offer details\"",
+                "summary": "Tapping the message opens the address too, under this title. First URL only."
+              },
+              "meta-app-id": {
+                "kind": "fixed",
+                "example": "meta-app-id=\"634974688087057\"",
+                "summary": "The Meta app of a deep link. Marketing only."
+              },
+              "android-href": {
+                "kind": "fixed",
+                "example": "android-href=\"example://deals\"",
+                "summary": "The deep link Android opens instead."
+              },
+              "android-store-href": {
+                "kind": "fixed",
+                "example": "android-store-href=\"https://play.google.com/store/apps/details?id=com.example\"",
+                "summary": "Where Android goes without the app."
+              }
+            }
+          },
+          "wa-phone": {
+            "summary": "A button that calls a number.",
+            "content": "The label.",
+            "attributes": {
+              "number": {
+                "kind": "fixed",
+                "required": true,
+                "example": "number=\"+15550100123\"",
+                "summary": "The number, with its country code and no spaces."
+              }
+            }
+          },
+          "wa-copy-code": {
+            "summary": "A button that copies a coupon code. WhatsApp writes its label.",
+            "content": "The code.",
+            "attributes": {}
+          },
+          "wa-flow": {
+            "summary": "A button that opens a WhatsApp Flow.",
+            "content": "The label, and a <wa-data> for each value the first screen receives.",
+            "attributes": {
+              "flow": {
+                "kind": "fixed",
+                "required": true,
+                "example": "flow=\"book-visit\"",
+                "summary": "The flow's handle. The host resolves it to each account's flow id."
+              },
+              "action": {
+                "kind": "fixed",
+                "example": "action=\"data-exchange\"",
+                "summary": "navigate (default) opens `screen`; data-exchange lets the endpoint choose."
+              },
+              "screen": {
+                "kind": "fixed",
+                "example": "screen=\"WELCOME\"",
+                "summary": "The screen a navigate flow opens on. Required for navigate."
+              },
+              "token": {
+                "kind": "value",
+                "example": "token=\"{{ visit.token }}\"",
+                "summary": "Your own reference to this send of the flow."
+              }
+            }
+          },
+          "wa-data": {
+            "summary": "A value the first screen of a flow receives.",
+            "content": "Nothing.",
+            "attributes": {
+              "name": {
+                "kind": "fixed",
+                "required": true,
+                "example": "name=\"visit_id\"",
+                "summary": "The name the screen reads."
+              },
+              "value": {
+                "kind": "value",
+                "required": true,
+                "example": "value=\"{{ visit.id }}\"",
+                "summary": "The value."
+              }
+            }
+          },
+          "wa-call": {
+            "summary": "A button that starts a WhatsApp call to the business.",
+            "content": "The label, or nothing for \"Call Now\".",
+            "attributes": {
+              "ttl-minutes": {
+                "kind": "fixed",
+                "example": "ttl-minutes=\"1440\"",
+                "summary": "How long the button works: 1440 to 43200."
+              },
+              "payload": {
+                "kind": "value",
+                "example": "payload=\"stop-{{ order.id }}\"",
+                "summary": "What the webhook of a tap carries back."
+              }
+            }
+          },
+          "wa-call-permission": {
+            "summary": "Asks whether the business may call. It takes no buttons beside it.",
+            "content": "Nothing.",
+            "attributes": {}
+          },
+          "wa-contact-request": {
+            "summary": "A button that shares the contact's number. WhatsApp labels it \"Share Contact Info\".",
+            "content": "Nothing.",
+            "attributes": {}
+          },
+          "wa-booking": {
+            "summary": "The booking card of an appointment. It is the only button of its message.",
+            "content": "Notes shown in the card, with placeholders, or nothing.",
+            "attributes": {
+              "start": {
+                "kind": "value",
+                "required": true,
+                "example": "start=\"{{ visit.startsAt }}\"",
+                "summary": "ISO 8601 with a zone."
+              },
+              "location": {
+                "kind": "value",
+                "example": "location=\"{{ visit.place }}\"",
+                "summary": "Where, in at most 100 characters."
+              },
+              "phone": {
+                "kind": "value",
+                "example": "phone=\"{{ visit.phone }}\"",
+                "summary": "A number to call about it."
+              },
+              "email": {
+                "kind": "value",
+                "example": "email=\"{{ visit.email }}\"",
+                "summary": "An address to write to about it."
+              },
+              "href": {
+                "kind": "value",
+                "example": "href=\"https://example.com/j/{{ visit.room }}\"",
+                "summary": "Where it takes place online. It may end in one placeholder."
+              },
+              "manage-href": {
+                "kind": "fixed",
+                "example": "manage-href=\"https://example.com/bookings\"",
+                "summary": "Where to change it."
+              }
+            }
+          },
+          "wa-catalog": {
+            "summary": "A \"View catalog\" button.",
+            "content": "Nothing.",
+            "attributes": {
+              "thumbnail": {
+                "kind": "value",
+                "example": "thumbnail=\"{{ hero.sku }}\"",
+                "summary": "The product whose image is shown. Without it, the first in the catalog."
+              }
+            }
+          },
+          "wa-products": {
+            "summary": "A \"View items\" button that lists up to 30 products in up to 10 sections.",
+            "content": "<wa-section>.",
+            "attributes": {
+              "thumbnail": {
+                "kind": "value",
+                "example": "thumbnail=\"{{ hero.sku }}\"",
+                "summary": "The product whose image is shown. Without it, the first listed."
+              }
+            }
+          },
+          "wa-section": {
+            "summary": "A titled group in <wa-products>.",
+            "content": "<wa-product>.",
+            "attributes": {
+              "title": {
+                "kind": "value",
+                "required": true,
+                "example": "title=\"Left in your cart\"",
+                "summary": "At most 24 characters."
+              },
+              "data-each": {
+                "kind": "value",
+                "example": "data-each=\"item in cart.items\"",
+                "summary": "Repeat for every row of an input list. Meta registers none of it."
+              }
+            }
+          },
+          "wa-product": {
+            "summary": "One product: the message's own, a card's or a section's.",
+            "content": "Nothing.",
+            "attributes": {
+              "sku": {
+                "kind": "value",
+                "required": true,
+                "example": "sku=\"{{ product.sku }}\"",
+                "summary": "The product's content id in the catalog, as text."
+              },
+              "catalog": {
+                "kind": "value",
+                "example": "catalog=\"{{ store.catalogId }}\"",
+                "summary": "The catalog's id. Required except in a <wa-section>."
+              },
+              "data-each": {
+                "kind": "value",
+                "example": "data-each=\"item in cart.items\"",
+                "summary": "Repeat for every row of an input list. Meta registers none of it."
+              }
+            }
+          },
+          "wa-carousel": {
+            "summary": "Two to ten cards the reader swipes through.",
+            "content": "<wa-card>.",
+            "attributes": {}
+          },
+          "wa-card": {
+            "summary": "A card. Every card of a carousel has the same parts.",
+            "content": "A media <wa-header>, a <wa-body> of 160 characters or none, and one or two buttons; or a <wa-product> and at most one static <wa-url>.",
+            "attributes": {
+              "data-each": {
+                "kind": "value",
+                "example": "data-each=\"item in cart.items\"",
+                "summary": "Repeat for every row of an input list. Meta registers none of it."
+              }
+            }
+          },
+          "wa-authentication": {
+            "summary": "A one-time code. Meta writes the text.",
+            "content": "One <wa-otp>.",
+            "attributes": {
+              "language": {
+                "kind": "fixed",
+                "required": true,
+                "example": "language=\"en_US\"",
+                "summary": "Meta's language code."
+              },
+              "code": {
+                "kind": "value",
+                "required": true,
+                "example": "code=\"{{ code }}\"",
+                "summary": "One placeholder. The code is text of at most 15 characters."
+              },
+              "security-recommendation": {
+                "kind": "flag",
+                "example": "security-recommendation",
+                "summary": "Adds Meta's advice not to share the code."
+              },
+              "expiration-minutes": {
+                "kind": "fixed",
+                "example": "expiration-minutes=\"10\"",
+                "summary": "Adds Meta's line about when the code expires: 1 to 90."
+              },
+              "ttl-seconds": {
+                "kind": "fixed",
+                "example": "ttl-seconds=\"600\"",
+                "summary": "How long Meta tries to deliver a send, within the range of its category."
+              }
+            }
+          },
+          "wa-otp": {
+            "summary": "The button that copies or fills the code.",
+            "content": "The copy label, or nothing for Meta's own, and the <wa-app> it can fill.",
+            "attributes": {
+              "type": {
+                "kind": "fixed",
+                "required": true,
+                "example": "type=\"copy-code\"",
+                "summary": "copy-code, one-tap or zero-tap."
+              },
+              "autofill-label": {
+                "kind": "fixed",
+                "example": "autofill-label=\"Autofill\"",
+                "summary": "The label where an app can be filled. one-tap and zero-tap."
+              },
+              "terms-accepted": {
+                "kind": "flag",
+                "example": "terms-accepted",
+                "summary": "You accept Meta's zero-tap terms. Required for zero-tap."
+              }
+            }
+          },
+          "wa-app": {
+            "summary": "An Android app the code can be handed to. One to five, for one-tap and zero-tap.",
+            "content": "Nothing.",
+            "attributes": {
+              "package": {
+                "kind": "fixed",
+                "required": true,
+                "example": "package=\"com.example.app\"",
+                "summary": "The app's package name."
+              },
+              "signature": {
+                "kind": "fixed",
+                "required": true,
+                "example": "signature=\"K8a/AINcGX7\"",
+                "summary": "The 11 character hash of its signing key."
+              }
+            }
+          }
+        },
+        "support": [
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "Body with numbered variables",
+            "categories": ["utility", "marketing"],
+            "component": "body",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n</wa-template>\n",
+            "open": "How many variables a text of a given length may hold; Meta rejects too many and names no ratio.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-review"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "Body with named variables",
+            "categories": ["utility", "marketing"],
+            "component": "body",
+            "example": "<wa-template language=\"en_US\" category=\"utility\" parameters=\"named\">\n  <wa-body>Hi <wa-var name=\"first_name\">{{ customer.firstName }}</wa-var>, order {{ order.number }} has shipped.</wa-body>\n</wa-template>\n",
+            "open": "Whether a name may hold a digit.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "Text header",
+            "categories": ["utility", "marketing"],
+            "component": "header",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-header>Order {{ order.number }}</wa-header>\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "nothing",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "Footer",
+            "categories": ["utility", "marketing"],
+            "component": "footer",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n  <wa-footer>Reply STOP to opt out</wa-footer>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "Quick reply",
+            "categories": ["utility", "marketing"],
+            "component": "QUICK_REPLY",
+            "action": "replies, with a payload for the webhook",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n  <wa-reply payload=\"late-{{ order.number }}\">It is late</wa-reply>\n  <wa-reply>Thanks</wa-reply>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "URL button",
+            "categories": ["utility", "marketing"],
+            "component": "URL",
+            "action": "opens an address",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n  <wa-url href=\"https://example.com/t/{{ order.trackingId }}\">Track order</wa-url>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "nothing",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "URL button with an Android deep link",
+            "categories": ["marketing"],
+            "component": "URL",
+            "action": "opens an app, or the address without it",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-url href=\"https://example.com/deals\" meta-app-id=\"634974688087057\" android-href=\"example://deals\">View deals</wa-url>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/marketing-messages/deep-links"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "nothing",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "Phone button",
+            "categories": ["utility", "marketing"],
+            "component": "PHONE_NUMBER",
+            "action": "calls a number",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n  <wa-phone number=\"+15550100123\">Call us</wa-phone>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "copy",
+            "feature": "Coupon code",
+            "categories": ["utility", "marketing"],
+            "component": "COPY_CODE",
+            "action": "copies a code",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-copy-code>{{ offer.code }}</wa-copy-code>\n</wa-template>\n",
+            "open": "Whether a utility template keeps its category with one; the compiler warns.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/coupon-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "needs an upload handle",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "media",
+            "feature": "Image, video or document header",
+            "categories": ["utility", "marketing"],
+            "component": "header",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-header type=\"document\" src=\"{{ order.invoiceUrl }}\" sample=\"https://example.com/sample.pdf\"></wa-header>\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n</wa-template>\n",
+            "open": "Whether a WebP file can be the review sample; the compiler warns.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-media"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "media",
+            "feature": "Location header",
+            "categories": ["utility", "marketing"],
+            "component": "header",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-header type=\"location\" latitude=\"{{ depot.latitude }}\" longitude=\"{{ depot.longitude }}\" name=\"{{ depot.name }}\"></wa-header>\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/utility-templates/location-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "Meta's printed wording, in en_US where it prints no other",
+            "host": "unknown",
+            "family": "authentication",
+            "feature": "One-time code, copy-code",
+            "categories": ["authentication"],
+            "component": "otp",
+            "action": "copies the code",
+            "example": "<wa-authentication language=\"en_US\" code=\"{{ code }}\" security-recommendation expiration-minutes=\"10\">\n  <wa-otp type=\"copy-code\"></wa-otp>\n</wa-authentication>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/authentication-templates",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/copy-code-button-authentication-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "Meta's printed wording, in en_US where it prints no other",
+            "host": "unknown",
+            "family": "authentication",
+            "feature": "One-time code, one-tap",
+            "categories": ["authentication"],
+            "component": "otp",
+            "action": "fills the code in an Android app, or copies it",
+            "example": "<wa-authentication language=\"en_US\" code=\"{{ code }}\" security-recommendation expiration-minutes=\"10\">\n  <wa-otp type=\"one-tap\"><wa-app package=\"com.example.app\" signature=\"K8a/AINcGX7\"></wa-app></wa-otp>\n</wa-authentication>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/authentication-templates",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/autofill-button-authentication-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "Meta's printed wording, in en_US where it prints no other",
+            "host": "unknown",
+            "family": "authentication",
+            "feature": "One-time code, zero-tap",
+            "categories": ["authentication"],
+            "component": "otp",
+            "action": "hands the code to an Android app without a tap, or fills or copies it",
+            "example": "<wa-authentication language=\"en_US\" code=\"{{ code }}\" security-recommendation expiration-minutes=\"10\">\n  <wa-otp type=\"zero-tap\" terms-accepted><wa-app package=\"com.example.app\" signature=\"K8a/AINcGX7\"></wa-app></wa-otp>\n</wa-authentication>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/authentication-templates",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/zero-tap-authentication-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "needs a flow id",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "interactive",
+            "feature": "Flow",
+            "categories": ["utility", "marketing"],
+            "component": "FLOW",
+            "action": "opens a flow",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-flow flow=\"book-visit\" screen=\"WELCOME\" token=\"{{ visit.token }}\">\n  Book a visit\n  <wa-data name=\"visit_id\" value=\"{{ visit.id }}\"></wa-data>\n  </wa-flow>\n</wa-template>\n",
+            "open": "Whether a utility template may have one, how many, and beside which buttons.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/guides/sendingaflow",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/guides/flows-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "interactive",
+            "feature": "Voice call",
+            "categories": ["utility", "marketing"],
+            "component": "voice_call",
+            "action": "calls the business on WhatsApp",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n  <wa-call ttl-minutes=\"1440\" payload=\"{{ order.number }}\">Call now</wa-call>\n</wa-template>\n",
+            "open": "Its category and count. The number must have Calling enabled.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/calling/call-button-messages-deep-links"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "nothing",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "interactive",
+            "feature": "Contact request",
+            "categories": ["utility", "marketing"],
+            "component": "REQUEST_CONTACT_INFO",
+            "action": "shares the contact's number",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>\n  <wa-contact-request></wa-contact-request>\n</wa-template>\n",
+            "open": "How many, and beside which buttons.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "nothing",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "interactive",
+            "feature": "Call permission request",
+            "categories": ["utility", "marketing"],
+            "component": "call_permission_request",
+            "action": "lets the business call",
+            "example": "<wa-template language=\"en_US\" category=\"utility\">\n  <wa-body>Hi {{ customer.firstName }}, may we call you about your order?</wa-body>\n  <wa-call-permission></wa-call-permission>\n</wa-template>\n",
+            "open": "Whether a header or a footer may sit beside it; the compiler warns.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/call-permission-request-message-template",
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/utility-templates/utility-call-permission-request-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "interactive",
+            "feature": "Booking",
+            "categories": ["utility"],
+            "component": "booking_status",
+            "action": "shows the booking",
+            "example": "<wa-template language=\"en_US\" category=\"utility\" parameters=\"named\">\n  <wa-header>Walking tour</wa-header>\n  <wa-body>Hi {{ customer.firstName }}, your tour is confirmed.</wa-body>\n  <wa-booking start=\"{{ visit.startsAt }}\" location=\"{{ visit.place }}\" href=\"https://example.com/j/{{ visit.room }}\">\n  Bring water, {{ customer.firstName }}.\n  </wa-booking>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/utility-templates/booking-appointment-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "interactive",
+            "feature": "Tap target",
+            "categories": ["utility", "marketing"],
+            "component": "tap_target_configuration",
+            "action": "opens the first URL from a tap anywhere on the message",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-url href=\"https://example.com/sale\" tap-target=\"Offer details\">Shop now</wa-url>\n</wa-template>\n",
+            "open": "How long its title may be. Meta enables it for verified, high-quality senders.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/tap-target-url-title-override"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "needs an upload handle",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "commerce",
+            "feature": "Media card carousel",
+            "categories": ["marketing"],
+            "component": "carousel",
+            "action": "replies, opens an address or calls, per card",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-carousel>\n    <wa-card>\n      <wa-header type=\"image\" src=\"{{ fern.photoUrl }}\" sample=\"https://example.com/fern.jpg\"></wa-header>\n      <wa-body>From {{ fern.price }} today.</wa-body>\n      <wa-url href=\"https://example.com/p/{{ fern.slug }}\">Shop</wa-url>\n    </wa-card>\n    <wa-card>\n      <wa-header type=\"image\" src=\"{{ moss.photoUrl }}\" sample=\"https://example.com/moss.jpg\"></wa-header>\n      <wa-body>From {{ moss.price }} today.</wa-body>\n      <wa-url href=\"https://example.com/p/{{ moss.slug }}\">Shop</wa-url>\n    </wa-card>\n  </wa-carousel>\n</wa-template>\n",
+            "open": "Whether a header, a footer or buttons may sit outside the cards; the compiler warns.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/media-card-carousel-templates"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "ids, not the catalog's names and prices",
+            "host": "unknown",
+            "family": "commerce",
+            "feature": "Product card carousel",
+            "categories": ["marketing"],
+            "component": "carousel",
+            "action": "opens a product",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-carousel>\n    <wa-card data-each=\"item in picks\">\n      <wa-product sku=\"{{ item.sku }}\" catalog=\"{{ store.catalogId }}\"></wa-product>\n    </wa-card>\n  </wa-carousel>\n</wa-template>\n",
+            "open": "How a send fills a variable address on a card, which is refused.",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/product-card-carousel-template-messages"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "ids, not the catalog's names and prices",
+            "host": "unknown",
+            "family": "commerce",
+            "feature": "Catalog",
+            "categories": ["marketing"],
+            "component": "CATALOG",
+            "action": "opens the catalog",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-catalog thumbnail=\"{{ hero.sku }}\"></wa-catalog>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/catalog-template-messages"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "ids, not the catalog's names and prices",
+            "host": "unknown",
+            "family": "commerce",
+            "feature": "Multi-product list",
+            "categories": ["marketing"],
+            "component": "MPM",
+            "action": "opens a list of products",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-header>Still interested?</wa-header>\n  <wa-body>These are waiting in your cart.</wa-body>\n  <wa-products>\n    <wa-section title=\"In your cart\">\n      <wa-product data-each=\"item in cart.items\" sku=\"{{ item.sku }}\"></wa-product>\n    </wa-section>\n  </wa-products>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/mpm-template-messages"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "ids, not the catalog's names and prices",
+            "host": "unknown",
+            "family": "commerce",
+            "feature": "Single product",
+            "categories": ["marketing"],
+            "component": "spm",
+            "action": "opens the product in the header",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-product sku=\"{{ hero.sku }}\" catalog=\"{{ store.catalogId }}\"></wa-product>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/catalogs/spm-template-messages"
+            ]
+          },
+          {
+            "validation": "checked",
+            "review": "whole",
+            "send": "values",
+            "preview": "all of it",
+            "host": "unknown",
+            "family": "commerce",
+            "feature": "Limited-time offer",
+            "categories": ["marketing"],
+            "component": "limited_time_offer",
+            "action": "copies a code and opens an address",
+            "example": "<wa-template language=\"en_US\" category=\"marketing\">\n  <wa-offer expires=\"{{ offer.endsAt }}\">Expiring offer!</wa-offer>\n  <wa-body>Our winter sale is on.</wa-body>\n  <wa-copy-code>{{ offer.code }}</wa-copy-code>\n  <wa-url href=\"https://example.com/sale?code={{ offer.code }}\">Shop now</wa-url>\n</wa-template>\n",
+            "sources": [
+              "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/marketing-templates/limited-time-offer-templates"
+            ]
+          }
+        ],
+        "deferrals": [
+          {
+            "feature": "GIF header",
+            "tags": [],
+            "reason": "Only the Marketing Messages API accepts it, and Meta documents no parameter for sending one.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components"
+          },
+          {
+            "feature": "Order details and checkout (India)",
+            "tags": ["wa-order", "wa-order-details", "wa-checkout"],
+            "reason": "A send carries a priced order whose fields Meta defines in its payments integration pages, which are not checked here.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/payments/payments-in/orderdetailstemplate"
+          },
+          {
+            "feature": "Order status (India)",
+            "tags": ["wa-order-status"],
+            "reason": "It continues an order-details payment by its reference, so it follows the support for those.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/payments/payments-in/orderstatustemplate"
+          },
+          {
+            "feature": "Order details and payment request (Brazil)",
+            "tags": ["wa-payment", "wa-payment-request", "wa-pix"],
+            "reason": "Meta's pages contradict each other on the button mix and leave the Pix label and most send parameters unstated.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/payments/payments-br/payment-request-cta"
+          },
+          {
+            "feature": "Order details (Mexico), unified catalog and location request templates",
+            "tags": ["wa-location-request"],
+            "reason": "Meta's index lists the pages and they do not load, so no rule can be sourced.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview"
+          },
+          {
+            "feature": "Video call, postback, greeting, album and attachment parts",
+            "tags": ["wa-video-call", "wa-postback"],
+            "reason": "The Graph API reference names the types and no guide says how to write or send them.",
+            "source": "https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/message_templates"
+          },
+          {
+            "feature": "Flow icon and inline Flow JSON",
+            "tags": [],
+            "reason": "No guide documents the icon, and a flow is its own project file, so <wa-flow> names it by handle.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/guides/sendingaflow"
+          },
+          {
+            "feature": "Media by id and a document's file name",
+            "tags": [],
+            "reason": "A media id belongs to one account, so a host that uploads assets replaces `link` with `id`; the file name is documented for messages and not for templates.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-media"
+          },
+          {
+            "feature": "Currency and date-time parameters",
+            "tags": [],
+            "reason": "Every parameter is sent as text, already formatted for the reader.",
+            "source": "https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-media"
+          }
+        ]
+      }
     }
   },
   "diagnostics": [
@@ -2148,6 +3062,18 @@
       "fix": "Remove the children."
     },
     {
+      "code": "whatsapp-authentication-code",
+      "summary": "The code of a <wa-authentication> is not one placeholder.",
+      "fix": "Write code=\"{{ code }}\", and send the code as text.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-authentication-content",
+      "summary": "A <wa-authentication> holds words or parts of its own; Meta writes the whole message.",
+      "fix": "Keep one <wa-otp> in it, and choose the rest with attributes.",
+      "channelOnly": true
+    },
+    {
       "code": "whatsapp-body-required",
       "summary": "A WhatsApp template has no body.",
       "fix": "Add <WhatsApp.Body>...</WhatsApp.Body>.",
@@ -2160,15 +3086,63 @@
       "channelOnly": true
     },
     {
+      "code": "whatsapp-button-order",
+      "summary": "The quick replies and the other buttons of a WhatsApp message are not two groups, or an offer's copy code is not first.",
+      "fix": "Keep the quick replies together, before or after every other button.",
+      "channelOnly": true
+    },
+    {
       "code": "whatsapp-button-text",
       "summary": "A WhatsApp button has no label or value between its tags.",
       "fix": "Write the label or value as text between the tags.",
       "channelOnly": true
     },
     {
+      "code": "whatsapp-button-variable",
+      "summary": "A fixed label of a WhatsApp message holds a placeholder, which no send can fill.",
+      "fix": "Write the words, and move the placeholder to <wa-body>.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-card-count",
+      "summary": "A WhatsApp carousel has fewer than 2 or more than 10 cards.",
+      "fix": "Write 2 to 10 cards.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-card-shape",
+      "summary": "The cards of a WhatsApp carousel do not all have the same, permitted parts.",
+      "fix": "Give every card the same header kind, body and buttons, in the same order.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-category",
+      "summary": "Meta accepts this WhatsApp form in another category alone.",
+      "fix": "Set the category Meta names, or remove the part.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-combination",
+      "summary": "Two parts of a WhatsApp message cannot be registered together, or a form lacks a part it needs.",
+      "fix": "Keep the parts the form takes, or write a separate family.",
+      "channelOnly": true
+    },
+    {
       "code": "whatsapp-conditional",
       "summary": "A WhatsApp part branches or contains elements; Meta registers its text once.",
       "fix": "Choose the wording in the payload, or write separate templates.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-flow",
+      "summary": "A <wa-flow> names a screen and an action that do not go together.",
+      "fix": "Write screen=\"…\" for a navigate flow, and leave it out for data-exchange.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-header-markdown",
+      "summary": "A WhatsApp text header holds a formatting character, which Meta forbids there.",
+      "fix": "Remove the character, or move the words to <wa-body>.",
       "channelOnly": true
     },
     {
@@ -2190,6 +3164,36 @@
       "channelOnly": true
     },
     {
+      "code": "whatsapp-otp-app",
+      "summary": "The apps and terms of a <wa-otp> do not fit its type.",
+      "fix": "Add <wa-app> with a package and a signature to a one-tap or zero-tap button, and none to a copy-code one.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-product",
+      "summary": "A WhatsApp product, section or catalog reference is missing or out of place.",
+      "fix": "Name the product's content id with sku and, outside a <wa-section>, its catalog.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-review-asset",
+      "summary": "A media header has no review sample, or one that is not a file of its kind.",
+      "fix": "Write sample=\"./assets/parcel.jpg\" with a file of the header's type.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-review-example",
+      "summary": "Meta reviews an example of every variable, and the family submits none for this one.",
+      "fix": "Add the field to whatsapp.review.json beside the entry.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-review-file",
+      "summary": "whatsapp.review.json cannot supply the examples Meta reviews.",
+      "fix": "Write one JSON object shaped like the input, with codes and ids as text.",
+      "channelOnly": true
+    },
+    {
       "code": "whatsapp-structure",
       "summary": "WhatsApp content sits outside Header, Body, Footer or Buttons.",
       "fix": "Move it into <WhatsApp.Body>.",
@@ -2203,9 +3207,33 @@
       "channelOnly": true
     },
     {
+      "code": "whatsapp-unsupported",
+      "summary": "Meta offers this, and SML cannot yet write it faithfully.",
+      "fix": "Use a supported form; the reference lists each deferral with its reason.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-unverified",
+      "summary": "Meta's documentation does not settle whether a template may do this.",
+      "fix": "Test it on one account before relying on it, or use a documented form.",
+      "channelOnly": true
+    },
+    {
       "code": "whatsapp-url-variable",
       "summary": "A WhatsApp button URL has a variable anywhere but at its end.",
       "fix": "Write the site literally and end with one variable: href=\"https://example.com/t/{{ order.trackingId }}\".",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-variable-edge",
+      "summary": "A WhatsApp body starts or ends with a placeholder, which Meta rejects.",
+      "fix": "Write words before the first placeholder and after the last.",
+      "channelOnly": true
+    },
+    {
+      "code": "whatsapp-variable-name",
+      "summary": "A <wa-var> does not name one placeholder with one unused name.",
+      "fix": "Write <wa-var name=\"first_name\">{{ customer.firstName }}</wa-var> in a parameters=\"named\" template.",
       "channelOnly": true
     },
     {

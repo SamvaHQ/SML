@@ -119,12 +119,15 @@ export interface InferSchemaOptions {
   readonly reads: readonly InputRead[];
   readonly examples: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   readonly findings: HtmlFindings;
+  /** Fields that hold a code or an id, which a number would shorten: `items.*.sku`. */
+  readonly strings?: readonly string[] | undefined;
 }
 
 /** The input schema an entry's reads and examples imply. */
 export const inferSchema = (options: InferSchemaOptions): InputSchema => {
   const { channel, findings } = options;
   const proven = options.examples.size > 0;
+  const strings = new Set(options.strings);
 
   const wrongKind = (node: Slot, observed: Observation, expected: string, fix: string): void => {
     const read = node.reads[0] ?? node.needed[0] ?? below(node)[0];
@@ -283,7 +286,15 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
             ? 'Repeat an element with data-each="item in …".'
             : "Send the words to show, or use data-if to choose between two elements.",
       );
-    const type = first?.[0] === "number" ? "number" : "string";
+    const exact = strings.has(readPath(node.path));
+    if (exact && first?.[0] === "number")
+      wrongKind(
+        node,
+        first[1],
+        "text",
+        'A number loses its leading zeros. Write it in quotes, as "048291".',
+      );
+    const type = first?.[0] === "number" && !exact ? "number" : "string";
     // Meta refuses a send whose parameter is blank.
     return type === "string" && channel === "whatsapp" && node.needed.length > 0
       ? { type, minLength: 1 }

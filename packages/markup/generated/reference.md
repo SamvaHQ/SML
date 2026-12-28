@@ -324,6 +324,483 @@ setting the same names. A block that reads only these utilities restyles with th
 
 Global attributes: `id`, `title`, `lang`, `dir`, `role`.
 
+## WhatsApp entries
+
+`whatsapp.html` holds one `<wa-template>` or one `<wa-authentication>`. It is checked against what
+Meta documented on 2026-12-28. Whether a host or an account can send a form is theirs to say.
+
+- Meta registers the words once, so nothing in them branches. A placeholder reads one input field.
+- `whatsapp.review.json` beside the entry holds the examples Meta reviews, shaped like the input. It is
+  neither a preview example nor a send, and only an edit to it changes what is submitted. Use
+  invented data.
+- A code and a product id are text: send `"048291"`, not `48291`.
+- Keep the quick replies together, before or after every other button.
+
+### Elements
+
+- `<wa-template>`: A message you word yourself. Content: The parts below. `<wa-body>` is required.
+  - `language` (required), fixed: Meta's language code. `language="en_US"`
+  - `category` (required), fixed: utility or marketing. A one-time code is a `<wa-authentication>`. `category="utility"`
+  - `parameters`, fixed: positional (default) registers {{1}}; named registers {{first_name}}. `parameters="named"`
+  - `ttl-seconds`, fixed: How long Meta tries to deliver a send, within the range of its category. `ttl-seconds="600"`
+- `<wa-header>`: One line of text, a media asset or a place, above the body. Content: Text with at most one placeholder, or nothing for another `type`.
+  - `type`, fixed: text (default), image, video, document or location. `type="image"`
+  - `src`, value: The https address of the asset a send delivers. Media only. `src="{{ order.photoUrl }}"`
+  - `sample`, fixed: The asset Meta reviews: a project file or an https address. Media only. `sample="./assets/parcel.jpg"`
+  - `latitude`, value: Degrees. Location only. `latitude="{{ depot.latitude }}"`
+  - `longitude`, value: Degrees. Location only. `longitude="{{ depot.longitude }}"`
+  - `name`, value: The place's name. Location only. `name="{{ depot.name }}"`
+  - `address`, value: The place's address. Location only. `address="{{ depot.address }}"`
+- `<wa-body>`: The message. Line breaks are kept; it cannot start or end with a placeholder. Content: Text with placeholders. Formatting is WhatsApp's own: `*bold*`, `_italic_`, `~struck~`.
+- `<wa-var>`: Names the variable a placeholder registers, in a parameters="named" template. Content: One placeholder.
+  - `name` (required), fixed: Lowercase letters and underscores. Without a `<wa-var>` the input path names it. `name="first_name"`
+- `<wa-footer>`: One line of fixed text under the body. Content: Text without placeholders.
+- `<wa-offer>`: A limited-time offer. Content: The offer in at most 16 fixed characters.
+  - `expires`, value: When it ends: ISO 8601 with a zone, or milliseconds since 1970. `expires="{{ offer.endsAt }}"`
+- `<wa-reply>`: A quick reply button. Content: The label.
+  - `payload`, value: What the webhook of a tap carries back. `payload="stop-{{ order.id }}"`
+- `<wa-url>`: A button that opens an https address. Content: The label.
+  - `href` (required), value: A literal https site, which may end in one placeholder. A send percent-encodes it. `href="https://example.com/t/{{ order.trackingId }}"`
+  - `tap-target`, value: Tapping the message opens the address too, under this title. First URL only. `tap-target="Offer details"`
+  - `meta-app-id`, fixed: The Meta app of a deep link. Marketing only. `meta-app-id="634974688087057"`
+  - `android-href`, fixed: The deep link Android opens instead. `android-href="example://deals"`
+  - `android-store-href`, fixed: Where Android goes without the app. `android-store-href="https://play.google.com/store/apps/details?id=com.example"`
+- `<wa-phone>`: A button that calls a number. Content: The label.
+  - `number` (required), fixed: The number, with its country code and no spaces. `number="+15550100123"`
+- `<wa-copy-code>`: A button that copies a coupon code. WhatsApp writes its label. Content: The code.
+- `<wa-flow>`: A button that opens a WhatsApp Flow. Content: The label, and a `<wa-data>` for each value the first screen receives.
+  - `flow` (required), fixed: The flow's handle. The host resolves it to each account's flow id. `flow="book-visit"`
+  - `action`, fixed: navigate (default) opens `screen`; data-exchange lets the endpoint choose. `action="data-exchange"`
+  - `screen`, fixed: The screen a navigate flow opens on. Required for navigate. `screen="WELCOME"`
+  - `token`, value: Your own reference to this send of the flow. `token="{{ visit.token }}"`
+- `<wa-data>`: A value the first screen of a flow receives. Content: Nothing.
+  - `name` (required), fixed: The name the screen reads. `name="visit_id"`
+  - `value` (required), value: The value. `value="{{ visit.id }}"`
+- `<wa-call>`: A button that starts a WhatsApp call to the business. Content: The label, or nothing for "Call Now".
+  - `ttl-minutes`, fixed: How long the button works: 1440 to 43200. `ttl-minutes="1440"`
+  - `payload`, value: What the webhook of a tap carries back. `payload="stop-{{ order.id }}"`
+- `<wa-call-permission>`: Asks whether the business may call. It takes no buttons beside it. Content: Nothing.
+- `<wa-contact-request>`: A button that shares the contact's number. WhatsApp labels it "Share Contact Info". Content: Nothing.
+- `<wa-booking>`: The booking card of an appointment. It is the only button of its message. Content: Notes shown in the card, with placeholders, or nothing.
+  - `start` (required), value: ISO 8601 with a zone. `start="{{ visit.startsAt }}"`
+  - `location`, value: Where, in at most 100 characters. `location="{{ visit.place }}"`
+  - `phone`, value: A number to call about it. `phone="{{ visit.phone }}"`
+  - `email`, value: An address to write to about it. `email="{{ visit.email }}"`
+  - `href`, value: Where it takes place online. It may end in one placeholder. `href="https://example.com/j/{{ visit.room }}"`
+  - `manage-href`, fixed: Where to change it. `manage-href="https://example.com/bookings"`
+- `<wa-catalog>`: A "View catalog" button. Content: Nothing.
+  - `thumbnail`, value: The product whose image is shown. Without it, the first in the catalog. `thumbnail="{{ hero.sku }}"`
+- `<wa-products>`: A "View items" button that lists up to 30 products in up to 10 sections. Content: `<wa-section>`.
+  - `thumbnail`, value: The product whose image is shown. Without it, the first listed. `thumbnail="{{ hero.sku }}"`
+- `<wa-section>`: A titled group in `<wa-products>`. Content: `<wa-product>`.
+  - `title` (required), value: At most 24 characters. `title="Left in your cart"`
+  - `data-each`, value: Repeat for every row of an input list. Meta registers none of it. `data-each="item in cart.items"`
+- `<wa-product>`: One product: the message's own, a card's or a section's. Content: Nothing.
+  - `sku` (required), value: The product's content id in the catalog, as text. `sku="{{ product.sku }}"`
+  - `catalog`, value: The catalog's id. Required except in a `<wa-section>`. `catalog="{{ store.catalogId }}"`
+  - `data-each`, value: Repeat for every row of an input list. Meta registers none of it. `data-each="item in cart.items"`
+- `<wa-carousel>`: Two to ten cards the reader swipes through. Content: `<wa-card>`.
+- `<wa-card>`: A card. Every card of a carousel has the same parts. Content: A media `<wa-header>`, a `<wa-body>` of 160 characters or none, and one or two buttons; or a `<wa-product>` and at most one static `<wa-url>`.
+  - `data-each`, value: Repeat for every row of an input list. Meta registers none of it. `data-each="item in cart.items"`
+- `<wa-authentication>`: A one-time code. Meta writes the text. Content: One `<wa-otp>`.
+  - `language` (required), fixed: Meta's language code. `language="en_US"`
+  - `code` (required), value: One placeholder. The code is text of at most 15 characters. `code="{{ code }}"`
+  - `security-recommendation`, flag: Adds Meta's advice not to share the code. `security-recommendation`
+  - `expiration-minutes`, fixed: Adds Meta's line about when the code expires: 1 to 90. `expiration-minutes="10"`
+  - `ttl-seconds`, fixed: How long Meta tries to deliver a send, within the range of its category. `ttl-seconds="600"`
+- `<wa-otp>`: The button that copies or fills the code. Content: The copy label, or nothing for Meta's own, and the `<wa-app>` it can fill.
+  - `type` (required), fixed: copy-code, one-tap or zero-tap. `type="copy-code"`
+  - `autofill-label`, fixed: The label where an app can be filled. one-tap and zero-tap. `autofill-label="Autofill"`
+  - `terms-accepted`, flag: You accept Meta's zero-tap terms. Required for zero-tap. `terms-accepted`
+- `<wa-app>`: An Android app the code can be handed to. One to five, for one-tap and zero-tap. Content: Nothing.
+  - `package` (required), fixed: The app's package name. `package="com.example.app"`
+  - `signature` (required), fixed: The 11 character hash of its signing key. `signature="K8a/AINcGX7"`
+
+### Forms
+
+| Form                                                                                           | Category           | Meta's component           | Review payload         | Send    | Preview                                                   | Host    |
+| ---------------------------------------------------------------------------------------------- | ------------------ | -------------------------- | ---------------------- | ------- | --------------------------------------------------------- | ------- |
+| Body with numbered variables                                                                   | utility, marketing | `body`                     | whole                  | values  | all of it                                                 | unknown |
+| Body with named variables                                                                      | utility, marketing | `body`                     | whole                  | values  | all of it                                                 | unknown |
+| Text header                                                                                    | utility, marketing | `header`                   | whole                  | values  | all of it                                                 | unknown |
+| Footer                                                                                         | utility, marketing | `footer`                   | whole                  | nothing | all of it                                                 | unknown |
+| Quick reply: replies, with a payload for the webhook                                           | utility, marketing | `QUICK_REPLY`              | whole                  | values  | all of it                                                 | unknown |
+| URL button: opens an address                                                                   | utility, marketing | `URL`                      | whole                  | values  | all of it                                                 | unknown |
+| URL button with an Android deep link: opens an app, or the address without it                  | marketing          | `URL`                      | whole                  | nothing | all of it                                                 | unknown |
+| Phone button: calls a number                                                                   | utility, marketing | `PHONE_NUMBER`             | whole                  | nothing | all of it                                                 | unknown |
+| Coupon code: copies a code                                                                     | utility, marketing | `COPY_CODE`                | whole                  | values  | all of it                                                 | unknown |
+| Image, video or document header                                                                | utility, marketing | `header`                   | needs an upload handle | values  | all of it                                                 | unknown |
+| Location header                                                                                | utility, marketing | `header`                   | whole                  | values  | all of it                                                 | unknown |
+| One-time code, copy-code: copies the code                                                      | authentication     | `otp`                      | whole                  | values  | Meta's printed wording, in en_US where it prints no other | unknown |
+| One-time code, one-tap: fills the code in an Android app, or copies it                         | authentication     | `otp`                      | whole                  | values  | Meta's printed wording, in en_US where it prints no other | unknown |
+| One-time code, zero-tap: hands the code to an Android app without a tap, or fills or copies it | authentication     | `otp`                      | whole                  | values  | Meta's printed wording, in en_US where it prints no other | unknown |
+| Flow: opens a flow                                                                             | utility, marketing | `FLOW`                     | needs a flow id        | values  | all of it                                                 | unknown |
+| Voice call: calls the business on WhatsApp                                                     | utility, marketing | `voice_call`               | whole                  | values  | all of it                                                 | unknown |
+| Contact request: shares the contact's number                                                   | utility, marketing | `REQUEST_CONTACT_INFO`     | whole                  | nothing | all of it                                                 | unknown |
+| Call permission request: lets the business call                                                | utility, marketing | `call_permission_request`  | whole                  | nothing | all of it                                                 | unknown |
+| Booking: shows the booking                                                                     | utility            | `booking_status`           | whole                  | values  | all of it                                                 | unknown |
+| Tap target: opens the first URL from a tap anywhere on the message                             | utility, marketing | `tap_target_configuration` | whole                  | values  | all of it                                                 | unknown |
+| Media card carousel: replies, opens an address or calls, per card                              | marketing          | `carousel`                 | needs an upload handle | values  | all of it                                                 | unknown |
+| Product card carousel: opens a product                                                         | marketing          | `carousel`                 | whole                  | values  | ids, not the catalog's names and prices                   | unknown |
+| Catalog: opens the catalog                                                                     | marketing          | `CATALOG`                  | whole                  | values  | ids, not the catalog's names and prices                   | unknown |
+| Multi-product list: opens a list of products                                                   | marketing          | `MPM`                      | whole                  | values  | ids, not the catalog's names and prices                   | unknown |
+| Single product: opens the product in the header                                                | marketing          | `spm`                      | whole                  | values  | ids, not the catalog's names and prices                   | unknown |
+| Limited-time offer: copies a code and opens an address                                         | marketing          | `limited_time_offer`       | whole                  | values  | all of it                                                 | unknown |
+
+Body with numbered variables:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+</wa-template>
+```
+
+Meta leaves open: How many variables a text of a given length may hold; Meta rejects too many and names no ratio.
+
+Body with named variables:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility" parameters="named">
+  <wa-body>Hi <wa-var name="first_name">{{ customer.firstName }}</wa-var>, order {{ order.number }} has shipped.</wa-body>
+</wa-template>
+```
+
+Meta leaves open: Whether a name may hold a digit.
+
+Text header:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-header>Order {{ order.number }}</wa-header>
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+</wa-template>
+```
+
+Footer:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+  <wa-footer>Reply STOP to opt out</wa-footer>
+</wa-template>
+```
+
+Quick reply:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+  <wa-reply payload="late-{{ order.number }}">It is late</wa-reply>
+  <wa-reply>Thanks</wa-reply>
+</wa-template>
+```
+
+URL button:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+  <wa-url href="https://example.com/t/{{ order.trackingId }}">Track order</wa-url>
+</wa-template>
+```
+
+URL button with an Android deep link:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-url href="https://example.com/deals" meta-app-id="634974688087057" android-href="example://deals">View deals</wa-url>
+</wa-template>
+```
+
+Phone button:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+  <wa-phone number="+15550100123">Call us</wa-phone>
+</wa-template>
+```
+
+Coupon code:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-copy-code>{{ offer.code }}</wa-copy-code>
+</wa-template>
+```
+
+Meta leaves open: Whether a utility template keeps its category with one; the compiler warns.
+
+Image, video or document header:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-header type="document" src="{{ order.invoiceUrl }}" sample="https://example.com/sample.pdf"></wa-header>
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+</wa-template>
+```
+
+Meta leaves open: Whether a WebP file can be the review sample; the compiler warns.
+
+Location header:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-header type="location" latitude="{{ depot.latitude }}" longitude="{{ depot.longitude }}" name="{{ depot.name }}"></wa-header>
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+</wa-template>
+```
+
+One-time code, copy-code:
+
+<!-- prettier-ignore -->
+```html
+<wa-authentication language="en_US" code="{{ code }}" security-recommendation expiration-minutes="10">
+  <wa-otp type="copy-code"></wa-otp>
+</wa-authentication>
+```
+
+One-time code, one-tap:
+
+<!-- prettier-ignore -->
+```html
+<wa-authentication language="en_US" code="{{ code }}" security-recommendation expiration-minutes="10">
+  <wa-otp type="one-tap"><wa-app package="com.example.app" signature="K8a/AINcGX7"></wa-app></wa-otp>
+</wa-authentication>
+```
+
+One-time code, zero-tap:
+
+<!-- prettier-ignore -->
+```html
+<wa-authentication language="en_US" code="{{ code }}" security-recommendation expiration-minutes="10">
+  <wa-otp type="zero-tap" terms-accepted><wa-app package="com.example.app" signature="K8a/AINcGX7"></wa-app></wa-otp>
+</wa-authentication>
+```
+
+Flow:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-flow flow="book-visit" screen="WELCOME" token="{{ visit.token }}">
+  Book a visit
+  <wa-data name="visit_id" value="{{ visit.id }}"></wa-data>
+  </wa-flow>
+</wa-template>
+```
+
+Meta leaves open: Whether a utility template may have one, how many, and beside which buttons.
+
+Voice call:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+  <wa-call ttl-minutes="1440" payload="{{ order.number }}">Call now</wa-call>
+</wa-template>
+```
+
+Meta leaves open: Its category and count. The number must have Calling enabled.
+
+Contact request:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, order {{ order.number }} has shipped.</wa-body>
+  <wa-contact-request></wa-contact-request>
+</wa-template>
+```
+
+Meta leaves open: How many, and beside which buttons.
+
+Call permission request:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ customer.firstName }}, may we call you about your order?</wa-body>
+  <wa-call-permission></wa-call-permission>
+</wa-template>
+```
+
+Meta leaves open: Whether a header or a footer may sit beside it; the compiler warns.
+
+Booking:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="utility" parameters="named">
+  <wa-header>Walking tour</wa-header>
+  <wa-body>Hi {{ customer.firstName }}, your tour is confirmed.</wa-body>
+  <wa-booking start="{{ visit.startsAt }}" location="{{ visit.place }}" href="https://example.com/j/{{ visit.room }}">
+  Bring water, {{ customer.firstName }}.
+  </wa-booking>
+</wa-template>
+```
+
+Tap target:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-url href="https://example.com/sale" tap-target="Offer details">Shop now</wa-url>
+</wa-template>
+```
+
+Meta leaves open: How long its title may be. Meta enables it for verified, high-quality senders.
+
+Media card carousel:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-carousel>
+    <wa-card>
+      <wa-header type="image" src="{{ fern.photoUrl }}" sample="https://example.com/fern.jpg"></wa-header>
+      <wa-body>From {{ fern.price }} today.</wa-body>
+      <wa-url href="https://example.com/p/{{ fern.slug }}">Shop</wa-url>
+    </wa-card>
+    <wa-card>
+      <wa-header type="image" src="{{ moss.photoUrl }}" sample="https://example.com/moss.jpg"></wa-header>
+      <wa-body>From {{ moss.price }} today.</wa-body>
+      <wa-url href="https://example.com/p/{{ moss.slug }}">Shop</wa-url>
+    </wa-card>
+  </wa-carousel>
+</wa-template>
+```
+
+Meta leaves open: Whether a header, a footer or buttons may sit outside the cards; the compiler warns.
+
+Product card carousel:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-carousel>
+    <wa-card data-each="item in picks">
+      <wa-product sku="{{ item.sku }}" catalog="{{ store.catalogId }}"></wa-product>
+    </wa-card>
+  </wa-carousel>
+</wa-template>
+```
+
+Meta leaves open: How a send fills a variable address on a card, which is refused.
+
+Catalog:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-catalog thumbnail="{{ hero.sku }}"></wa-catalog>
+</wa-template>
+```
+
+Multi-product list:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-header>Still interested?</wa-header>
+  <wa-body>These are waiting in your cart.</wa-body>
+  <wa-products>
+    <wa-section title="In your cart">
+      <wa-product data-each="item in cart.items" sku="{{ item.sku }}"></wa-product>
+    </wa-section>
+  </wa-products>
+</wa-template>
+```
+
+Single product:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-product sku="{{ hero.sku }}" catalog="{{ store.catalogId }}"></wa-product>
+</wa-template>
+```
+
+Limited-time offer:
+
+<!-- prettier-ignore -->
+```html
+<wa-template language="en_US" category="marketing">
+  <wa-offer expires="{{ offer.endsAt }}">Expiring offer!</wa-offer>
+  <wa-body>Our winter sale is on.</wa-body>
+  <wa-copy-code>{{ offer.code }}</wa-copy-code>
+  <wa-url href="https://example.com/sale?code={{ offer.code }}">Shop now</wa-url>
+</wa-template>
+```
+
+### Not supported
+
+| Feature                                                                | Reason                                                                                                                                                      | Meta's page                                                                                                         |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| GIF header                                                             | Only the Marketing Messages API accepts it, and Meta documents no parameter for sending one.                                                                | https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components                      |
+| Order details and checkout (India)                                     | A send carries a priced order whose fields Meta defines in its payments integration pages, which are not checked here.                                      | https://developers.facebook.com/documentation/business-messaging/whatsapp/payments/payments-in/orderdetailstemplate |
+| Order status (India)                                                   | It continues an order-details payment by its reference, so it follows the support for those.                                                                | https://developers.facebook.com/documentation/business-messaging/whatsapp/payments/payments-in/orderstatustemplate  |
+| Order details and payment request (Brazil)                             | Meta's pages contradict each other on the button mix and leave the Pix label and most send parameters unstated.                                             | https://developers.facebook.com/documentation/business-messaging/whatsapp/payments/payments-br/payment-request-cta  |
+| Order details (Mexico), unified catalog and location request templates | Meta's index lists the pages and they do not load, so no rule can be sourced.                                                                               | https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/overview                        |
+| Video call, postback, greeting, album and attachment parts             | The Graph API reference names the types and no guide says how to write or send them.                                                                        | https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/message_templates               |
+| Flow icon and inline Flow JSON                                         | No guide documents the icon, and a flow is its own project file, so `<wa-flow>` names it by handle.                                                         | https://developers.facebook.com/documentation/business-messaging/whatsapp/flows/guides/sendingaflow                 |
+| Media by id and a document's file name                                 | A media id belongs to one account, so a host that uploads assets replaces `link` with `id`; the file name is documented for messages and not for templates. | https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-media                  |
+| Currency and date-time parameters                                      | Every parameter is sent as text, already formatted for the reader.                                                                                          | https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-media                  |
+
+### WhatsApp findings
+
+| Code                              | Meaning                                                                                                                 | Fix                                                                                                       |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `whatsapp-authentication-code`    | The code of a <wa-authentication> is not one placeholder.                                                               | Write code="{{ code }}", and send the code as text.                                                       |
+| `whatsapp-authentication-content` | A <wa-authentication> holds words or parts of its own; Meta writes the whole message.                                   | Keep one <wa-otp> in it, and choose the rest with attributes.                                             |
+| `whatsapp-body-required`          | A WhatsApp template has no body.                                                                                        | Add <WhatsApp.Body>...</WhatsApp.Body>.                                                                   |
+| `whatsapp-button-limit`           | The conditions can produce more buttons of a kind than Meta allows.                                                     | Remove buttons, or split the template.                                                                    |
+| `whatsapp-button-order`           | The quick replies and the other buttons of a WhatsApp message are not two groups, or an offer's copy code is not first. | Keep the quick replies together, before or after every other button.                                      |
+| `whatsapp-button-text`            | A WhatsApp button has no label or value between its tags.                                                               | Write the label or value as text between the tags.                                                        |
+| `whatsapp-button-variable`        | A fixed label of a WhatsApp message holds a placeholder, which no send can fill.                                        | Write the words, and move the placeholder to <wa-body>.                                                   |
+| `whatsapp-card-count`             | A WhatsApp carousel has fewer than 2 or more than 10 cards.                                                             | Write 2 to 10 cards.                                                                                      |
+| `whatsapp-card-shape`             | The cards of a WhatsApp carousel do not all have the same, permitted parts.                                             | Give every card the same header kind, body and buttons, in the same order.                                |
+| `whatsapp-category`               | Meta accepts this WhatsApp form in another category alone.                                                              | Set the category Meta names, or remove the part.                                                          |
+| `whatsapp-combination`            | Two parts of a WhatsApp message cannot be registered together, or a form lacks a part it needs.                         | Keep the parts the form takes, or write a separate family.                                                |
+| `whatsapp-conditional`            | A WhatsApp part branches or contains elements; Meta registers its text once.                                            | Choose the wording in the payload, or write separate templates.                                           |
+| `whatsapp-flow`                   | A <wa-flow> names a screen and an action that do not go together.                                                       | Write screen="…" for a navigate flow, and leave it out for data-exchange.                                 |
+| `whatsapp-header-markdown`        | A WhatsApp text header holds a formatting character, which Meta forbids there.                                          | Remove the character, or move the words to <wa-body>.                                                     |
+| `whatsapp-header-media`           | A WhatsApp media header is not exactly one URL.                                                                         | Write the URL as the only child: a literal or one binding.                                                |
+| `whatsapp-header-variables`       | A WhatsApp header text takes more than one variable.                                                                    | Keep one binding in the header and move the rest to the body.                                             |
+| `whatsapp-length`                 | A WhatsApp part exceeds Meta's length limit.                                                                            | Shorten the text.                                                                                         |
+| `whatsapp-otp-app`                | The apps and terms of a <wa-otp> do not fit its type.                                                                   | Add <wa-app> with a package and a signature to a one-tap or zero-tap button, and none to a copy-code one. |
+| `whatsapp-product`                | A WhatsApp product, section or catalog reference is missing or out of place.                                            | Name the product's content id with sku and, outside a <wa-section>, its catalog.                          |
+| `whatsapp-review-asset`           | A media header has no review sample, or one that is not a file of its kind.                                             | Write sample="./assets/parcel.jpg" with a file of the header's type.                                      |
+| `whatsapp-review-example`         | Meta reviews an example of every variable, and the family submits none for this one.                                    | Add the field to whatsapp.review.json beside the entry.                                                   |
+| `whatsapp-review-file`            | whatsapp.review.json cannot supply the examples Meta reviews.                                                           | Write one JSON object shaped like the input, with codes and ids as text.                                  |
+| `whatsapp-structure`              | WhatsApp content sits outside Header, Body, Footer or Buttons.                                                          | Move it into <WhatsApp.Body>.                                                                             |
+| `whatsapp-template-name`          | A <WhatsApp> names its Meta template; the name comes from the template's handle.                                        | Remove `name` from <WhatsApp>.                                                                            |
+| `whatsapp-unsupported`            | Meta offers this, and SML cannot yet write it faithfully.                                                               | Use a supported form; the reference lists each deferral with its reason.                                  |
+| `whatsapp-unverified`             | Meta's documentation does not settle whether a template may do this.                                                    | Test it on one account before relying on it, or use a documented form.                                    |
+| `whatsapp-url-variable`           | A WhatsApp button URL has a variable anywhere but at its end.                                                           | Write the site literally and end with one variable: href="https://example.com/t/{{ order.trackingId }}".  |
+| `whatsapp-variable-edge`          | A WhatsApp body starts or ends with a placeholder, which Meta rejects.                                                  | Write words before the first placeholder and after the last.                                              |
+| `whatsapp-variable-name`          | A <wa-var> does not name one placeholder with one unused name.                                                          | Write <wa-var name="first_name">{{ customer.firstName }}</wa-var> in a parameters="named" template.       |
+
 ## Diagnostics
 
 | Code                          | Meaning                                                                                                                                                                                     | Fix                                                                                                                                                                                                                   |

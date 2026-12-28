@@ -603,6 +603,104 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Remove buttons, or split the template.",
     channelOnly: true,
   },
+  "whatsapp-button-order": {
+    summary:
+      "The quick replies and the other buttons of a WhatsApp message are not two groups, or an offer's copy code is not first.",
+    fix: "Keep the quick replies together, before or after every other button.",
+    channelOnly: true,
+  },
+  "whatsapp-button-variable": {
+    summary: "A fixed label of a WhatsApp message holds a placeholder, which no send can fill.",
+    fix: "Write the words, and move the placeholder to <wa-body>.",
+    channelOnly: true,
+  },
+  "whatsapp-combination": {
+    summary:
+      "Two parts of a WhatsApp message cannot be registered together, or a form lacks a part it needs.",
+    fix: "Keep the parts the form takes, or write a separate family.",
+    channelOnly: true,
+  },
+  "whatsapp-category": {
+    summary: "Meta accepts this WhatsApp form in another category alone.",
+    fix: "Set the category Meta names, or remove the part.",
+    channelOnly: true,
+  },
+  "whatsapp-variable-edge": {
+    summary: "A WhatsApp body starts or ends with a placeholder, which Meta rejects.",
+    fix: "Write words before the first placeholder and after the last.",
+    channelOnly: true,
+  },
+  "whatsapp-variable-name": {
+    summary: "A <wa-var> does not name one placeholder with one unused name.",
+    fix: 'Write <wa-var name="first_name">{{ customer.firstName }}</wa-var> in a parameters="named" template.',
+    channelOnly: true,
+  },
+  "whatsapp-header-markdown": {
+    summary: "A WhatsApp text header holds a formatting character, which Meta forbids there.",
+    fix: "Remove the character, or move the words to <wa-body>.",
+    channelOnly: true,
+  },
+  "whatsapp-card-shape": {
+    summary: "The cards of a WhatsApp carousel do not all have the same, permitted parts.",
+    fix: "Give every card the same header kind, body and buttons, in the same order.",
+    channelOnly: true,
+  },
+  "whatsapp-card-count": {
+    summary: "A WhatsApp carousel has fewer than 2 or more than 10 cards.",
+    fix: "Write 2 to 10 cards.",
+    channelOnly: true,
+  },
+  "whatsapp-flow": {
+    summary: "A <wa-flow> names a screen and an action that do not go together.",
+    fix: 'Write screen="\u2026" for a navigate flow, and leave it out for data-exchange.',
+    channelOnly: true,
+  },
+  "whatsapp-product": {
+    summary: "A WhatsApp product, section or catalog reference is missing or out of place.",
+    fix: "Name the product's content id with sku and, outside a <wa-section>, its catalog.",
+    channelOnly: true,
+  },
+  "whatsapp-authentication-content": {
+    summary:
+      "A <wa-authentication> holds words or parts of its own; Meta writes the whole message.",
+    fix: "Keep one <wa-otp> in it, and choose the rest with attributes.",
+    channelOnly: true,
+  },
+  "whatsapp-authentication-code": {
+    summary: "The code of a <wa-authentication> is not one placeholder.",
+    fix: 'Write code="{{ code }}", and send the code as text.',
+    channelOnly: true,
+  },
+  "whatsapp-otp-app": {
+    summary: "The apps and terms of a <wa-otp> do not fit its type.",
+    fix: "Add <wa-app> with a package and a signature to a one-tap or zero-tap button, and none to a copy-code one.",
+    channelOnly: true,
+  },
+  "whatsapp-review-file": {
+    summary: "whatsapp.review.json cannot supply the examples Meta reviews.",
+    fix: "Write one JSON object shaped like the input, with codes and ids as text.",
+    channelOnly: true,
+  },
+  "whatsapp-review-example": {
+    summary: "Meta reviews an example of every variable, and the family submits none for this one.",
+    fix: "Add the field to whatsapp.review.json beside the entry.",
+    channelOnly: true,
+  },
+  "whatsapp-review-asset": {
+    summary: "A media header has no review sample, or one that is not a file of its kind.",
+    fix: 'Write sample="./assets/parcel.jpg" with a file of the header\'s type.',
+    channelOnly: true,
+  },
+  "whatsapp-unverified": {
+    summary: "Meta's documentation does not settle whether a template may do this.",
+    fix: "Test it on one account before relying on it, or use a documented form.",
+    channelOnly: true,
+  },
+  "whatsapp-unsupported": {
+    summary: "Meta offers this, and SML cannot yet write it faithfully.",
+    fix: "Use a supported form; the reference lists each deferral with its reason.",
+    channelOnly: true,
+  },
 });
 
 /** Whether a diagnostic identifier selects an agent-driven format upgrade. */
