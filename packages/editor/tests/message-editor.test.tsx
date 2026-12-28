@@ -518,6 +518,100 @@ describe("editing an HTML message where it is written", () => {
       expect(view.queryByTestId("compare.unknown")).toBeNull();
     });
 
+  describe("whose words are in a language file", () => {
+    const EN = "locales/en.json";
+    const HI = "locales/hi.json";
+    const strings = (parcel: Record<string, string>, more: Record<string, unknown> = {}) =>
+      `${JSON.stringify({ ...more, strings: { parcel } }, null, 2)}\n`;
+
+    /** The parcel message with its title, button and subject in the project's default language. */
+    const translated = async () => {
+      const mount = await mounted();
+      const { editor, state } = mount;
+      editor.files[EN] = strings(
+        { title: "It is ready", open: "Open it", for: "Ready for {{ customer }} now" },
+        { default: true },
+      );
+      editor.files[HI] = strings({ title: "तैयार है", open: "खोलें", for: "{{ customer }}" });
+      await act(() =>
+        editor.change(
+          PARCEL,
+          editor.files[PARCEL]!.replace("Your parcel is ready", "{{ strings.parcel.title }}")
+            .replace("Open parcel", "{{ strings.parcel.open }}")
+            .replace("Thanks, {{ customer }}.", "{{ strings.parcel.for }}"),
+        ),
+      );
+      await waitFor(() => expect(has(state(), "It is ready")).toBe(true));
+      return mount;
+    };
+
+    it("changes the string in the file of the message's own language, and nothing else", async () => {
+      const { editor, view, state, select, input, type, save } = await translated();
+      const before = { ...editor.files };
+      select("It is ready");
+      expect(input().value).toBe("It is ready");
+      type("Come and get it");
+      await save();
+      await waitFor(() => expect(has(state(), "Come and get it")).toBe(true));
+      expect(editor.files).toEqual({
+        ...before,
+        [EN]: before[EN]!.replace("It is ready", "Come and get it"),
+      });
+      expect(view.queryByTestId("message-value.moved")).toBeNull();
+    });
+
+    it("offers a string with a placeholder once, as the whole string", async () => {
+      const { editor, state, view, select, input, type, save } = await translated();
+      const { label } = [...state().messageOutline!.index.values()].find(({ node }) =>
+        node.label.startsWith("Ready for"),
+      )!.node;
+      select(label);
+      const shown = view
+        .getAllByTestId("message-value.input")
+        .map((item) => (item as HTMLInputElement).value);
+      expect(shown).toEqual(["Ready for {{ customer }} now", "Mina"]);
+      expect(input().value).toBe("Ready for {{ customer }} now");
+      type("{{ customer }}, it is ready");
+      await save();
+      await waitFor(() => expect(has(state(), "Mina, it is ready")).toBe(true));
+      expect(JSON.parse(editor.files[EN]!).strings.parcel.for).toBe("{{ customer }}, it is ready");
+    });
+
+    it("lets go of a draft someone else has written there, and of no other", async () => {
+      const { editor, state, select, input, type } = await translated();
+      select("It is ready");
+      type("Come and get it");
+      await act(() => editor.change(HI, editor.files[HI]!.replace("तैयार है", "Come and get it")));
+      expect(state().actions.unsaved()).toBe(true);
+      await act(() =>
+        editor.change(EN, editor.files[EN]!.replace("It is ready", "Come and get it")),
+      );
+      await waitFor(() => expect(state().actions.unsaved()).toBe(false));
+      expect(input().value).toBe("Come and get it");
+    });
+  });
+
+  it("changes the words beside a placeholder in an attribute, inside its quotes", async () => {
+    const { editor, state, select, input, type, save } = await mounted();
+    await act(() =>
+      editor.change(
+        PARCEL,
+        editor.files[PARCEL]!.replace(
+          "<h1>Your parcel is ready</h1>",
+          '<h1 title="Hi {{ customer }} friend">Your parcel is ready</h1>',
+        ),
+      ),
+    );
+    select("Your parcel is ready");
+    const at = [0, 1, 2, 3].find((nth) => input(nth).value === "friend")!;
+    type('"pal"', at);
+    await save();
+    await waitFor(() =>
+      expect(editor.files[PARCEL]).toContain('<h1 title="Hi {{ customer }} &quot;pal&quot;">'),
+    );
+    await waitFor(() => expect(has(state(), "Hi Mina &quot;pal&quot;")).toBe(true));
+  });
+
   it("keeps a no-break space in words that are edited, and folds only what HTML folds", async () => {
     const { editor, view, state, select, input, type, save } = await mounted();
     const address = "<p>Fieldwork,&nbsp;1 Example\n    Street, Portland</p>";

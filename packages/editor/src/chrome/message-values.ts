@@ -210,12 +210,10 @@ const messageValue = (
       from: value.computed.from,
     };
   if (value.translation !== undefined) {
-    const edit = jsonEdit(
-      message,
-      localeFile(message),
-      value.translation.replace(/^strings\./, ""),
-    );
-    return { ...at, kind: "translated", name: value.translation, shown: value.text, edit };
+    // The name is also where the string is in its file, which holds `strings` beside the rest.
+    const edit = jsonEdit(message, localeFile(message), value.translation);
+    const shown = edit?.text ?? value.text;
+    return { ...at, kind: "translated", name: value.translation, shown, edit };
   }
   if (value.text !== undefined) {
     // Space between two values is layout, not something to edit.
@@ -271,7 +269,12 @@ const toValues = (
     .flatMap((value, index) => {
       const described = messageValue(message, example, value, `${key}#${index}`, textLabel);
       return described === undefined ? [] : [{ ...described, id: editId(described, row) }];
-    });
+    })
+    // A string with placeholders shows in pieces, and it is edited as the one string it is.
+    .filter(
+      ({ kind, id }, index, all) =>
+        kind !== "translated" || all.findIndex((other) => other.id === id) === index,
+    );
 
 /** What a selected element shows, in reading order, with its rules last. */
 export const selectedValues = (
@@ -364,7 +367,7 @@ const isApplied = (
   // A row without a key is known only by its position, which can hold another row by now.
   if (/\.\d+(?:\.|$)/.test(name)) return false;
   const source = after.message.files[json];
-  return source !== undefined && jsonScalar(source, name.replace(/^strings\./, ""))?.text === text;
+  return source !== undefined && jsonScalar(source, name)?.text === text;
 };
 
 /** The drafts still to be saved: all but those whose exact change is in the files already. */

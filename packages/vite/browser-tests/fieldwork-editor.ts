@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { samvaEditor } from "@samva/vite";
 import { createServer } from "vite";
 
-const FIELDWORK = resolve(import.meta.dirname, "../../../examples/fieldwork");
+const EXAMPLES = resolve(import.meta.dirname, "../../../examples");
 
 export interface FieldworkEditor {
   /** The copy of the project the editor writes to. */
@@ -16,12 +16,15 @@ export interface FieldworkEditor {
   readonly close: () => Promise<void>;
 }
 
-/** The local editor over a copy of the Fieldwork project. */
-export const fieldworkEditor = async (): Promise<FieldworkEditor> => {
+/** The local editor over a copy of a Fieldwork project. */
+export const fieldworkEditor = async (
+  project: "fieldwork" | "fieldwork-full" = "fieldwork",
+): Promise<FieldworkEditor> => {
+  const source = join(EXAMPLES, project);
   const root = await mkdtemp(join(tmpdir(), "samva-fieldwork-"));
-  await cp(FIELDWORK, root, {
+  await cp(source, root, {
     recursive: true,
-    filter: (path) => !/\/(?:node_modules|dist)(?:\/|$)/.test(path.slice(FIELDWORK.length)),
+    filter: (path) => !/\/(?:node_modules|dist)(?:\/|$)/.test(path.slice(source.length)),
   });
   const server = await createServer({
     root,
