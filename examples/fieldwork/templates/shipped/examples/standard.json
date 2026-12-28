@@ -1,0 +1,12 @@
+{
+  "customer": { "firstName": "Mina" },
+  "order": {
+    "number": "FW-2841",
+    "trackingId": "a93",
+    "trackingUrl": "https://example.com/t/a93",
+    "items": [
+      { "id": "pack", "shipment": "A", "name": "Trail pack", "price": "$249.00" },
+      { "id": "cover", "shipment": "B", "name": "Rain cover", "price": "$24.00" }
+    ]
+  }
+}

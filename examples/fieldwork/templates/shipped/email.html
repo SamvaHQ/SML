@@ -1,0 +1,19 @@
+<title>Order {{ order.number }} has shipped</title>
+<meta name="preheader" content="Follow your delivery" />
+
+<brand-email>
+  <h1>Your gear is on its way</h1>
+  <p data-if="customer.firstName">Thanks, {{ customer.firstName }}.</p>
+  <p>Order {{ order.number }} has left our workshop. Here is what is in it.</p>
+
+  <table class="items" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tbody>
+      <tr data-each="item in order.items" data-key="item.id">
+        <td class="item-name">{{ item.name }}</td>
+        <td class="item-price" align="right">{{ item.price }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <primary-button data-bind-href="order.trackingUrl">Track order</primary-button>
+</brand-email>

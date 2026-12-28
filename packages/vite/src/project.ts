@@ -4,8 +4,9 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { assetUrl } from "@samva/markup/brand";
 import type { BrandPlugin, AssetEntry } from "@samva/markup/brand";
-import { TEMPLATE_NAME_PATTERN } from "@samva/markup/compiler";
+import { introducedErrors, TEMPLATE_NAME_PATTERN } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import type { SourceReplacement } from "@samva/markup/edit";
 
 import { brandDiagnostics, resolveBrand, type BrandResolution, type BrandResolver } from "./brand";
 import {
@@ -14,9 +15,13 @@ import {
   renderChannelFixture,
   renderEmailFixtures,
   type CompiledProject,
+  type CompileProjectInput,
 } from "./compile";
+import { identifyEntries, readProjectProfile, strayPins } from "./html-profile";
+import { replaceFile } from "./internal/replace-file";
 import {
   discoverEntries,
+  discoverHtmlEntries,
   discoverIssues,
   projectPath,
   readProjectFiles,
@@ -28,19 +33,25 @@ import {
 import { compileBase, restoreBase } from "./local-assets";
 import { projectThemePath, readProjectThemeCss, resolveThemePath } from "./theme";
 
-// A project is a folder of templates. Every `.tsx` under its templates directory
-// is a candidate entry, and the compiler decides which are templates: an entry
-// it reports `no-template` for is an ordinary module that other templates
-// import. Nothing is evaluated. Identity is what the definition declares, never
-// its path, so moving a file does not repoint a publication, and two
-// definitions declaring one id is a reported error.
+// A project is a folder of templates, in one of two profiles. In a TSX project
+// every `.tsx` under the templates directory is a candidate entry, and the
+// compiler decides which are templates: an entry it reports `no-template` for is
+// an ordinary module that other templates import. Identity is what the
+// definition declares, never its path. In an HTML project (`sml.json` says so)
+// each directory is a message and each `email.html`, `whatsapp.html` or
+// `sms.txt` in it is one channel, identified by its path or by a pin in
+// `sml.json`. In both, nothing is evaluated and one id naming two templates is a
+// reported error.
 
 export * from "./compile";
 export type { BrandResolution, BrandResolver, BrandWarning, ResolvedBrand } from "./brand";
+export type { IdentifiedEntry } from "./html-profile";
 export {
   DEFAULT_TEMPLATE_DIRS,
   discoverEntries,
+  discoverHtmlEntries,
   discoverIssues,
+  PROJECT_CONFIG,
   readProjectFiles,
   SAMVA_DIR,
   templateDirectories,
@@ -73,6 +84,8 @@ export interface ProjectOptions {
 /** A project compiled: its catalog, and the findings about the project as a whole. */
 export interface LoadedProject {
   readonly root: string;
+  /** How the project's templates are written. */
+  readonly profile: "tsx" | "html";
   readonly files: ProjectFiles;
   readonly catalog: CompiledProject;
   /** The theme path, project-relative; `undefined` when theming is off or the file is absent. */
@@ -86,21 +99,38 @@ export interface LoadedProject {
 export const projectRoot = (options: Pick<ProjectOptions, "root">): string =>
   resolve(options.root ?? process.cwd());
 
-/**
- * Read, resolve the brand of, and compile every template in a project. `only`
- * limits compilation to the named project-relative entries.
- */
-export const loadProject = async (
-  options: ProjectOptions = {},
-  only?: readonly string[] | undefined,
-): Promise<LoadedProject> => {
+/** Everything a compile needs, read from disk once. */
+interface ReadProject extends Omit<LoadedProject, "catalog"> {
+  readonly input: CompileProjectInput;
+}
+
+const readProject = async (
+  options: ProjectOptions,
+  only: readonly string[] | undefined,
+): Promise<ReadProject> => {
   const root = projectRoot(options);
-  const dirs = await templateDirectories(root, options.dir);
-  const [discovered, issuePaths, files] = await Promise.all([
-    discoverEntries(root, dirs),
-    discoverIssues(root),
-    readProjectFiles(root),
+  const [dirs, profile] = await Promise.all([
+    templateDirectories(root, options.dir),
+    readProjectProfile(root),
   ]);
+  const html = profile.kind !== "tsx";
+  const [discovered, issuePaths, files] = await Promise.all([
+    profile.kind === "invalid"
+      ? []
+      : html
+        ? discoverHtmlEntries(root, dirs)
+        : discoverEntries(root, dirs),
+    discoverIssues(root),
+    readProjectFiles(root, { html }),
+  ]);
+  const identified =
+    profile.kind === "html"
+      ? identifyEntries(
+          discovered,
+          dirs.map((path) => projectPath(root, path)),
+          profile.profile,
+        )
+      : [];
   const issueLayout = projectPath(root, resolve(root, options.issueLayout ?? "layout.tsx"));
   const hasIssueLayout = options.issueLayout !== undefined || issuePaths.length > 0;
   const entries = discovered.filter(
@@ -114,9 +144,10 @@ export const loadProject = async (
       ? undefined
       : projectThemePath(root, themeFile);
   const brand = await resolveBrand(files, themePath, options.brandResolver, options.brandPlugin);
-  const catalog = await compileProject({
+  const input: CompileProjectInput = {
     files,
     entries,
+    identities: new Map(identified.map((entry) => [entry.path, entry])),
     issues: only === undefined ? issuePaths : issuePaths.filter((path) => only.includes(path)),
     issueLayout,
     assetBase: options.assetBase ?? "",
@@ -125,14 +156,154 @@ export const loadProject = async (
       ? {}
       : { theme: { css: themeCss, path: themePath } }),
     ...(brand.ok && brand.brand !== undefined ? { brand: brand.brand } : {}),
-  });
+  };
   return {
     root,
+    profile: html ? "html" : "tsx",
     files,
-    catalog,
+    input,
     themePath,
     brand,
-    diagnostics: [...brandDiagnostics(brand), ...catalog.diagnostics],
+    diagnostics: [
+      ...(profile.kind === "invalid" ? profile.diagnostics : []),
+      ...(profile.kind === "html" ? strayPins(identified, profile.profile, files) : []),
+      ...brandDiagnostics(brand),
+    ],
+  };
+};
+
+/**
+ * Read, resolve the brand of, and compile every template in a project. `only`
+ * limits compilation to the named project-relative entries.
+ */
+export const loadProject = async (
+  options: ProjectOptions = {},
+  only?: readonly string[] | undefined,
+): Promise<LoadedProject> => {
+  const { input, ...project } = await readProject(options, only);
+  const catalog = await compileProject(input);
+  return {
+    ...project,
+    catalog,
+    diagnostics: [...project.diagnostics, ...catalog.diagnostics],
+  };
+};
+
+/** Exact replacements in one file of an HTML project, bound to what their author was looking at. */
+export interface ProjectEdit {
+  /** The template the edit was read from, and the `trace.revision` it had then. */
+  readonly template: string;
+  readonly revision: string;
+  /** A file that template reads, project-relative. */
+  readonly file: string;
+  /** Offsets into the file as it was at that revision, each with the text it replaces. */
+  readonly replacements: readonly SourceReplacement[];
+}
+
+/** A template that reads an edited file, before and after the edit. */
+export interface EditedTemplate {
+  readonly id: string;
+  readonly entryPath: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+export type ProjectEditResult =
+  | {
+      readonly ok: true;
+      /** Every template whose revision the edit moved. */
+      readonly templates: readonly EditedTemplate[];
+    }
+  | {
+      readonly ok: false;
+      /**
+       * `stale`: the files are not the ones the edit was read from, so read them again.
+       * `refused`: the edit would break a template, or names something it cannot change.
+       */
+      readonly kind: "stale" | "refused";
+      readonly diagnostics: readonly EmailDiagnostic[];
+    };
+
+const errorsIn = (project: CompiledProject): readonly EmailDiagnostic[] => [
+  ...project.failures.flatMap((entry) => entry.diagnostics),
+  ...project.templates.flatMap((entry) => [
+    ...entry.diagnostics,
+    ...Object.values(entry.fixtureDiagnostics ?? {}).flat(),
+  ]),
+];
+
+/**
+ * Write one source edit to disk, after proving it is still about the text its author saw and
+ * leaves every template of the project compiling as well as it did. Nothing is written otherwise.
+ */
+export const editProject = async (
+  options: ProjectOptions,
+  edit: ProjectEdit,
+): Promise<ProjectEditResult> => {
+  const refuse = (kind: "stale" | "refused", message: string): ProjectEditResult => ({
+    ok: false,
+    kind,
+    diagnostics: [
+      finding(kind === "stale" ? "stale-edit" : "edit-refused", "error", message, {
+        origins: [{ fileName: edit.file, lineNumber: 1, columnNumber: 1 }],
+      }),
+    ],
+  });
+  // The address images are served from is no part of a revision, so an edit needs none to be checked.
+  const { input, root } = await readProject({ assetBase: "/", ...options }, undefined);
+  const before = await compileProject(input);
+  const target = before.templates.find((entry) => entry.id === edit.template);
+  if (target?.trace === undefined)
+    return refuse(
+      "refused",
+      `${JSON.stringify(edit.template)} is not a compiled template of an HTML project here.`,
+    );
+  if (target.trace.revision !== edit.revision)
+    return refuse(
+      "stale",
+      `${edit.template} is at revision ${target.trace.revision}, and this edit was read from ${edit.revision}. Read the source again.`,
+    );
+  const source = input.files[edit.file];
+  if (typeof source !== "string" || !target.trace.files.includes(edit.file))
+    return refuse("refused", `${edit.template} reads no text file ${edit.file}.`);
+  let next = "";
+  let cursor = 0;
+  for (const item of edit.replacements.toSorted((left, right) => left.start - right.start)) {
+    if (item.start < cursor || item.end < item.start || item.end > source.length)
+      return refuse("refused", "The replacements overlap or leave the file.");
+    if (source.slice(item.start, item.end) !== item.before)
+      return refuse(
+        "stale",
+        `${edit.file} holds other text at ${item.start}–${item.end} than this edit replaces. Read the source again.`,
+      );
+    next += source.slice(cursor, item.start) + item.after;
+    cursor = item.end;
+  }
+  next += source.slice(cursor);
+  const after = await compileProject({
+    ...input,
+    files: { ...input.files, [edit.file]: next },
+    ...(input.theme?.path === edit.file ? { theme: { ...input.theme, css: next } } : {}),
+  });
+  const introduced = introducedErrors(errorsIn(before), errorsIn(after));
+  if (introduced.length > 0) return { ok: false, kind: "refused", diagnostics: introduced };
+  if (!(await replaceFile(join(root, edit.file), source, next)))
+    return refuse("stale", `${edit.file} changed while the edit was checked. Read it again.`);
+  return {
+    ok: true,
+    templates: after.templates.flatMap((entry) => {
+      const old = before.templates.find((item) => item.entryPath === entry.entryPath);
+      if (entry.trace === undefined || old?.trace === undefined) return [];
+      if (entry.trace.revision === old.trace.revision) return [];
+      return [
+        {
+          id: entry.id,
+          entryPath: entry.entryPath,
+          before: old.trace.revision,
+          after: entry.trace.revision,
+        },
+      ];
+    }),
   };
 };
 

@@ -1,9 +1,9 @@
 # @samva/vite
 
-The local editor, dev server and build for Samva templates. A template is one TSX file that
-`@samva/markup` compiles without running it; this package serves the visual editor over the
-compiled templates, and checks, builds, renders and exports them, so what you preview is what a
-publication renders.
+The local editor, dev server and build for Samva templates. A template is one TSX file, or one HTML
+or text file per channel, that `@samva/markup` compiles without running it; this package serves the
+visual editor over the compiled templates, and checks, builds, renders and exports them, so what you
+preview is what a publication renders.
 
 ## Start
 
@@ -110,6 +110,88 @@ Identity is the `id` the definition declares, unique within the project. A templ
 The browser canvas is a structural preview of Samva's modern and Outlook-safe compiler output. It
 does not emulate the exact Gmail, Outlook, Apple Mail, or Yahoo rendering engines. Use
 compatibility findings and inbox tests for client-specific proof.
+
+## HTML projects
+
+A project whose root holds `sml.json` is written in HTML instead of TSX:
+
+```json
+{ "profile": "html" }
+```
+
+```text
+sml.json
+theme.css
+assets/mark.png
+components/primary-button.html
+templates/shipped/email.html
+templates/shipped/whatsapp.html
+templates/shipped/sms.txt
+templates/shipped/examples/standard.json
+```
+
+Each directory under `templates/` is one message, and each file in it is one channel of that
+message. The examples beside them supply the fixtures and the type of every field.
+[`@samva/markup`](https://www.npmjs.com/package/@samva/markup) documents what the files hold.
+Without `sml.json` a project is read as TSX whatever its folders hold.
+
+A template's id is its message and channel: `shipped-email`, `shipped-sms`. Renaming a directory
+therefore names new templates. To keep a published id through a rename, pin it to the file's path:
+
+```json
+{
+  "profile": "html",
+  "ids": { "templates/dispatched/email.html": "shipped-email" }
+}
+```
+
+Two files that arrive at one id are an error, and so is a pin whose file is gone.
+
+### The `sml` command
+
+The package installs `sml`, which works on the project in the current directory (`--root` names
+another) and needs no account:
+
+```sh
+sml dev                                          # the editor, with every message and example
+sml check shipped --examples --json              # compile, render every example, report findings
+sml inspect shipped/email --target action        # the file and range each part is written in
+sml build --out dist                             # every example as files
+```
+
+`sml check` and `sml build` exit with 1 when something has to be fixed and 2 when the command names
+nothing. A missing value blocks the example that lacks it, on the channels that need it. Until
+`--asset-base` names the https address of the project's images, a check uses a stand-in and its JSON
+says `"assetBase": null`.
+
+### Edits from code
+
+`inspect` and `CompiledEntry.trace` give the range of every part of a message as JavaScript string
+offsets, and the revision of the files behind it. `editProject` replaces such ranges:
+
+```ts
+import { editProject, loadProject } from "@samva/vite/project";
+
+const { catalog } = await loadProject({ root: ".", assetBase: "https://assets.example.com" });
+const { trace } = catalog.templates.find((entry) => entry.id === "shipped-email")!;
+const label = trace!.values.find((value) => value.text === "Track order")!.source;
+
+const result = await editProject(
+  { root: "." },
+  {
+    template: "shipped-email",
+    revision: trace!.revision,
+    file: label.file,
+    replacements: [
+      { start: label.start, end: label.end, before: "Track order", after: "Follow shipment" },
+    ],
+  },
+);
+```
+
+It writes only when the files are still at that revision, the range still holds `before`, and no
+template of the project gains an error. `result.templates` lists each template the edit changed;
+otherwise `result.kind` is `"stale"` (read the source again) or `"refused"`, with diagnostics.
 
 ## Theme, check, and publish
 

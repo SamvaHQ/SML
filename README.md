@@ -1,7 +1,7 @@
 # SML
 
-SML is the toolkit for Samva templates. A template is one TSX file; the compiler reads it without
-running it, checks it against a static profile, and compiles it to SML IR, which the renderer
+SML is the toolkit for Samva templates. A template is one TSX file, or one HTML or text file per
+channel; the compiler reads it without running it, checks it against a static profile, and compiles it to SML IR, which the renderer
 turns into the message for each fixture. Ask questions about the code on
 [DeepWiki](https://deepwiki.com/SamvaHQ/SML).
 
@@ -13,6 +13,7 @@ turns into the message for each fixture. Ask questions about the code on
 | [`@samva/vite`](packages/vite)                     | The local visual editor, dev server, build, render and export, as a Vite plugin |
 | [`@samva/editor`](packages/editor)                 | The embeddable editor the Vite plugin serves, for hosts that mount their own    |
 | [`examples/email-starter`](examples/email-starter) | A standalone template project pinned to the published packages                  |
+| [`examples/fieldwork`](examples/fieldwork)         | A project written in HTML: one message on email, WhatsApp and SMS               |
 
 `packages/vite/editor` is the reference composition of `@samva/editor`; its build ships inside
 `@samva/vite`.

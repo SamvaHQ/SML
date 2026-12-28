@@ -1,3 +1,4 @@
+import { isHtmlEntryPath, type TemplateTrace } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import markupPackage from "@samva/markup/package.json" with { type: "json" };
 import type { RenderedEmail, RenderedWhatsApp, CompiledTemplate } from "@samva/markup/render";
@@ -37,6 +38,8 @@ export interface FixtureBuild {
 export interface TemplateBuild {
   /** The id the definition declares. */
   readonly template: string;
+  /** Where each part of an HTML template came from, and the revision of its files. */
+  readonly trace?: TemplateTrace | undefined;
   readonly channels: readonly TemplateChannel[];
   readonly ok: boolean;
   /** Project-relative source of the entry. */
@@ -50,11 +53,21 @@ export interface TemplateBuild {
   readonly compatibility: readonly EmailDiagnostic[];
 }
 
+type EntryKind = "tsx" | "html" | "md";
+
+const kindOf = (path: string): EntryKind =>
+  path.endsWith(".md") ? "md" : isHtmlEntryPath(path) ? "html" : "tsx";
+
 /** One template entry of the project. `template` is absent when the entry did not compile. */
 export interface BuildFile {
   /** Project-relative path of the entry. */
   readonly id: string;
-  readonly kind: "tsx" | "md";
+  /** What the entry is written in; an HTML project's `sms.txt` is `html` too. */
+  readonly kind: EntryKind;
+  /** The id it is published under; unknown for a TSX entry that did not compile. */
+  readonly templateId?: string | undefined;
+  /** The message an HTML entry is one channel of. */
+  readonly family?: string | undefined;
   readonly ok: boolean;
   readonly template?: TemplateBuild | undefined;
   readonly diagnostics: readonly EmailDiagnostic[];
@@ -153,6 +166,7 @@ const buildEntry = (entry: CompiledEntry, assetBase: string | undefined): BuildF
     !hasErrors(diagnostics) && !hasErrors(compatibility) && fixtures.every((fixture) => fixture.ok);
   const template: TemplateBuild = {
     template: entry.id,
+    ...(entry.trace === undefined ? {} : { trace: entry.trace }),
     channels: entry.channels,
     ok,
     source: entry.entryPath,
@@ -164,7 +178,9 @@ const buildEntry = (entry: CompiledEntry, assetBase: string | undefined): BuildF
   };
   return {
     id: entry.entryPath,
-    kind: entry.entryPath.endsWith(".md") ? "md" : "tsx",
+    kind: kindOf(entry.entryPath),
+    templateId: entry.id,
+    ...(entry.family === undefined ? {} : { family: entry.family }),
     ok,
     template,
     diagnostics,
@@ -177,7 +193,9 @@ const summarize = (project: LoadedProject, assetBase: string | undefined): Build
   );
   const failed = project.catalog.failures.map((entry): BuildFile => ({
     id: entry.entryPath,
-    kind: entry.entryPath.endsWith(".md") ? "md" : "tsx",
+    kind: kindOf(entry.entryPath),
+    ...(entry.id === undefined ? {} : { templateId: entry.id }),
+    ...(entry.family === undefined ? {} : { family: entry.family }),
     ok: false,
     diagnostics: entry.diagnostics,
   }));

@@ -1,0 +1,10 @@
+{
+  "name": "fieldwork-messages",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "sml dev",
+    "check": "sml check",
+    "build": "sml build"
+  }
+}

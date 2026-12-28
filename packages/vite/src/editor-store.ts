@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
-import { open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
+import { isHtmlEntryPath, readHtmlEntry } from "@samva/markup/compiler";
 import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 import { previewEmail, type EmailElementSelection } from "@samva/markup/edit";
 import type { RenderedWhatsApp } from "@samva/markup/render";
@@ -14,12 +15,13 @@ import {
   type TemplateChannel,
 } from "./compile";
 import { isObject } from "./internal/guards";
+import { replaceFile } from "./internal/replace-file";
 import { isWithin, projectPath, templateDirectories } from "./layout";
 import { compileBase, restoreBase } from "./local-assets";
 import { loadProject, type LoadedProject, type ProjectOptions } from "./project";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
-// file compiled to IR without running it; the store exposes canonical authored
+// or HTML file compiled to IR without running it; the store exposes canonical authored
 // code beside what each channel of the template shows. Email is one render of a
 // declared fixture, stamped with instance paths so a click in the canvas
 // resolves to the element of the source that produced it. A template that
@@ -38,12 +40,13 @@ export const EDITOR_SOURCE_TOO_LARGE_MESSAGE = `Authored source exceeds the ${
 export interface EditorTemplate {
   /**
    * The document identity: the project-relative path of the TSX entry, with `#sms` or `#whatsapp`
-   * appended for those channels of a template that declares them.
+   * appended for those channels of a template that declares them. An HTML entry is one channel, so
+   * its path alone names it.
    */
   readonly id: string;
   readonly name: string;
   readonly channel: TemplateChannel;
-  readonly sourceKind: "tsx";
+  readonly sourceKind: "tsx" | "html";
 }
 
 export interface EditorCatalogDiagnostic {
@@ -124,7 +127,7 @@ interface DocumentFields {
 export type EditorSnapshot = DocumentFields &
   EditorContent & {
     readonly origin: {
-      readonly kind: "tsx";
+      readonly kind: "tsx" | "html";
       readonly file: string;
       readonly authoredSource: string;
     };
@@ -146,7 +149,7 @@ export type FixtureOutcome =
 
 interface CachedDocument {
   readonly template: EditorTemplate;
-  /** Project-relative path of the TSX entry the document is a view of. */
+  /** Project-relative path of the entry the document is a view of. */
   readonly file: string;
   readonly content: EditorContent;
   readonly authoredSource: string;
@@ -161,15 +164,20 @@ export interface EditorFileStoreOptions extends ProjectOptions {
   readonly onProject?: ((project: LoadedProject) => void) | undefined;
 }
 
+const isEntryPath = (path: string): boolean => path.endsWith(".tsx") || isHtmlEntryPath(path);
+
 const hashSource = (source: string): string =>
   createHash("sha256").update(source, "utf8").digest("hex").slice(0, 16);
 
-const deriveName = (path: string): string =>
-  path.slice(path.lastIndexOf("/") + 1).replace(/\.tsx$/, "");
+const sourceKindOf = (path: string): EditorTemplate["sourceKind"] =>
+  isHtmlEntryPath(path) ? "html" : "tsx";
+
+const nameOf = ({ family, entryPath }: CompiledEntry): string =>
+  family || entryPath.slice(entryPath.lastIndexOf("/") + 1).replace(/\.\w+$/, "");
 
 /** The document id for one channel of an entry. Email is the entry's own path. */
 export const documentId = (entryPath: string, channel: TemplateChannel): string =>
-  channel === "email" ? entryPath : `${entryPath}#${channel}`;
+  channel === "email" || isHtmlEntryPath(entryPath) ? entryPath : `${entryPath}#${channel}`;
 
 /** The entry path and channel a document id names. */
 export const parseDocumentId = (
@@ -179,7 +187,7 @@ export const parseDocumentId = (
   const channel = cut === -1 ? undefined : id.slice(cut + 1);
   return channel === "sms" || channel === "whatsapp"
     ? { file: id.slice(0, cut), channel }
-    : { file: id, channel: "email" };
+    : { file: id, channel: readHtmlEntry(id)?.channel ?? "email" };
 };
 
 const catalogFinding = (file: string, item: TemplateDiagnostic): EditorCatalogDiagnostic => ({
@@ -222,11 +230,10 @@ const previewRender = (
 ): EditorEmailRender | null => {
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- Plain library boundary: the renderer signals a refused render by throwing, and the delivered pass already reported why.
   try {
-    const preview = previewEmail(
-      entry.compiled,
-      entry.fixtures[fixture],
-      entry.brandPlugin === undefined ? {} : { brandPlugin: entry.brandPlugin },
-    );
+    const preview = previewEmail(entry.compiled, entry.fixtures[fixture], {
+      ...(entry.brandPlugin === undefined ? {} : { brandPlugin: entry.brandPlugin }),
+      trace: entry.trace,
+    });
     return {
       revision,
       subject: preview.subject,
@@ -370,7 +377,7 @@ export class EditorFileStore {
   }
 
   private async resolvePath(entryPath: string): Promise<string | undefined> {
-    if (!entryPath.endsWith(".tsx") || entryPath.includes("\0")) return undefined;
+    if (!isEntryPath(entryPath) || entryPath.includes("\0")) return undefined;
     const full = resolve(this.root, entryPath);
     const dirs = await this.directories();
     if (!dirs.some((dir) => isWithin(full, dir))) return undefined;
@@ -384,7 +391,7 @@ export class EditorFileStore {
   entryPathFor(path: string): string | undefined {
     const full = isAbsolute(path) ? path : join(this.root, path);
     const relative = projectPath(this.root, full);
-    if (!relative.endsWith(".tsx") || relative.startsWith("..")) return undefined;
+    if (!isEntryPath(relative) || relative.startsWith("..")) return undefined;
     return this.project?.catalog.templates.some((entry) => entry.entryPath === relative) === true ||
       this.project?.catalog.failures.some((entry) => entry.entryPath === relative) === true
       ? relative
@@ -399,10 +406,12 @@ export class EditorFileStore {
     fixture: string | undefined,
   ): CachedDocument {
     const built = buildChannel(entry, channel, this.options.assetBase);
-    const rev = hashSource(authoredSource + built.identity);
+    // An HTML compile already names the exact files behind it, and a check or a build of the same
+    // files names them the same way.
+    const rev = entry.trace?.revision ?? hashSource(authoredSource + built.identity);
     const content = built.content(rev, fixture);
     return {
-      template: { id, name: deriveName(entry.entryPath), channel, sourceKind: "tsx" },
+      template: { id, name: nameOf(entry), channel, sourceKind: sourceKindOf(entry.entryPath) },
       file: entry.entryPath,
       content,
       authoredSource,
@@ -558,7 +567,11 @@ export class EditorFileStore {
       variables: entry.variables,
       metadata: {},
       ...entry.content,
-      origin: { kind: "tsx", file: entry.file, authoredSource: entry.authoredSource },
+      origin: {
+        kind: entry.template.sourceKind,
+        file: entry.file,
+        authoredSource: entry.authoredSource,
+      },
       access: { kind: "editable" },
     };
   }
@@ -586,6 +599,9 @@ export class EditorFileStore {
       return { ok: false, kind: "refused", error: EDITOR_SOURCE_TOO_LARGE_MESSAGE };
     await this.ensureLoaded();
     return this.serialize(async () => {
+      // An HTML document's revision covers every file it reads, and one of the others can have
+      // changed a moment before the watcher says so.
+      if (this.entries.get(id)?.template.sourceKind === "html") await this.rebuild(true);
       const entry = this.entries.get(id);
       const path = entry === undefined ? undefined : await this.resolvePath(entry.file);
       if (entry === undefined || path === undefined)
@@ -600,27 +616,14 @@ export class EditorFileStore {
           actualRev: this.entries.get(id)?.rev ?? entry.rev,
         };
       }
-      const temporary = `${path}.${randomUUID()}.tmp`;
-      const mode = (await stat(path)).mode;
-      const file = await open(temporary, "wx", mode);
-      // oxlint-disable-next-line samva/no-try-catch-or-throw -- filesystem resource cleanup boundary
-      try {
-        await file.writeFile(authoredSource, "utf8");
-        await file.chmod(mode);
-        await file.sync();
-        await file.close();
-        if ((await readFile(path, "utf8")) !== disk) {
-          await this.rebuild(true);
-          return {
-            ok: false,
-            kind: "conflict",
-            error: "Source changed on disk. Reload before saving.",
-            actualRev: this.entries.get(id)?.rev ?? entry.rev,
-          };
-        }
-        await rename(temporary, path);
-      } finally {
-        await file.close().finally(() => rm(temporary, { force: true }));
+      if (!(await replaceFile(path, disk, authoredSource))) {
+        await this.rebuild(true);
+        return {
+          ok: false,
+          kind: "conflict",
+          error: "Source changed on disk. Reload before saving.",
+          actualRev: this.entries.get(id)?.rev ?? entry.rev,
+        };
       }
       const previous = new Map(this.entries);
       await this.rebuild(false);

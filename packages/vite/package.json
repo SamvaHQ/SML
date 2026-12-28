@@ -23,6 +23,9 @@
     "url": "https://github.com/SamvaHQ/SML.git",
     "directory": "packages/vite"
   },
+  "bin": {
+    "sml": "./dist/sml.js"
+  },
   "files": [
     "dist",
     "package.json",

@@ -16,6 +16,8 @@ Read this file, then the package's own `AGENTS.md`.
 - `examples/email-starter` is not a workspace member. It pins the published releases and installs
   from its own `bun.lock`, exactly as a template author does. `scripts/refresh-starter.ts` moves
   its pins after a release; do not point it at workspace packages.
+- `examples/fieldwork` is an HTML project and not a workspace member either. The Vite package's tests
+  read it, so a change to its files is a change to what they prove.
 
 ## Commands
 

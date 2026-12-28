@@ -107,3 +107,38 @@ export const tempProject = async (
 export const cleanupProjects = async (): Promise<void> => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 };
+
+/** A small HTML project: one message on three channels, a second email, and what they share. */
+export const htmlProject = (
+  files: Readonly<Record<string, string | Uint8Array>> = {},
+): Readonly<Record<string, string | Uint8Array>> => ({
+  "sml.json": '{ "profile": "html" }\n',
+  "theme.css": THEME,
+  "components/plain-shell.html": "<main><slot></slot><p>Written by hand.</p></main>\n",
+  "templates/parcel/email.html": `<title>Parcel {{ parcel.code }}</title>
+<plain-shell>
+  <p data-if="reader.name">Hello, {{ reader.name }}.</p>
+  <p data-each="line in parcel.lines" data-key="line.id">{{ line.label }}</p>
+  <a data-bind-href="parcel.url">Open parcel</a>
+</plain-shell>
+`,
+  "templates/parcel/whatsapp.html": `<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ reader.name }}, parcel {{ parcel.code }} moved.</wa-body>
+</wa-template>
+`,
+  "templates/parcel/sms.txt": "Parcel {{ parcel.code }} moved.\n",
+  "templates/parcel/examples/usual.json": JSON.stringify({
+    reader: { name: "Ada" },
+    parcel: {
+      code: "P-1",
+      url: "https://example.com/p/1",
+      lines: [
+        { id: "a", label: "Lamp" },
+        { id: "b", label: "Rope" },
+      ],
+    },
+  }),
+  "templates/notice/email.html":
+    "<title>Notice</title>\n<plain-shell><p>Office closed.</p></plain-shell>\n",
+  ...files,
+});

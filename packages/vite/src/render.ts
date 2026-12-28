@@ -1,3 +1,4 @@
+import { isHtmlEntryPath } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { RenderedWhatsApp } from "@samva/markup/render";
 
@@ -65,7 +66,7 @@ type Located =
 
 /** Compile just enough of the project to find and build the named template. */
 const locate = async (input: RenderTemplateInput): Promise<Located> => {
-  const byPath = /\.(tsx|md)$/.test(input.template);
+  const byPath = /\.(tsx|md)$/.test(input.template) || isHtmlEntryPath(input.template);
   const project = await loadProject(
     input,
     byPath ? [input.template.replace(/^\.\//, "")] : undefined,

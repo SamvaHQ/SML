@@ -1,13 +1,14 @@
 import type { AssetEntry, BrandPlugin } from "@samva/markup/brand";
 import { checkCompatibility } from "@samva/markup/compatibility";
-import { compileTemplate } from "@samva/markup/compiler";
+import { compileTemplate, type TemplateTrace } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import { compileIssue, type IssueFrontmatter } from "@samva/markup/markdown";
 import type { CompiledTemplate, RenderedEmail, RenderedWhatsApp } from "@samva/markup/render";
 import { render } from "@samva/markup/render";
 
 import type { ResolvedBrand } from "./brand";
-import type { ProjectFiles } from "./layout";
+import type { IdentifiedEntry } from "./html-profile";
+import { PROJECT_CONFIG, type ProjectFiles } from "./layout";
 
 // The local build. A template is one TSX file in a static profile, so compiling
 // it reads the project's files and never runs them: `compileTemplate` is the
@@ -32,7 +33,7 @@ export const finding = (
 
 /** One entry that declares a template and compiled. */
 export interface CompiledEntry {
-  /** The identity the definition declares for itself (`compiled.template`). */
+  /** The identity it is published under: declared by a TSX definition, or named by the project for HTML. */
   readonly id: string;
   /** Project-relative path of the authored entry. */
   readonly entryPath: string;
@@ -41,7 +42,13 @@ export interface CompiledEntry {
   readonly assets: readonly AssetEntry[];
   /** Compile warnings. Errors leave no IR, so they are on a `FailedEntry` instead. */
   readonly diagnostics: readonly EmailDiagnostic[];
+  /** Findings about one fixture. An error stops that fixture's renders and nothing else. */
+  readonly fixtureDiagnostics?: Readonly<Record<string, readonly EmailDiagnostic[]>> | undefined;
   readonly channels: readonly TemplateChannel[];
+  /** The message an HTML entry is one channel of: `shipped` for `templates/shipped/email.html`. */
+  readonly family?: string | undefined;
+  /** Where each part of an HTML entry came from, and the revision of the files it was read from. */
+  readonly trace?: TemplateTrace | undefined;
   readonly brandPlugin?: BrandPlugin | undefined;
 }
 
@@ -52,6 +59,9 @@ export interface CompiledIssue extends CompiledEntry {
 
 /** An entry that is a template but did not compile. */
 export interface FailedEntry {
+  /** Known for an HTML entry, whose path names it whether or not it compiles. */
+  readonly id?: string | undefined;
+  readonly family?: string | undefined;
   readonly entryPath: string;
   readonly diagnostics: readonly EmailDiagnostic[];
 }
@@ -75,6 +85,8 @@ export interface CompileProjectInput {
   readonly files: ProjectFiles;
   /** Candidate entries, project-relative. */
   readonly entries: readonly string[];
+  /** The family and id of each HTML entry, by path. */
+  readonly identities?: ReadonlyMap<string, IdentifiedEntry> | undefined;
   readonly issues?: readonly string[] | undefined;
   readonly issueLayout?: string | undefined;
   /**
@@ -98,10 +110,32 @@ type Compiled =
   | { readonly kind: "failed"; readonly entry: FailedEntry }
   | { readonly kind: "helper"; readonly entryPath: string };
 
+const isError = (item: EmailDiagnostic): boolean => item.severity === "error";
+
+/** Separate what is wrong with single fixtures from what is wrong with the template. */
+const byFixture = (
+  diagnostics: readonly EmailDiagnostic[],
+  fixtures: Readonly<Record<string, unknown>>,
+): Pick<CompiledEntry, "diagnostics" | "fixtureDiagnostics"> => {
+  const scoped = Object.keys(fixtures).flatMap((name) => {
+    const own = diagnostics.filter((item) => item.fixtures?.includes(name) === true);
+    return own.length === 0 ? [] : [[name, own] as const];
+  });
+  if (scoped.length === 0) return { diagnostics };
+  const claimed = new Set(scoped.flatMap(([, own]) => own));
+  return {
+    diagnostics: diagnostics.filter((item) => !claimed.has(item)),
+    fixtureDiagnostics: Object.fromEntries(scoped),
+  };
+};
+
 const compileEntry = async (input: CompileProjectInput, entryPath: string): Promise<Compiled> => {
+  const identity = input.identities?.get(entryPath);
+  const named = identity === undefined ? {} : { id: identity.id, family: identity.family };
   const attempt = await compileTemplate({
     files: input.files,
     entry: entryPath,
+    id: identity?.id,
     assetBase: input.assetBase,
     brandPlugin: input.brandPlugin,
     ...(input.brand === undefined ? {} : { brand: input.brand }),
@@ -111,13 +145,16 @@ const compileEntry = async (input: CompileProjectInput, entryPath: string): Prom
     (cause: unknown) => ({ ok: false as const, cause }),
   );
   if (!attempt.ok)
-    return { kind: "failed", entry: { entryPath, diagnostics: [failure(attempt.cause)] } };
+    return {
+      kind: "failed",
+      entry: { ...named, entryPath, diagnostics: [failure(attempt.cause)] },
+    };
   const { compiled } = attempt;
   const template = compiled.template;
   if (template === undefined) {
     return isHelper(compiled.diagnostics)
       ? { kind: "helper", entryPath }
-      : { kind: "failed", entry: { entryPath, diagnostics: compiled.diagnostics } };
+      : { kind: "failed", entry: { ...named, entryPath, diagnostics: compiled.diagnostics } };
   }
   return {
     kind: "template",
@@ -127,7 +164,10 @@ const compileEntry = async (input: CompileProjectInput, entryPath: string): Prom
       compiled: template,
       fixtures: compiled.fixtures,
       assets: compiled.assets,
-      diagnostics: compiled.diagnostics,
+      ...(compiled.trace === undefined
+        ? { diagnostics: compiled.diagnostics }
+        : { ...byFixture(compiled.diagnostics, compiled.fixtures), trace: compiled.trace }),
+      ...(identity === undefined ? {} : { family: identity.family }),
       channels: channelsOf(template),
       brandPlugin: input.brandPlugin,
     },
@@ -165,7 +205,7 @@ export const compileProject = async (input: CompileProjectInput): Promise<Compil
         finding(
           "duplicate-template-id",
           "error",
-          `Template id ${JSON.stringify(entry.id)} is declared by both ${previous} and ${entry.entryPath}. An id is a publication's identity, so it must name exactly one template.`,
+          `Template id ${JSON.stringify(entry.id)} is declared by both ${previous} and ${entry.entryPath}. An id is a publication's identity, so it must name exactly one template.${entry.family === undefined ? "" : ` Rename a directory, or give one of them another id under "ids" in ${PROJECT_CONFIG}.`}`,
         ),
       );
       continue;
@@ -259,6 +299,12 @@ export interface FixtureRenderOptions {
   readonly timeZone?: string | undefined;
 }
 
+/** What a fixture render reads of a compiled entry. */
+type RenderableEntry = Pick<
+  CompiledEntry,
+  "id" | "compiled" | "fixtures" | "fixtureDiagnostics" | "brandPlugin"
+>;
+
 /** One fixture rendered through the email channel of the template it belongs to. */
 export interface RenderedFixture {
   readonly templateId: string;
@@ -273,10 +319,13 @@ export interface RenderedFixture {
  * one bad input does not take the rest of the catalog with it.
  */
 export const renderEmailFixtures = (
-  entry: Pick<CompiledEntry, "id" | "compiled" | "fixtures" | "brandPlugin">,
+  entry: RenderableEntry,
   options: FixtureRenderOptions = {},
 ): readonly RenderedFixture[] =>
   Object.entries(entry.fixtures).map(([fixture, input]) => {
+    const known = entry.fixtureDiagnostics?.[fixture] ?? [];
+    if (known.some(isError))
+      return { templateId: entry.id, fixture, rendered: undefined, diagnostics: known };
     // oxlint-disable-next-line samva/no-try-catch-or-throw -- Plain library boundary: the renderer signals a refused render by throwing.
     try {
       return {
@@ -287,7 +336,7 @@ export const renderEmailFixtures = (
           ...options,
           ...(entry.brandPlugin === undefined ? {} : { brandPlugin: entry.brandPlugin }),
         }),
-        diagnostics: [],
+        diagnostics: known,
       };
     } catch (cause) {
       return {
@@ -322,7 +371,7 @@ export type RenderedChannel =
 
 /** Render the SMS or WhatsApp channel of one fixture. */
 export const renderChannelFixture = (
-  entry: Pick<CompiledEntry, "id" | "compiled" | "fixtures" | "brandPlugin">,
+  entry: RenderableEntry,
   channel: "sms" | "whatsapp",
   fixture: string,
   options: FixtureRenderOptions = {},
@@ -338,6 +387,8 @@ export const renderChannelFixture = (
         ),
       ],
     };
+  const known = entry.fixtureDiagnostics?.[fixture] ?? [];
+  if (known.some(isError)) return { ok: false, diagnostics: known };
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- Plain library boundary: the renderer signals a refused render by throwing.
   try {
     const input = entry.fixtures[fixture];
@@ -358,4 +409,4 @@ export const renderChannelFixture = (
 };
 
 export const hasErrors = (diagnostics: readonly EmailDiagnostic[]): boolean =>
-  diagnostics.some((item) => item.severity === "error");
+  diagnostics.some(isError);

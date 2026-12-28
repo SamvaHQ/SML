@@ -16,7 +16,7 @@ interface TemplateEntry {
   readonly id: string;
   readonly name: string;
   readonly channel: TemplateChannel;
-  readonly sourceKind: "tsx";
+  readonly sourceKind: "tsx" | "html";
 }
 
 interface CatalogDiagnostic {
@@ -250,8 +250,9 @@ function Picker({
           <ul className="border-border bg-surface-elevated mt-8 overflow-hidden rounded-xl border shadow-md">
             {catalog.templates.length === 0 ? (
               <li className="text-muted-foreground px-4 py-10 text-center text-[13px]">
-                No valid templates found. Add a <code className="text-foreground">.tsx</code> file
-                with a Samva template as its default export.
+                No templates yet. Add a <code className="text-foreground">.tsx</code> template, or{" "}
+                <code className="text-foreground">templates/welcome/email.html</code> in an HTML
+                project.
               </li>
             ) : null}
             {catalog.templates.map((template, index) => {

@@ -2,12 +2,12 @@
 
 `@samva/vite` is the local authoring toolchain for Samva templates written with `@samva/markup`: a
 Vite plugin that serves the visual editor, a config-free dev server, and programmatic entry points
-that build, render, and export a template project. A template is one TSX file in a static profile,
-and nothing here runs it: every check, render and preview is `compileTemplate` from
-`@samva/markup/compiler` followed by `render`, the same two steps a hosted Samva build takes, so a
-local render does not drift from a published one. Publishing and hosted synchronization are not
-here: they are ordinary Git plus `samva templates publish` from `@samva/cli` (see
-`samva templates --help`).
+that build, render, and export a template project. A template is one TSX file in a static profile
+or, in a project with `sml.json`, one HTML or text file per channel, and nothing here runs it: every
+check, render and preview is `compileTemplate` from `@samva/markup/compiler` followed by `render`,
+the same two steps a hosted Samva build takes, so a local render does not drift from a published
+one. Publishing and hosted synchronization are not here: they are ordinary Git plus
+`samva templates publish` from `@samva/cli` (see `samva templates --help`).
 
 ## Entry points
 
@@ -21,7 +21,10 @@ here: they are ordinary Git plus `samva templates publish` from `@samva/cli` (se
 - `@samva/vite/render` — `renderTemplate()` and `renderChannel()`: one template and fixture to a
   plain JSON result.
 - `@samva/vite/project` — the folder-of-templates surface: `loadProject()`, `compileProject()`,
-  `createProjectSession()`, `exportProject()` and the render helpers over a compiled entry.
+  `createProjectSession()`, `exportProject()`, `editProject()` (revision-guarded source edits in an
+  HTML project) and the render helpers over a compiled entry.
+- `sml` (bin) — `dev`, `check`, `inspect` and `build` over the same functions, for a project that has
+  no Samva CLI. `check` and `inspect` take `--json`; exit codes are 0, 1 for findings, 2 for misuse.
 
 Install `@samva/markup`, `@samva/vite`, and the `vite` peer as dev dependencies of the template
 project and keep them in its lockfile. The CLI's `templates check`, `templates build`,
@@ -44,7 +47,10 @@ what pins the compiler version your previews, checks, and builds use.
 - **Scanning the wrong directories.** With no `dir`, `templates/` and `emails/` are both scanned,
   whichever exist. Setting `dir` scans only that one, so a project that keeps templates in both
   and sets `dir` loses the other.
-- **Relying on a file path as template identity.** Identity is the `id` the definition declares.
+- **Renaming a directory of an HTML project.** There a path is the identity:
+  `templates/shipped/sms.txt` is `shipped-sms`, so a rename names a new template. Pin the published id to the new path under
+  `ids` in `sml.json`. A pin whose file is gone is an error, never a silent rename.
+- **Relying on a TSX file path as template identity.** Identity is the `id` the definition declares.
   Two definitions declaring one id is a reported error, and moving a file does not change its id.
   Helper modules need no marker or exclusion list: a module is a template only if its default
   export is `defineTemplate`. An editor document is a template's path plus its channel.
@@ -70,8 +76,10 @@ what pins the compiler version your previews, checks, and builds use.
   plugin through compilation, preview and rendering together; dropping the plugin changes footer
   and unsubscribe behavior. Brand-resolution and editor-plugin tests enforce this boundary.
 
-- **Template entries are `.tsx`; issue documents are `issues/*.md`.** Issues are discovered by
-  path separately from template registration and returned in `catalog.issues`. They use the
+- **Template entries are `.tsx`, or `email.html`, `whatsapp.html` and `sms.txt` where `sml.json` says
+  `"profile": "html"`; issue documents are `issues/*.md`.** A project has one profile, and only
+  `sml.json` chooses it. Issues are discovered by path separately from template registration and
+  returned in `catalog.issues`. They use the
   `issueLayout` option (default root `layout.tsx`), an email-only definition with one static
   `IssueContent` slot. Build, render and export include issues; duplicate issue slugs fail the
   project. Discovery ignores hidden folders and `node_modules`.
@@ -79,6 +87,9 @@ what pins the compiler version your previews, checks, and builds use.
   `@samva/markup` / `@samva/markup/compiler` respectively), because both are written into export
   paths. A template id is lowercase kebab-case; a fixture key is one plain path segment. Code that
   builds a path from them imports the pattern instead of restating it.
+- **An HTML entry's revision is its trace's.** The editor, `sml check` and an installed consumer
+  report `trace.revision`, a digest of every file the entry reads, for the same files. An edit is
+  bound to it and to the text it replaces.
 - **Fixtures are validated against the template's own schema before they render.** A bad fixture is
   a finding on that template, not a runtime surprise at send time.
 - **One failure stays with its template.** A refused render reports against its fixture, and an

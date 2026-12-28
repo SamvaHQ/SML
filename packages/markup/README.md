@@ -321,9 +321,9 @@ does:
 A path is all an expression can be: a price, a date or a plural arrives as the text to show. A script,
 an event handler, or any element or attribute an email cannot carry is a diagnostic with its range.
 
-`sms.txt` is the message itself with placeholders. `whatsapp.html` holds one `<wa-template language
-category>` with `<wa-header>`, `<wa-body>`, `<wa-footer>`, `<wa-url>`, `<wa-reply>`, `<wa-phone>` and
-`<wa-copy-code>`.
+`sms.txt` is the message itself with placeholders. `whatsapp.html` holds one `<wa-template>`, whose
+`language` and `category` are required, around `<wa-header>`, `<wa-body>`, `<wa-footer>`, `<wa-url>`,
+`<wa-reply>`, `<wa-phone>` and `<wa-copy-code>`.
 
 There is no schema to write. A field shown without a `data-if` is required, and
 `examples/<name>.json` beside the entry supplies the fixtures and each field's type. An example that

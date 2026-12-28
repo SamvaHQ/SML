@@ -22,10 +22,10 @@ import {
 import { Effect, Queue, Stream } from "effect";
 
 // Browser-side host implementing the Effect-native `@samva/editor` contract over
-// the samvaEditor plugin's HTTP + SSE transport. A local document is its `.tsx`
-// file, and a template that declares several channels is several documents over
-// it. Source writes carry the last observed revision and return the compiled
-// build through the change stream.
+// the samvaEditor plugin's HTTP + SSE transport. A local document is one source
+// file: an HTML or text file is one channel, and a `.tsx` template that declares
+// several channels is several documents. Source writes carry the last observed
+// revision and return the compiled build through the change stream.
 //
 // No-gap open: the SSE `samva:change` listener is attached and buffering into an
 // unbounded queue BEFORE the initial snapshot is read, so no change published in
@@ -257,7 +257,7 @@ const fileWriter = (id: string, clientId: string): DocumentWriter => ({
 });
 
 export interface FileHostOptions {
-  /** The document id: the entry's project-relative path, with `#sms` or `#whatsapp` for those channels. */
+  /** The document id: the entry's project-relative path, with `#sms` or `#whatsapp` for those channels of a `.tsx` entry. */
   readonly id: string;
 }
 
