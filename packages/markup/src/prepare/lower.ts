@@ -2130,8 +2130,8 @@ class PrepareLowerer {
           : `The functions are ${[...MATH].join(", ")}.`,
       );
     if (owner === "Map" && method === "groupBy") {
-      const [list, key] = written;
-      if (list === undefined || key === undefined)
+      const [list, key, extra] = written;
+      if (list === undefined || key === undefined || extra !== undefined)
         return this.refuse(node, "Map.groupBy takes a list and a key.", GROUP);
       const rows = this.value(list, scope);
       const item = this.items(rows, list);
@@ -2162,13 +2162,15 @@ class PrepareLowerer {
 
   private construct(node: Node, scope: Scope): Lowered {
     const name = text(unwrap(child(node, "callee")!), "name") ?? "";
-    const [argument] = children(node, "arguments");
+    const [argument, extra] = children(node, "arguments");
     if ((name !== "Map" && name !== "Set") || this.lookup(scope, name) !== undefined)
       return this.refuse(
         node,
         `\`new ${name}\` is not supported.`,
         GLOBALS[name] ?? "Use a list, an object, a Map or a Set.",
       );
+    if (extra !== undefined)
+      return this.refuse(extra, `\`new ${name}\` takes one list.`, `Write new ${name}(items).`);
     const from = argument === undefined ? undefined : this.gathered(argument, scope);
     const item = from === undefined ? undefined : this.items(from, argument!);
     const call = name === "Map" ? "map" : "unique";
@@ -2399,7 +2401,13 @@ class PrepareLowerer {
   }
 
   /** `keys()`, `values()` or `entries()`, which go over a collection and are no list of it. */
-  private visit(node: Node, owner: Lowered, name: PrepareVisit, item: Shape): Lowered {
+  private visit(
+    node: Node,
+    owner: Lowered,
+    name: PrepareVisit,
+    item: Shape,
+    ignored: readonly Lowered[],
+  ): Lowered {
     if (!this.visited.has(node)) {
       const written = this.spelled(node);
       return this.refuse(
@@ -2410,7 +2418,16 @@ class PrepareLowerer {
           : `Write [...${written}].`,
       );
     }
-    return { ir: { visit: name, of: owner.ir }, shape: this.listOf(node, item) };
+    const shape = this.listOf(node, item);
+    if (ignored.length === 0) return { ir: { visit: name, of: owner.ir }, shape };
+    // The method uses none of its arguments, and they are computed before it is called.
+    const id = this.unique(node, "_visited");
+    const steps: PrepareStep[] = [
+      { let: id, value: owner.ir },
+      ...ignored.map(({ ir }) => ({ do: ir })),
+      { return: { get: id } },
+    ];
+    return { ir: { visit: name, of: { run: steps } }, shape };
   }
 
   private apply(
@@ -2470,16 +2487,10 @@ class PrepareLowerer {
     const maps = membersOf(owner.shape).filter((item) => item.kind === "map");
     const keys = join(...maps.map((item) => item.key.shape));
     const values = join(...maps.map((item) => item.value.shape));
-    const [key, value] = this.args(written, scope);
+    const args = this.args(written, scope);
+    const [key, value] = args;
     const call = (result: Shape): Lowered => ({
-      ir: {
-        call: name as PrepareCall,
-        args: [
-          owner.ir,
-          ...(key === undefined ? [] : [key.ir]),
-          ...(value === undefined ? [] : [value.ir]),
-        ],
-      },
+      ir: { call: name as PrepareCall, args: [owner.ir, ...args.map((arg) => arg.ir)] },
       shape: result,
     });
     if (key !== undefined && ["get", "has", "set", "delete"].includes(name))
@@ -2526,11 +2537,11 @@ class PrepareLowerer {
         return call(owner.shape);
       }
       case "keys":
-        return this.visit(node, owner, name, keys);
+        return this.visit(node, owner, name, keys, args);
       case "values":
-        return this.visit(node, owner, name, values);
+        return this.visit(node, owner, name, values, args);
       case "entries":
-        return this.visit(node, owner, name, join(...maps.map((item) => item.entry)));
+        return this.visit(node, owner, name, join(...maps.map((item) => item.entry)), args);
       default:
         return this.unsupported(
           node,
@@ -2549,16 +2560,14 @@ class PrepareLowerer {
     scope: Scope,
   ): Lowered {
     const sets = membersOf(owner.shape).filter((item) => item.kind === "set");
-    const [value] = this.args(written, scope);
+    const args = this.args(written, scope);
+    const [value] = args;
     const call = (result: Shape): Lowered => ({
-      ir: {
-        call: name as PrepareCall,
-        args: [owner.ir, ...(value === undefined ? [] : [value.ir])],
-      },
+      ir: { call: name as PrepareCall, args: [owner.ir, ...args.map((arg) => arg.ir)] },
       shape: result,
     });
     if (name === "values" || name === "keys")
-      return this.visit(node, owner, name, join(...sets.map((item) => item.cell.shape)));
+      return this.visit(node, owner, name, join(...sets.map((item) => item.cell.shape)), args);
     if (value === undefined || !["add", "has", "delete"].includes(name))
       return this.unsupported(node, name, "a Set", SET_METHODS);
     this.read(value.shape, "value", value.node);
@@ -2661,7 +2670,10 @@ class PrepareLowerer {
       return name === "sort"
         ? this.eachMethod(node, object, owner, "toSorted", written, scope)
         : {
-            ir: { call: "toReversed", args: [owner.ir] },
+            ir: {
+              call: "toReversed",
+              args: [owner.ir, ...this.args(written, scope).map((arg) => arg.ir)],
+            },
             shape: this.listOf(node, item),
           };
     }
@@ -2672,7 +2684,7 @@ class PrepareLowerer {
         for (const arg of args) this.need(arg, arg.node, ["number"], "a position in the list");
         return call(this.listOf(node, item), irs);
       case "toReversed":
-        return call(this.listOf(node, item), []);
+        return call(this.listOf(node, item), irs);
       case "at":
         for (const arg of args) this.need(arg, arg.node, ["number"], "a position in the list");
         return call(join(item, ABSENT), irs);
@@ -2687,11 +2699,17 @@ class PrepareLowerer {
         for (const arg of args) this.need(arg, arg.node, ["string"], "text");
         return call(this.scalar("text", node, item), irs);
       case "entries":
-        return this.visit(node, owner, name, this.tuple(node, [this.scalar("number", node), item]));
+        return this.visit(
+          node,
+          owner,
+          name,
+          this.tuple(node, [this.scalar("number", node), item]),
+          args,
+        );
       case "values":
-        return this.visit(node, owner, name, item);
+        return this.visit(node, owner, name, item, args);
       case "keys":
-        return this.visit(node, owner, name, this.scalar("number", node));
+        return this.visit(node, owner, name, this.scalar("number", node), args);
       default:
         return this.unsupported(node, name, "a list", LIST_METHODS);
     }

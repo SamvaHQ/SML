@@ -394,6 +394,37 @@ const ENTANGLED: Readonly<Record<string, string>> = {
     const left = read(n, pack, grow("c"));
     const fresh = read(n, { size: n, parts: [] }, grow("d"), { size: n }, grow("e"));
     return { given, left, fresh, n, size: pack.size, parts: pack.parts };`),
+  "arguments a method does not use": body(`
+    const calls = []; const rows = [1];
+    const add = (name) => { calls.push(name); rows.push(calls.length); return name; };
+    const turned = rows.toReversed(add("toReversed"), add("again"));
+    const made = [...rows].reverse(add("reverse"));
+    const seen = [];
+    for (const [at, value] of rows.slice().entries(add("a copy"))) seen.push([at, value]);
+    const at = [...rows.entries(add("entries"))].map(([key, value]) => key + ":" + value);
+    const values = [...rows.values(add("values"), add("more values"))];
+    const keys = [...rows.keys(add("keys"))];
+    rows.toReversed(add("a statement"));
+    const none = order.gift?.lines?.toReversed(add("nothing to reverse"));
+    for (const item of order.items) item.id.length > 1 ? rows.toReversed(add(item.id)) : rows;
+    return { turned, made, seen, at, values, keys, none: none === undefined, rows, calls };`),
+  "arguments a Map or a Set does not use": body(`
+    const calls = []; const map = new Map([["a", 1]]); const set = new Set(["a"]);
+    const add = (name) => { calls.push(name); map.set(name, calls.length); set.add(name); return name; };
+    map.set("b", 2, add("set"), add("set again"));
+    const got = map.get("get", add("get")) ?? 0;
+    const has = map.has("has", add("has"));
+    const gone = map.delete("delete", add("delete"));
+    const keys = [...map.keys(add("keys"))];
+    const values = [...map.values(add("values"))];
+    const entries = [];
+    for (const [key, value] of map.entries(add("entries"))) entries.push({ key, value });
+    set.add("b", add("add"));
+    const held = set.has("set has", add("set has"));
+    const left = set.delete("set delete", add("set delete"));
+    const members = [...set.values(add("set values")), ...set.keys(add("set keys"))];
+    for (const item of order.items) map.set(item.id, item.qty, add(item.title ?? "none"));
+    return { got, has, gone, keys, values, entries, held, left, members, size: map.size, calls };`),
   "a list looked through while it is filled": body(`
     const seen = new Set(); const kept = []; let twice = 0;
     for (const item of order.items) {
@@ -802,6 +833,18 @@ const refusals: readonly (readonly [name: string, code: string, slice: string, k
     "let t = { count: 0 }; for (const i of order.items) t = { ...t, count: t.count + 1 }; return { a: t.cuont };",
     "cuont",
     "unknown-field",
+  ],
+  ["a second value for a Map", "return { a: new Map([], order.items).size };", "order.items"],
+  ["a second value for a Set", "return { a: new Set([], order.items).size };", "order.items"],
+  [
+    "a third value for Map.groupBy",
+    "return { a: Map.groupBy(order.items, (i) => i.id, order.number).size };",
+    "Map.groupBy(order.items, (i) => i.id, order.number)",
+  ],
+  [
+    "a list spread where nothing is used",
+    "return { a: [1].toReversed(...order.items) };",
+    "...order.items",
   ],
   ["looping over a number", "for (const a of 3) {} return {};", "3", "invalid-binding-type"],
 ];
