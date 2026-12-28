@@ -12,6 +12,7 @@ it. You do not need a Samva account or the source repository.
 - `manifest.json` and `SHA256SUMS`: what was packed, and the hash of every file
 
 Each project installs `@samva/*` from `packages/` by relative path, so keep the folders together.
+The whole kit can be moved, also to a path with spaces.
 
 ## Requirements
 
@@ -28,18 +29,63 @@ shasum -a 256 -c SHA256SUMS
 
 On Linux, `sha256sum -c SHA256SUMS` does the same.
 
-## Try a project
+## 1. One email
 
 ```sh
-cd project
+cd minimal
 bun install
-bun run check     # compile every template and render every example
-bun run dev       # edit and preview in a browser; Ctrl+C stops it
-bun run build     # write every example as files in dist/
-cd ..
+bun run dev
 ```
 
-The other project folders work the same way.
+Open the address it prints. Change the heading in the editor, then in
+`templates/hello/email.html`, and see each follow the other. Ctrl+C stops it.
+
+## 2. A family of messages
+
+```sh
+cd ../project
+bun install
+bun run check --examples    # every message, and what each example says
+bun run dev
+```
+
+Work through these in the editor. Each has a result you can check in the files.
+
+| Try                                                                      | Expect                                                                                    |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| Open Shipped, select the button and change its words                     | Only `templates/shipped/email.html` changes. The editor names one message before you save |
+| Select a product row and change its name                                 | Only the example file changes, and the editor says so                                     |
+| Undo both, reload the page between the two                               | The files are as they were                                                                |
+| Select the mark in the header, choose another PNG                        | The editor lists every email that shows it before you save                                |
+| In another program change `components/brand-email.html`, then press Undo | The mark goes back and your other change stays                                            |
+| Delete a closing tag in Source                                           | The last good preview stays, with the reason. Put it back and editing continues           |
+| Compare, above the preview                                               | What changed as a list, then the earlier and current email                                |
+| Make the window as narrow as a phone                                     | The message comes first; the outline and inspector open over it                           |
+| Copy for an agent, in the inspector                                      | A request with the message, file, line, revision and any words you typed                  |
+
+`README.md` in that folder shows where to change the brand once, and
+[Add a pickup email](project/first-message.md) writes a new message on the shared frame.
+
+## 3. The same from a terminal
+
+In `project/`:
+
+```sh
+bunx --no-install sml inspect shipped/email --target action --json
+bunx --no-install sml edit shipped/email --replace "Track order" --with "Follow shipment" --dry-run
+bunx --no-install sml build --out before
+bunx --no-install sml edit shipped/email --replace "Track order" --with "Follow shipment"
+bunx --no-install sml compare before --out report.html
+bunx --no-install sml undo
+```
+
+`report.html` shows both versions side by side. A picture you take in a real mail client joins it
+with `sml capture`; `node_modules/@samva/vite/README.md` has the command.
+
+## 4. The larger project
+
+`project-full/` groups an order's rows by parcel in `prepare.js`, and has three languages and more
+WhatsApp forms. Open Split shipment and select “1 more” to go to the calculation behind it.
 
 ## Verify the whole kit
 
@@ -51,7 +97,7 @@ bun run verify
 
 This installs each project in a temporary folder, confirms that every installed `@samva/*` package
 is version `{{version}}`, and runs `sml check` and `sml build`. It checks the kit as shipped: if you
-have edited files in a project, unzip a fresh copy first.
+have edited files in a project, start from a fresh copy.
 
 ## Not verified by this kit
 

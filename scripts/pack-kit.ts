@@ -57,9 +57,17 @@ const templates = join(import.meta.dir, "kit");
 /** Build order: the Vite build embeds the editor app, which imports markup. */
 const packageRoots = ["packages/markup", "packages/editor", "packages/vite"] as const;
 const exampleProjects = [
-  { directory: "project", source: "examples/fieldwork" },
-  { directory: "project-full", source: "examples/fieldwork-full" },
-  { directory: "minimal", source: "examples/minimal" },
+  { directory: "minimal", source: "examples/minimal", about: "one email in one file" },
+  {
+    directory: "project",
+    source: "examples/fieldwork",
+    about: "a shop's welcome, password reset, order confirmation, shipping update and terms notice",
+  },
+  {
+    directory: "project-full",
+    source: "examples/fieldwork-full",
+    about: "grouped rows, three languages and more WhatsApp forms",
+  },
 ] as const;
 const dependencyFields = [
   "dependencies",
@@ -222,8 +230,8 @@ const stageProject = async (
   const readme = join(target, "README.md");
   if (await Bun.file(readme).exists()) {
     const text = (await readFile(readme, "utf8"))
-      .replaceAll("](../fieldwork-full)", "](../project-full)")
-      .replaceAll("](../fieldwork)", "](../project)");
+      .replaceAll("](../fieldwork-full", "](../project-full")
+      .replaceAll("](../fieldwork", "](../project");
     await writeFile(
       readme,
       "> In this kit the dependencies are already set: run `bun install` here and follow " +
@@ -277,7 +285,7 @@ try {
     tarballs.push(await packCandidate(root, version, stable, work, join(kit, "packages")));
   }
 
-  const projects: Array<{ directory: string; source: string }> = [];
+  const projects: Array<(typeof exampleProjects)[number]> = [];
   for (const project of exampleProjects) {
     if (!(await Bun.file(join(repositoryRoot, project.source, "package.json")).exists())) {
       console.error(`Skipping ${project.directory}/: ${project.source} does not exist.`);
@@ -295,7 +303,7 @@ try {
     if ([repositoryRoot, homedir(), work, kit].some((path) => lockfile.includes(path))) {
       throw new Error(`${project.directory}/bun.lock holds an absolute path`);
     }
-    projects.push({ ...project });
+    projects.push(project);
   }
 
   const guide = (await readFile(join(templates, "README.md"), "utf8"))
@@ -305,7 +313,10 @@ try {
       "{{tree}}",
       dirty ? "with uncommitted changes, so the commit alone does not reproduce it" : "clean",
     )
-    .replaceAll("{{projects}}", projects.map(({ directory }) => `- \`${directory}/\``).join("\n"));
+    .replaceAll(
+      "{{projects}}",
+      projects.map(({ directory, about }) => `- \`${directory}/\`: ${about}`).join("\n"),
+    );
   await writeFile(join(kit, "README.md"), guide);
   await cp(join(templates, "verify.mjs"), join(kit, "verify.mjs"));
   await writeJson(join(kit, "package.json"), {
