@@ -1,2 +1,2 @@
-Fieldwork order {{ order.number }} travels in parts.
-Track it at https://example.com/t/{{ order.trackingId }}
+Fieldwork: track your order {{ order.number }} at
+https://example.com/t/{{ order.trackingId }}

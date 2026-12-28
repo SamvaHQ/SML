@@ -43,6 +43,16 @@ const box = async (page: Page, selector: string) => {
   expect(found, selector).not.toBeNull();
   return found!;
 };
+/** The lines an element's words take. Its own box may be taller: a row stretches what it holds. */
+const textLines = (page: Page, selector: string) =>
+  page
+    .locator(selector)
+    .first()
+    .evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return [...range.getClientRects()].map(({ left, right, top }) => ({ left, right, top }));
+    });
 
 test("every email and its web page fit at every width, in every language and with every example", async ({
   page,
@@ -80,6 +90,44 @@ test("a long price keeps its place beside a long name", async ({ page }) => {
   const name = await box(page, ".item span:not(.item-price)");
   expect(price.x).toBeGreaterThanOrEqual(name.x + name.width);
   expect(price.height).toBeLessThan(name.height);
+});
+
+/** The widths around which a phone, a tablet and the project's own breakpoint change the layout. */
+const EDGES = [320, 374, 375, 376, 479, 480, 481, 600, 1000];
+
+test("a name of any length breaks before it widens the message, and keeps its price", async ({
+  page,
+}) => {
+  const { fixtures } = project.catalog.templates.find(({ id }) => id === "split-shipment-email")!;
+  const standard = fixtures["standard"] as {
+    readonly order: { readonly items: readonly object[] };
+  };
+  for (const change of [
+    { name: "ThermoLite™ 850-Performance-Shell" },
+    { name: "Alpenüberquerungsrucksack" },
+    { name: "ST2000DM0080021216137990117729" },
+    { name: "https://example.com/shop/expedition/backpack/straps" },
+    { price: "IDR 12.345.678.900,00" },
+  ]) {
+    const [first, ...rest] = standard.order.items;
+    const items = [{ ...first, ...change }, ...rest];
+    const input = { ...standard, order: { ...standard.order, items } };
+    const { name, price } = items[0] as { readonly name: string; readonly price: string };
+    for (const target of ["email", "web"] as const) {
+      await show(page, "split-shipment-email", "standard", input, target);
+      expect(await sweepWidths(page, EDGES), `${name}, ${target}`).toEqual({});
+      for (const width of [320, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        const said = await textLines(page, `.item span:text-is("${name}")`);
+        const cost = await textLines(page, `.item-price:text-is("${price}")`);
+        // The price of this row, on one line and beside its name.
+        expect(cost).toHaveLength(1);
+        expect(cost[0]!.left).toBeGreaterThanOrEqual(Math.max(...said.map(({ right }) => right)));
+        expect(Math.abs(cost[0]!.top - said[0]!.top)).toBeLessThan(4);
+        expect(cost[0]!.right).toBeLessThanOrEqual(width);
+      }
+    }
+  }
 });
 
 test("columns share a line on a desktop and stack on a phone", async ({ page }) => {

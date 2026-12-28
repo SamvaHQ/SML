@@ -93,7 +93,12 @@
   border-top: 1px solid var(--color-border);
 }
 
-/* The name gives way first: it wraps between words, and the price keeps its line. */
+/* The name gives way first: a word too long for its line breaks, and the price keeps its line. */
+.item > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .item-price {
   white-space: nowrap;
 }

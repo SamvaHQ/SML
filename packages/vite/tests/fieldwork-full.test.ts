@@ -148,6 +148,20 @@ describe("an order in several parcels", () => {
     ).toEqual(render(compiled, fixtures["standard"], { target: "email" }));
   });
 
+  it("says nothing that an empty order or a single parcel would make untrue", () => {
+    const { compiled, fixtures } = entry("split-shipment-email");
+    const one = order([row("a1", "A")]);
+    for (const input of [fixtures["empty"], one]) {
+      const { subject, preheader } = render(compiled, input, { target: "email" });
+      const { text } = rendered(input, compiled);
+      const sms = render(entry("split-shipment-sms").compiled, input, { target: "sms" }).text;
+      for (const said of [subject, preheader ?? "", text, sms])
+        expect(said).not.toMatch(/in parts|more than one|each parcel|on its way|travels/i);
+      expect(text).toContain("Track order");
+    }
+    expect(rendered(one, compiled).text.match(/Parcel A/g)).toHaveLength(1);
+  });
+
   it("shows no parcel for an empty order, takes 80 and 120 rows, and refuses more", () => {
     const { compiled, fixtures, trace } = entry("split-shipment-email");
     expect(rendered(fixtures["empty"], compiled).text).not.toContain("Parcel ");
