@@ -105,3 +105,17 @@ never hard-coded. Host panels own their transport copy under the same rules.
 
 Use the real `EditorProvider` with a controlled `AsyncEditorHost` in component tests; do not replace
 the package boundary with a second mock state model.
+
+The browser suite has Chromium, Firefox and WebKit projects. An engine skip names one spec and one
+reason, and is listed here:
+
+| Spec                                               | Skipped in      | Reason                                                                  | Covered there by                                                                                                                                                           |
+| -------------------------------------------------- | --------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `divider.spec.ts`, "a touch drag resizes the chat" | Firefox, WebKit | Playwright can move a finger only through Chromium's DevTools Protocol. | "a touch pointer on the divider drags the chat and lets go": dispatched touch pointer events and `touch-action`, not the engine's own gesture handling or pointer capture. |
+
+Two specs take another route in Firefox without skipping:
+
+- `interaction-accessibility.spec.ts`: headless Firefox computes `scrollbar-width: none` for every
+  element, so the theme tests read the declared value from the stylesheets there.
+- `markdown-source.spec.ts`: Playwright's Firefox can leave focus in the preview frame on the first
+  click back into the page, so `clickIntoField` clicks twice there.

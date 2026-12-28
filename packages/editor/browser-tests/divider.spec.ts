@@ -108,7 +108,44 @@ test("the divider is a keyboard separator with step, large step and limit keys",
   expect((await columnOf(page).boundingBox())!.width).toBeCloseTo(MAX, 0);
 });
 
-test("a touch drag resizes the chat", async ({ browser }, testInfo) => {
+test("a touch pointer on the divider drags the chat and lets go", async ({ page }) => {
+  await open(page);
+  const handle = handleOf(page);
+  // Without this the browser takes a finger for a pan and cancels the pointer mid-drag.
+  await expect(handle).toHaveCSS("touch-action", "none");
+  const left = await containerLeft(handle);
+  const start = await handleCenter(handle);
+  // A dispatched pointer is not one the browser tracks, so it cannot be captured; the request for
+  // capture is recorded instead.
+  await handle.evaluate((element) => {
+    element.setPointerCapture = (id) => element.setAttribute("data-captured", String(id));
+  });
+  const touch = (type: "pointerdown" | "pointermove" | "pointerup", x: number) =>
+    handle.dispatchEvent(type, {
+      pointerId: 7,
+      pointerType: "touch",
+      isPrimary: true,
+      button: type === "pointermove" ? -1 : 0,
+      clientX: x,
+      clientY: start.y,
+    });
+
+  await touch("pointerdown", start.x);
+  await expect(handle).toHaveAttribute("data-captured", "7");
+  for (const x of [start.x + 40, left + 400, left + 560]) await touch("pointermove", x);
+  await expect(handle).toHaveAttribute("aria-valuenow", "560");
+  expect(Math.abs((await columnOf(page).boundingBox())!.width - 560)).toBeLessThanOrEqual(2);
+
+  await touch("pointerup", left + 560);
+  await touch("pointermove", left + 400);
+  await expect(handle).toHaveAttribute("aria-valuenow", "560");
+});
+
+test("a touch drag resizes the chat", async ({ browser, browserName }, testInfo) => {
+  test.skip(
+    browserName !== "chromium",
+    "Playwright can move a finger only through Chromium's DevTools Protocol; the touch pointer test covers the handle in every engine.",
+  );
   const context = await browser.newContext({
     baseURL: testInfo.project.use.baseURL!,
     hasTouch: true,

@@ -106,8 +106,13 @@ test("an inactive tab's close control shows on row hover and on keyboard focus",
   await page.mouse.move(700, 600);
   await expect.poll(() => closeOpacity(page, "source")).toBe(0);
 
-  // Arrow keys move focus along the tab list; reaching Source reveals its close control.
+  // Arrow keys move focus along the tab list; reaching Source reveals its close control. The
+  // list is entered with the keyboard: a browser may keep focus from a script hidden, and the
+  // arrows carry that on.
   await page.getByTestId("work-pane.tab.preview").focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("work-pane.tab.preview")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByTestId("work-pane.tab.source")).toBeFocused();
   await expect.poll(() => closeOpacity(page, "source")).toBe(1);
