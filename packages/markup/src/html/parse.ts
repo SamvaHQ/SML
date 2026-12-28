@@ -85,7 +85,7 @@ export const VOID_TAGS: ReadonlySet<string> = new Set([
 const RAW_TAGS: ReadonlySet<string> = new Set(["script", "style", "iframe", "noembed", "noframes"]);
 
 /** One dotted path of plain names. A placeholder holds this and nothing else. */
-export const INPUT_PATH = /^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/;
+const INPUT_PATH = /^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/;
 const FORBIDDEN_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Whether a written path can name an input field. */

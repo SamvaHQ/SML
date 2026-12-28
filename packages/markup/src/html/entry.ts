@@ -1,5 +1,5 @@
 import type { Channel } from "../compiled-template";
-import { TEMPLATE_ID_PATTERN, TEMPLATE_NAME_PATTERN } from "../template";
+import { TEMPLATE_NAME_PATTERN } from "../template";
 
 // A message family is a directory, and each file in it is one channel of the message. The file
 // names carry the meaning a TSX template declares in code, so every host reads a project the same
@@ -21,8 +21,6 @@ export interface HtmlEntry {
   readonly channel: Channel;
   /** The id the path implies: `orders-shipped-email`. */
   readonly id: string;
-  /** Whether `id` can name a published template. */
-  readonly validId: boolean;
 }
 
 const parts = (path: string): readonly [directory: string, file: string] => {
@@ -45,7 +43,7 @@ export const readHtmlEntry = (
   const base = directory === "" ? "" : `${directory}/`;
   const family = parent.startsWith(base) ? parent.slice(base.length) : parent;
   const id = `${family === "" ? "" : `${family.replaceAll("/", "-")}-`}${channel}`;
-  return { path, family, channel, id, validId: TEMPLATE_ID_PATTERN.test(id) };
+  return { path, family, channel, id };
 };
 
 /** The example an editor opens first and a new project starts with. */

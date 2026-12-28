@@ -145,7 +145,7 @@ const URL_WITH_HOST = /^(?:https:\/\/[^/?#\s]+[/?#]|mailto:|tel:)/i;
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /** `track-href` as the component reads it: `props.trackHref`. */
-export const propName = (attribute: string): string =>
+const propName = (attribute: string): string =>
   attribute.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
 
 const attributeName = (prop: string): string =>
