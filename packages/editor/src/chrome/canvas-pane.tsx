@@ -36,13 +36,13 @@ import { outlineAncestry, selectionLabel } from "./email-outline";
 import { EnvelopeCard } from "./envelope-card";
 import { nearestAuthored } from "./friendly";
 import { Inspector } from "./inspector";
-import { partName, placeInMessage } from "./message-outline";
 import { NodeContextMenu, type AncestorEntry } from "./node-context-menu";
 import { usePart, type PartProps } from "./part";
 import { EditorPreviewBar, PreviewNotice } from "./preview-bar";
 import { ReadonlyInspector } from "./readonly-inspector";
 import { cn } from "./ui-classes";
 import { useEditorPortalContainer } from "./use-editor-portal";
+import { useSelectedPart } from "./use-selected-part";
 import { EditorZoomControl } from "./zoom-control";
 
 /**
@@ -138,14 +138,7 @@ export function CanvasPane({
   const selected =
     selection.kind === "element" ? (outline?.index.get(selection.instancePath) ?? null) : null;
   const designing = canvasMode === "design";
-  const selectedPart = useEditorStore((state) =>
-    selected === null || state.outline === null || state.messageOutline === null
-      ? undefined
-      : partName(
-          placeInMessage(state.outline, state.messageOutline, state.render?.html ?? "", selected)
-            .part,
-        ),
-  );
+  const selectedPart = useSelectedPart(selected);
   // A click drops a pin in pin mode and selects otherwise. The mode is read when the click lands,
   // so the frame's listeners never re-attach as it changes.
   const onFrameSelect = useCallback(

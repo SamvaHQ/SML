@@ -6,8 +6,10 @@ import { CheckLine } from "../chrome/check-line";
 import { scopeOf } from "../chrome/message-values";
 import { cn } from "../chrome/ui-classes";
 import { useCheck, useEditBlock } from "../chrome/use-check";
+import { useValueDraft } from "../chrome/use-value-draft";
 import { useEditorStore } from "../state/context";
 import type { SourcePlace } from "../state/store";
+import { changedSpan } from "../state/value-drafts";
 import { Button } from "../ui/button";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "../ui/native-select";
 
@@ -21,6 +23,7 @@ function SourcePanel({
   onChange,
   testId,
   place,
+  onPlaced,
   footer,
 }: {
   readonly label: string;
@@ -31,20 +34,23 @@ function SourcePanel({
   readonly testId: string;
   /** The range to show and select, once per request. */
   readonly place?: SourcePlace | null | undefined;
+  readonly onPlaced?: (() => void) | undefined;
   readonly footer?: ReactNode | undefined;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
-  const latest = useRef(source);
+  const latest = useRef({ source, onPlaced });
   useEffect(() => {
-    latest.current = source;
+    latest.current = { source, onPlaced };
   });
   useEffect(() => {
     const area = field.current;
     if (area === null || place == null) return;
     area.focus();
     area.setSelectionRange(place.start, place.end);
-    const line = latest.current.slice(0, place.start).split("\n").length - 1;
+    const line = latest.current.source.slice(0, place.start).split("\n").length - 1;
     area.scrollTop = Math.max(0, line * LINE_HEIGHT - area.clientHeight / 3);
+    // Asked for once: the next time this opens, the text may no longer be there.
+    latest.current.onPlaced?.();
   }, [place]);
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -55,6 +61,7 @@ function SourcePanel({
       )}
       <textarea
         ref={field}
+        data-source-field=""
         aria-label={label}
         data-testid={testId}
         readOnly={!editable}
@@ -114,34 +121,13 @@ const groupOf = (file: string, entry: string): (typeof GROUPS)[number] => {
   return file.includes("/examples/") ? "Examples" : "Data";
 };
 
-/** The one span two texts differ in. */
-const changedSpan = (before: string, after: string) => {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start])
-    start += 1;
-  let same = 0;
-  while (
-    same < before.length - start &&
-    same < after.length - start &&
-    before[before.length - 1 - same] === after[after.length - 1 - same]
-  )
-    same += 1;
-  const end = before.length - same;
-  return {
-    start,
-    end,
-    before: before.slice(start, end),
-    after: after.slice(start, after.length - same),
-  };
-};
-
 /** Every text file the message reads. Its own saves as it is typed; one others may share asks first. */
 function ProjectSource({ message }: { readonly message: MessageSource }) {
   const { entry, source, editable, place } = useEditorStore(
     useShallow((state) => ({
       entry: state.doc?.origin.file ?? "",
       source: state.doc?.origin.authoredSource ?? "",
-      editable: state.sourceEditable,
+      editable: state.sourceEditable && !state.projectBusy,
       place: state.sourcePlace,
     })),
   );
@@ -182,7 +168,7 @@ function ProjectSource({ message }: { readonly message: MessageSource }) {
           ? "Saves as you type."
           : groupOf(file, entry) === "Examples"
             ? "An example your app never sends. It only changes the preview."
-            : scopeOf(message, file, "written").text}
+            : scopeOf(message, file, "written")}
       </span>
     </div>
   );
@@ -198,9 +184,17 @@ function ProjectSource({ message }: { readonly message: MessageSource }) {
           testId="source-workspace.authored-html"
           onChange={editable ? replaceAuthoredSource : undefined}
           place={at}
+          onPlaced={() => showSourceFile(file)}
         />
       ) : (
-        <SharedFile key={file} message={message} file={file} heading={heading} place={at} />
+        <SharedFile
+          key={file}
+          message={message}
+          file={file}
+          heading={heading}
+          place={at}
+          onPlaced={() => showSourceFile(file)}
+        />
       )}
     </div>
   );
@@ -211,24 +205,21 @@ function SharedFile({
   file,
   heading,
   place,
+  onPlaced,
 }: {
   readonly message: MessageSource;
   readonly file: string;
   readonly heading: ReactNode;
   readonly place: SourcePlace | null;
+  readonly onPlaced: () => void;
 }) {
   const now = message.files[file] ?? "";
   const key = `file:${file}`;
-  const draft = useEditorStore((state) => state.valueDrafts.get(key));
+  const { text, waiting, dirty, moved, write, discard } = useValueDraft(key, now);
   const busy = useEditorStore((state) => state.projectBusy);
-  const { setValueDraft, applyProjectEdit } = useEditorStore((state) => state.actions);
-  const block = useEditBlock();
-  const waiting = draft?.saved === true && draft.base === now;
-  const live = draft === undefined || (draft.saved === true && !waiting) ? undefined : draft;
-  const text = live?.text ?? now;
-  const dirty = live !== undefined && !waiting && live.text !== now;
-  const moved = dirty && live.base !== now;
-  const replacement = dirty && !moved ? changedSpan(now, live.text) : null;
+  const { applyProjectEdit } = useEditorStore((state) => state.actions);
+  const block = useEditBlock("file");
+  const replacement = dirty && !moved ? changedSpan(now, text) : null;
   const edit: ProjectEdit | null =
     replacement === null || block !== null
       ? null
@@ -240,26 +231,31 @@ function SharedFile({
         };
   const check = useCheck(edit, `${message.trace.revision}:${file}:${text}`);
   const ready = edit !== null && check.status === "answered" && check.result.ok && !busy;
+  const footer = useRef<HTMLDivElement>(null);
+  // Save and Cancel leave with the draft, so the keyboard goes back to the text.
+  const toText = () =>
+    footer.current?.parentElement?.querySelector<HTMLElement>("[data-source-field]")?.focus();
   const save = () => {
     if (!ready) return;
-    void applyProjectEdit(edit).then((result) => {
-      if (result.ok) setValueDraft(key, { base: now, text, saved: true });
-    });
+    toText();
+    void applyProjectEdit(edit, key);
   };
   return (
     <SourcePanel
       label={file}
       heading={heading}
       source={text}
-      editable={block === null && !busy}
+      editable={block === null && !busy && !waiting}
       testId="source-workspace.shared"
-      onChange={(next) =>
-        setValueDraft(key, next === now ? undefined : { base: live?.base ?? now, text: next })
-      }
+      onChange={write}
       place={place}
+      onPlaced={onPlaced}
       footer={
         (dirty || block !== null) && (
-          <div className="border-border bg-background flex flex-wrap items-center gap-2 border-t px-3 py-2">
+          <div
+            ref={footer}
+            className="border-border bg-background flex flex-wrap items-center gap-2 border-t px-3 py-2"
+          >
             <div className="min-w-0 flex-1">
               {block !== null ? (
                 <p role="status" className="text-xs">
@@ -282,7 +278,10 @@ function SharedFile({
                   data-testid="source-workspace.cancel"
                   data-editor-control=""
                   disabled={busy}
-                  onClick={() => setValueDraft(key, undefined)}
+                  onClick={() => {
+                    toText();
+                    discard();
+                  }}
                 >
                   Cancel
                 </Button>

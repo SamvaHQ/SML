@@ -190,36 +190,6 @@ const openStore = <Document extends EditorDocument>(
     return { initial, changes: Stream.fromQueue(queue) };
   });
 
-/**
- * Showing another fixture re-renders the same build on the server, which
- * publishes the resulting document on the change stream like every other state.
- */
-const viewFixture = (
-  id: string,
-  clientId: string,
-  onExample: FileHostOptions["onExample"],
-): FixtureApi => ({
-  view: (fixture) =>
-    Effect.gen(function* () {
-      const response = yield* Effect.tryPromise({
-        try: () =>
-          fetch(apiUrl("fixture", { id, client: clientId }), {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ fixture }),
-          }),
-        catch: (error) => new DocumentUnavailable({ reason: String(error) }),
-      });
-      if (response.ok) return onExample?.(fixture);
-      const fallback = `view fixture failed (${response.status})`;
-      const reason = yield* Effect.tryPromise({
-        try: () => response.json() as Promise<{ error?: string | undefined }>,
-        catch: () => new DocumentUnavailable({ reason: fallback }),
-      }).pipe(Effect.map((body) => body.error ?? fallback));
-      return yield* new DocumentUnavailable({ reason });
-    }),
-});
-
 /** One JSON answer from the plugin; a refusal carries its own words. */
 const answer = <A>(
   path: string,
@@ -252,6 +222,21 @@ const answer = <A>(
     return value;
   });
 
+/**
+ * Showing another fixture re-renders the same build on the server, which
+ * publishes the resulting document on the change stream like every other state.
+ */
+const viewFixture = (
+  id: string,
+  clientId: string,
+  onExample: FileHostOptions["onExample"],
+): FixtureApi => ({
+  view: (fixture) =>
+    Effect.map(answer<unknown>("fixture", { id, client: clientId }, { fixture }), () =>
+      onExample?.(fixture),
+    ),
+});
+
 const base64 = (bytes: Uint8Array): string => {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -271,8 +256,8 @@ const projectApi = (id: string, clientId: string): ProjectApi => {
   return {
     plan: (edit) => send({ action: "plan", edit: wireEdit(edit) }),
     apply: (edit) => send({ action: "apply", edit: wireEdit(edit) }),
-    undo: send({ action: "undo" }),
-    redo: send({ action: "redo" }),
+    undo: (step) => send({ action: "undo", step }),
+    redo: (step) => send({ action: "redo", step }),
     history: answer<ProjectHistory>("project", params),
     earlier: answer<ReadonlyArray<EarlierMessage>>("earlier", { id }),
     compare: (input) => answer<MessageComparison>("earlier", { id, ...input }),
@@ -281,20 +266,7 @@ const projectApi = (id: string, clientId: string): ProjectApi => {
 
 /** The theme's stylesheets from the plugin, resolved to the tokens the inspector paints. */
 const themeApi: ThemeApi = {
-  tokens: Effect.gen(function* () {
-    const unavailable = (cause: unknown) => new DocumentUnavailable({ reason: String(cause) });
-    const response = yield* Effect.tryPromise({
-      try: () => fetch(apiUrl("theme", {})),
-      catch: unavailable,
-    });
-    if (!response.ok)
-      return yield* new DocumentUnavailable({ reason: `theme failed (${response.status})` });
-    const stylesheets = yield* Effect.tryPromise({
-      try: () => response.json() as Promise<ThemeStylesheets>,
-      catch: unavailable,
-    });
-    return themeTokensFromStylesheets(stylesheets);
-  }),
+  tokens: Effect.map(answer<ThemeStylesheets>("theme", {}), themeTokensFromStylesheets),
 };
 
 const fileWriter = (id: string, clientId: string): DocumentWriter => ({

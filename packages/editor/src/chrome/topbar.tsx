@@ -97,7 +97,7 @@ function SaveNote() {
     if (state.projectBusy) return "Saving…";
     const status = saveStatus(state);
     if (status.kind === "failed") return "Not saved";
-    return status.kind === "saving" ? "Saving…" : "Saved";
+    return state.pendingAuthoredSource !== null ? "Saving…" : "Saved";
   });
   return (
     <span
@@ -161,7 +161,7 @@ export function TopBar({
       savesToProject: state.projectHistory !== null,
     })),
   );
-  const { rename, setRenameActive } = useEditorStore((state) => state.actions);
+  const { rename, setRenameActive, leave } = useEditorStore((state) => state.actions);
   const nameRef = useRef<HTMLSpanElement>(null);
   const name = doc?.name ?? "Untitled template";
 
@@ -251,7 +251,7 @@ export function TopBar({
                     <Button
                       variant="ghost"
                       size={narrow ? "icon-sm" : "sm"}
-                      onClick={onBack}
+                      onClick={() => leave(onBack)}
                       aria-label="Back to templates"
                       data-testid="topbar.back"
                       data-editor-control=""

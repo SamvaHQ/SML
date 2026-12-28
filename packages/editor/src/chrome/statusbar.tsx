@@ -75,7 +75,10 @@ export function StatusBar({
   const status = useEditorStore(useShallow(saveStatus));
   // Edits of a project save to its files, which the top bar says beside undo; a phone's bar has no room.
   const savedAbove = useEditorStore(
-    (state) => state.projectHistory !== null && state.layoutMode !== "narrow",
+    (state) =>
+      state.projectHistory !== null &&
+      state.versionsCapability?.status !== "ready" &&
+      state.layoutMode !== "narrow",
   );
   const writing = useEditorStore((state) => state.pendingAuthoredSource !== null);
   const [open, setOpen] = useState(false);

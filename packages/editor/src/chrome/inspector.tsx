@@ -18,11 +18,11 @@ import { roleCrumbs } from "./element-role";
 import { formatOrigin, selectionTextExcerpt } from "./email-outline";
 import { authoredAncestry, friendlyName, occurrenceNote } from "./friendly";
 import { MessageElementInspector, MessageEnvelopeInspector } from "./message-inspector";
-import { partName, placeInMessage } from "./message-outline";
 import { SourceControls } from "./source-controls";
 import { GroupLabel, Value, VarChip } from "./ui";
 import { Tip } from "./ui";
 import { cn, focusRing } from "./ui-classes";
+import { useSelectedPart } from "./use-selected-part";
 
 /** Stable empty lists, so a selector that falls back never mints a fresh snapshot. */
 const NO_VARIABLES: EditorDocument["variables"] = [];
@@ -405,14 +405,7 @@ export function Inspector({
           ),
     [selected, outline, authoredFile, authoredSource],
   );
-  const selectedPart = useEditorStore((state) =>
-    selected === null || state.outline === null || state.messageOutline === null
-      ? ""
-      : partName(
-          placeInMessage(state.outline, state.messageOutline, state.render?.html ?? "", selected)
-            .part,
-        ),
-  );
+  const selectedPart = useSelectedPart(selected);
   const repeat = selected === null ? undefined : occurrenceNote(selected);
   const overlay = !embedded && (layoutMode === "compact" || layoutMode === "narrow");
 

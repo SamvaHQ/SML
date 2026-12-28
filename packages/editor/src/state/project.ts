@@ -12,6 +12,7 @@ import { Predicate } from "effect";
 
 import type { EditorSpine } from "./spine";
 import type { EditorState, EditorStore } from "./store";
+import { carryDrafts } from "./value-drafts";
 
 // Edits of the HTML project a message belongs to. The host owns their history, because an edit can
 // land in a shared component, the theme, an example or an image, and a reload must not lose the way
@@ -24,17 +25,11 @@ export interface ProjectNotice {
   readonly text: string;
 }
 
-/** New text for a value, not saved yet. `base` is what it replaces, so a change underneath shows. */
-export interface ValueDraft {
-  readonly base: string;
-  readonly text: string;
-  /** Saved; it stands in until the message that holds it arrives. */
-  readonly saved?: boolean | undefined;
-}
-
 /** The earlier state of the message on show, and what is different since. */
 export interface ProjectComparison {
   readonly revision: RevisionToken;
+  /** The example both sides are given. */
+  readonly fixture: string | null;
   /** Null while the host works it out. */
   readonly result: MessageComparison | null;
   /** Why it cannot be shown. */
@@ -43,7 +38,13 @@ export interface ProjectComparison {
 
 type HistoryState = Pick<
   EditorState,
-  "undoHistory" | "redoHistory" | "projectHistory" | "projectBusy" | "sourceEditable" | "doc"
+  | "undoHistory"
+  | "redoHistory"
+  | "projectHistory"
+  | "projectBusy"
+  | "storageError"
+  | "sourceEditable"
+  | "doc"
 >;
 
 /** The project step a control would take: only one whose file the open message reads. */
@@ -64,7 +65,8 @@ const canStep = (state: HistoryState, direction: "undo" | "redo"): boolean =>
   !state.projectBusy &&
   (state.projectHistory === null
     ? state[direction === "undo" ? "undoHistory" : "redoHistory"].length > 0
-    : visibleStep(state, direction) !== undefined);
+    : // Text that could not be written has to land first, or the step would be over it.
+      state.storageError === null && visibleStep(state, direction) !== undefined);
 
 export const undoAvailable = (state: HistoryState): boolean => canStep(state, "undo");
 export const redoAvailable = (state: HistoryState): boolean => canStep(state, "redo");
@@ -107,11 +109,12 @@ const unavailable = (cause: unknown): ProjectEditResult =>
 
 export interface ProjectEdits {
   readonly plan: (edit: ProjectEdit) => Promise<ProjectEditResult>;
-  readonly apply: (edit: ProjectEdit) => Promise<ProjectEditResult>;
+  /** Make an edit. The draft it saves, when it is one, stands in until the message holds it. */
+  readonly apply: (edit: ProjectEdit, draft?: string) => Promise<ProjectEditResult>;
   readonly step: (direction: "undo" | "redo") => void;
   readonly compareWith: (revision: RevisionToken | null) => void;
-  /** Ask the host again what can be undone and compared; called whenever the document moves. */
-  readonly refresh: () => void;
+  /** Follow the document as it moves: its drafts, its history and what it is compared with. */
+  readonly follow: (state: EditorState, previous: EditorState) => void;
 }
 
 export const createProjectEdits = (
@@ -125,23 +128,37 @@ export const createProjectEdits = (
 
   /** Compare with one earlier state. The document or example moving on asks again. */
   const compare = (revision: RevisionToken): void => {
-    const { fixture } = store.getState().doc ?? {};
+    const { doc, comparison } = store.getState();
+    const fixture = doc?.fixture ?? null;
     compareRequest += 1;
     const request = compareRequest;
-    if (fixture === undefined || fixture === null) {
+    if (fixture === null) {
       store.setState({
-        comparison: { revision, result: null, problem: "There is no example to compare with." },
+        comparison: {
+          revision,
+          fixture,
+          result: null,
+          problem: "There is no example to compare with.",
+        },
       });
       return;
     }
-    const settle = (comparison: ProjectComparison): void => {
+    // An answer about another example is not one about this, however short the wait.
+    if (comparison?.revision !== revision || comparison.fixture !== fixture)
+      store.setState({ comparison: { revision, fixture, result: null } });
+    const settle = (answer: ProjectComparison): void => {
       if (request === compareRequest && store.getState().comparison?.revision === revision)
-        store.setState({ comparison });
+        store.setState({ comparison: answer });
     };
     void api.compare({ revision, fixture }).then(
-      (result) => settle({ revision, result }),
+      (result) => settle({ revision, fixture, result }),
       () =>
-        settle({ revision, result: null, problem: "The earlier message is no longer available." }),
+        settle({
+          revision,
+          fixture,
+          result: null,
+          problem: "The earlier message is no longer available.",
+        }),
     );
   };
 
@@ -151,7 +168,8 @@ export const createProjectEdits = (
     const settle = (projectHistory: ProjectHistory): void => {
       if (request === historyRequest) store.setState({ projectHistory });
     };
-    void api.history().then(settle, () => settle({}));
+    // What was last heard still says what to undo; the host refuses a step that is no longer there.
+    void api.history().then(settle, () => {});
     const list = (earlierMessages: ReadonlyArray<EarlierMessage>): void => {
       if (request === historyRequest) store.setState({ earlierMessages });
     };
@@ -172,11 +190,17 @@ export const createProjectEdits = (
     make: () => Promise<ProjectEditResult>,
   ): Promise<ProjectEditResult> => {
     const state = store.getState();
-    if (state.projectBusy || state.lifecycleBusy || state.previewRefreshing)
-      return refused("Another change is on its way. Try again in a moment.");
-    if (state.conflict || !state.sourceEditable)
-      return refused("This template changed somewhere else. Reload it to go on.");
-    store.setState({ projectBusy: true });
+    const blocked =
+      state.projectBusy || state.lifecycleBusy || state.previewRefreshing
+        ? "Another change is on its way. Try again in a moment."
+        : state.conflict || !state.sourceEditable
+          ? "This template changed somewhere else. Reload it to go on."
+          : state.storageError;
+    if (blocked !== null) {
+      notice("refused", blocked);
+      return refused(blocked);
+    }
+    store.setState({ projectBusy: true, projectNotice: null, sourceEditError: null });
     const result = await spine.flushSaves().then(make).catch(unavailable);
     if (result.ok) spine.adoptRev(result.rev);
     store.setState({ projectBusy: false });
@@ -190,10 +214,22 @@ export const createProjectEdits = (
 
   return {
     plan: (edit) => api.plan(edit).catch(unavailable),
-    apply: (edit) => run("apply", () => api.apply(edit)),
+    apply: async (edit, draft) => {
+      const result = await run("apply", () => api.apply(edit));
+      const { valueDrafts, doc } = store.getState();
+      const saved = draft === undefined ? undefined : valueDrafts.get(draft);
+      if (!result.ok || draft === undefined || saved === undefined) return result;
+      const next = new Map(valueDrafts);
+      if (doc?.rev === result.rev) next.delete(draft);
+      else next.set(draft, { ...saved, saved: true });
+      store.setState({ valueDrafts: next });
+      return result;
+    },
     step: (direction) => {
-      if (!canStep(store.getState(), direction)) return;
-      void run(direction, () => api[direction]());
+      const state = store.getState();
+      const step = visibleStep(state, direction);
+      if (step === undefined || !canStep(state, direction)) return;
+      void run(direction, () => api[direction](step.id));
     },
     compareWith: (revision) => {
       if (revision === null) {
@@ -201,9 +237,21 @@ export const createProjectEdits = (
         store.setState({ comparison: null });
         return;
       }
-      store.setState({ comparison: { revision, result: null } });
       compare(revision);
     },
-    refresh,
+    follow: (state, previous) => {
+      const [now, before] = [state.doc, previous.doc];
+      if (now?.rev === before?.rev && now?.fixture === before?.fixture) return;
+      if (now?.rev !== before?.rev && state.valueDrafts.size > 0) {
+        const unsaved = new Map([...state.valueDrafts].filter(([, draft]) => !draft.saved));
+        store.setState({
+          valueDrafts:
+            now?.message === undefined || before?.message === undefined
+              ? unsaved
+              : carryDrafts(unsaved, before.message, now.message),
+        });
+      }
+      refresh();
+    },
   };
 };

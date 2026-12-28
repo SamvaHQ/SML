@@ -474,9 +474,11 @@ describe("toAsyncHost project", () => {
         api: {
           plan: () => Effect.succeed(made("rev_1")),
           apply: () => Effect.succeed(made("rev_2")),
-          undo: Effect.succeed(made("rev_1")),
-          redo: Effect.fail(new DocumentUnavailable({ reason: "The project is closed." })),
-          history: Effect.succeed({ undo: { file: edit.file, at: "2026-12-28T09:00:00.000Z" } }),
+          undo: (step) => Effect.succeed(made(step)),
+          redo: () => Effect.fail(new DocumentUnavailable({ reason: "The project is closed." })),
+          history: Effect.succeed({
+            undo: { id: "rev_1", file: edit.file, at: "2026-12-28T09:00:00.000Z" },
+          }),
           earlier: Effect.succeed([{ revision: "rev_1", at: "2026-12-28T09:00:00.000Z" }]),
           compare: ({ revision }) => Effect.succeed({ before: renderAt(revision), changes: [] }),
         },
@@ -486,8 +488,8 @@ describe("toAsyncHost project", () => {
     const { api } = host.project;
     await expect(api.plan(edit)).resolves.toMatchObject({ rev: "rev_1" });
     await expect(api.apply(edit)).resolves.toMatchObject({ rev: "rev_2" });
-    await expect(api.undo()).resolves.toMatchObject({ rev: "rev_1" });
-    await expect(api.redo()).rejects.toMatchObject({ reason: "The project is closed." });
+    await expect(api.undo("rev_1")).resolves.toMatchObject({ rev: "rev_1" });
+    await expect(api.redo("rev_1")).rejects.toMatchObject({ reason: "The project is closed." });
     await expect(api.history()).resolves.toMatchObject({ undo: { file: edit.file } });
     await expect(api.earlier()).resolves.toHaveLength(1);
     await expect(api.compare({ revision: "rev_1", fixture: "usual" })).resolves.toMatchObject({

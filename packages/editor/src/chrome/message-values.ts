@@ -12,8 +12,8 @@ import {
   type TraceSource,
 } from "@samva/markup/edit";
 
+import { writtenId } from "../state/value-drafts";
 import { humanizeName } from "./element-role";
-import { shortPlace } from "./message-outline";
 
 // What the inspector says about each value an element shows: where it comes from in words an
 // author knows, the text it can change, and the exact edit that change is. Pure, so the same
@@ -39,7 +39,7 @@ export interface EditableValue {
 }
 
 export interface MessageValue {
-  /** Steady while the element and what it shows stay the same, so a draft can wait for it. */
+  /** Names the text an edit changes, whichever element shows it, so a draft can wait for it. */
   readonly id: string;
   readonly kind: MessageValueKind;
   readonly label: string;
@@ -216,10 +216,8 @@ const messageValue = (
   }
   if (value.path !== undefined) {
     const edit = jsonEdit(message, exampleFile(message, example), value.path);
-    // Each example has its own value, so unsaved text for one never reads as another's.
     return {
       ...at,
-      id: `${id}@${example}`,
       kind: "sent",
       name: value.path,
       shown: edit?.text,
@@ -233,18 +231,29 @@ const messageValue = (
   };
 };
 
+/**
+ * A value that can be edited is named by what the edit changes: a place in the source, a string of
+ * a language or a field of an example. A field of a keyed row is named by the key, not the position.
+ */
+const editId = ({ id, kind, edit, name, place }: MessageValue, row: string | undefined): string => {
+  if (edit === undefined) return id;
+  if (kind === "written") return writtenId(place.file, place.start);
+  return `${edit.file}|${row === undefined ? name : `${name?.replaceAll(/\.\d+(?=\.|$)/g, ".*")}|${row}`}`;
+};
+
 const toValues = (
   message: MessageSource,
   example: string | null,
   values: ReadonlyArray<ElementValue>,
   key: string,
   textLabel: string,
+  row?: string,
 ): ReadonlyArray<MessageValue> =>
   values
     .toSorted((left, right) => rank(left) - rank(right))
     .flatMap((value, index) => {
       const described = messageValue(message, example, value, `${key}#${index}`, textLabel);
-      return described === undefined ? [] : [described];
+      return described === undefined ? [] : [{ ...described, id: editId(described, row) }];
     });
 
 /** What a selected element shows, in reading order, with its rules last. */
@@ -260,6 +269,7 @@ export const selectedValues = (
     elementValues(message.trace, selection, message.files),
     `${selection.instancePath}|${selection.row?.key ?? ""}`,
     textLabel,
+    selection.row?.key,
   );
 
 /** The pieces of the subject or the preview text. */
@@ -289,24 +299,13 @@ const listed = (names: ReadonlyArray<string>, most = 3): string =>
     : `${names.slice(0, most).join(", ")} and ${names.length - most} more`;
 
 /** Who else reads a file, said before anything in it changes. */
-export const scopeOf = (
-  message: MessageSource,
-  file: string,
-  kind: MessageValueKind,
-): { readonly shared: boolean; readonly text: string } => {
+export const scopeOf = (message: MessageSource, file: string, kind: MessageValueKind): string => {
   const readers = message.readers[file] ?? [message.template];
   const others = readers.filter((id) => id !== message.template);
-  if (kind === "sent")
-    return {
-      shared: false,
-      text: "This changes the example. A real message shows what your app sends.",
-    };
+  if (kind === "sent") return "This changes the example. A real message shows what your app sends.";
   return others.length === 0
-    ? { shared: false, text: "Only this message uses it." }
-    : {
-        shared: true,
-        text: `Shared by ${readers.length} messages: ${listed(readers.map(messageName))}.`,
-      };
+    ? "Only this message uses it."
+    : `Shared by ${readers.length} messages: ${listed(readers.map(messageName))}.`;
 };
 
 /** What someone else needs to make the change: which message, where, and what is meant. */
@@ -359,5 +358,3 @@ export const agentRequest = (input: {
     "",
   ].join("\n");
 };
-
-export const placeLabel = (place: TraceSource): string => shortPlace(place);

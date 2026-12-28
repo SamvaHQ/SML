@@ -49,7 +49,9 @@ boundaries—not compiler transforms—provide render isolation.
   writing its files another way: `planProjectEdit` before offering Save, `applyProjectEdit` bound
   to `message.trace.revision`. The host owns that history, so `undoAvailable`/`redoAvailable` read
   `projectHistory` when there is one and the local stacks otherwise. Text not saved yet lives in
-  `valueDrafts` with the text it replaces, so a change underneath it is shown, not overwritten.
+  `valueDrafts` under the place it is written, with the text it replaces, so it follows its words
+  when others move and a change underneath it is shown, not overwritten. Undo names the step the
+  author was shown. A control that closes the document goes through the `leave` action.
 - `chrome/message-outline.ts` and `chrome/message-values.ts` are pure: the outline, the inspector
   and the request copied for an agent read the same answers. Say who owns a value and who else reads
   its file there, not in a component.

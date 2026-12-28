@@ -7,16 +7,18 @@ export type RailSide = "left" | "right";
 export const frameOf = (element: Element): Element | null =>
   element.closest("[data-samva-editor-theme]");
 
-/** Move the keyboard into a rail that just opened, or back to the button that opens it. */
+/**
+ * Move the keyboard into a rail that just opened, or back to the button that opens it. A reader who
+ * has already moved on inside the rail keeps their place.
+ */
 export const focusRail = (frame: Element | null, side: RailSide, open: boolean): void => {
   requestAnimationFrame(() => {
-    frame
-      ?.querySelector<HTMLElement>(
-        open
-          ? `[data-editor-rail="${side}"] button:not([disabled])`
-          : `[data-rail-toggle="${side}"]`,
-      )
-      ?.focus();
+    const rail = frame?.querySelector(`[data-editor-rail="${side}"]`);
+    if (open && rail?.contains(document.activeElement)) return;
+    const target = open
+      ? rail?.querySelector<HTMLElement>("button:not([disabled])")
+      : frame?.querySelector<HTMLElement>(`[data-rail-toggle="${side}"]`);
+    target?.focus();
   });
 };
 

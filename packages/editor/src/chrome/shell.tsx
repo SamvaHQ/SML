@@ -28,6 +28,7 @@ import {
 import { Xmark } from "./editor-icons";
 import { EmailWorkspace } from "./email-workspace";
 import { downloadEmailHtml } from "./export-html";
+import { LeaveDialog } from "./leave-dialog";
 import { LifecycleSheet } from "./lifecycle-sheet";
 import { usePart, type PartProps } from "./part";
 import { EditorPortalProvider } from "./portal-context";
@@ -158,19 +159,19 @@ const NOTICE_MS = 8000;
  * What the last change came to, over the foot of the canvas: which file it was saved to and how
  * many messages it reached, or why it was refused. A refusal stays until it is dismissed.
  */
-function EditNotice() {
+function EditNotice({ docked }: { readonly docked: boolean }) {
   const notice = useEditorStore((state) => state.projectNotice);
   const refusal = useEditorStore((state) =>
-    // A text or WhatsApp message says why beside its form.
-    state.doc?.channel === "email" ? state.sourceEditError : null,
+    // A text or WhatsApp message says why beside its form, and Design beside a docked assistant.
+    state.doc?.channel === "email" && !docked ? state.sourceEditError : null,
   );
-  const { dismissProjectNotice } = useEditorStore((state) => state.actions);
+  const { dismissNotice } = useEditorStore((state) => state.actions);
   const passing = notice?.tone === "done" ? notice.id : null;
   useEffect(() => {
     if (passing === null) return;
-    const timer = setTimeout(dismissProjectNotice, NOTICE_MS);
+    const timer = setTimeout(dismissNotice, NOTICE_MS);
     return () => clearTimeout(timer);
-  }, [dismissProjectNotice, passing]);
+  }, [dismissNotice, passing]);
   const text = refusal ?? notice?.text ?? null;
   const refused = refusal !== null || notice?.tone === "refused";
   return (
@@ -188,17 +189,15 @@ function EditNotice() {
           >
             {refused && <span className="bg-status-error size-1.5 shrink-0 rounded-full" />}
             <span className="min-w-0">{text}</span>
-            {refusal === null && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Dismiss"
-                data-editor-control=""
-                onClick={dismissProjectNotice}
-              >
-                <Xmark />
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Dismiss"
+              data-editor-control=""
+              onClick={dismissNotice}
+            >
+              <Xmark />
+            </Button>
           </div>
         )}
       </div>
@@ -480,6 +479,7 @@ export function EditorRoot({
               <div ref={frameRefs} className="samva-editor-frame flex" style={{ height }}>
                 {frameStart?.render()}
                 {root}
+                <LeaveDialog />
                 <PreviewOverlay open={previewOpen} onClose={() => setPreviewOpen(false)} />
                 <LifecycleSheet
                   open={lifecycleOpen}
@@ -546,7 +546,7 @@ export function EditorWorkspace(props: PartProps<"div", { readonly layout: Edito
             <ChannelWorkspace />
             <ConflictBanner />
             <StorageBanner />
-            {!assistantDocked && <EditNotice />}
+            <EditNotice docked={assistantDocked} />
           </>
         ),
       },

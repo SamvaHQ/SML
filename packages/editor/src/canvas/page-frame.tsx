@@ -14,9 +14,9 @@ export interface PageFrameProps {
   readonly emailSelections: ReadonlyArray<EmailElementSelection>;
   readonly width: number;
   readonly epoch?: number | undefined;
-  /** A click on the page, as the page's own instance path (null outside any element). */
   /** Draw the page for a light or dark device whichever one the editor is on. */
   readonly forceColorScheme?: "light" | "dark" | undefined;
+  /** A click on the page, as the page's own instance path (null outside any element). */
   readonly onSelect: (pagePath: string | null) => void;
   readonly onZoomGesture?: EmailFrameProps["onZoomGesture"];
   /** Whether the text of the page element at this path can be edited in place. */

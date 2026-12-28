@@ -172,8 +172,8 @@ export interface ThemeApi {
 export interface ProjectApi {
   readonly plan: (edit: ProjectEdit) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
   readonly apply: (edit: ProjectEdit) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
-  readonly undo: Effect.Effect<ProjectEditResult, DocumentUnavailable>;
-  readonly redo: Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+  readonly undo: (step: string) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+  readonly redo: (step: string) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
   readonly history: Effect.Effect<ProjectHistory, DocumentUnavailable>;
   readonly earlier: Effect.Effect<ReadonlyArray<EarlierMessage>, DocumentUnavailable>;
   readonly compare: (input: {
@@ -339,8 +339,8 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
       mapCapability<ProjectApi, AsyncProjectApi>(host.project, (api) => ({
         plan: (edit) => Effect.runPromise(api.plan(edit)),
         apply: (edit) => Effect.runPromise(api.apply(edit)),
-        undo: () => Effect.runPromise(api.undo),
-        redo: () => Effect.runPromise(api.redo),
+        undo: (step) => Effect.runPromise(api.undo(step)),
+        redo: (step) => Effect.runPromise(api.redo(step)),
         history: () => Effect.runPromise(api.history),
         earlier: () => Effect.runPromise(api.earlier),
         compare: (input) => Effect.runPromise(api.compare(input)),

@@ -78,11 +78,10 @@ describe("the values of a selected part", () => {
     expect(message.files[PARCEL]!.slice(change.start, change.end)).toBe("Open parcel");
     expect(change.after).toBe("See parcel");
     expect(link).toMatchObject({ kind: "written", label: "Link" });
-    expect(scopeOf(message, PARCEL, "written").text).toBe("Only this message uses it.");
-    expect(scopeOf(message, BUTTON, "written")).toEqual({
-      shared: true,
-      text: "Shared by 2 messages: Parcel email and Notice email.",
-    });
+    expect(scopeOf(message, PARCEL, "written")).toBe("Only this message uses it.");
+    expect(scopeOf(message, BUTTON, "written")).toBe(
+      "Shared by 2 messages: Parcel email and Notice email.",
+    );
   });
 
   it("writes new words as words, never as markup or a placeholder", async () => {

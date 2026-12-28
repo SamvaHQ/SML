@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { RenderTarget } from "../host/types";
@@ -149,12 +149,21 @@ function CompareMenu() {
     })),
   );
   const { compareWith } = useEditorStore((state) => state.actions);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const compared = useRef(comparing);
+  useEffect(() => {
+    // The comparison's own button leaves with it, so the keyboard comes back to where it began.
+    const ended = compared.current !== null && comparing === null;
+    compared.current = comparing;
+    if (ended && document.activeElement === document.body) trigger.current?.focus();
+  }, [comparing]);
   if (earlier.length === 0 && comparing === null) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
+            ref={trigger}
             variant="ghost"
             size="sm"
             data-testid="preview-bar.compare"
@@ -251,6 +260,17 @@ export function EditorPreviewBar({
   const differing = useEmailDifferences().length;
   const size = useSizeReadout();
   const busy = working || hostBusy;
+  const refreshItem = (
+    <DropdownMenuItem
+      data-testid="preview-bar.refresh"
+      data-editor-control=""
+      disabled={!canRefresh}
+      onClick={refreshPreview}
+    >
+      <Refresh />
+      Refresh the preview
+    </DropdownMenuItem>
+  );
 
   return usePart<PreviewBarState>(
     "editor-preview-bar",
@@ -429,15 +449,7 @@ export function EditorPreviewBar({
                       </div>
                       {traced && (
                         <>
-                          <DropdownMenuItem
-                            data-testid="preview-bar.refresh"
-                            data-editor-control=""
-                            disabled={!canRefresh}
-                            onClick={refreshPreview}
-                          >
-                            <Refresh />
-                            Refresh the preview
-                          </DropdownMenuItem>
+                          {refreshItem}
                           <DropdownMenuItem
                             data-testid="preview-bar.design"
                             data-editor-control=""
@@ -460,6 +472,7 @@ export function EditorPreviewBar({
                       )}
                     </DropdownMenuGroup>
                   )}
+                  {onWeb && traced && refreshItem}
                   {viewMenu !== undefined && (
                     <>
                       <DropdownMenuSeparator />

@@ -137,7 +137,6 @@ function TreeRow({ node, depth }: { node: AuthoredNode; depth: number }) {
   );
 }
 
-/** One part of the message, by the words a reader sees, and whose words they are. */
 const OWNER_TAGS = { shared: "Shared", row: undefined, computed: "Worked out" } as const;
 
 const PART_ICONS: Readonly<Record<MessagePart, readonly [name: string, tag: string]>> = {
@@ -153,6 +152,7 @@ const PART_ICONS: Readonly<Record<MessagePart, readonly [name: string, tag: stri
   layout: ["Section", "div"],
 };
 
+/** One part of the message, by the words a reader sees, and whose words they are. */
 function PartRow({
   node,
   depth,

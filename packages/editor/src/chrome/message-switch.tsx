@@ -36,6 +36,8 @@ const languageName = (locale: string | undefined): string =>
  * draws none.
  */
 export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessageSwitchProps) {
+  const { leave } = useEditorStore((state) => state.actions);
+  const show = (id: string) => leave(() => onSelect(id));
   const narrow = useEditorStore((state) => state.layoutMode === "narrow");
   const open = variants.find(({ id }) => id === value);
   if (open === undefined) return null;
@@ -52,7 +54,7 @@ export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessage
       there.find(({ locale }) => locale === open.locale) ??
       there.find(({ locale }) => locale === undefined) ??
       there[0];
-    if (next !== undefined) onSelect(next.id);
+    if (next !== undefined) show(next.id);
   };
   return (
     <div data-slot="editor-message-switch" className="flex min-w-0 items-center gap-1.5">
@@ -96,7 +98,7 @@ export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessage
             aria-label="Language"
             data-testid="message-switch.language"
             value={open.id}
-            onChange={(event) => onSelect(event.target.value)}
+            onChange={(event) => show(event.target.value)}
             className="max-w-36 min-w-0 [&_select]:text-xs"
           >
             {inChannel.map((variant) => (

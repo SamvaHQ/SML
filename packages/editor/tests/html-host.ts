@@ -1,4 +1,5 @@
 import {
+  DocumentUnavailable,
   contractVersion,
   type AsyncEditableEditorHost,
   type AsyncProjectApi,
@@ -70,8 +71,6 @@ const IDS: Readonly<Record<string, string>> = {
   [NOTICE]: "notice-email",
 };
 
-const EXAMPLE = "usual";
-
 /** What the host publishes for the open message. */
 interface Content {
   readonly rev: string;
@@ -94,6 +93,10 @@ export interface HtmlProjectEditor {
   readonly applied: ProjectEdit[];
   /** Change a file from outside the editor and tell it. */
   readonly change: (file: string, text: string) => Promise<void>;
+  /** Edit another message with the project's tools, which this message has no reason to hear of. */
+  readonly editElsewhere: () => void;
+  /** Whether a save of the source reaches the files. */
+  readonly storage: { available: boolean };
 }
 
 const builtFrom = async (files: Readonly<Record<string, string>>, entry: string) => {
@@ -114,11 +117,14 @@ export const htmlProjectEditor = async (
 ): Promise<HtmlProjectEditor> => {
   const files: Record<string, string> = { ...BASE };
   const applied: ProjectEdit[] = [];
-  const undo: Array<{ file: string; before: string; after: string }> = [];
+  const undo: Array<{ id: string; file: string; before: string; after: string }> = [];
+  let steps = 0;
   const redo: typeof undo = [];
   const seen: Array<{ revision: string; files: Readonly<Record<string, string>> }> = [];
   let publish: ((change: never) => void) | null = null;
   let last: Content | undefined;
+  let showing = "usual";
+  const storage = { available: true };
 
   const read = async () => {
     const { compiled, trace, examples } = await builtFrom(files, PARCEL);
@@ -132,7 +138,6 @@ export const htmlProjectEditor = async (
       for (const file of reads) (readers[file] ??= []).push(IDS[entry]!);
     const message: MessageSource = {
       template: IDS[PARCEL]!,
-      family: "parcel",
       trace,
       files: Object.fromEntries(trace.files.map((file) => [file, files[file]!])),
       readers,
@@ -142,7 +147,7 @@ export const htmlProjectEditor = async (
 
   const content = async (): Promise<Content> => {
     const { compiled, message, examples } = await read();
-    const shown = examples?.find(({ name }) => name === EXAMPLE);
+    const shown = examples?.find(({ name }) => name === showing);
     if (message === undefined || shown === undefined) {
       return {
         ...last!,
@@ -159,7 +164,7 @@ export const htmlProjectEditor = async (
       authoredSource: files[PARCEL]!,
       preview: { status: "current" as const },
       fixtures: examples!.map(({ name }) => name),
-      fixture: EXAMPLE,
+      fixture: showing,
       message,
       render: { ...shown.email, preheader: shown.email.preheader ?? "", revision: rev },
       diagnostics: compiled.diagnostics,
@@ -226,9 +231,11 @@ export const htmlProjectEditor = async (
     from: typeof undo,
     to: typeof undo,
     direction: "before" | "after",
+    wanted: string,
   ): Promise<ProjectEditResult> => {
     const entry = from.at(-1);
     if (entry === undefined) return refusal("refused", "There is nothing to undo.");
+    if (entry.id !== wanted) return refusal("stale", "Another edit was made since.");
     if (files[entry.file] !== entry[direction === "before" ? "after" : "before"])
       return refusal("stale", `${entry.file} changed since. Your newer change is kept.`);
     const result = await outcome(entry.file, entry[direction]);
@@ -250,17 +257,18 @@ export const htmlProjectEditor = async (
       if (typeof text !== "string") return text;
       const result = await outcome(edit.file, text);
       if (!result.ok) return result;
-      undo.push({ file: edit.file, before: files[edit.file]!, after: text });
+      steps += 1;
+      undo.push({ id: `step_${steps}`, file: edit.file, before: files[edit.file]!, after: text });
       redo.length = 0;
       files[edit.file] = text;
       return { ...result, rev: await announce("self") };
     },
-    undo: () => step(undo, redo, "before"),
-    redo: () => step(redo, undo, "after"),
+    undo: (wanted) => step(undo, redo, "before", wanted),
+    redo: (wanted) => step(redo, undo, "after", wanted),
     history: async () => {
       const at = "2026-12-28T09:00:00.000Z";
       const stepOf = (entry: (typeof undo)[number] | undefined) =>
-        entry === undefined ? undefined : { file: entry.file, at };
+        entry === undefined ? undefined : { id: entry.id, file: entry.file, at };
       return { undo: stepOf(undo.at(-1)), redo: stepOf(redo.at(-1)) };
     },
     earlier: async () =>
@@ -297,6 +305,11 @@ export const htmlProjectEditor = async (
       files[file] = text;
       await announce("external");
     },
+    editElsewhere: () => {
+      steps += 1;
+      undo.push({ id: `step_${steps}`, file: NOTICE, before: "", after: files[NOTICE]! });
+    },
+    storage,
     host: {
       contractVersion,
       access: "editable",
@@ -310,8 +323,19 @@ export const htmlProjectEditor = async (
       writer: {
         save: async (update) => {
           if (update.kind !== "authoredSource") return { rev };
+          if (!storage.available)
+            return Promise.reject(new DocumentUnavailable({ reason: "The server is down." }));
           files[PARCEL] = update.authoredSource;
           return { rev: await announce("self") };
+        },
+      },
+      fixtures: {
+        status: "ready",
+        api: {
+          view: async (name) => {
+            showing = name;
+            await announce("self");
+          },
         },
       },
       ...(options.project === false ? {} : { project: { status: "ready" as const, api: project } }),

@@ -45,12 +45,18 @@ export const useCheck = (edit: ProjectEdit | null, key: string): Check => {
   return answer?.key === wanted ? { status: "answered", result: answer.result } : CHECKING;
 };
 
-/** Why nothing here can be changed right now, or null when it can. */
-export const useEditBlock = (): string | null =>
+/**
+ * Why nothing here can be changed right now, or null when it can. The text of a file the message
+ * was read from can still be mended while the preview is behind; what an old preview shows cannot.
+ */
+export const useEditBlock = (of: "preview" | "file" = "preview"): string | null =>
   useEditorStore((state) => {
     if (state.conflict) return "This message changed somewhere else. Reload it to go on.";
     if (!state.sourceEditable) return state.readonlyReason ?? "This message is read-only.";
-    if (state.doc?.preview.status === "stale")
+    if (
+      state.doc?.preview.status === "stale" &&
+      !(of === "file" && state.doc.message?.trace.revision === state.doc.rev)
+    )
       return "The preview is behind the files. Fix the problem in the source to edit here again.";
     if (state.pendingAuthoredSource !== null) return "Waiting for the preview to catch up.";
     return null;

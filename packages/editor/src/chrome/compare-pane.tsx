@@ -182,7 +182,12 @@ export function ComparePane() {
                 )
               ) : (
                 <div style={{ width, zoom: scale }}>
-                  <EmailFrame html={html} width={width} forceColorScheme={scheme} />
+                  <EmailFrame
+                    title={`${label}: email`}
+                    html={html}
+                    width={width}
+                    forceColorScheme={scheme}
+                  />
                 </div>
               )}
             </figure>

@@ -4,18 +4,17 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
-import { countOf, type ValueDraft } from "../state/project";
+import { countOf } from "../state/project";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
 import { CheckLine } from "./check-line";
 import { ChevronRight, Duplicate } from "./editor-icons";
-import { partName, placeInMessage } from "./message-outline";
+import { partName, placeInMessage, shortPlace } from "./message-outline";
 import {
   agentRequest,
   envelopeValues,
-  placeLabel,
   scopeOf,
   selectedValues,
   type EditableValue,
@@ -25,6 +24,7 @@ import { SourceControls } from "./source-controls";
 import { Tip } from "./ui";
 import { cn, fieldClass } from "./ui-classes";
 import { useCheck, useEditBlock } from "./use-check";
+import { useValueDraft } from "./use-value-draft";
 
 // What a selected part of an HTML message shows, one value at a time: where each comes from, who
 // else would see a change, and the change itself. Nothing is written until the author saves it,
@@ -44,7 +44,7 @@ function PlaceLink({ value }: { readonly value: MessageValue }) {
         onClick={() => openSource(place)}
         className="text-muted-foreground hover:text-foreground h-auto shrink-0 px-0 font-mono text-[11px] font-normal"
       >
-        {placeLabel(place)}
+        {shortPlace(place)}
       </Button>
     </Tip>
   );
@@ -54,27 +54,18 @@ function EditableText({
   message,
   value,
   edit,
-  draft,
-  setDraft,
   block,
 }: {
   readonly message: MessageSource;
   readonly value: MessageValue;
   readonly edit: EditableValue;
-  readonly draft: ValueDraft | undefined;
-  readonly setDraft: (draft: ValueDraft | undefined) => void;
   readonly block: string | null;
 }) {
   const id = useId();
   const { applyProjectEdit } = useEditorStore((state) => state.actions);
   const busy = useEditorStore((state) => state.projectBusy);
-  // A saved draft stands in until the message that holds it arrives.
-  const waiting = draft?.saved === true && draft.base === edit.text;
-  const live = draft === undefined || (draft.saved === true && !waiting) ? undefined : draft;
-  const text = live?.text ?? edit.text;
-  const dirty = live !== undefined && !waiting && live.text !== edit.text;
-  const moved = dirty && live.base !== edit.text;
-  const replacement = dirty ? edit.replace(live.text) : null;
+  const { text, waiting, dirty, moved, write, keep, discard } = useValueDraft(value.id, edit.text);
+  const replacement = dirty ? edit.replace(text) : null;
   const invalid =
     dirty && replacement === null
       ? value.kind === "sent"
@@ -98,12 +89,14 @@ function EditableText({
   const ready = project !== null && check.status === "answered" && check.result.ok && !busy;
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   const save = () => {
-    if (!ready || live === undefined) return;
-    // Save and Cancel leave with the draft, so the keyboard stays with the text it was about.
+    if (!ready) return;
     field.current?.focus();
-    void applyProjectEdit(project).then((result) => {
-      if (result.ok) setDraft({ base: edit.text, text: live.text, saved: true });
-    });
+    void applyProjectEdit(project, value.id);
+  };
+  // These buttons leave with the draft, so the keyboard goes to the text they were about.
+  const settle = (how: () => void) => () => {
+    field.current?.focus();
+    how();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -113,7 +106,7 @@ function EditableText({
     if (event.key === "Escape" && dirty) {
       event.preventDefault();
       event.stopPropagation();
-      setDraft(undefined);
+      discard();
     }
   };
   const control = {
@@ -121,15 +114,13 @@ function EditableText({
     id,
     value: text,
     disabled: block !== null,
-    readOnly: busy,
+    readOnly: busy || waiting,
     "aria-describedby": `${id}-scope`,
     "aria-invalid": invalid !== null || (check.status === "answered" && !check.result.ok),
     "data-testid": "message-value.input",
     spellCheck: value.label !== "Link",
     onKeyDown,
   };
-  const change = (next: string) =>
-    setDraft(next === edit.text ? undefined : { base: live?.base ?? edit.text, text: next });
 
   return (
     <div className="grid gap-1.5">
@@ -140,13 +131,13 @@ function EditableText({
         <textarea
           {...control}
           rows={Math.min(6, Math.max(2, Math.ceil(text.length / 34)))}
-          onChange={(event) => change(event.target.value)}
+          onChange={(event) => write(event.target.value)}
           className={cn(fieldClass, "field-sizing-content resize-none text-[13px] leading-5")}
         />
       ) : (
         <Input
           {...control}
-          onChange={(event) => change(event.target.value)}
+          onChange={(event) => write(event.target.value)}
           className="text-[13px] md:text-[13px]"
         />
       )}
@@ -155,7 +146,7 @@ function EditableText({
         data-testid="message-value.scope"
         className="text-muted-foreground text-xs"
       >
-        {scope.text}
+        {scope}
       </p>
       {moved ? (
         <div role="alert" data-testid="message-value.moved" className="grid gap-1.5 text-xs">
@@ -166,16 +157,11 @@ function EditableText({
               variant="outline"
               data-testid="message-value.keep"
               data-editor-control=""
-              onClick={() => setDraft({ base: edit.text, text: live.text })}
+              onClick={settle(keep)}
             >
               Keep mine
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              data-editor-control=""
-              onClick={() => setDraft(undefined)}
-            >
+            <Button size="sm" variant="ghost" data-editor-control="" onClick={settle(discard)}>
               Use the new text
             </Button>
           </div>
@@ -200,10 +186,7 @@ function EditableText({
                 data-testid="message-value.cancel"
                 data-editor-control=""
                 disabled={busy}
-                onClick={() => {
-                  field.current?.focus();
-                  setDraft(undefined);
-                }}
+                onClick={settle(discard)}
               >
                 Cancel
               </Button>
@@ -234,6 +217,8 @@ function EditableImage({
   readonly block: string | null;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const choice = useRef<HTMLButtonElement>(null);
+  const settled = useRef(false);
   const [picked, setPicked] = useState<PickedImage>();
   const { applyProjectEdit } = useEditorStore((state) => state.actions);
   const busy = useEditorStore((state) => state.projectBusy);
@@ -251,6 +236,15 @@ function EditableImage({
   const ready = project !== null && check.status === "answered" && check.result.ok && !busy;
   const extension = file.slice(file.lastIndexOf("."));
   const url = picked?.url;
+  useEffect(() => {
+    // Save and Cancel leave with the picture; the button to choose another takes their place.
+    if (url === undefined && settled.current) choice.current?.focus();
+    settled.current = false;
+  }, [url]);
+  const settle = () => {
+    settled.current = true;
+    setPicked(undefined);
+  };
   useEffect(
     () => () => {
       if (url !== undefined) URL.revokeObjectURL(url);
@@ -280,7 +274,7 @@ function EditableImage({
       </div>
       <span className="text-muted-foreground font-mono text-[11px] break-all">{file}</span>
       <p data-testid="message-value.scope" className="text-muted-foreground text-xs">
-        {scope.text}
+        {scope}
       </p>
       <input
         ref={input}
@@ -296,6 +290,7 @@ function EditableImage({
       />
       {picked === undefined ? (
         <Button
+          ref={choice}
           size="sm"
           variant="outline"
           data-testid="message-value.replace"
@@ -318,7 +313,7 @@ function EditableImage({
               onClick={() => {
                 if (project === null) return;
                 void applyProjectEdit(project).then((result) => {
-                  if (result.ok) setPicked(undefined);
+                  if (result.ok) settle();
                 });
               }}
             >
@@ -330,7 +325,7 @@ function EditableImage({
               data-testid="message-value.cancel"
               data-editor-control=""
               disabled={busy}
-              onClick={() => setPicked(undefined)}
+              onClick={settle}
             >
               Cancel
             </Button>
@@ -359,16 +354,12 @@ function ValueCard({
   message,
   value,
   image,
-  draft,
-  setDraft,
   block,
   inRow,
 }: {
   readonly message: MessageSource;
   readonly value: MessageValue;
   readonly image: string | undefined;
-  readonly draft: ValueDraft | undefined;
-  readonly setDraft: (draft: ValueDraft | undefined) => void;
   readonly block: string | null;
   readonly inRow: boolean;
 }) {
@@ -394,14 +385,7 @@ function ValueCard({
         <p className="text-muted-foreground text-xs">Every row shows these words.</p>
       )}
       {value.edit !== undefined ? (
-        <EditableText
-          message={message}
-          value={value}
-          edit={value.edit}
-          draft={draft}
-          setDraft={setDraft}
-          block={block}
-        />
+        <EditableText message={message} value={value} edit={value.edit} block={block} />
       ) : value.image !== undefined ? (
         <EditableImage
           key={value.image}
@@ -422,7 +406,7 @@ function ValueCard({
           onClick={() => openSource(computation)}
           className="justify-self-start"
         >
-          Show the calculation at {placeLabel(computation)}
+          Show the calculation at {shortPlace(computation)}
         </Button>
       )}
     </section>
@@ -500,8 +484,6 @@ function Values({
   readonly inRow?: boolean | undefined;
 }) {
   const block = useEditBlock();
-  const drafts = useEditorStore((state) => state.valueDrafts);
-  const { setValueDraft } = useEditorStore((state) => state.actions);
   return (
     <>
       {block !== null && values.some((value) => value.edit !== undefined) && (
@@ -513,14 +495,12 @@ function Values({
           {block}
         </p>
       )}
-      {values.map((value) => (
+      {values.map((value, index) => (
         <ValueCard
-          key={value.id}
+          key={`${value.id}#${index}`}
           message={message}
           value={value}
           image={image}
-          draft={drafts.get(value.id)}
-          setDraft={(draft) => setValueDraft(value.id, draft)}
           block={block}
           inRow={inRow}
         />

@@ -92,7 +92,7 @@ function Disclosure({
  * last edit's refusal or the build's own error says why, so the panel never drops to its
  * resting state without a word.
  */
-export function BuildFailure() {
+function BuildFailure() {
   const { reason, canUndo } = useEditorStore(
     useShallow((state) => ({
       reason:

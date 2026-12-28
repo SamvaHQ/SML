@@ -56,7 +56,6 @@ import {
   type ProjectComparison,
   type ProjectEdits,
   type ProjectNotice,
-  type ValueDraft,
 } from "./project";
 import { createEditorSpine, type EditorSpine } from "./spine";
 import { correspondingPath } from "./target-map";
@@ -67,6 +66,7 @@ import {
   type EditorPin,
   type EditorSelection,
 } from "./types";
+import { unsavedDrafts, type ValueDraft, type ValueDrafts } from "./value-drafts";
 
 export type EditorLayoutMode = "wide" | "standard" | "compact" | "narrow";
 /**
@@ -114,10 +114,6 @@ export const CHAT_COLLAPSE_BELOW = 140;
 const RIGHT_MIN = 260;
 const RIGHT_MAX = 440;
 
-/**
- * How a click on the email reads: point the assistant at an element, edit it in Design, or drop
- * a pin for the next message.
- */
 /** The device appearance a preview is drawn for. */
 export type PreviewScheme = "light" | "dark";
 
@@ -128,6 +124,10 @@ export interface SourcePlace {
   readonly end: number;
 }
 
+/**
+ * How a click on the email reads: point the assistant at an element, edit it in Design, or drop
+ * a pin for the next message.
+ */
 export type CanvasMode = "point" | "design" | "pin";
 
 /** The preview before the first Design edit since the last saved version, which Compare shows. */
@@ -399,8 +399,15 @@ export interface EditorActions {
   /** Check an edit of any file of the message's project, and learn which messages it changes. */
   readonly planProjectEdit: (edit: ProjectEdit) => Promise<ProjectEditResult>;
   /** Make that edit. The outcome also shows as {@link EditorState.projectNotice}. */
-  readonly applyProjectEdit: (edit: ProjectEdit) => Promise<ProjectEditResult>;
-  readonly dismissProjectNotice: () => void;
+  readonly applyProjectEdit: (edit: ProjectEdit, draft?: string) => Promise<ProjectEditResult>;
+  /** Clear what was last said about an edit, done or refused. */
+  readonly dismissNotice: () => void;
+  /**
+   * Go somewhere this document is closed for. What was typed into the source is written first; text
+   * no file holds yet is asked about.
+   */
+  readonly leave: (go: () => void) => void;
+  readonly stay: () => void;
   /** Keep or drop the unsaved text of one value of the message. */
   readonly setValueDraft: (id: string, draft: ValueDraft | undefined) => void;
   /** Show the source, at a place in one of the message's files when one is given. */
@@ -559,7 +566,9 @@ export interface EditorState {
   readonly projectBusy: boolean;
   readonly projectNotice: ProjectNotice | null;
   /** Unsaved text of the message's values, kept while the author looks at something else. */
-  readonly valueDrafts: ReadonlyMap<string, ValueDraft>;
+  readonly valueDrafts: ValueDrafts;
+  /** Where the author asked to go while text was unsaved; null unless they are being asked. */
+  readonly leaving: (() => void) | null;
   /** The earlier states of the message the host still holds, newest first. */
   readonly earlierMessages: ReadonlyArray<EarlierMessage>;
   /** The earlier state the canvas shows beside the message; null when it compares nothing. */
@@ -767,6 +776,8 @@ export const createEditorBundle = (
   let cancelMarkdownWait: (() => void) | undefined;
   // Resolves once every pending Markdown edit is written or dropped.
   let settleMarkdown: () => Promise<void> = () => Promise.resolve();
+  /** The preview width the author had before a narrow frame took it to a phone's. */
+  let deviceBeforeNarrow: DeviceMode | null = null;
   let markdownIdleWaiters: Array<() => void> = [];
   const releaseMarkdownWaiters = (): void => {
     const waiters = markdownIdleWaiters;
@@ -1338,11 +1349,19 @@ export const createEditorBundle = (
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
           : projectEdits.plan(edit),
-      applyProjectEdit: (edit) =>
+      applyProjectEdit: (edit, draft) =>
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
-          : projectEdits.apply(edit),
-      dismissProjectNotice: () => set({ projectNotice: null }),
+          : projectEdits.apply(edit, draft),
+      dismissNotice: () => set({ projectNotice: null, sourceEditError: null }),
+      leave: (go) => {
+        const { valueDrafts, storageError, pendingAuthoredSource } = get();
+        if (unsavedDrafts(valueDrafts).length > 0 || storageError !== null) set({ leaving: go });
+        else if (pendingAuthoredSource === null) go();
+        // A write that fails here says so itself, and the author stays with the text.
+        else void spine.flushSaves().then(go, () => {});
+      },
+      stay: () => set({ leaving: null }),
       setValueDraft: (id, draft) => {
         const valueDrafts = new Map(get().valueDrafts);
         if (draft === undefined) valueDrafts.delete(id);
@@ -1865,7 +1884,10 @@ export const createEditorBundle = (
         writeStoredWidth(RIGHT_KEY, clamped);
         set({ rightWidth: clamped });
       },
-      setPreviewDevice: (mode) => set({ previewDevice: mode }),
+      setPreviewDevice: (mode) => {
+        deviceBeforeNarrow = null;
+        set({ previewDevice: mode });
+      },
       setCanvasZoom: (zoom) => {
         const next = clampZoom(zoom);
         if (get().canvasZoom !== next) set({ canvasZoom: next });
@@ -1877,8 +1899,15 @@ export const createEditorBundle = (
       // stomp a manual rail toggle.
       setLayoutMode: (mode) => {
         if (get().layoutMode === mode) return;
+        // A phone shows the email as a phone would, at a size that can be read. The width comes back
+        // with the room, unless the author has chosen one since.
+        if (mode === "narrow") deviceBeforeNarrow = get().previewDevice;
+        const previewDevice =
+          mode === "narrow" ? "mobile" : (deviceBeforeNarrow ?? get().previewDevice);
+        if (mode !== "narrow") deviceBeforeNarrow = null;
         if (mode === "wide") {
           set({
+            previewDevice,
             layoutMode: mode,
             leftCollapsed: false,
             rightCollapsed: false,
@@ -1889,6 +1918,7 @@ export const createEditorBundle = (
         }
         if (mode === "standard") {
           set({
+            previewDevice,
             layoutMode: mode,
             leftCollapsed: false,
             rightCollapsed: true,
@@ -1901,8 +1931,7 @@ export const createEditorBundle = (
           leftCollapsed: true,
           rightCollapsed: true,
           canvasZoom: "fit",
-          // A phone shows the email as a phone would, at a size that can be read.
-          ...(mode === "narrow" ? { previewDevice: "mobile" as const } : {}),
+          previewDevice,
         });
       },
 
@@ -2097,6 +2126,7 @@ export const createEditorBundle = (
       projectBusy: false,
       projectNotice: null,
       valueDrafts: new Map(),
+      leaving: null,
       earlierMessages: [],
       comparison: null,
       sourcePlace: null,
@@ -2293,10 +2323,7 @@ export const createEditorBundle = (
     const edits = createProjectEdits(host.project.api, store, spine);
     projectEdits = edits;
     // Every edit of a file the message reads moves its revision, whoever made it.
-    store.subscribe((state, previous) => {
-      if (state.doc?.rev !== previous.doc?.rev || state.doc?.fixture !== previous.doc?.fixture)
-        edits.refresh();
-    });
+    store.subscribe(edits.follow);
   }
 
   store.subscribe((state, previous) => {

@@ -182,8 +182,6 @@ interface ChannelContent<TRender> {
 export interface MessageSource {
   /** The message's id in its project, as `sml check` and `sml edit` name it. */
   readonly template: string;
-  /** The folder it shares with the same message in other channels. */
-  readonly family?: string | undefined;
   readonly trace: TemplateTrace;
   /** The text files it reads, by project-relative path. */
   readonly files: Readonly<Record<string, string>>;
@@ -612,6 +610,8 @@ export type ProjectEditResult =
 
 /** One edit the project can step back over or make again. */
 export interface ProjectHistoryStep {
+  /** Names this step, so undo takes back the one the author was shown and no other. */
+  readonly id: string;
   readonly file: string;
   /** When it was made, as an ISO time. */
   readonly at: string;
@@ -645,8 +645,9 @@ export interface AsyncProjectApi {
   /** Check an edit and say what it would change, without making it. */
   plan(edit: ProjectEdit): Promise<ProjectEditResult>;
   apply(edit: ProjectEdit): Promise<ProjectEditResult>;
-  undo(): Promise<ProjectEditResult>;
-  redo(): Promise<ProjectEditResult>;
+  /** Take back one step, or refuse as `stale` when another has taken its place. */
+  undo(step: string): Promise<ProjectEditResult>;
+  redo(step: string): Promise<ProjectEditResult>;
   history(): Promise<ProjectHistory>;
   /** The earlier states of the open message, newest first. */
   earlier(): Promise<ReadonlyArray<EarlierMessage>>;

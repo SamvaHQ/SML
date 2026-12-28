@@ -332,7 +332,8 @@ function Picker({
 
 /** The open message is in the address, so a reload or a shared link comes back to it. */
 const openId = (): string | null => {
-  const id = decodeURIComponent(window.location.hash.slice(1));
+  // Read as a form value, which an address cut short or typed by hand cannot make throw.
+  const id = new URLSearchParams(`id=${window.location.hash.slice(1)}`).get("id");
   return id === "" ? null : id;
 };
 

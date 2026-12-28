@@ -179,6 +179,129 @@ describe("editing an HTML message where it is written", () => {
     expect(within(view.container).getByRole("alert").textContent).toContain("newer change");
   });
 
+  it("shows what the file holds again once a saved change is undone", async () => {
+    const { view, state, select, input, type, save } = await mounted();
+    select("Open parcel");
+    type("See parcel");
+    await save();
+    await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+    const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
+    await waitFor(() => expect(undo.disabled).toBe(false));
+    fireEvent.click(undo);
+    await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
+    expect(input().value).toBe("Open parcel");
+    expect(state().valueDrafts.size).toBe(0);
+  });
+
+  it("leaves typed words with the words they replace, whatever moves around them", async () => {
+    const { editor, view, state, select, input, type, save } = await mounted();
+    select("Open parcel");
+    type("See parcel");
+    // A paragraph above that starts the same way takes the place this one had.
+    await act(() =>
+      editor.change(
+        PARCEL,
+        editor.files[PARCEL]!.replace("<primary-button", "<p>Open late</p>\n  <primary-button"),
+      ),
+    );
+    select("Open late");
+    expect(input().value).toBe("Open late");
+    expect(view.queryByTestId("message-value.moved")).toBeNull();
+    select("Open parcel");
+    expect(input().value).toBe("See parcel");
+    await save();
+    await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+    expect(has(state(), "Open late")).toBe(true);
+  });
+
+  it("keeps an example's words with that example and its row", async () => {
+    const { editor, state, select, input, type } = await mounted();
+    const example = JSON.parse(editor.files[USUAL]!);
+    const other = USUAL.replace("usual", "other");
+    await act(() => editor.change(other, JSON.stringify(example, null, 2)));
+    select("Strap", 1);
+    type("Belt");
+    await act(async () => state().actions.viewFixture("other"));
+    await waitFor(() => expect(state().doc?.fixture).toBe("other"));
+    select("Strap", 1);
+    expect(input().value).toBe("Strap");
+    await act(async () => state().actions.viewFixture("usual"));
+    await waitFor(() => expect(state().doc?.fixture).toBe("usual"));
+    example.order.items.reverse();
+    await act(() => editor.change(USUAL, JSON.stringify(example, null, 2)));
+    select("Strap", 0);
+    expect(input().value).toBe("Belt");
+    select("Strap", 1);
+    expect(input().value).toBe("Strap");
+  });
+
+  it("asks before leaving words that are in no file", async () => {
+    const { view, state, select, type } = await mounted();
+    const go = vi.fn();
+    act(() => state().actions.leave(go));
+    expect(go).toHaveBeenCalledTimes(1);
+    select("Open parcel");
+    type("See parcel");
+    act(() => state().actions.leave(go));
+    const dialog = await view.findByTestId("editor.leave-dialog");
+    expect(dialog.textContent).toContain("“See parcel”");
+    fireEvent.click(view.getByTestId("editor.leave-dialog.stay"));
+    await waitFor(() => expect(view.queryByTestId("editor.leave-dialog")).toBeNull());
+    expect(go).toHaveBeenCalledTimes(1);
+    act(() => state().actions.leave(go));
+    fireEvent.click(await view.findByTestId("editor.leave-dialog.leave"));
+    expect(go).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes back only the edit its undo button names", async () => {
+    const { editor, view, state, select, type, save } = await mounted();
+    select("Open parcel");
+    type("See parcel");
+    await save();
+    await waitFor(() => expect(state().projectHistory?.undo).toBeDefined());
+    editor.editElsewhere();
+    act(() => state().actions.undo());
+    await waitFor(() =>
+      expect(view.getByTestId("editor.notice").textContent).toContain("Another edit was made"),
+    );
+    expect(editor.files[PARCEL]).toContain("See parcel");
+    // The next step is in a message this one does not read, so there is none to offer here.
+    await waitFor(() =>
+      expect((view.getByTestId("topbar.undo") as HTMLButtonElement).disabled).toBe(true),
+    );
+  });
+
+  it("waits with undo while typed source could not be written, and goes on after a retry", async () => {
+    const { editor, view, state, select, type, save } = await mounted();
+    select("Open parcel");
+    type("See parcel");
+    await save();
+    await waitFor(() => expect(state().projectHistory?.undo).toBeDefined());
+    editor.storage.available = false;
+    const next = state().doc!.origin.authoredSource.replace("Your parcel", "The parcel");
+    act(() => state().actions.replaceAuthoredSource(next));
+    await waitFor(() => expect(state().storageError).toBe("The server is down."));
+    const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
+    expect(undo.disabled).toBe(true);
+    act(() => state().actions.undo());
+    expect(state().projectBusy).toBe(false);
+    editor.storage.available = true;
+    fireEvent.click(view.getByTestId("storage.retry"));
+    await waitFor(() => expect(editor.files[PARCEL]).toContain("The parcel"));
+    await waitFor(() => expect(undo.disabled).toBe(false));
+  });
+
+  it("goes to a place in the source once", async () => {
+    const { view, state, select } = await mounted();
+    select("Open parcel");
+    fireEvent.click(view.getAllByTestId("message-value.place")[0]!);
+    const field = await waitFor(
+      () => view.getByTestId("source-workspace.authored-html") as HTMLTextAreaElement,
+    );
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toContain("Open parcel");
+    expect(state().sourcePlace).toBeNull();
+  });
+
   it("shows the last good message while a shared file is broken, and recovers when it is fixed", async () => {
     const { editor, view, state, select, input } = await mounted();
     const good = editor.files[BUTTON]!;
@@ -207,8 +330,11 @@ describe("editing an HTML message where it is written", () => {
     await waitFor(() => expect(view.getByTestId("compare.changes").textContent).toContain("Link"));
     const before = state().comparison?.result?.before;
     expect(before !== null && before !== undefined && "html" in before && before.html).toBe(opened);
-    fireEvent.click(view.getByTestId("compare.close"));
+    const close = view.getByTestId("compare.close");
+    close.focus();
+    fireEvent.click(close);
     expect(state().comparison).toBeNull();
+    expect(document.activeElement).toBe(view.getByTestId("preview-bar.compare"));
   });
 
   it("edits only through the source when the host has no project", async () => {

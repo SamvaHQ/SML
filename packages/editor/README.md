@@ -124,7 +124,10 @@ width and appearance. Comparison covers email.
 
 While a file the message reads is broken, the host keeps sending the last good render and
 `message` with `preview.status` `"stale"`. The message stays on screen, visual edits wait, and
-Source stays open.
+Source stays open. When only the example cannot be shown, `message` is the current one, and any of
+its files can be mended in Source.
+
+The editor asks before **Back** or `EditorMessageSwitch` leaves text that is in no file yet.
 
 `EditorMessageSwitch` goes in the `document.switcher` slot of a host whose catalog holds the same
 message on several channels or in several languages:

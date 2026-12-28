@@ -160,7 +160,8 @@ const landmark = (
   tag: string,
 ): readonly [MessagePart, string] | undefined => {
   if (!CONTAINERS.has(selection.tag)) return undefined;
-  const label = attribute(tag, "aria-label");
+  const written = attribute(tag, "aria-label");
+  const label = written === undefined ? undefined : plain(written);
   const names = [selection.tag, ...(attribute(tag, "class")?.split(/\s+/) ?? [])];
   const found = LANDMARKS.find(([, pattern]) => names.some((name) => pattern.test(name)));
   if (found !== undefined) return [found[0], label ?? PART_NAMES[found[0]]];
@@ -182,7 +183,8 @@ const ownerOf = (values: ReadonlyArray<ElementValue>, entry: string): MessageOwn
 
 const isButton = (selection: EmailElementSelection, entryFile: string): boolean =>
   selection.origins.some(
-    ({ fileName }) => fileName !== entryFile && /button|action|cta/i.test(fileName),
+    ({ fileName }) =>
+      fileName !== entryFile && /(?:^|[-_./])(?:button|action|cta)(?=$|[-_.])/i.test(fileName),
   );
 
 export const messageOutline = (
