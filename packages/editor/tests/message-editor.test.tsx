@@ -247,6 +247,100 @@ describe("editing an HTML message where it is written", () => {
     expect(input().value).toBe("Strap");
   });
 
+  describe("lets go of typed words someone else has written", () => {
+    const written = (editor: { files: Record<string, string> }, from: string, to: string) =>
+      editor.files[PARCEL]!.replace(from, to);
+
+    it("so nothing is asked about them, and the next change shows", async () => {
+      const { editor, view, state, select, input, type } = await mounted();
+      select("Your parcel is ready");
+      type("It is here");
+      select("Open parcel");
+      type("See parcel");
+      // Another part is on screen when the change comes.
+      select("Strap", 1);
+      await act(() => editor.change(PARCEL, written(editor, "Open parcel", "See parcel")));
+      await waitFor(() => expect(state().valueDrafts.size).toBe(1));
+      select("See parcel");
+      expect(input().value).toBe("See parcel");
+      await act(() => editor.change(PARCEL, written(editor, "See parcel", "Check parcel")));
+      await waitFor(() => expect(input().value).toBe("Check parcel"));
+      expect(view.queryByTestId("message-value.moved")).toBeNull();
+      // Words for another place are still the author's.
+      select("Your parcel is ready");
+      expect(input().value).toBe("It is here");
+    });
+
+    it("when other words of the file changed at the same time", async () => {
+      const { editor, state, select, type } = await mounted();
+      select("Open parcel");
+      type("See parcel");
+      const both = written(editor, "Open parcel", "See parcel").replace("Your parcel is", "All is");
+      await act(() => editor.change(PARCEL, both));
+      await waitFor(() => expect(has(state(), "All is ready")).toBe(true));
+      expect(state().actions.unsaved()).toBe(false);
+    });
+
+    it("but keeps them when the same words were written somewhere else", async () => {
+      const { editor, state, select, input, type } = await mounted();
+      select("Open parcel");
+      type("See parcel");
+      await act(() =>
+        editor.change(
+          PARCEL,
+          written(editor, "<primary-button", "<p>See parcel</p>\n  <primary-button"),
+        ),
+      );
+      await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+      select("Open parcel");
+      expect(input().value).toBe("See parcel");
+      expect(state().actions.unsaved()).toBe(true);
+    });
+
+    it("but keeps them when two places only traded words", async () => {
+      const { editor, state, select, type } = await mounted();
+      select("Open parcel");
+      type("Your parcel is ready");
+      const traded = written(editor, "Your parcel is ready", "@")
+        .replace("Open parcel", "Your parcel is ready")
+        .replace("@", "Open parcel");
+      await act(() => editor.change(PARCEL, traded));
+      await waitFor(() => expect(state().doc?.origin.authoredSource).toBe(traded));
+      expect(state().actions.unsaved()).toBe(true);
+    });
+
+    it("in the row they were typed for, wherever that row is now", async () => {
+      const { editor, state, select, input, type } = await mounted();
+      select("Strap", 1);
+      type("Belt");
+      const example = JSON.parse(editor.files[USUAL]!);
+      const [small, large] = example.order.items;
+      small.name = "Belt";
+      await act(() => editor.change(USUAL, JSON.stringify(example, null, 2)));
+      select("Strap");
+      expect(input().value).toBe("Belt");
+      expect(state().actions.unsaved()).toBe(true);
+      large.name = "Belt";
+      example.order.items.reverse();
+      await act(() => editor.change(USUAL, JSON.stringify(example, null, 2)));
+      await waitFor(() => expect(state().actions.unsaved()).toBe(false));
+    });
+
+    it("in an example that was not on screen, and in a shared file", async () => {
+      const { editor, state } = await mounted();
+      const { setValueDraft } = state().actions;
+      const footer = editor.files[FRAME]!.replace("Reply to this", "Answer this");
+      act(() => {
+        setValueDraft(`${USUAL}|customer`, { base: "Mina", text: "Zoe" });
+        setValueDraft(`file:${FRAME}`, { base: editor.files[FRAME]!, text: footer });
+      });
+      await act(() => editor.change(FRAME, footer));
+      expect([...state().valueDrafts.keys()]).toEqual([`${USUAL}|customer`]);
+      await act(() => editor.change(USUAL, editor.files[USUAL]!.replace("Mina", "Zoe")));
+      expect(state().valueDrafts.size).toBe(0);
+    });
+  });
+
   it("asks before leaving words that are in no file", async () => {
     const { view, state, select, type } = await mounted();
     const go = vi.fn();

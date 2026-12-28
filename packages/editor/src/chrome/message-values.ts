@@ -12,7 +12,13 @@ import {
   type TraceSource,
 } from "@samva/markup/edit";
 
-import { writtenId } from "../state/value-drafts";
+import {
+  fieldText,
+  placeOf,
+  writtenId,
+  type ValueDraft,
+  type ValueDrafts,
+} from "../state/value-drafts";
 import { humanizeName } from "./element-role";
 
 // What the inspector says about each value an element shows: where it comes from in words an
@@ -132,6 +138,11 @@ const WRITTEN = /^([ \t\n\f\r]*)([\s\S]*?)([ \t\n\f\r]*)$/;
 const OPENS = /[([{“‘"']$/;
 const CLOSES = /^[)\]}.,;:!?…”’]/;
 
+/** Written words as an author edits them: without the space around them, on one line. */
+const wordsOf = ({ text = "", attribute }: Pick<ElementValue, "text" | "attribute">): string =>
+  attribute === "href" || attribute === "src" ? text : (WRITTEN.exec(text)?.[2] ?? "");
+const foldSpace = (words: string): string => words.replaceAll(/[ \t\n\f\r]+/g, " ");
+
 /**
  * Edit written words without the space that separates them from what stands beside them, which an
  * author would otherwise have to notice and keep. New words that begin with closing punctuation or
@@ -141,11 +152,11 @@ const writtenEdit = (message: MessageSource, value: ElementValue): EditableValue
   const { file } = value.source;
   const source = message.files[file];
   if (source === undefined || value.text === undefined) return undefined;
-  const [, lead = "", text = "", trail = ""] = WRITTEN.exec(value.text) ?? [];
-  const words = value.attribute === "href" || value.attribute === "src" ? value.text : text;
+  const [, lead = "", , trail = ""] = WRITTEN.exec(value.text) ?? [];
+  const words = wordsOf(value);
   const edit: EditableValue = {
     file,
-    text: words.replaceAll(/[ \t\n\f\r]+/g, " "),
+    text: foldSpace(words),
     multiline: value.attribute === undefined && words.length > 60,
     replace: (next) => {
       const spaced =
@@ -285,6 +296,84 @@ export const envelopeValues = (
   example: string | null,
 ): ReadonlyArray<MessageValue> =>
   toValues(message, example, fieldValues(message.trace, field), field, FIELD_LABELS[field] ?? "");
+
+/** A message as it is on screen: what drafts are read against. */
+export interface ShownMessage {
+  readonly message: MessageSource;
+  readonly example: string | null;
+  readonly selections: ReadonlyArray<EmailElementSelection>;
+}
+
+/** The words written in one file, one entry a place, in order. */
+const writtenIn = ({ trace }: MessageSource, file: string) => {
+  const places = new Map<
+    number,
+    { readonly attribute?: string | undefined; readonly text: string }
+  >();
+  for (const value of trace.values)
+    if (value.source.file === file && value.text !== undefined && value.translation === undefined)
+      places.set(value.source.start, {
+        attribute: value.attribute,
+        text: foldSpace(wordsOf(value)),
+      });
+  return [...places].toSorted(([left], [right]) => left - right);
+};
+
+/**
+ * Whether someone else made the change a draft is waiting to make. Only certain when the draft's
+ * own value is known in both messages; a value that may be another one says nothing.
+ */
+const isApplied = (
+  id: string,
+  { text }: ValueDraft,
+  before: ShownMessage,
+  after: ShownMessage,
+): boolean => {
+  const file = /^file:(.+)$/.exec(id)?.[1];
+  if (file !== undefined) {
+    const now = after.message.files[file];
+    return now !== undefined && fieldText(now) === fieldText(text);
+  }
+  const place = placeOf(id);
+  if (place !== undefined) {
+    // A place is an offset, which any change above it moves. The value is known by its turn in
+    // the file, as long as the file has as many; and the words have to be new there, or they may
+    // belong to a neighbor that took its turn.
+    const [was, now] = [before, after].map(({ message }) => writtenIn(message, place.file));
+    const turn = was!.findIndex(([start]) => start === place.start);
+    const [old, current] = [was![turn]?.[1], now![turn]?.[1]];
+    const count = (places: typeof was) => places!.filter(([, words]) => words.text === text).length;
+    return (
+      was!.length === now!.length &&
+      old !== undefined &&
+      current?.text === text &&
+      current.attribute === old.attribute &&
+      count(now) > count(was)
+    );
+  }
+  const [json, name, row] = id.split("|");
+  if (json === undefined || name === undefined) return false;
+  if (row !== undefined)
+    return after.selections
+      .filter((selection) => selection.row?.key === row)
+      .some((selection) =>
+        selectedValues(after.message, selection, after.example, "").some(
+          (value) => value.id === id && value.edit?.text === text,
+        ),
+      );
+  // A row without a key is known only by its position, which can hold another row by now.
+  if (/\.\d+(?:\.|$)/.test(name)) return false;
+  const source = after.message.files[json];
+  return source !== undefined && jsonScalar(source, name.replace(/^strings\./, ""))?.text === text;
+};
+
+/** The drafts still to be saved: all but those whose exact change is in the files already. */
+export const withoutApplied = (
+  drafts: ValueDrafts,
+  before: ShownMessage,
+  after: ShownMessage,
+): ValueDrafts =>
+  new Map([...drafts].filter(([id, draft]) => !isApplied(id, draft, before, after)));
 
 const CHANNEL_NAMES: Readonly<Record<string, string>> = {
   email: "email",

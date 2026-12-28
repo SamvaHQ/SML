@@ -9,9 +9,10 @@ packages:
 The outline of an HTML message names its header, headings, text, rows, button and images. Select one
 to see each value it shows, the file and line it comes from, and which other messages share it.
 Change the words, a link, an image or an example value there; the editor says what the change
-reaches before you save it, and refuses one that would break a message or show it wrongly. Text you
-have not saved stays with its words when the file or the example changes, and the editor asks before
-you leave it behind, whether by its own controls, the browser's Back and Forward, or a reload. An
+reaches before you save it, and refuses one that would break a message or show it wrongly. Message
+text and example values you have not saved stay with their fields when the file or the example changes,
+and go once another program has made the same change. The editor asks before you leave a message with
+unsaved changes, whether by its own controls, the browser's Back and Forward, or a reload. An
 image that changed while you were picking its replacement is not overwritten until you choose to.
 
 Undo covers every file the message reads and refuses to step over a newer change. Compare shows an

@@ -10,6 +10,7 @@ import type {
 } from "@samva/editor/host";
 import { Predicate } from "effect";
 
+import { withoutApplied, type ShownMessage } from "../chrome/message-values";
 import type { EditorSpine } from "./spine";
 import type { EditorState, EditorStore } from "./store";
 import { carryDrafts } from "./value-drafts";
@@ -98,6 +99,15 @@ const refused = (message: string): ProjectEditResult => ({
   kind: "refused",
   diagnostics: [{ code: "edit-refused", severity: "error", message, origins: [] }],
 });
+
+const shownIn = (doc: EditorState["doc"]): ShownMessage | undefined =>
+  doc?.message === undefined
+    ? undefined
+    : {
+        message: doc.message,
+        example: doc.fixture,
+        selections: doc.channel === "email" ? (doc.render?.selections ?? []) : [],
+      };
 
 /** The refusal of an edit the host could not be asked about. */
 const unavailable = (cause: unknown): ProjectEditResult =>
@@ -242,13 +252,17 @@ export const createProjectEdits = (
     follow: (state, previous) => {
       const [now, before] = [state.doc, previous.doc];
       if (now?.rev === before?.rev && now?.fixture === before?.fixture) return;
-      if (now?.rev !== before?.rev && state.valueDrafts.size > 0) {
-        const unsaved = new Map([...state.valueDrafts].filter(([, draft]) => !draft.saved));
+      if (state.valueDrafts.size > 0) {
+        const unsaved =
+          now?.rev === before?.rev
+            ? state.valueDrafts
+            : new Map([...state.valueDrafts].filter(([, draft]) => !draft.saved));
+        const [from, to] = [shownIn(before), shownIn(now)];
         store.setState({
           valueDrafts:
-            now?.message === undefined || before?.message === undefined
+            from === undefined || to === undefined
               ? unsaved
-              : carryDrafts(unsaved, before.message, now.message),
+              : carryDrafts(withoutApplied(unsaved, from, to), from.message, to.message),
         });
       }
       refresh();

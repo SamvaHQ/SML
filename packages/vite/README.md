@@ -234,8 +234,10 @@ is saved to the file that owns it: the message, a component, a language file, an
 image. It refuses an edit that would break a message and one read from an older state of the files.
 Source opens every text file the message reads.
 
-Text you have not saved is kept while you look at other parts, languages and examples. The editor
-asks before its own Back, the browser's Back and Forward, or a reload would drop it.
+Drafts for message text and example values stay with their fields as you select other parts. Save
+image choices and apply advanced markup or custom color changes before switching parts. The editor
+asks before leaving a message with unsaved changes, by its own Back, the browser's Back and Forward,
+or a reload. A draft goes once another program has made the same change.
 
 Undo is the project's own history, the one `sml undo` uses, so it survives a reload and never steps
 over a change made since. Compare shows an email as it was earlier in the session beside the

@@ -117,10 +117,11 @@ which messages read each) gets controls made for it:
 With the `project` capability those edits are saved where they are written. The editor asks `plan`
 first and shows which messages change, or why the edit is refused; `apply` is bound to the revision
 it was read from. The host keeps the history, so Undo covers every file the message reads, names the
-file when it is not the open one, and refuses to step over a newer change. Unsaved text survives a
-change elsewhere, and a change to the same words asks which to keep. So does a change to an image
-that has a replacement picked, told apart by the digests in `message.images`. `earlier` and `compare` put a
-**Compare** menu above the canvas: what changed as a list, then both messages at the same example,
+file when it is not the open one, and refuses to step over a newer change. Drafts of message text and
+example values survive a change elsewhere. A change to the same words asks which to keep, and one that
+makes the same change lets the draft go. An image that changed after its replacement was picked, which
+the digests in `message.images` tell, asks too. `earlier` and `compare` put a **Compare** menu above
+the canvas: what changed as a list, then both messages at the same example,
 width and appearance. `changes` is null when either message cannot show the example, and the editor
 then says that what changed is not known. Comparison covers email.
 

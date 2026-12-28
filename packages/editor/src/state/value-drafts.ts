@@ -17,7 +17,9 @@ export type ValueDrafts = ReadonlyMap<string, ValueDraft>;
 /** The draft of words written at one place of a file. */
 export const writtenId = (file: string, start: number): string => `written:${file}:${start}`;
 
-const placeOf = (id: string): { readonly file: string; readonly start: number } | undefined => {
+export const placeOf = (
+  id: string,
+): { readonly file: string; readonly start: number } | undefined => {
   const [, file, start] = /^written:(.+):(\d+)$/.exec(id) ?? [];
   return file === undefined ? undefined : { file, start: Number(start) };
 };
