@@ -29,10 +29,24 @@ const hasEmailLayout = (value: unknown): boolean => {
   return false;
 };
 
+/** Whether the text alternative of an email leaves out something its styles hide. */
+const hasHiddenText = (presentation: unknown): boolean => {
+  const nodes = (presentation as { readonly nodes?: unknown } | undefined)?.nodes;
+  return (
+    typeof nodes === "object" &&
+    nodes !== null &&
+    Object.values(nodes).some(
+      (node: unknown) =>
+        (node as { readonly silent?: unknown } | null | undefined)?.silent !== undefined,
+    )
+  );
+};
+
 /** What a reader has to support to show this template as it was compiled. */
 export const capabilitiesOf = (template: Content): readonly TemplateCapability[] => [
   ...(template.prepare === undefined ? [] : (["preparation"] as const)),
   ...(hasEmailLayout(template.email?.body) ? (["email-layout"] as const) : []),
+  ...(hasHiddenText(template.email?.presentation) ? (["hidden-text"] as const) : []),
   ...(template.timeZone === undefined ? [] : (["time-zone"] as const)),
   ...(template.whatsapp?.message === undefined ? [] : (["whatsapp-message"] as const)),
 ];

@@ -196,6 +196,8 @@ interface CElement {
   readonly src?: CompiledSource | undefined;
   /** The row of each loop around the element, outermost first. */
   readonly rows?: readonly number[] | undefined;
+  /** Hidden by the email's styles, so the text alternative leaves it out. */
+  readonly silent?: true;
 }
 type CNode = CText | CRaw | CElement;
 
@@ -934,6 +936,7 @@ const evalElement = (
     children,
     src: node.src,
     ...(ctx.rows.length === 0 ? {} : { rows: [...ctx.rows] }),
+    ...(node.silent === true ? { silent: true as const } : {}),
   });
 };
 
@@ -1247,7 +1250,7 @@ const collect = (
   descend: (tag: string) => boolean,
 ): readonly CElement[] =>
   nodes.flatMap((child) => {
-    if (child.t !== "el") return [];
+    if (child.t !== "el" || child.silent === true) return [];
     if (keep(child.tag)) return [child];
     return descend(child.tag) ? collect(child.children, keep, descend) : [];
   });
@@ -1316,6 +1319,7 @@ const deriveTable = (node: CElement, context: TextContext): string => {
 };
 
 const deriveElement = (node: CElement, context: TextContext): string => {
+  if (node.silent === true) return "";
   switch (node.layout) {
     case "metadata":
       return "";

@@ -158,10 +158,12 @@ export const validateEmailIr = (
   for (const [ordinal, entry] of Object.entries(presentation.nodes)) {
     if (!/^(0|[1-9]\d*)$/.test(ordinal) || !record(entry))
       reject("Invalid email presentation ordinal.");
-    if (Object.keys(entry).some((key) => !["attrs", "style", "raw"].includes(key)))
+    if (Object.keys(entry).some((key) => !["attrs", "style", "raw", "silent"].includes(key)))
       reject("A presentation override cannot contain document structure.");
     if (entry.attrs !== undefined && !record(entry.attrs))
       reject("Presentation attributes must be an object.");
+    if (entry.silent !== undefined && entry.silent !== true)
+      reject("Presentation can only mark an element silent.");
     if (entry.raw !== undefined && !Array.isArray(entry.raw))
       reject("Presentation compatibility markup requires a list of parts.");
   }

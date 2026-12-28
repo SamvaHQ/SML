@@ -440,9 +440,9 @@ Nothing here talks to Meta, so whether an account may register a form is reporte
 ### Versions
 
 A template that uses only what every reader knows compiles to version 2. One with a preparation, an
-email layout, a time zone of its language or a WhatsApp form beyond text and buttons compiles to version 3 and names what it needs
-in `requires`. A renderer that does not know the version or the requirement refuses it with
-`unsupported-version`.
+email layout, words its styles hide, a time zone of its language or a WhatsApp form beyond text and
+buttons compiles to version 3 and names what it needs in `requires`. A renderer that does not know
+the version or the requirement refuses it with `unsupported-version`.
 
 The result's `trace` names the file, the range and the component invocations behind each part of the
 message, and the `revision` of the files it was read from. It is beside the compiled template, never

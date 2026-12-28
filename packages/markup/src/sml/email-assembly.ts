@@ -11,6 +11,7 @@ import type { BrandPlugin } from "../email/brand-plugin";
 import { conditionalClass, joinBlocks, renderConditional } from "../email/conditional";
 import type { Stylesheet } from "../email/css";
 import { mergeStylesheets } from "../email/stylesheets";
+import { hiddenOnDesktop } from "../email/viewport";
 import { emailPresentationOverrides } from "../ir/email-presentation";
 import { isValueNode } from "../ir/nodes";
 import { webPresentation } from "../ir/web-presentation";
@@ -249,13 +250,24 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
         [subject, ...(preheader === undefined ? [] : [preheader])],
       ),
     );
+  const hidden = ({ attrs, style }: CompiledElement): boolean => {
+    const classes = typeof attrs?.class === "string" ? attrs.class.split(/\s+/) : [];
+    return hiddenOnDesktop(
+      style,
+      classes.flatMap((name) => conditional.get(name) ?? []),
+    );
+  };
   return {
     subject,
     ...(preheader === undefined ? {} : { preheader }),
     body,
     web: webPresentation(sheets, input.tailwindSheet, body),
     presentation: {
-      nodes: emailPresentationOverrides(expanded, arranged.styled),
+      nodes: emailPresentationOverrides(
+        expanded,
+        arranged.styled,
+        settle === true ? hidden : undefined,
+      ),
       headCss,
       fontFaceCss: styled.fontFaceCss,
       brandPlugin: input.brandPlugin,

@@ -31,10 +31,27 @@ export const mapEmailPresentation = (
   return walk(nodes);
 };
 
-/** Save changed presentation fields, never tags, text children or a second body tree. */
+/** Whether a node can put words in the text alternative. */
+const speaks = (node: CompiledNode): boolean => {
+  if (isValueNode(node)) return typeof node !== "string" || node.trim() !== "";
+  if ("el" in node)
+    return (
+      (node.el === "img" && (node.attrs?.alt ?? "") !== "") || (node.children ?? []).some(speaks)
+    );
+  if ("raw" in node) return node.text !== undefined;
+  if ("each" in node) return node.children.some(speaks);
+  if ("if" in node) return [...node.then, ...(node.else ?? [])].some(speaks);
+  return false;
+};
+
+/**
+ * Save changed presentation fields, never tags, text children or a second body tree. `hidden` says
+ * which elements the styles hide from most readers.
+ */
 export const emailPresentationOverrides = (
   before: CompiledNode,
   styled: CompiledNode,
+  hidden: (element: CompiledElement) => boolean = () => false,
 ): Readonly<Record<string, EmailPresentationOverride>> => {
   const originals: CompiledNode[] = [];
   mapEmailPresentation([before], (node) => {
@@ -58,10 +75,12 @@ export const emailPresentationOverrides = (
         JSON.stringify(node.style) === JSON.stringify(original.style)
           ? undefined
           : (node.style ?? "");
-      if (attrs !== undefined || style !== undefined)
+      const silent = hidden(node) && speaks(node);
+      if (attrs !== undefined || style !== undefined || silent)
         overrides[ordinal] = {
           ...(attrs === undefined ? {} : { attrs }),
           ...(style === undefined ? {} : { style }),
+          ...(silent ? { silent: true } : {}),
         };
     } else if (
       "raw" in node &&

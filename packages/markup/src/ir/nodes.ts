@@ -127,6 +127,8 @@ export interface EmailPresentationOverride {
   readonly style?: CompiledStyle;
   /** VML/conditional-comment markup after stylesheet token resolution. */
   readonly raw?: readonly CompiledRawPart[];
+  /** Hidden at the width of a desktop in a light theme, so the text alternative leaves it out. */
+  readonly silent?: true;
 }
 
 export interface EmailPresentation {

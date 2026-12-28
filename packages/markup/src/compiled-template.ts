@@ -31,6 +31,8 @@ export const TEMPLATE_CAPABILITIES = [
   "preparation",
   /** An element carries an `emailLayout`, which email draws as a table. */
   "email-layout",
+  /** The text alternative leaves out what the email's styles hide. */
+  "hidden-text",
   /** Dates are written in the template's `timeZone`. */
   "time-zone",
   /** `whatsapp.message` holds a form version 2 has no place for. */
@@ -118,6 +120,8 @@ export interface CompiledElement {
    * then not append.
    */
   readonly reserved?: true;
+  /** The email's styles hide the element, so its text alternative leaves it out. */
+  readonly silent?: true;
   readonly src?: CompiledSource;
 }
 
