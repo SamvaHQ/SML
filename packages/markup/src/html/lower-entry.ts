@@ -15,7 +15,7 @@ import { isObject } from "../internal/guards";
 import type { SemanticProp } from "../ir/nodes";
 import { mapSources } from "../ir/sources";
 import { lowerEmailNodes } from "../lower/email";
-import { lowerPreparation, type LoweredPreparation } from "../prepare/lower";
+import { lowerPreparation, type LoweredPreparation, type Preparation } from "../prepare/lower";
 import type { Shape } from "../prepare/shape";
 import { preparedView, RenderError } from "../render-template";
 import type { CheckFinding } from "../sml/check";
@@ -265,13 +265,19 @@ const documentProps = (
   };
 };
 
-/** What a preparation computes from the review file, or nothing when the file lacks what it reads. */
-const reviewView = (preparation: LoweredPreparation | undefined, input: unknown): unknown => {
-  if (preparation === undefined) return undefined;
+/**
+ * What a preparation computes from the review file, or nothing when the file lacks what it reads. It
+ * is formatted for the language and time zone a send formats for, so Meta reviews what is sent.
+ */
+const reviewView = (
+  preparation: LoweredPreparation,
+  language: Pick<CompiledTemplate, "locale" | "timeZone">,
+  input: unknown,
+): unknown => {
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- The evaluator refuses an input with a typed error; each value it leaves unreviewed is reported where it is read.
   try {
     return preparedView(
-      versioned({ template: "review", prepare: preparation.compiled, schema: {} }),
+      versioned({ template: "review", ...language, prepare: preparation.compiled, schema: {} }),
       input,
       {},
       new WeakMap(),
@@ -298,11 +304,11 @@ export const lowerHtmlEntry = (
   const preparationFile = preparationPath(options.entry);
   const written = options.files[preparationFile];
   const family = readFamilySchema(options.files, options.entry, findings);
-  let preparation: LoweredPreparation | undefined;
+  let whole: Preparation | undefined;
   /** Compile the family's preparation once, when the message first reads it. */
   const view = (): Shape => {
-    if (preparation !== undefined) return preparation.view;
-    preparation = lowerPreparation({
+    if (whole !== undefined) return whole.view;
+    whole = lowerPreparation({
       file: preparationFile,
       source: textOf(written!),
       index: sources.push(preparationFile) - 1,
@@ -315,13 +321,21 @@ export const lowerHtmlEntry = (
           }),
       kindOf: family?.kindOf ?? ((path) => exampleKind(examples.inputs, path)),
     });
-    locale?.borrowed(preparation.strings);
-    for (const { where, code, message, fix } of preparation.findings)
-      findings.add(where, code, message, fix);
-    return preparation.view;
+    return whole.view;
+  };
+  let reviewed: { readonly of: LoweredPreparation; readonly view: unknown } | undefined;
+  /** What the review file gives the values the message reads so far, computed once for them. */
+  const reviewing = (input: unknown, language: string | undefined): unknown => {
+    if (whole === undefined) return undefined;
+    const of = whole.projected();
+    if (reviewed?.of !== of)
+      reviewed = { of, view: reviewView(of, languageOf(locale, undefined, language, true), input) };
+    return reviewed.view;
   };
   const lowerer = new HtmlLowerer({
-    ...(written === undefined ? {} : { view }),
+    ...(written === undefined
+      ? {}
+      : { view, viewed: (shape: Shape, field?: string) => whole?.use(shape, field) }),
     components,
     componentTags: [...componentPaths(options.files).keys()],
     findings,
@@ -421,13 +435,20 @@ export const lowerHtmlEntry = (
             review: {
               path: reviewPath,
               text: review === undefined ? undefined : textOf(review),
-              view: (input) => reviewView(preparation, input),
+              view: reviewing,
             },
             has: (path) => Object.hasOwn(options.files, path),
           },
     );
   }
 
+  // The message is read, so what it takes of the preparation is known.
+  const preparation = whole?.projected();
+  if (preparation !== undefined) {
+    locale?.borrowed(preparation.strings);
+    for (const { where, code, message, fix } of preparation.findings)
+      findings.add(where, code, message, fix);
+  }
   const prepared: TracePreparation | undefined =
     preparation === undefined
       ? undefined

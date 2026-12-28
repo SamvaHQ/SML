@@ -15,6 +15,7 @@ import {
   type ParsedSource,
 } from "../sml/ast";
 import { didYouMean } from "../sml/suggest";
+import { collectionsOf, Demand, noUses, readsField, readsWhole, type Uses } from "./demand";
 import {
   PREPARE_INPUT,
   type CompiledPreparation,
@@ -83,7 +84,13 @@ import {
 //
 // The function is read repeatedly until nothing more is learned about what its lists, Maps and
 // variables hold, because a loop can read what a later line of it adds. The last reading, which
-// learned nothing new, is the result.
+// learned nothing new, says what the function returns.
+//
+// A message then names what it reads of that, and gets a program of its own: the operations its
+// values come from and no others, so what another message shows asks nothing of this one. Every
+// reading still follows the whole function. An operation is kept when it gives a value something kept
+// reads, when it changes a collection or an object something kept reads, or when it decides whether
+// a kept operation runs. Kept operations add to what is read, until a reading adds nothing.
 
 export interface PrepareFinding {
   readonly where: TraceSource;
@@ -119,6 +126,7 @@ export interface StringRead {
   readonly where: TraceSource;
 }
 
+/** What one message takes of a preparation. */
 export interface LoweredPreparation {
   readonly compiled: CompiledPreparation;
   /** What the function returns, as a message reads it. */
@@ -126,6 +134,14 @@ export interface LoweredPreparation {
   readonly reads: readonly PrepareRead[];
   readonly strings: readonly StringRead[];
   readonly findings: readonly PrepareFinding[];
+}
+
+/** A preparation read whole, and what each message takes of it. */
+export interface Preparation extends LoweredPreparation {
+  /** Note that the message looks into a value of the view, or reads a field of it. */
+  readonly use: (shape: Shape, field?: string) => void;
+  /** The program that gives what was noted and nothing else. */
+  readonly projected: () => LoweredPreparation;
 }
 
 interface Lowered {
@@ -162,14 +178,31 @@ interface Scope {
 
 /** A function being expanded: what it returned so far, and the states it returned in. */
 interface Frame {
+  /** Its name for `Demand.after`. */
+  readonly id: string;
+  /** Whether what it returns is read. */
+  readonly result: boolean;
   returned: Shape;
   readonly exits: (State | undefined)[];
 }
 
 interface Loop {
+  /** Its name for `Demand.after`; none for a function a method runs once per item. */
+  readonly id: string | undefined;
   readonly next: (State | undefined)[];
   readonly stop: (State | undefined)[];
 }
+
+/** What reading one part of the file found, before it is known whether the part is kept. */
+interface Notes extends Uses {
+  readonly reads: PrepareRead[];
+  readonly findings: PrepareFinding[];
+  /** It changes something kept operations read, so it is kept whatever becomes of its value. */
+  effect: boolean;
+}
+
+/** The methods that change what they are called on. */
+const CHANGING: ReadonlySet<string> = new Set(["push", "set", "add", "delete"]);
 
 const MAX_PASSES = 40;
 const MAX_CALLS = 400;
@@ -242,9 +275,28 @@ const withoutUnread = (steps: PrepareBlock): PrepareBlock => {
   return left === 0 ? kept : withoutUnread(kept);
 };
 
+/** A construct without an operation. What it would have done is unknown, so it is never left out. */
+const UNSUPPORTED: ReadonlySet<DiagnosticCode> = new Set(["prepare-syntax", "prepare-missing"]);
+
+/** Whether two ways do the same, wherever each is written. */
+const isSame = (left: unknown, right: unknown): boolean => {
+  const placeless = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(placeless)
+      : value instanceof Object && !("lit" in value)
+        ? Object.fromEntries(
+            Object.entries(value).flatMap(([key, item]) =>
+              key === "src" ? [] : [[key, placeless(item)]],
+            ),
+          )
+        : value;
+  return JSON.stringify(placeless(left)) === JSON.stringify(placeless(right));
+};
+
 class PrepareLowerer {
-  private findings: PrepareFinding[] = [];
-  private reads: PrepareRead[] = [];
+  /** What a message needs. Without one, everything is kept. */
+  private demand: Demand | undefined;
+  private notes: Notes = this.blank();
   /** The literals taken from the locale's strings, with which string each is. */
   private readonly strings = new Map<object, StringRead>();
   /** What a loop or a spread is written over, the only place for the `values()` of a collection. */
@@ -256,7 +308,9 @@ class PrepareLowerer {
   private readonly taken = new Set<string>([PREPARE_INPUT]);
   private changed = false;
   private state: State | undefined;
-  private frame: Frame = { returned: NONE, exits: [] };
+  private frame: Frame = { id: "", result: true, returned: NONE, exits: [] };
+  /** The call that stands as a statement, whose value nothing reads. */
+  private statementCall: Node | undefined;
   private loops: Loop[] = [];
   /** The calls being expanded, outermost first. */
   private calls: { readonly site: Node; readonly target: Node }[] = [];
@@ -265,6 +319,77 @@ class PrepareLowerer {
 
   constructor(private readonly options: LowerPrepareOptions) {
     this.program = parseSource(options.file, options.source, "javascript");
+  }
+
+  // ── What is kept ──────────────────────────────────────────────────────────
+
+  private blank(): Notes {
+    return { ...noUses(), reads: [], findings: [], effect: this.demand === undefined };
+  }
+  /** Read a part of the file and hold back what it found. */
+  private apart<Result>(read: () => Result): readonly [Result, Notes] {
+    const outer = this.notes;
+    const own = this.blank();
+    this.notes = own;
+    const result = read();
+    this.notes = outer;
+    return [result, own];
+  }
+  private keep(part: Notes): void {
+    const { notes } = this;
+    notes.variables.push(...part.variables);
+    notes.collections.push(...part.collections);
+    notes.fields.push(...part.fields);
+    notes.kept.push(...part.kept);
+    notes.reads.push(...part.reads);
+    notes.effect ||= part.effect;
+    for (const finding of part.findings) this.note(finding);
+  }
+  private leave(part: Notes): void {
+    for (const finding of part.findings) if (UNSUPPORTED.has(finding.code)) this.note(finding);
+  }
+  private note(finding: PrepareFinding): void {
+    const { findings } = this.notes;
+    if (
+      !findings.some(
+        (item) => item.where.start === finding.where.start && item.code === finding.code,
+      )
+    )
+      findings.push(finding);
+  }
+  /**
+   * The steps that use a value, with the value. Without any, the value is computed only for what it
+   * changes, and left out when it changes nothing that is kept.
+   */
+  private using(value: PrepareValue, given: Notes, use: () => PrepareStep[]): PrepareStep[] {
+    const [steps, rest] = this.apart(use);
+    if (steps.length > 0 || given.effect) this.keep(given);
+    else this.leave(given);
+    this.keep(rest);
+    return steps.length > 0 || !given.effect ? steps : [{ do: value }];
+  }
+  /** Whether a test chooses between two ways of doing the same, so nothing asks for it. */
+  private isIdle(tested: Notes, then: unknown, otherwise: unknown): boolean {
+    return this.demand !== undefined && !tested.effect && isSame(then, otherwise);
+  }
+  /** Whatever holds a list, Map or Set can look into it. */
+  private look(shape: Shape): void {
+    this.notes.collections.push(...collectionsOf(shape));
+  }
+  private changes(shape: Shape): void {
+    if (this.demand?.collection(shape) === true) this.notes.effect = true;
+  }
+  /** Whether a jump at a place skips something its function or its loop keeps. */
+  private decides(node: Node, jump: "next" | "stop" | "return"): boolean {
+    const { demand, frame } = this;
+    if (demand === undefined || (jump === "return" && frame.result)) return true;
+    const loops = this.loops.flatMap(({ id }) => (id === undefined ? [] : [id]));
+    if (jump === "next") return demand.after(loops.at(-1) ?? "", node.start);
+    // The loop does not come back to what is before the jump either.
+    return (
+      loops.slice(jump === "stop" ? -1 : 0).some((loop) => demand.after(loop, -1)) ||
+      (jump === "return" && demand.after(frame.id, node.start))
+    );
   }
 
   // ── Findings, reads and places ────────────────────────────────────────────
@@ -284,9 +409,7 @@ class PrepareLowerer {
   }
 
   private report(node: Node, code: DiagnosticCode, message: string, fix: string): Lowered {
-    const where = this.at(node);
-    if (!this.findings.some((item) => item.where.start === where.start && item.code === code))
-      this.findings.push({ where, code, message, fix });
+    this.note({ where: this.at(node), code, message, fix });
     return { ir: { absent: true }, shape: NONE };
   }
   private refuse(node: Node, message: string, fix: string): Lowered {
@@ -307,7 +430,7 @@ class PrepareLowerer {
         (segment, index) =>
           segment === "*" || item.proven.has(item.path.slice(0, index + 1).join(".")),
       );
-      this.reads.push({
+      this.notes.reads.push({
         input: item.path,
         proven,
         use,
@@ -624,7 +747,39 @@ class PrepareLowerer {
   private block(statements: readonly Node[], parent: Scope): PrepareStep[] {
     const scope = this.inner(parent);
     this.hoist(statements, scope);
-    return statements.flatMap((statement) => this.statement(statement, scope));
+    const parts = statements.map((statement) =>
+      this.apart(() => {
+        const steps = this.statement(statement, scope);
+        if (steps.length > 0)
+          for (const { id } of [this.frame, ...this.loops])
+            if (id !== undefined) this.notes.kept.push([id, statement.start]);
+        return steps;
+      }),
+    );
+    // From the end: a way out that does what the rest of the block does decides nothing.
+    let rest: PrepareStep[] = [];
+    const kept: Notes[] = [];
+    for (const [steps, notes] of parts.toReversed()) {
+      const [only] = steps;
+      const last = rest.at(-1);
+      if (
+        this.demand !== undefined &&
+        only !== undefined &&
+        "when" in only &&
+        only.else === undefined &&
+        last !== undefined &&
+        "return" in last &&
+        !notes.effect &&
+        isSame(only.do, rest)
+      ) {
+        this.leave(notes);
+        continue;
+      }
+      rest = [...steps, ...rest];
+      kept.unshift(notes);
+    }
+    for (const notes of kept) this.keep(notes);
+    return rest;
   }
 
   /** The names a block declares hide outer ones from its first line, and functions work from it. */
@@ -687,16 +842,24 @@ class PrepareLowerer {
         }));
       case "IfStatement": {
         const test = child(node, "test")!;
-        const when = this.condition(test, scope);
+        const [when, tested] = this.apart(() => this.condition(test, scope));
         const before = this.state;
         this.state = learn(before, this.proves(test, scope, true));
-        const then = this.body(child(node, "consequent")!, scope);
+        const [then, whenTrue] = this.apart(() => this.body(child(node, "consequent")!, scope));
         const after = this.state;
         this.state = learn(before, this.proves(test, scope, false));
         const alternate = child(node, "alternate");
-        const otherwise = alternate === undefined ? undefined : this.body(alternate, scope);
+        const [otherwise, whenFalse] = this.apart(() =>
+          alternate === undefined ? [] : this.body(alternate, scope),
+        );
         this.state = meet(after, this.state);
-        return [{ when, do: then, ...(otherwise === undefined ? {} : { else: otherwise }), src }];
+        const decides = !this.isIdle(tested, then, otherwise);
+        if (decides) this.keep(tested);
+        else this.leave(tested);
+        this.keep(whenTrue);
+        this.keep(whenFalse);
+        if (!decides) return then;
+        return [{ when, do: then, ...(otherwise.length === 0 ? {} : { else: otherwise }), src }];
       }
       case "ForOfStatement":
         return this.forOf(node, scope);
@@ -704,14 +867,21 @@ class PrepareLowerer {
         return this.counted(node, scope);
       case "ReturnStatement": {
         const argument = child(node, "argument");
-        const value =
+        const [value, given] = this.apart(() =>
           argument === undefined
             ? { ir: { absent: true } as const, shape: ABSENT }
-            : this.value(argument, scope);
+            : this.value(argument, scope),
+        );
         this.frame.returned = join(this.frame.returned, value.shape);
         this.frame.exits.push(this.state);
         this.state = undefined;
-        return [{ return: value.ir, src }];
+        const { result } = this.frame;
+        const ends = this.decides(node, "return");
+        return this.using(value.ir, given, () =>
+          result || (ends && given.effect) ? [{ return: value.ir }] : [],
+        )
+          .concat(ends && !result && !given.effect ? [{ return: { absent: true } }] : [])
+          .map((step) => ({ ...step, src }));
       }
       case "ContinueStatement":
       case "BreakStatement": {
@@ -723,6 +893,7 @@ class PrepareLowerer {
         const next = node.type === "ContinueStatement";
         (next ? loop.next : loop.stop).push(this.state);
         this.state = undefined;
+        if (!this.decides(node, next ? "next" : "stop")) return [];
         return [next ? { next: true, src } : { stop: true, src }];
       }
       case "WhileStatement":
@@ -769,20 +940,21 @@ class PrepareLowerer {
           scope.names.set(text(pattern, "name") ?? "", { kind: "function", node: init, scope });
         return [];
       }
-      const value =
+      const [value, given] = this.apart(() =>
         init === undefined
           ? { ir: { absent: true } as const, shape: ABSENT }
           : pattern.type === "ArrayPattern"
             ? this.gathered(init, scope)
-            : this.value(init, scope);
-      const src = this.src(declarator);
-      return this.bind(pattern, value, scope, node.kind === "const", init ?? pattern).map(
-        (step) => ({ ...step, src }),
+            : this.value(init, scope),
       );
+      const src = this.src(declarator);
+      return this.using(value.ir, given, () =>
+        this.bind(pattern, value, scope, node.kind === "const", init ?? pattern),
+      ).map((step) => ({ ...step, src }));
     });
   }
 
-  /** Give the names of a pattern their values. */
+  /** Give the names of a pattern that are read their values. */
   private bind(
     pattern: Node,
     value: Lowered,
@@ -793,29 +965,26 @@ class PrepareLowerer {
     switch (pattern.type) {
       case "Identifier": {
         const name = text(pattern, "name") ?? "";
-        return [
-          { let: this.declare(scope, pattern, name, constant, value.shape), value: value.ir },
-        ];
+        const id = this.declare(scope, pattern, name, constant, value.shape);
+        return this.demand?.variable(id) === false ? [] : [{ let: id, value: value.ir }];
       }
       case "AssignmentPattern": {
         // A default replaces only `undefined`. The input is then held to leaving the field out, so
         // a field that has a default is never `null`.
-        this.read(value.shape, "condition", from, undefined, true);
-        const before = this.state;
-        const otherwise = this.value(child(pattern, "right")!, scope);
-        this.state = meet(before, this.state);
-        const given = membersOf(without(value.shape, "undefined")).map((item) =>
+        const [otherwise, given] = this.apart(() => {
+          this.read(value.shape, "condition", from, undefined, true);
+          const before = this.state;
+          const standIn = this.value(child(pattern, "right")!, scope);
+          this.state = meet(before, this.state);
+          return standIn;
+        });
+        const sent = membersOf(without(value.shape, "undefined")).map((item) =>
           item.kind === "input" ? present(item) : item,
         );
-        return this.bind(
-          child(pattern, "left")!,
-          {
-            ir: { default: [value.ir, otherwise.ir] },
-            shape: join(...given, otherwise.shape),
-          },
-          scope,
-          constant,
-          from,
+        const ir: PrepareValue = { default: [value.ir, otherwise.ir] };
+        const shape = join(...sent, otherwise.shape);
+        return this.using(ir, given, () =>
+          this.bind(child(pattern, "left")!, { ir, shape }, scope, constant, from),
         );
       }
       case "ObjectPattern":
@@ -825,11 +994,13 @@ class PrepareLowerer {
           pattern,
           pattern.type === "ObjectPattern" ? "properties" : "elements",
         );
-        if (pattern.type === "ObjectPattern")
-          this.owner(held, from, "an object to take fields from");
-        return [
-          ...steps,
-          ...properties.flatMap((part) => {
+        const [, owned] = this.apart(() => {
+          this.look(value.shape);
+          if (pattern.type === "ObjectPattern")
+            this.owner(held, from, "an object to take fields from");
+        });
+        const parts = (): PrepareStep[] =>
+          properties.flatMap((part) => {
             if (part.type === "RestElement" && pattern.type === "ObjectPattern") {
               this.refuse(
                 part,
@@ -844,32 +1015,30 @@ class PrepareLowerer {
                 this.refuse(part, "A field is named literally.", "Write { name }.");
                 return [];
               }
-              return this.bind(
-                child(part, "value")!,
-                this.member(held, key, part, false),
-                scope,
-                constant,
-                part,
+              const [field, given] = this.apart(() => this.member(held, key, part, false));
+              return this.using(field.ir, given, () =>
+                this.bind(child(part, "value")!, field, scope, constant, part),
               );
             }
             // Holes keep their place in the list.
             const index = this.position(pattern, part);
             if (part.type === "RestElement") {
-              const item = this.items(held, from) ?? NONE;
-              return this.bind(
-                child(part, "argument")!,
-                {
-                  ir: { call: "slice", args: [held.ir, index] },
-                  shape: this.listOf(part, item),
-                },
-                scope,
-                constant,
-                part,
+              const ir: PrepareValue = { call: "slice", args: [held.ir, index] };
+              const [shape, given] = this.apart(() =>
+                this.listOf(part, this.items(held, from) ?? NONE),
+              );
+              return this.using(ir, given, () =>
+                this.bind(child(part, "argument")!, { ir, shape }, scope, constant, part),
               );
             }
-            return this.bind(part, this.itemAt(held, index, from), scope, constant, part);
-          }),
-        ];
+            const [item, given] = this.apart(() => this.itemAt(held, index, from));
+            return this.using(item.ir, given, () => this.bind(part, item, scope, constant, part));
+          });
+        const [taken, rest] = this.apart(parts);
+        if (taken.length > 0) this.keep(owned);
+        else this.leave(owned);
+        this.keep(rest);
+        return taken.length === 0 ? [] : [...steps, ...taken];
       }
       default:
         this.refuse(pattern, "This pattern is not supported.", "Name the values one by one.");
@@ -899,10 +1068,11 @@ class PrepareLowerer {
     node: Node,
     run: () => Result,
     exits: (loop: Loop, head: State | undefined) => readonly (State | undefined)[],
+    isLoop = true,
   ): Result {
     const site = this.site(node, "loop");
     const head = meet(this.state, this.heads.get(site));
-    const loop: Loop = { next: [], stop: [] };
+    const loop: Loop = { id: isLoop ? site : undefined, next: [], stop: [] };
     this.loops.push(loop);
     this.state = head;
     const result = run();
@@ -922,39 +1092,51 @@ class PrepareLowerer {
       return [];
     }
     const right = child(node, "right")!;
-    const list = this.iterable(right, scope);
-    const item = this.items(list, right);
-    if (item === undefined) return [];
+    const [[list, item], given] = this.apart(() => {
+      const over = this.iterable(right, scope);
+      return [over, this.items(over, right)] as const;
+    });
+    if (item === undefined) {
+      this.keep(given);
+      return [];
+    }
     const left = child(node, "left")!;
     if (left.type !== "VariableDeclaration" || left.kind === "var") {
       this.refuse(left, "A loop declares its own row.", "Write for (const item of items).");
       return [];
     }
     const pattern = child(children(left, "declarations")[0]!, "id")!;
-    return this.repeated(
-      node,
-      () => {
-        const inside = this.inner(scope);
-        const constant = left.kind === "const";
-        let variable: string;
-        let steps: PrepareStep[] = [];
-        if (pattern.type === "Identifier")
-          variable = this.declare(inside, pattern, text(pattern, "name") ?? "", constant, item);
-        else {
-          variable = this.unique(pattern, "_row");
-          steps = this.bind(
-            pattern,
-            { ir: { get: variable }, shape: item },
-            inside,
-            constant,
-            right,
-          );
-        }
-        steps = [...steps, ...this.body(child(node, "body")!, inside)];
-        return [{ for: variable, of: list.ir, do: steps, src: this.src(node) }];
-      },
-      (loop, head) => [head, ...loop.stop],
+    const [loop, turn] = this.apart(() =>
+      this.repeated(
+        node,
+        () => {
+          const inside = this.inner(scope);
+          const constant = left.kind === "const";
+          let variable: string;
+          let steps: PrepareStep[] = [];
+          if (pattern.type === "Identifier")
+            variable = this.declare(inside, pattern, text(pattern, "name") ?? "", constant, item);
+          else {
+            variable = this.unique(pattern, "_row");
+            steps = this.bind(
+              pattern,
+              { ir: { get: variable }, shape: item },
+              inside,
+              constant,
+              right,
+            );
+          }
+          steps = [...steps, ...this.body(child(node, "body")!, inside)];
+          return { for: variable, of: list.ir, do: steps, src: this.src(node) };
+        },
+        (turns, head) => [head, ...turns.stop],
+      ),
     );
+    const kept = loop.do.length > 0 || given.effect;
+    if (kept) this.keep(given);
+    else this.leave(given);
+    this.keep(turn);
+    return kept ? [loop] : [];
   }
 
   /** `for (let i = 0; i < n; i++)`: a counter the body does not change. */
@@ -989,20 +1171,37 @@ class PrepareLowerer {
     }
     if (update === undefined || !by || by > 0 !== operator.startsWith("<"))
       return unsupported(update ?? node);
-    const from = this.value(start, scope);
-    this.need(from, start, ["number"], "a number");
-    return this.repeated(
-      node,
-      () => {
-        const inside = this.inner(scope);
-        const counter = this.unique(id, name);
-        inside.names.set(name, { kind: "counter", id: counter });
-        this.state = this.state && assign(this.state, counter, this.scalar("number", id));
-        const limit = child(test, "right")!;
-        const to = this.value(limit, inside);
-        this.need(to, limit, ["number"], "a number");
-        const steps = this.body(child(node, "body")!, inside);
-        return [
+    const [from, begun] = this.apart(() => {
+      const value = this.value(start, scope);
+      this.need(value, start, ["number"], "a number");
+      return value;
+    });
+    const [[to, limited, steps, counter], body] = this.apart(() =>
+      this.repeated(
+        node,
+        () => {
+          const inside = this.inner(scope);
+          const turn = this.unique(id, name);
+          inside.names.set(name, { kind: "counter", id: turn });
+          this.state = this.state && assign(this.state, turn, this.scalar("number", id));
+          const limit = child(test, "right")!;
+          const [end, reached] = this.apart(() => {
+            const value = this.value(limit, inside);
+            this.need(value, limit, ["number"], "a number");
+            return value;
+          });
+          return [end, reached, this.body(child(node, "body")!, inside), turn] as const;
+        },
+        (loop, head) => [head, ...loop.stop],
+      ),
+    );
+    const kept = steps.length > 0 || begun.effect || limited.effect;
+    for (const part of [begun, limited])
+      if (kept) this.keep(part);
+      else this.leave(part);
+    this.keep(body);
+    return kept
+      ? [
           {
             count: counter,
             from: from.ir,
@@ -1012,10 +1211,8 @@ class PrepareLowerer {
             do: steps,
             src: this.src(node),
           },
-        ];
-      },
-      (loop, head) => [head, ...loop.stop],
-    );
+        ]
+      : [];
   }
 
   /**
@@ -1080,7 +1277,9 @@ class PrepareLowerer {
         node,
         scope,
       );
-    return [{ do: this.value(node, scope).ir }];
+    this.statementCall = node;
+    const [value, given] = this.apart(() => this.value(node, scope));
+    return this.using(value.ir, given, () => []);
   }
 
   private assignment(
@@ -1112,9 +1311,13 @@ class PrepareLowerer {
         );
         return [];
       }
-      const value = compute();
+      const [value, given] = this.apart(compute);
       if (this.state !== undefined) this.state = assign(this.state, binding.id, value.shape);
-      return [{ let: binding.id, value: value.ir }];
+      return this.using(value.ir, given, () => {
+        if (this.demand?.variable(binding.id) === false) return [];
+        this.notes.effect = true;
+        return [{ let: binding.id, value: value.ir }];
+      });
     }
     if (target.type !== "MemberExpression" || target.computed === true) {
       this.refuse(
@@ -1134,9 +1337,21 @@ class PrepareLowerer {
       );
       return [];
     }
-    const owner = this.value(object, scope);
-    const value = compute();
-    if (this.absent(owner.shape, object, "an object")) return [];
+    const [[owner, value], given] = this.apart(() => {
+      const on = this.value(object, scope);
+      return [on, compute()] as const;
+    });
+    const isRead =
+      this.demand === undefined ||
+      membersOf(owner.shape).some(
+        (item) => item.kind === "record" && this.demand!.field(item.id, field),
+      );
+    if (isRead || given.effect) this.keep(given);
+    else this.leave(given);
+    if (isRead) this.notes.effect = true;
+    const [missing, reported] = this.apart(() => this.absent(owner.shape, object, "an object"));
+    if (isRead) this.keep(reported);
+    if (missing) return [];
     for (const item of membersOf(owner.shape)) {
       if (item.kind !== "record") {
         this.changesInput(item, object);
@@ -1149,7 +1364,8 @@ class PrepareLowerer {
       this.grow(cell, value.shape);
     }
     if (this.state !== undefined) this.state = forget(this.state, `.${field}`);
-    return [{ put: field, of: owner.ir, value: value.ir }];
+    if (isRead) return [{ put: field, of: owner.ir, value: value.ir }];
+    return given.effect ? [{ do: owner.ir }, { do: value.ir }] : [];
   }
 
   private changesInput(shape: Shape, node: Node): void {
@@ -1183,6 +1399,12 @@ class PrepareLowerer {
   }
 
   private value(written: Node, scope: Scope): Lowered {
+    const value = this.expression(written, scope);
+    this.look(value.shape);
+    return value;
+  }
+
+  private expression(written: Node, scope: Scope): Lowered {
     const node = unwrap(written);
     switch (node.type) {
       case "StringLiteral":
@@ -1212,16 +1434,23 @@ class PrepareLowerer {
         return this.construct(node, scope);
       case "ConditionalExpression": {
         const test = child(node, "test")!;
-        const when = this.condition(test, scope);
-        const [then, otherwise] = this.either(
-          () => this.value(child(node, "consequent")!, scope),
-          () => this.value(child(node, "alternate")!, scope),
-          this.proves(test, scope, true),
-          this.proves(test, scope, false),
+        const [when, tested] = this.apart(() => this.condition(test, scope));
+        const [[then, otherwise], ways] = this.apart(() =>
+          this.either(
+            () => this.value(child(node, "consequent")!, scope),
+            () => this.value(child(node, "alternate")!, scope),
+            this.proves(test, scope, true),
+            this.proves(test, scope, false),
+          ),
         );
+        const shape = join(then.shape, otherwise.shape);
+        const decides = !this.isIdle(tested, then.ir, otherwise.ir);
+        if (decides) this.keep(tested);
+        else this.leave(tested);
+        this.keep(ways);
         return {
-          ir: { if: when, then: then.ir, else: otherwise.ir },
-          shape: join(then.shape, otherwise.shape),
+          ir: decides ? { if: when, then: then.ir, else: otherwise.ir } : then.ir,
+          shape,
         };
       }
       case "LogicalExpression":
@@ -1289,6 +1518,7 @@ class PrepareLowerer {
     switch (binding?.kind) {
       case "variable":
       case "counter":
+        this.notes.variables.push(binding.id);
         return {
           ir: { get: binding.id },
           shape: this.known(node, scope, holds(this.state, binding.id)),
@@ -1379,16 +1609,27 @@ class PrepareLowerer {
   }
 
   private object(node: Node, scope: Scope): Lowered {
+    const id = this.site(node, "record");
     const entries: (readonly [string, PrepareValue] | PrepareSpread)[] = [];
     const parts: RecordPart[] = [];
-    for (const [index, property] of children(node, "properties").entries()) {
+    const written = children(node, "properties");
+    for (const [index, property] of written.entries()) {
       const cell = this.cell(node, `field${index}`);
       if (property.type === "SpreadElement") {
         const argument = child(property, "argument")!;
-        const from = this.value(argument, scope);
-        // Spreading nothing adds nothing, so a missing object is allowed.
-        this.read(from.shape, "condition", argument);
+        const [from, given] = this.apart(() => {
+          const value = this.value(argument, scope);
+          // Spreading nothing adds nothing, so a missing object is allowed.
+          this.read(value.shape, "condition", argument);
+          return value;
+        });
         const { shape } = from;
+        const later = new Set(
+          written.slice(index + 1).flatMap((item) => keyName(child(item, "key")) ?? []),
+        );
+        const kept = given.effect || this.demand?.spread(id, shape, later) === true;
+        if (kept) this.keep(given);
+        else this.leave(given);
         const kind = this.kindOf(shape);
         if (kind !== "record" && kind !== "unknown" && kind !== "none")
           this.report(
@@ -1398,7 +1639,7 @@ class PrepareLowerer {
             "Name the field that holds it.",
           );
         this.grow(cell, shape);
-        entries.push({ spread: from.ir });
+        if (kept) entries.push({ spread: from.ir });
         parts.push({ spread: cell });
         continue;
       }
@@ -1418,12 +1659,14 @@ class PrepareLowerer {
         );
         continue;
       }
-      const lowered = this.value(value, scope);
+      const [lowered, given] = this.apart(() => this.value(value, scope));
       this.grow(cell, lowered.shape);
-      entries.push([name, lowered.ir]);
       parts.push({ name, cell });
+      if (given.effect || this.demand?.field(id, name) === true) {
+        this.keep(given);
+        entries.push([name, lowered.ir]);
+      } else this.leave(given);
     }
-    const id = this.site(node, "record");
     let added = this.added.get(id);
     if (added === undefined) this.added.set(id, (added = new Map()));
     return { ir: { record: entries }, shape: { kind: "record", id, parts, added } };
@@ -1440,7 +1683,11 @@ class PrepareLowerer {
   /** Read a field, an item or a call as a link of the chain it is in. */
   private link(written: Node, scope: Scope): Linked {
     const node = unwrap(written);
-    return /MemberExpression$/.test(node.type) ? this.access(node, scope) : this.call(node, scope);
+    const linked = /MemberExpression$/.test(node.type)
+      ? this.access(node, scope)
+      : this.call(node, scope);
+    this.look(linked.shape);
+    return linked;
   }
 
   /** What a whole chain gives. When a `?.` in it finds nothing, everything after it is skipped. */
@@ -1496,7 +1743,10 @@ class PrepareLowerer {
   private access(node: Node, scope: Scope): Linked {
     const object = child(node, "object")!;
     const property = child(node, "property")!;
-    const held = this.ownerOf(object, node, scope);
+    const [held, given] = this.apart(() => this.ownerOf(object, node, scope));
+    // A field of a value known now is written out, so nothing is read of what holds it.
+    if (held.shape.kind !== "constant" || node.computed === true || given.effect) this.keep(given);
+    else this.leave(given);
     let result: Lowered;
     if (node.computed === true) {
       const literal = property.type === "StringLiteral" ? text(property, "value") : undefined;
@@ -1532,6 +1782,7 @@ class PrepareLowerer {
     if (check) this.owner(owner, written, `an object with \`${name}\``);
     const shape = present(owner.shape);
     if (shape.kind === "none") return { ir, shape: NONE };
+    readsField(this.notes, shape, name);
     if (FORBIDDEN.has(name))
       return this.refuse(node, `\`${name}\` is not a field of data.`, "Read another field.");
     const found = fieldOf(shape, name);
@@ -1760,6 +2011,10 @@ class PrepareLowerer {
     return false;
   }
 
+  private argument(node: Node, scope: Scope): { readonly value: Lowered; readonly given: Notes } {
+    const [value, given] = this.apart(() => this.value(node, scope));
+    return { value, given };
+  }
   private args(nodes: readonly Node[], scope: Scope): readonly (Lowered & { node: Node })[] {
     return nodes.map((node) => ({ ...this.value(node, scope), node }));
   }
@@ -1813,6 +2068,7 @@ class PrepareLowerer {
         `The formatters are ${FORMATTER_NAMES.join(", ")}.`,
       );
     const args = this.args(written, scope);
+    for (const { shape } of args) readsWhole(this.notes, shape);
     const [first, second] = args;
     if (first === undefined)
       return this.refuse(node, `fmt.${name} needs a value.`, `Write fmt.${name}(value).`);
@@ -1947,22 +2203,27 @@ class PrepareLowerer {
     const spread = written.find((item) => item.type === "SpreadElement");
     if (spread !== undefined)
       return this.refuse(spread, "`...` cannot fill a function's arguments.", "Pass the list.");
-    const args = this.args(written, scope);
+    const result = this.statementCall !== node;
+    const args = written.map((item) => ({
+      node: item,
+      ...this.argument(item, scope),
+    }));
     return this.enter(node, target, () => {
       const inside = this.inner(target.scope);
       const params = children(target.node, "params");
       // Arguments are read before the function's own names exist, so none can hide another.
-      const steps = params.flatMap((param, index) =>
-        this.bind(
-          param,
-          args[index] ?? { ir: { absent: true }, shape: ABSENT },
-          inside,
-          false,
-          args[index]?.node ?? param,
-        ),
-      );
-      const extra = args.slice(params.length).map((arg): PrepareStep => ({ do: arg.ir }));
-      const [body, shape] = this.functionBody(target.node, inside);
+      const steps = params.flatMap((param, index) => {
+        const arg = args[index];
+        if (arg === undefined)
+          return this.bind(param, { ir: { absent: true }, shape: ABSENT }, inside, false, param);
+        return this.using(arg.value.ir, arg.given, () =>
+          this.bind(param, arg.value, inside, false, arg.node),
+        );
+      });
+      const extra = args
+        .slice(params.length)
+        .flatMap((arg) => this.using(arg.value.ir, arg.given, () => []));
+      const [body, shape] = this.functionBody(target.node, inside, result);
       return { ir: { run: [...steps, ...extra, ...body] }, shape };
     });
   }
@@ -1989,16 +2250,19 @@ class PrepareLowerer {
     return result;
   }
 
-  /** A function's steps and what it returns. */
-  private functionBody(node: Node, scope: Scope): readonly [PrepareStep[], Shape] {
+  /** A function's steps and what it returns. `result` says whether anything reads that. */
+  private functionBody(node: Node, scope: Scope, result: boolean): readonly [PrepareStep[], Shape] {
     if (!this.plainFunction(node)) return [[], NONE];
     const body = child(node, "body")!;
     if (body.type !== "BlockStatement") {
-      const value = this.value(body, scope);
-      return [[{ return: value.ir, src: this.src(body) }], value.shape];
+      const [value, given] = this.apart(() => this.value(body, scope));
+      const src = this.src(body);
+      const steps = this.using(value.ir, given, () => (result ? [{ return: value.ir }] : []));
+      return [steps.map((step) => ({ ...step, src })), value.shape];
     }
     const outer = this.frame;
-    const frame: Frame = { returned: NONE, exits: [] };
+    const id = this.site(node, "function");
+    const frame: Frame = { id, result, returned: NONE, exits: [] };
     this.frame = frame;
     const steps = this.block(children(body, "body"), scope);
     // Without a return at the end a function gives nothing.
@@ -2014,6 +2278,7 @@ class PrepareLowerer {
     written: Node,
     scope: Scope,
     given: readonly Shape[],
+    result = true,
   ): {
     readonly as: readonly string[];
     readonly do: PrepareBlock;
@@ -2068,7 +2333,7 @@ class PrepareLowerer {
             );
             return id;
           });
-          const [body, shape] = this.functionBody(fn, inside);
+          const [body, shape] = this.functionBody(fn, inside, result);
           const expression = unwrap(child(fn, "body")!);
           return {
             as,
@@ -2080,6 +2345,7 @@ class PrepareLowerer {
           };
         },
         (_loop, head) => [head],
+        false,
       ),
     );
     return "as" in lowered ? lowered : nothing;
@@ -2094,6 +2360,7 @@ class PrepareLowerer {
   ): Linked {
     const object = child(callee, "object")!;
     const owner = this.ownerOf(object, callee, scope);
+    if (CHANGING.has(name)) this.changes(owner.shape);
     if (this.absent(owner.shape, object, `a value with \`${name}\``))
       return { ir: { absent: true }, shape: NONE };
     const result = this.apply(node, object, owner, name, written, scope);
@@ -2421,7 +2688,7 @@ class PrepareLowerer {
       );
     const position = this.scalar("number", node);
     const each = (kind: PrepareEach, given: readonly Shape[]) => {
-      const lambda = this.callback(node, fn, scope, given);
+      const lambda = this.callback(node, fn, scope, given, kind !== "forEach");
       return {
         lambda,
         ir: { each: kind, of: owner.ir, as: lambda.as, do: lambda.do } satisfies PrepareValue,
@@ -2502,8 +2769,7 @@ class PrepareLowerer {
   // ── The file ──────────────────────────────────────────────────────────────
 
   private pass(): { readonly steps: PrepareBlock; readonly view: Shape } {
-    this.findings = [];
-    this.reads = [];
+    this.notes = this.blank();
     this.strings.clear();
     this.changed = false;
     this.expanded = 0;
@@ -2554,7 +2820,7 @@ class PrepareLowerer {
     }
     this.hoist(statements, file);
     if (prepare === undefined) {
-      if (this.findings.length === 0)
+      if (this.notes.findings.length === 0)
         this.report(
           { ...this.program.program, start: 0, end: 0 },
           "prepare-missing",
@@ -2593,8 +2859,8 @@ class PrepareLowerer {
     const bound = params
       .slice(0, given.length)
       .flatMap((param, index) => this.bind(param, given[index]!, inside, false, param));
-    const [steps, view] = this.functionBody(prepare, inside);
-    if (this.findings.length === 0) this.checkView(prepare, view);
+    const [steps, view] = this.functionBody(prepare, inside, true);
+    if (this.notes.findings.length === 0) this.checkView(prepare, view);
     return { steps: withoutUnread([...constants, ...bound, ...steps]), view };
   }
 
@@ -2653,10 +2919,13 @@ class PrepareLowerer {
     );
   }
 
-  lower(): LoweredPreparation {
+  /** Read the file until a reading learns nothing about its values, nor about what is needed. */
+  private settled(): LoweredPreparation {
     for (let count = 0; ; count++) {
       const { steps, view } = this.pass();
+      const { notes } = this;
       if (this.changed && count < MAX_PASSES) continue;
+      if (this.demand?.add(notes) === true) continue;
       if (this.changed)
         this.refuse(
           this.program.program,
@@ -2666,11 +2935,30 @@ class PrepareLowerer {
       return {
         compiled: { steps },
         view,
-        reads: this.reads,
+        reads: notes.reads,
         strings: this.stringsIn(steps),
-        findings: this.findings,
+        findings: notes.findings,
       };
     }
+  }
+
+  lower(): Preparation {
+    const whole = this.settled();
+    const demand = new Demand();
+    let projection: LoweredPreparation | undefined;
+    return {
+      ...whole,
+      use: (shape, field) => {
+        const uses = noUses();
+        if (field === undefined) uses.collections.push(...collectionsOf(shape));
+        else readsField(uses, shape, field);
+        if (demand.add(uses)) projection = undefined;
+      },
+      projected: () => {
+        this.demand = demand;
+        return (projection ??= this.settled());
+      },
+    };
   }
 }
 
@@ -2680,7 +2968,7 @@ const skipping = (ir: PrepareValue): PrepareValue =>
   ir instanceof Object && !("lit" in ir) ? ({ ...ir, optional: true } as PrepareValue) : ir;
 
 /** Compile a `prepare.js`. Every reason it cannot be compiled is a finding in its own file. */
-export const lowerPreparation = (options: LowerPrepareOptions): LoweredPreparation => {
+export const lowerPreparation = (options: LowerPrepareOptions): Preparation => {
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- The parser reports a syntax error by throwing; it becomes a located finding.
   try {
     return new PrepareLowerer(options).lower();
@@ -2691,7 +2979,7 @@ export const lowerPreparation = (options: LowerPrepareOptions): LoweredPreparati
       lines.slice(0, error.line - 1).reduce((total, line) => total + line.length + 1, 0) +
       error.column -
       1;
-    return {
+    const broken: LoweredPreparation = {
       compiled: { steps: [] },
       view: NONE,
       reads: [],
@@ -2711,5 +2999,6 @@ export const lowerPreparation = (options: LowerPrepareOptions): LoweredPreparati
         },
       ],
     };
+    return { ...broken, use: () => undefined, projected: () => broken };
   }
 };

@@ -172,7 +172,8 @@ Read the contract before authoring. Import only subpaths declared in `package.js
   `tests/prepare.test.ts` runs each program both ways. Raising `PREPARE_LIMITS` or adding an operation
   changes what version 3 means to a deployed reader, so it needs a new capability. An operation that
   reads text or a list charges `scan` for what it reads. A row's input path is true or absent, never
-  a guess.
+  a guess. A message carries only the operations its values depend on (`src/prepare/demand.ts`): an
+  operation that reads, changes or leaves early says so in its `Uses`, or the projection drops it.
 - **Adding to the compiled template without telling old readers.** A field an earlier renderer would
   ignore and so misrender belongs to a capability in `src/capabilities.ts`, which moves the template
   to version 3. A template that does not use it stays at version 2, byte for byte.

@@ -160,6 +160,7 @@ class WhatsAppLowering {
     }
     const settings = read.attributes(root);
     const language = this.language(settings);
+    this.registered = language;
     const authentication = root.tag === "wa-authentication";
     const chosen = authentication ? undefined : this.category(settings);
     const category = authentication ? "authentication" : chosen;
@@ -1756,12 +1757,14 @@ class WhatsAppLowering {
   // ── Review ─────────────────────────────────────────────────────────────────
 
   private examples: ReturnType<typeof reviewExamples> | undefined;
+  /** The language the template is registered in. */
+  private registered: string | undefined;
 
   /** What the family submits for a value. */
   private example(value: CompiledValue): string | undefined {
     if (this.project === undefined) return typeof value === "string" ? value : undefined;
     const { read, project } = this;
-    this.examples ??= reviewExamples(project.review, (range, message, fix) => {
+    this.examples ??= reviewExamples(project.review, this.registered, (range, message, fix) => {
       const { path, text = "" } = project.review;
       this.input.findings.add(range(path, text), "whatsapp-review-file", message, fix);
     });

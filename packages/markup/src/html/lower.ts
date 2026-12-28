@@ -169,6 +169,8 @@ export interface LowerHtmlOptions {
   readonly localAsset?: ((path: string) => string) | undefined;
   /** What `prepare.js` returns, when the family has one. Compiled when the message first reads it. */
   readonly view?: (() => Shape) | undefined;
+  /** Told of each prepared value the message looks into, and of each field it reads of one. */
+  readonly viewed?: ((shape: Shape, field?: string) => void) | undefined;
   /** The caller holds only part of the project: trust a component it cannot see. */
   readonly lenient?: boolean | undefined;
 }
@@ -440,6 +442,7 @@ export class HtmlLowerer {
         );
         return undefined;
       }
+      this.options.viewed?.(owner, segment);
       place = preparedPlace(`${place.path}.${segment}`, {
         shape: found,
         view: [...view, segment],
@@ -517,6 +520,7 @@ export class HtmlLowerer {
     const site = inputSite({ source: where, callers: scope.callers, through });
     if (place.prepared !== undefined) {
       const { shape, fields } = place.prepared;
+      this.options.viewed?.(shape);
       if (use === "text" || use === "attribute" || use === "list")
         this.usable(scope, place, use === "list" ? "list" : "text", site.where, site.callers);
       for (const item of membersOf(shape)) {

@@ -13,8 +13,11 @@ export interface WhatsAppReviewFile {
   readonly path: string;
   /** `undefined` when the project has no such file. */
   readonly text: string | undefined;
-  /** The values a preparation computes from an input, which `$view` paths read. */
-  readonly view?: ((input: unknown) => unknown) | undefined;
+  /**
+   * The values a preparation computes from an input, which `$view` paths read, as a template
+   * registered in this language gives them.
+   */
+  readonly view?: ((input: unknown, language: string | undefined) => unknown) | undefined;
 }
 
 type Locate = (file: string, source: string) => TraceSource;
@@ -68,14 +71,16 @@ const valueAt =
  * Reads the submitted example of a compiled value: its text, or `undefined` when the file has none.
  * `strings` are the input paths whose value must be text.
  */
-export const reviewExamples = (file: WhatsAppReviewFile, report: Report) => {
+export const reviewExamples = (
+  file: WhatsAppReviewFile,
+  language: string | undefined,
+  report: Report,
+) => {
   const input = parsed(file, report);
-  let view: unknown;
   const resolve = (path: string): unknown => {
     const segments = path.split(".");
     if (segments[0] !== VIEW) return segments.reduce(step, input as unknown);
-    view ??= file.view?.(input);
-    return segments.slice(1).reduce(step, view);
+    return segments.slice(1).reduce(step, file.view?.(input, language));
   };
   const example = (value: CompiledValue, strings: ReadonlySet<string>): string | undefined => {
     if (typeof value === "string") return value;

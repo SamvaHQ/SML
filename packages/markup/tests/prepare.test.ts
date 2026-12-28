@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { createFmt, callFormatter } from "../src/fmt";
-import type { InputKind } from "../src/html/lower";
 import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "../src/prepare/evaluate";
 import {
   GLOBALS,
@@ -14,6 +13,7 @@ import {
 } from "../src/prepare/language";
 import { lowerPreparation } from "../src/prepare/lower";
 import { fieldOf, inputsOf, itemOf } from "../src/prepare/shape";
+import { kindOf, pathsOf, projected, run, valueAt } from "./support/prepare-projection";
 
 // Each program below runs twice: as the JavaScript its author wrote, and as the operations it
 // compiles to. The compiler never runs it; only this test does.
@@ -61,14 +61,6 @@ const SPLIT = {
     ],
   },
 };
-
-const kindOf =
-  (input: unknown) =>
-  (path: readonly string[]): InputKind | undefined => {
-    let value: any = input; // oxlint-disable-line typescript/no-explicit-any -- Walks arbitrary example JSON.
-    for (const segment of path) value = segment === "*" ? value?.[0] : value?.[segment];
-    return Array.isArray(value) ? "array" : value == null ? undefined : (typeof value as InputKind);
-  };
 
 const lower = (source: string, input: unknown = SPLIT) =>
   lowerPreparation({ file: "prepare.js", index: 1, source, kindOf: kindOf(input) });
@@ -304,6 +296,99 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     return { sum, list };`),
 };
 
+/** Programs whose values share lists, objects, exits and calls with one another. */
+const ENTANGLED: Readonly<Record<string, string>> = {
+  "one list under two names": body(`
+    const rows = [];
+    const same = rows;
+    const other = [];
+    for (const item of order.items) { same.push(item.id); other.push(item.price * 2); }
+    return { ids: rows, count: rows.length, prices: other };`),
+  "a list reached through what holds it": body(`
+    const holder = { rows: [], spare: [] };
+    const table = new Map([["all", holder.rows]]);
+    for (const item of order.items) { table.get("all")?.push(item.id); holder.spare.push(item.title); }
+    return { ids: holder.rows, titles: holder.spare };`),
+  "an object changed through a list, a spread and a helper": body(`
+    const first = { name: "a", count: 0, note: "" };
+    const list = [first];
+    const copy = { ...first, extra: order.number.trim() };
+    const touch = (row) => { row.count += order.items.length; row.note = order.number.toUpperCase(); return row.name; };
+    const names = list.map((row) => touch(row));
+    return { count: first.count, note: first.note, copied: copy.count, extra: copy.extra, names };`),
+  "exits that skip some of a turn": body(`
+    let seen = 0; let dear = 0; let last = "";
+    const kept = [];
+    for (const item of order.items) {
+      seen += 1;
+      if (item.price < 5) continue;
+      dear += item.price;
+      if (dear > 300) break;
+      if (item.note) last = item.note.trim();
+      kept.push(item.id);
+    }
+    return { seen, dear, last, kept };`),
+  "a helper that leaves early": body(`
+    const ids = []; const notes = [];
+    const add = (item) => {
+      ids.push(item.id);
+      if (!item.note) return;
+      notes.push(item.note.trim());
+    };
+    for (const item of order.items) add(item);
+    order.items.forEach((item) => { if (item.qty < 0) return; ids.push(item.shipment); });
+    return { ids, notes };`),
+  "a value with a change inside it": body(`
+    const log = [];
+    const say = (text) => { log.push(text); return text.length; };
+    const size = say(order.number);
+    const row = { a: say("a"), b: say("b"), c: 1 };
+    const [x, y] = [say("x"), 2];
+    const picked = order.items.length > 2 ? say("many") : say("few");
+    return { log, size, c: row.c, x, y, picked };`),
+  "a list looked through while it is filled": body(`
+    const seen = new Set(); const kept = []; let twice = 0;
+    for (const item of order.items) {
+      if (seen.has(item.shipment)) { twice += 1; continue; }
+      seen.add(item.shipment);
+      kept.push({ id: item.id, title: item.title });
+    }
+    return { kept, twice, size: seen.size };`),
+  "ways out that differ in one value": body(`
+    const count = order.items.length;
+    if (count === 0) return { count, first: "", label: order.number };
+    const first = order.items[0];
+    if (!first) return { count, first: "-", label: order.number };
+    return { count, first: first.id, label: order.number };`),
+  "loops in loops, with a count": body(`
+    const pairs = []; let steps = 0; let found = "";
+    for (let i = 0; i < Math.min(order.items.length, 4); i++) {
+      for (const other of order.items) {
+        steps += 1;
+        if (steps > 40) return { pairs, steps, found: "cut" };
+        if (other.shipment === order.items[i].shipment) continue;
+        pairs.push(other.id);
+        if (other.price > 100) { found = other.id; break; }
+      }
+    }
+    return { pairs, steps, found };`),
+  "objects a formatter reads whole": `import { fmt } from "@samva/markup/fmt";
+    export function prepare({ order }) {
+      const forms = { one: "one parcel", other: "{count} parcels" };
+      const style = { ...forms, other: "{count} rows" };
+      const count = order.items.length;
+      return { parcels: fmt.plural(count, forms), rows: fmt.plural(count, style), count };
+    }`,
+  "values deleted, replaced and named again": body(`
+    const m = new Map(); let current = { id: "none", total: 0 };
+    for (const item of order.items) {
+      current = { id: item.id, total: current.total + item.price };
+      m.set(item.shipment, current);
+      if (item.price > 100) m.delete(item.shipment);
+    }
+    return { rows: [...m].map(([key, value]) => ({ key, id: value.id, total: value.total })), id: current.id };`),
+};
+
 const INPUTS: Readonly<Record<string, unknown>> = {
   split: SPLIT,
   noted: {
@@ -325,7 +410,7 @@ const INPUTS: Readonly<Record<string, unknown>> = {
 };
 
 describe("a preparation gives what its JavaScript gives", () => {
-  for (const [name, source] of Object.entries(PROGRAMS))
+  for (const [name, source] of Object.entries({ ...PROGRAMS, ...ENTANGLED }))
     for (const [example, input] of Object.entries(INPUTS)) {
       // Math.max() of nothing is -Infinity, which a message cannot show.
       if (name === "text methods" && example === "empty") continue;
@@ -335,6 +420,30 @@ describe("a preparation gives what its JavaScript gives", () => {
         expect(JSON.stringify(input)).toBe(before);
       });
     }
+});
+
+describe("what a message takes of a preparation", () => {
+  for (const [name, source] of Object.entries({ ...PROGRAMS, ...ENTANGLED }))
+    it(`${name}: each value is what the whole gives`, async () => {
+      for (const [example, input] of Object.entries(INPUTS)) {
+        if (name === "text methods" && example === "empty") continue;
+        const whole = await native(source, input);
+        const { reads } = lower(source, input);
+        const known = new Set(reads.map((read) => read.input.join(".")));
+        const paths = pathsOf(whole);
+        for (const [index, path] of paths.entries())
+          for (const taken of [[path], [path, paths[(index * 7 + 3) % paths.length]!]]) {
+            const program = projected(source, input, taken);
+            if (program === undefined) continue;
+            const view = run(program, input);
+            for (const one of taken)
+              expect(valueAt(view, one), `${example}: ${taken.join(" and ")}`).toStrictEqual(
+                valueAt(whole, one),
+              );
+            for (const read of program.reads) expect(known).toContain(read.input.join("."));
+          }
+      }
+    });
 });
 
 describe("the grouped shipment", () => {

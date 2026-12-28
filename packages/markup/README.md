@@ -393,6 +393,16 @@ supported form and what to write instead of the others. A row made from one inpu
 identity: `row.input` of a selection in `previewEmail` names that row, wherever the preparation
 moved it. A group, a total or a row made from several has none.
 
+Each message carries only the part of the preparation it reads. When the SMS shows `view.count` and
+only the email shows `view.total`, what `total` reads is not asked of an SMS, its formatting cannot
+stop one, and a change to it leaves the SMS's contract as it was. A kept value keeps all it depends
+on: the changes to a list under any name, the loop those are in, and a `return`, `break`, `continue`
+or condition that decides whether they happen. So an early `return` that gives other values makes
+its condition part of every message that reads one of them; compute what one message needs after
+the values they share, or without leaving early. An expression that holds a needed change, such as
+`rows.push(price(item))`, is kept whole. Syntax the compiler cannot translate is an error for every
+message that reads `view`; any other mistake is reported for the messages that read the value.
+
 `.keys()`, `.values()` and `.entries()` are for a loop or a spread; write `[...map.values()]` for a
 list. A default such as `{ note = "none" }` stands in for a field left out, not for null; `??`
 covers both.
