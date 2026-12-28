@@ -15,7 +15,7 @@ import {
   type TemplateChannel,
 } from "./compile";
 import { isObject } from "./internal/guards";
-import { replaceFile } from "./internal/replace-file";
+import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import { isWithin, projectPath, templateDirectories } from "./layout";
 import { compileBase, restoreBase } from "./local-assets";
 import { loadProject, type LoadedProject, type ProjectOptions } from "./project";
@@ -146,6 +146,16 @@ export type StoreChange = EditorContent & {
 export type FixtureOutcome =
   | { readonly ok: true }
   | { readonly ok: false; readonly kind: "missing" | "refused"; readonly error: string };
+
+/** `conflict` is a source that moved on; `refused` is a save that was never tried. */
+type SaveOutcome =
+  | { readonly ok: true; readonly rev: string }
+  | {
+      readonly ok: false;
+      readonly kind: "missing" | "refused" | "conflict";
+      readonly error: string;
+      readonly actualRev?: string;
+    };
 
 interface CachedDocument {
   readonly template: EditorTemplate;
@@ -577,65 +587,71 @@ export class EditorFileStore {
   }
 
   /**
-   * Serialize editor saves and atomically replace the complete entry after a fresh disk check.
-   * Arbitrary external writers do not participate in this queue: the final check and rename
-   * are not a filesystem compare-and-swap, so authors must resolve overlapping saves externally.
+   * Atomically replace the complete entry after a fresh disk check, one save at a time with every
+   * other editor and `editProject` call on this project root, in any process. Arbitrary external
+   * writers do not participate: the final check and rename are not a filesystem compare-and-swap,
+   * so authors must resolve overlapping saves externally.
    */
   async saveSource(
     id: string,
     baseRev: string,
     authoredSource: string,
     client?: string,
-  ): Promise<
-    | { readonly ok: true; readonly rev: string }
-    | {
-        readonly ok: false;
-        readonly kind: "missing" | "refused" | "conflict";
-        readonly error: string;
-        readonly actualRev?: string;
-      }
-  > {
+  ): Promise<SaveOutcome> {
     if (Buffer.byteLength(authoredSource, "utf8") > EDITOR_MAX_SOURCE_BYTES)
       return { ok: false, kind: "refused", error: EDITOR_SOURCE_TOO_LARGE_MESSAGE };
     await this.ensureLoaded();
     return this.serialize(async () => {
-      // An HTML document's revision covers every file it reads, and one of the others can have
-      // changed a moment before the watcher says so.
-      if (this.entries.get(id)?.template.sourceKind === "html") await this.rebuild(true);
-      const entry = this.entries.get(id);
-      const path = entry === undefined ? undefined : await this.resolvePath(entry.file);
-      if (entry === undefined || path === undefined)
-        return { ok: false, kind: "missing", error: "Template not found." };
-      const disk = await readFile(path, "utf8");
-      if (entry.rev !== baseRev || disk !== entry.authoredSource) {
-        await this.rebuild(true);
-        return {
-          ok: false,
-          kind: "conflict",
-          error: "Source changed on disk. Reload before saving.",
-          actualRev: this.entries.get(id)?.rev ?? entry.rev,
-        };
-      }
-      if (!(await replaceFile(path, disk, authoredSource))) {
-        await this.rebuild(true);
-        return {
-          ok: false,
-          kind: "conflict",
-          error: "Source changed on disk. Reload before saving.",
-          actualRev: this.entries.get(id)?.rev ?? entry.rev,
-        };
-      }
-      const previous = new Map(this.entries);
-      await this.rebuild(false);
-      for (const [changedId, changed] of this.entries) {
-        if (moved(previous.get(changedId), changed))
-          this.publishEntry(changedId, changed, changedId === id ? client : undefined);
-      }
-      const saved = this.entries.get(id);
-      return saved === undefined
-        ? { ok: false, kind: "missing", error: "The saved entry is no longer discoverable." }
-        : { ok: true, rev: saved.rev };
+      const done = await withProjectWriter(this.root, (writer) =>
+        this.replaceSource(writer, id, baseRev, authoredSource, client),
+      );
+      return done?.value ?? { ok: false, kind: "refused", error: EDIT_LOCK_BUSY };
     });
+  }
+
+  private async replaceSource(
+    writer: ProjectWriter,
+    id: string,
+    baseRev: string,
+    authoredSource: string,
+    client: string | undefined,
+  ): Promise<SaveOutcome> {
+    // An HTML document's revision covers every file it reads, and one of the others can have
+    // changed a moment before the watcher says so.
+    if (this.entries.get(id)?.template.sourceKind === "html") await this.rebuild(true);
+    const entry = this.entries.get(id);
+    const path = entry === undefined ? undefined : await this.resolvePath(entry.file);
+    if (entry === undefined || path === undefined)
+      return { ok: false, kind: "missing", error: "Template not found." };
+    const disk = await readFile(path, "utf8");
+    if (entry.rev !== baseRev || disk !== entry.authoredSource) {
+      await this.rebuild(true);
+      return {
+        ok: false,
+        kind: "conflict",
+        error: "Source changed on disk. Reload before saving.",
+        actualRev: this.entries.get(id)?.rev ?? entry.rev,
+      };
+    }
+    if (!(await writer.replace(path, disk, authoredSource))) {
+      await this.rebuild(true);
+      return {
+        ok: false,
+        kind: "conflict",
+        error: "Source changed on disk. Reload before saving.",
+        actualRev: this.entries.get(id)?.rev ?? entry.rev,
+      };
+    }
+    const previous = new Map(this.entries);
+    await this.rebuild(false);
+    for (const [changedId, changed] of this.entries) {
+      if (moved(previous.get(changedId), changed))
+        this.publishEntry(changedId, changed, changedId === id ? client : undefined);
+    }
+    const saved = this.entries.get(id);
+    return saved === undefined
+      ? { ok: false, kind: "missing", error: "The saved entry is no longer discoverable." }
+      : { ok: true, rev: saved.rev };
   }
 
   /**

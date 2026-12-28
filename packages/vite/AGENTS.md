@@ -64,7 +64,9 @@ what pins the compiler version your previews, checks, and builds use.
   refuses one. For an export you will send, pass the https origin that will serve the assets.
 - **Expecting the editor to overwrite concurrent edits.** The editor writes back to the entry's
   `.tsx` source after checking that the file on disk is still the revision it read, so a change you
-  saved elsewhere is not overwritten; reload the entry and retry.
+  saved elsewhere is not overwritten; reload the entry and retry. `editProject()` calls and editor
+  saves on one project root also wait for each other, in any process, on `.samva/edit.lock`; a
+  program that writes the file without that lock is caught only by the comparison before the write.
 - **Committing or hand-editing `.samva/`.** `.samva/` holds files the Samva CLI generates, such as
   the brand snapshot `samva brands pull` writes. It is gitignored, like `.next/` and `.tanstack/`,
   and this package's watcher ignores it, so changes inside it never recompile templates.

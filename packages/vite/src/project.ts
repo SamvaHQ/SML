@@ -1,5 +1,5 @@
 import { watch } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { assetUrl } from "@samva/markup/brand";
@@ -18,7 +18,7 @@ import {
   type CompileProjectInput,
 } from "./compile";
 import { identifyEntries, readProjectProfile, strayPins } from "./html-profile";
-import { replaceFile } from "./internal/replace-file";
+import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import {
   discoverEntries,
   discoverHtmlEntries,
@@ -232,23 +232,62 @@ const errorsIn = (project: CompiledProject): readonly EmailDiagnostic[] => [
   ]),
 ];
 
+const refuseEdit = (
+  edit: ProjectEdit,
+  kind: "stale" | "refused",
+  message: string,
+): ProjectEditResult => ({
+  ok: false,
+  kind,
+  diagnostics: [
+    finding(kind === "stale" ? "stale-edit" : "edit-refused", "error", message, {
+      origins: [{ fileName: edit.file, lineNumber: 1, columnNumber: 1 }],
+    }),
+  ],
+});
+
+/** The first of these files that no longer holds the bytes the project was read with. */
+const changedFile = async (
+  root: string,
+  files: ProjectFiles,
+  paths: readonly string[],
+): Promise<string | undefined> => {
+  const changed = await Promise.all(
+    paths.map(async (path) => {
+      const known = files[path];
+      const disk = await readFile(join(root, path)).catch(() => undefined);
+      return known === undefined || disk === undefined || !Buffer.from(known).equals(disk);
+    }),
+  );
+  return paths.find((_, index) => changed[index]);
+};
+
 /**
  * Write one source edit to disk, after proving it is still about the text its author saw and
  * leaves every template of the project compiling as well as it did. Nothing is written otherwise.
+ *
+ * Edits of one project root, and the local editor's saves, run one after another even from
+ * different processes, so of two edits read from the same revision the second is `stale`. Another
+ * program writing the same file takes no part in that: a change it makes before the final
+ * comparison is `stale` too, and one it makes in the instant after is overwritten.
  */
 export const editProject = async (
   options: ProjectOptions,
   edit: ProjectEdit,
 ): Promise<ProjectEditResult> => {
-  const refuse = (kind: "stale" | "refused", message: string): ProjectEditResult => ({
-    ok: false,
-    kind,
-    diagnostics: [
-      finding(kind === "stale" ? "stale-edit" : "edit-refused", "error", message, {
-        origins: [{ fileName: edit.file, lineNumber: 1, columnNumber: 1 }],
-      }),
-    ],
-  });
+  const done = await withProjectWriter(projectRoot(options), (writer) =>
+    applyEdit(options, edit, writer),
+  );
+  return done?.value ?? refuseEdit(edit, "refused", EDIT_LOCK_BUSY);
+};
+
+const applyEdit = async (
+  options: ProjectOptions,
+  edit: ProjectEdit,
+  writer: ProjectWriter,
+): Promise<ProjectEditResult> => {
+  const refuse = (kind: "stale" | "refused", message: string): ProjectEditResult =>
+    refuseEdit(edit, kind, message);
   // The address images are served from is no part of a revision, so an edit needs none to be checked.
   const { input, root } = await readProject({ assetBase: "/", ...options }, undefined);
   const before = await compileProject(input);
@@ -287,7 +326,10 @@ export const editProject = async (
   });
   const introduced = introducedErrors(errorsIn(before), errorsIn(after));
   if (introduced.length > 0) return { ok: false, kind: "refused", diagnostics: introduced };
-  if (!(await replaceFile(join(root, edit.file), source, next)))
+  const moved = await changedFile(root, input.files, target.trace.files);
+  if (moved !== undefined)
+    return refuse("stale", `${moved} changed while the edit was checked. Read it again.`);
+  if (!(await writer.replace(join(root, edit.file), source, next)))
     return refuse("stale", `${edit.file} changed while the edit was checked. Read it again.`);
   return {
     ok: true,

@@ -193,6 +193,12 @@ It writes only when the files are still at that revision, the range still holds 
 template of the project gains an error. `result.templates` lists each template the edit changed;
 otherwise `result.kind` is `"stale"` (read the source again) or `"refused"`, with diagnostics.
 
+Edits and the local editor's saves take turns on one project root, across processes, through
+`.samva/edit.lock`. Of two edits read from the same revision, the second is `"stale"`. The lock is
+removed after each write and recovered when its process has ended. Other programs do not take part
+in it: a change they make while an edit is checked is noticed and kept, but one made in the instant
+the file is replaced is not.
+
 ## Theme, check, and publish
 
 A root `theme.css` uses Tailwind v4 `@theme` syntax and may `@import` other project `.css` files
