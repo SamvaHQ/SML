@@ -190,13 +190,35 @@ interface RowSources {
   readonly input: unknown;
   readonly view: unknown;
   readonly origins: PrepareOrigins;
+  /** How many rows of each list have each key, by the key's path in a row; see `rowsWithKey`. */
+  readonly counts: Map<readonly unknown[], Map<string, ReadonlyMap<unknown, number>>>;
 }
+
+/** How many rows of a list share a key. It reads the list once, however many elements ask. */
+const rowsWithKey = (
+  counts: RowSources["counts"],
+  list: readonly unknown[],
+  path: readonly string[],
+  key: unknown,
+): number => {
+  const byPath = counts.get(list) ?? new Map<string, ReadonlyMap<unknown, number>>();
+  counts.set(list, byPath);
+  const known = byPath.get(path.join("."));
+  if (known !== undefined) return known.get(key) ?? 0;
+  const found = new Map<unknown, number>();
+  for (const row of list) {
+    const other = path.reduce(getOwn, row);
+    found.set(other, (found.get(other) ?? 0) + 1);
+  }
+  byPath.set(path.join("."), found);
+  return found.get(key) ?? 0;
+};
 
 /** Name the rows around an element: by their keys, when the keys tell the rows apart, and by path. */
 const rowIdentity = (
   loops: readonly TraceLoop[],
   indexes: readonly number[],
-  { input, view, origins }: RowSources,
+  { input, view, origins, counts }: RowSources,
 ): RowIdentity => {
   const rows = new Map<string, unknown>([[VIEW_VARIABLE, view]]);
   /** The rows whose list the template reads from the input itself, by the path of each. */
@@ -221,14 +243,13 @@ const rowIdentity = (
       path = [base, ...rest, index].join(".");
       paths.set(loop.variable, path);
     }
-    const keyOf = (other: unknown) =>
-      loop.key === undefined
-        ? undefined
-        : readPath(loop.key, input, new Map(rows).set(loop.variable, other));
-    const key = keyOf(item);
+    // A key is a field of the row, or the row itself, so it is read below the loop's variable.
+    const field = loop.key?.split(".").slice(1);
+    const key = field?.reduce(getOwn, item);
     if (
+      field === undefined ||
       (typeof key !== "string" && typeof key !== "number") ||
-      list.filter((other) => keyOf(other) === key).length !== 1
+      rowsWithKey(counts, list, field, key) !== 1
     )
       keys = undefined;
     keys?.push(key);
@@ -280,6 +301,7 @@ export const previewEmail = (
   const sources = template.sources ?? [];
   const inputRows: PrepareOrigins = new WeakMap();
   const view = trace === undefined ? undefined : preparedView(template, input, settings, inputRows);
+  const rows: RowSources = { input, view, origins: inputRows, counts: new Map() };
   const ordered = (rendered.positions ?? [])
     .map((position): Placed => {
       const src = position.src;
@@ -299,10 +321,7 @@ export const previewEmail = (
         src: src === undefined ? undefined : src.join(":"),
         origins,
         node,
-        row:
-          loops.length === 0
-            ? undefined
-            : rowIdentity(loops, position.rows ?? [], { input, view, origins: inputRows }),
+        row: loops.length === 0 ? undefined : rowIdentity(loops, position.rows ?? [], rows),
         path: "",
         parent: undefined,
       };

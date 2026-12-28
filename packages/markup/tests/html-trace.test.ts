@@ -309,3 +309,85 @@ describe("the compiled template", () => {
     expect(template).not.toHaveProperty("trace");
   });
 });
+
+describe("the row a repeated element names", () => {
+  const rowsOf = async (body: string, input: Readonly<Record<string, unknown>>) => {
+    const { template, trace } = await compile({
+      [ENTRY]: `<title>Trip</title>${body}`,
+      "templates/trip/examples/standard.json": JSON.stringify(input),
+    });
+    return (sent: unknown) =>
+      previewEmail(template!, sent, { trace: trace! })
+        .selections.filter((item) => item.authored && item.row !== undefined)
+        .map((item) => [item.tag, item.row!.key]);
+  };
+
+  it("has a key only when no other row of its list has the same", async () => {
+    const stops = [{ id: "a", gate: 1 }, { id: "b", gate: 2 }, { id: "b", gate: "2" }, { gate: 4 }];
+    // One list, by two of its fields.
+    const rows = await rowsOf(
+      '<p data-each="stop in stops" data-key="stop.id">Stop</p><b data-each="stop in stops" data-key="stop.gate">{{ stop.gate }}</b>',
+      { stops: [{ id: "a", gate: 1 }] },
+    );
+    expect(rows({ stops })).toEqual([
+      ["p", '["a"]'],
+      ["p", undefined],
+      ["p", undefined],
+      ["p", undefined],
+      ["b", "[1]"],
+      ["b", "[2]"],
+      ["b", '["2"]'],
+      ["b", "[4]"],
+    ]);
+    // The next preview counts again, also in a list that changed in place.
+    stops[2]!.id = "c";
+    expect(rows({ stops }).slice(0, 4)).toEqual([
+      ["p", '["a"]'],
+      ["p", '["b"]'],
+      ["p", '["c"]'],
+      ["p", undefined],
+    ]);
+  });
+
+  it("tells apart the rows of each inner list on its own", async () => {
+    const days = [
+      { id: "mon", stops: ["pier", "hut"] },
+      { id: "tue", stops: ["pier", "pier"] },
+    ];
+    const rows = await rowsOf(
+      '<div data-each="day in days" data-key="day.id"><p data-each="stop in day.stops" data-key="stop">{{ stop }}</p></div>',
+      { days },
+    );
+    expect(rows({ days })).toEqual([
+      ["div", '["mon"]'],
+      ["p", '["mon","pier"]'],
+      ["p", '["mon","hut"]'],
+      ["div", '["tue"]'],
+      ["p", undefined],
+      ["p", undefined],
+    ]);
+  });
+
+  it("reads the keys of a list once, however many elements repeat in it", async () => {
+    const rows = await rowsOf(
+      '<div data-each="stop in stops" data-key="stop.id"><p>One</p><p>Two</p><p>Three</p></div>',
+      { stops: [{ id: "a" }] },
+    );
+    const reads = (length: number): number => {
+      let count = 0;
+      const stops = Array.from({ length }, (_, index) => ({
+        get id() {
+          count++;
+          return `stop-${index}`;
+        },
+      }));
+      const named = rows({ stops });
+      expect(named).toHaveLength(length * 4);
+      expect(named.at(-1)).toEqual(["p", `["stop-${length - 1}"]`]);
+      return count;
+    };
+    // Each of the four elements reads its own row, and the list is counted once.
+    expect(reads(50)).toBe(50 * 5);
+    expect(reads(200)).toBe(200 * 5);
+  });
+});
