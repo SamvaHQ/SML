@@ -28,8 +28,9 @@ const live = new Set<Document>();
 const documentIds = new WeakMap<Document, number>();
 let nextDocumentId = 0;
 
+// The policy names the origin itself: in a written document, Firefox does not match it to 'self'.
 const fixtureHtml = (revision: string) => `<!doctype html><html><head>
-<meta http-equiv="Content-Security-Policy" content="font-src 'none'; style-src 'unsafe-inline' 'self'">
+<meta http-equiv="Content-Security-Policy" content="font-src 'none'; style-src 'unsafe-inline' ${location.origin}">
 <style data-test-fonts>
 @import url('/preview-font-import.css');
 @font-face {font-family: ParserFont; src: url('/preview-font.woff2')}
