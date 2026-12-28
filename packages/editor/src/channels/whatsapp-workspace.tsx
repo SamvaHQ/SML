@@ -493,6 +493,9 @@ export function WhatsAppWorkspace() {
   const form = useMemo(() => readWhatsAppChannel(authoredSource, file), [authoredSource, file]);
   const render = doc?.channel === "whatsapp" ? doc.render : null;
 
+  const malformed =
+    doc?.origin.kind === "html" && doc.diagnostics.some((item) => item.code === "html-structure");
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <WorkspaceTabs value={view} onChange={setView}>
@@ -504,7 +507,11 @@ export function WhatsAppWorkspace() {
               <div className="grid gap-4">
                 <Diagnostics diagnostics={doc?.diagnostics ?? []} />
                 <EditRefusal reason={refusal} />
-                {form === undefined ? (
+                {form === undefined && malformed ? (
+                  <p className="text-muted-foreground text-[12.5px]">
+                    This file is edited in Source until the problem above is fixed.
+                  </p>
+                ) : form === undefined ? (
                   <p className="text-muted-foreground text-[12.5px]">
                     The WhatsApp body is not a{" "}
                     <code>{doc?.origin.kind === "html" ? "<wa-template>" : "<WhatsApp>"}</code>{" "}

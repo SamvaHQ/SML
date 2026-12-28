@@ -444,6 +444,7 @@ export const parseHtmlEntry = (
         source,
         children: [],
         findings: [],
+        damage: [],
         at: ({ start, end }) => ({ file: path, start, end, ...lineColumn(lines, start) }),
       },
       components: new Map(),

@@ -2,12 +2,19 @@ import type { CompiledValue } from "../compiled-template";
 
 // Authored files are indented for reading. These say what a run of authored text delivers.
 
+/** Trim both ends. A comment splits the text around it, so an end can be several blank pieces. */
 const trimEdges = (values: readonly CompiledValue[]): CompiledValue[] => {
   const kept = [...values];
-  const first = kept[0];
-  if (typeof first === "string") kept[0] = first.trimStart();
-  const last = kept.at(-1);
-  if (typeof last === "string") kept[kept.length - 1] = last.trimEnd();
+  for (let first = kept[0]; typeof first === "string"; first = kept[0]) {
+    kept[0] = first.trimStart();
+    if (kept[0] !== "") break;
+    kept.shift();
+  }
+  for (let last = kept.at(-1); typeof last === "string"; last = kept.at(-1)) {
+    kept[kept.length - 1] = last.trimEnd();
+    if (kept.at(-1) !== "") break;
+    kept.pop();
+  }
   return kept.filter((value) => value !== "");
 };
 

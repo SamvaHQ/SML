@@ -441,3 +441,30 @@ describe("blank values", () => {
     expect(result.diagnostics).toMatchObject([{ code: "fixture-invalid", fixtures: ["standard"] }]);
   });
 });
+
+describe("damaged whatsapp.html", () => {
+  for (const [name, source, slice] of [
+    [
+      "an open quote on the template",
+      '<wa-template language="en_US category="utility"><wa-body>Hi</wa-body></wa-template>',
+      'language="en_US category="utility">',
+    ],
+    [
+      "an open quote on a button",
+      '<wa-template language="en_US" category="utility"><wa-body>Hi</wa-body><wa-url href="https://example.com/a>Go</wa-url></wa-template>\n',
+      '<wa-url href="https://example.com/a>',
+    ],
+  ] as const)
+    it(`refuses ${name} with one finding`, async () => {
+      const file = "templates/note/whatsapp.html";
+      const { template, diagnostics } = await compileTemplate({
+        files: { [file]: source },
+        entry: file,
+        assetBase: "https://assets.example",
+      });
+      expect(template).toBeUndefined();
+      expect(diagnostics.map((item) => item.code)).toEqual(["html-structure"]);
+      const { start, end } = diagnostics[0]!.span!;
+      expect(source.slice(start, end)).toBe(slice);
+    });
+});

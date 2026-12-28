@@ -57,11 +57,21 @@ export interface HtmlFinding {
   readonly end: number;
 }
 
+/** A place where the markup is so malformed that reading it drops or misreads what was written. */
+export interface HtmlDamage {
+  /** The characters the tree does not account for. */
+  readonly start: number;
+  readonly end: number;
+  readonly finding: HtmlFinding;
+}
+
 export interface HtmlDocument {
   readonly file: string;
   readonly source: string;
   readonly children: readonly HtmlNode[];
   readonly findings: readonly HtmlFinding[];
+  /** Empty when the tree holds everything the file does. An edit refuses any other file. */
+  readonly damage: readonly HtmlDamage[];
   readonly at: (range: { readonly start: number; readonly end: number }) => TraceSource;
 }
 
@@ -83,6 +93,9 @@ export const VOID_TAGS: ReadonlySet<string> = new Set([
 
 /** Elements whose content is not markup; read as raw text so their content is never lowered. */
 const RAW_TAGS: ReadonlySet<string> = new Set(["script", "style", "iframe", "noembed", "noframes"]);
+
+/** Elements the tokenizer reads as text up to their closing tag. */
+const TEXT_TAGS: ReadonlySet<string> = new Set([...RAW_TAGS, "title", "textarea"]);
 
 /** One dotted path of plain names. A placeholder holds this and nothing else. */
 const INPUT_PATH = /^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/;
@@ -171,11 +184,46 @@ interface OpenElement {
   readonly openEnd: number;
 }
 
+/** A comment HTML ends where it was written to end. */
+const COMMENT = /^<!--(?!-?>)[\s\S]*-->$/;
+/** An attribute value that ran past the end of its tag and into the next one. */
+const SWALLOWED = />[\s\S]*</;
+
 /** The author's source for one file, as a tree. */
 export const parseHtml = (file: string, source: string): HtmlDocument => {
   const lines = buildLineMap(source);
   const findings: HtmlFinding[] = [];
   const report = (finding: HtmlFinding): void => void findings.push(finding);
+  const damage: HtmlDamage[] = [];
+  /** Report damage where it starts; `lost` is everything it affects. */
+  const damaged = (
+    lost: { readonly start: number; readonly end: number },
+    message: string,
+    fix: string,
+    from = lost.start,
+  ): void => {
+    const [shown] = /^[^>\r\n]*>?/.exec(source.slice(from, lost.end))!;
+    const finding: HtmlFinding = {
+      code: "html-structure",
+      message,
+      fix,
+      start: from,
+      end: from + shown.length,
+    };
+    report(finding);
+    damage.push({ start: lost.start, end: lost.end, finding });
+  };
+  /** Where the last token ended: what follows it at the end of the file was never read. */
+  let read = 0;
+  const rangeOf = (token: Token.Token): { readonly start: number; readonly end: number } => {
+    const start = token.location?.startOffset ?? read;
+    read = Math.min(token.location?.endOffset ?? start, source.length);
+    return { start, end: read };
+  };
+  /** Where the attributes of the tag being read stop making sense, and its repeated ones. */
+  let brokenAt: number | undefined;
+  let duplicates: HtmlFinding[] = [];
+  let unfinished = false;
   const root: HtmlNode[] = [];
   const open: OpenElement[] = [];
   const container = (): HtmlNode[] => open.at(-1)?.children ?? root;
@@ -202,7 +250,9 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
       contentEnd,
     });
   };
-  const unclosed = (element: OpenElement): void =>
+  // Damage hides the tags around it, so what looks unclosed or unopened after it may not be.
+  const unclosed = (element: OpenElement): void => {
+    if (damage.length > 0) return;
     report({
       code: "html-structure",
       message: `<${element.tag}> is never closed.`,
@@ -210,6 +260,7 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
       start: element.start,
       end: element.openEnd,
     });
+  };
 
   const attributes = (token: Token.TagToken): readonly HtmlAttribute[] =>
     token.attrs.map((attribute): HtmlAttribute => {
@@ -244,38 +295,81 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
     });
 
   const characters = (token: Token.CharacterToken): void => {
-    const location = token.location;
-    if (location === null) return;
-    run =
-      run === undefined
-        ? { start: location.startOffset, end: location.endOffset }
-        : { ...run, end: location.endOffset };
+    const { start, end } = rangeOf(token);
+    run = run === undefined ? { start, end } : { ...run, end };
+  };
+  const brokenTag = (token: Token.TagToken, tag: { start: number; end: number }): void => {
+    const at = brokenAt ?? tag.end;
+    const written = Object.values(token.location?.attrs ?? {}).filter(
+      ({ startOffset }) => startOffset < at,
+    );
+    const from =
+      written.find((item) => SWALLOWED.test(source.slice(item.startOffset, item.endOffset))) ??
+      written.find((item) => item.endOffset >= at);
+    damaged(
+      tag,
+      "HTML cannot tell where the attributes of this tag end, so it reads the text after them as more attributes.",
+      'Close each quote, put a space between attributes, and end the tag with `>`: <p class="note">.',
+      from?.startOffset,
+    );
   };
   const tokenizer = new Tokenizer(
     { sourceCodeLocationInfo: true },
     {
-      onComment: flush,
+      onComment: (token) => {
+        flush();
+        const range = rangeOf(token);
+        const raw = source.slice(range.start, range.end);
+        if (!raw.startsWith("<!--"))
+          damaged(
+            range,
+            "HTML reads this as a comment, so nothing in it is shown.",
+            "Remove it, or write &lt; for a literal `<`. A note is written <!-- note -->.",
+          );
+        else if (!/--!?>$/.test(raw))
+          damaged(
+            range,
+            "This comment is never closed, so everything after it disappears.",
+            "End the comment with `-->`.",
+          );
+        else if (/<!--(?!>)/.test(raw.slice(4)))
+          damaged(
+            range,
+            "This comment holds the start of another one, and both end at the first `-->`.",
+            "End the first comment with `-->` before the second one starts.",
+          );
+        else if (!COMMENT.test(raw))
+          damaged(
+            range,
+            "HTML ends this comment earlier than it seems to.",
+            "Write the whole comment as <!-- note -->.",
+          );
+      },
       onDoctype: (token) => {
         flush();
-        report({
-          code: "html-structure",
-          message: "The compiler writes the doctype and the document around the message.",
-          fix: "Remove the doctype.",
-          start: token.location?.startOffset ?? 0,
-          end: token.location?.endOffset ?? 0,
-        });
+        const range = rangeOf(token);
+        const message = "The compiler writes the doctype and the document around the message.";
+        const fix = "Remove the doctype.";
+        if (source.slice(range.start, range.end).endsWith(">"))
+          report({ code: "html-structure", message, fix, ...range });
+        else damaged(range, message, fix);
       },
       onStartTag: (token) => {
         flush();
-        const start = token.location?.startOffset ?? 0;
-        const openEnd = token.location?.endOffset ?? start;
+        const range = rangeOf(token);
+        const { start, end: openEnd } = range;
         const tag = token.tagName;
-        const read = attributes(token);
+        const broken = brokenAt !== undefined;
+        if (broken) brokenTag(token, range);
+        else duplicates.forEach(report);
+        brokenAt = undefined;
+        duplicates = [];
+        const written = broken ? [] : attributes(token);
         if (VOID_TAGS.has(tag)) {
           container().push({
             kind: "element",
             tag,
-            attributes: read,
+            attributes: written,
             children: [],
             start,
             end: openEnd,
@@ -292,12 +386,12 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
             start,
             end: openEnd,
           });
-        open.push({ tag, attributes: read, children: [], start, openEnd });
+        open.push({ tag, attributes: written, children: [], start, openEnd });
         if (token.selfClosing) {
           close(openEnd, openEnd);
           return;
         }
-        if (tag === "title" || tag === "textarea" || RAW_TAGS.has(tag)) {
+        if (TEXT_TAGS.has(tag)) {
           tokenizer.lastStartTagName = tag;
           tokenizer.state =
             tag === "script"
@@ -309,10 +403,19 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
       },
       onEndTag: (token) => {
         flush();
-        const start = token.location?.startOffset ?? 0;
-        const end = token.location?.endOffset ?? start;
+        const range = rangeOf(token);
+        const { start, end } = range;
+        if (token.attrs.length > 0)
+          damaged(
+            range,
+            `A closing tag holds only its name, so what is written inside this </${token.tagName}> disappears.`,
+            `Write </${token.tagName}>, and move the rest after it.`,
+          );
+        brokenAt = undefined;
+        duplicates = [];
         const index = open.findLastIndex((element) => element.tag === token.tagName);
         if (index < 0) {
+          if (damage.length > 0) return;
           report({
             code: "html-structure",
             message: VOID_TAGS.has(token.tagName)
@@ -332,6 +435,20 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
       },
       onEof: () => {
         flush();
+        const end = source.length;
+        const raw = open.at(-1);
+        if (unfinished)
+          damaged(
+            { start: read, end },
+            "This tag is never finished, so everything from here to the end of the file disappears.",
+            "Close the tag's last quote and end the tag with `>`, or write &lt; for a literal `<`.",
+          );
+        else if (raw !== undefined && TEXT_TAGS.has(raw.tag))
+          damaged(
+            { start: raw.start, end },
+            `<${raw.tag}> is never closed, so the rest of the file is read as its text.`,
+            `Add </${raw.tag}> where it ends.`,
+          );
         while (open.length > 0) {
           unclosed(open.at(-1)!);
           close(source.length, source.length);
@@ -340,18 +457,47 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
       onCharacter: characters,
       onWhitespaceCharacter: characters,
       onNullCharacter: characters,
-      onParseError: (error) => {
-        if (error.code !== "duplicate-attribute") return;
-        // The tokenizer reports the place just after the second name.
-        const end = error.startOffset;
-        const name = /[^\s"'<>/=]+$/.exec(source.slice(0, end))?.[0] ?? "";
-        report({
-          code: "duplicate-attribute",
-          message: "This attribute is written twice, and HTML keeps only the first.",
-          fix: "Keep one of them.",
-          start: end - name.length,
-          end,
-        });
+      onParseError: ({ code, startOffset: at }) => {
+        switch (code) {
+          case "duplicate-attribute": {
+            // The tokenizer reports the place just after the second name.
+            const name = /[^\s"'<>/=]+$/.exec(source.slice(0, at))?.[0] ?? "";
+            duplicates.push({
+              code: "duplicate-attribute",
+              message: "This attribute is written twice, and HTML keeps only the first.",
+              fix: "Keep one of them.",
+              start: at - name.length,
+              end: at,
+            });
+            return;
+          }
+          case "missing-whitespace-between-attributes":
+          case "unexpected-character-in-attribute-name":
+            brokenAt ??= at;
+            return;
+          case "unexpected-character-in-unquoted-attribute-value":
+            // An unquoted address may hold `=`; a quote or a tag in a value is a lost quote.
+            if (/["'<]/.test(source.charAt(at))) brokenAt ??= at;
+            return;
+          case "eof-in-tag":
+            unfinished = true;
+            return;
+          case "eof-before-tag-name":
+            damaged(
+              { start: source.lastIndexOf("<"), end: source.length },
+              "This tag is never finished.",
+              "Finish the tag, or write &lt; for a literal `<`.",
+            );
+            return;
+          case "missing-end-tag-name":
+            damaged(
+              { start: at - 2, end: at + 1 },
+              "`</>` names no element, so it closes nothing.",
+              "Write the name of the element it closes, as in </p>.",
+            );
+            return;
+          default:
+        }
       },
     },
   );
@@ -362,6 +508,7 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
     source,
     children: root,
     findings,
+    damage,
     at: ({ start, end }) => ({ file, start, end, ...lineColumn(lines, start) }),
   };
 };

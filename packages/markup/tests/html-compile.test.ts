@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { compileTemplate } from "../src/compiler";
+import { samvaBrandPlugin } from "../src/email/samva-brand-plugin";
 import { render, RenderError } from "../src/render";
 
 const ENTRY = "templates/note/email.html";
@@ -704,6 +705,148 @@ describe("findings through a component", () => {
   });
 });
 
+describe("damaged markup", () => {
+  for (const [name, body, slice] of [
+    [
+      "a paragraph after an open quote",
+      '<p>Hi</p>\n<p class="quiet>Not you? Contact support.</p>',
+      '<p class="quiet>',
+    ],
+    ["the text of an open comment", "<p>Hi</p>\n<!-- note\n<p>Bye</p>", "<!-- note"],
+    [
+      "an image an open quote swallows",
+      '<a href="https://example.com>one</a> <img src="https://example.com/a.png" alt="A">',
+      'href="https://example.com>',
+    ],
+  ] as const)
+    it(`refuses to lose ${name}, with one finding`, async () => {
+      const files = note(body);
+      const { template, diagnostics } = await compile(files);
+      expect(template).toBeUndefined();
+      expect(diagnostics.map((item) => [item.code, item.severity])).toEqual([
+        ["html-structure", "error"],
+      ]);
+      const { start, end } = diagnostics[0]!.span!;
+      expect(String(files[ENTRY]).slice(start, end)).toBe(slice);
+    });
+
+  it("refuses a damaged component at its own file", async () => {
+    const result = await compile(card("<x-card></x-card>", '<p>a</p><p class="b>c</p>\n'));
+    expect(result.template).toBeUndefined();
+    expect(result.diagnostics.map((item) => [item.code, item.origins[0]!.fileName])).toEqual([
+      ["html-structure", CARD],
+    ]);
+  });
+});
+
+describe("addresses written in parts", () => {
+  const COMPONENT = "components/my-link.html";
+  const link = (call: string, component: string): Files =>
+    note(call, { id: "7", host: "h", url: "https://example.com/u" }, { [COMPONENT]: component });
+  const hrefOf = async (call: string, component: string): Promise<string | undefined> => {
+    const { web } = await rendered(link(call, component), { id: "a b", host: "evil.example" });
+    return / href="([^"]*)"/.exec(web.html)?.[1];
+  };
+  const BASE = '<my-link base="https://example.com"></my-link>';
+
+  it("joins a literal prop and the text around it", async () => {
+    expect(await hrefOf(BASE, '<a href="{{ props.base }}/help">x</a>')).toBe(
+      "https://example.com/help",
+    );
+    expect(await hrefOf(BASE, '<a href="{{ props.base }}/t/{{ props.base }}">x</a>')).toBe(
+      "https://example.com/t/https://example.com",
+    );
+  });
+
+  it("joins the literal site in front of a dynamic part", async () => {
+    expect(
+      await hrefOf(
+        '<my-link base="https://example.com" data-bind-id="id"></my-link>',
+        '<a href="{{ props.base }}/t/{{ props.id }}">x</a>',
+      ),
+    ).toBe("https://example.com/t/a b");
+  });
+
+  it("joins a prop that is itself written in parts, through placeholder and data-bind", async () => {
+    for (const component of [
+      '<a href="{{ props.base }}/x">x</a>',
+      '<a href="{{ props.base }}{{ props.base }}">x</a>',
+      '<a data-bind-href="props.base">x</a>',
+    ])
+      expect(
+        await hrefOf('<my-link base="https://example.com/{{ id }}"></my-link>', component),
+      ).toMatch(/^https:\/\/example\.com\/a b/);
+  });
+
+  for (const [name, call, component] of [
+    ["a variable straight after the host", BASE, "{{ props.base }}{{ props.id }}"],
+    ["a variable straight after a written host", BASE, "https://example.com{{ props.id }}"],
+    ["a variable as the host", BASE, "https://{{ props.id }}/x"],
+    [
+      "a variable after an empty prop",
+      '<my-link base=""></my-link>',
+      "{{ props.base }}{{ props.id }}",
+    ],
+    ["a user name before the site", BASE, "{{ props.base }}@evil.example/{{ props.id }}"],
+    ["a literal user name before the site", BASE, "{{ props.base }}@evil.example/x"],
+    ["a backslash after the host", BASE, "{{ props.base }}\\@evil.example/{{ props.id }}"],
+    ["a script in two parts", '<my-link base="java"></my-link>', "{{ props.base }}script:alert(1)"],
+    ["a data address", '<my-link base="data:"></my-link>', "{{ props.base }}text/html,x"],
+    [
+      "a data address with a variable",
+      '<my-link base="data:"></my-link>',
+      "{{ props.base }}{{ props.id }}",
+    ],
+    ["plain http", '<my-link base="http"></my-link>', "{{ props.base }}://example.com/"],
+    [
+      "a site without a scheme",
+      '<my-link base="/"></my-link>',
+      "{{ props.base }}/evil.example/{{ props.id }}",
+    ],
+  ] as const)
+    it(`refuses ${name}`, async () => {
+      const files = link(
+        call.replace("></my-link>", ' data-bind-id="id"></my-link>'),
+        `<a href="${component}">{{ props.base }}{{ props.id }}</a>`,
+      );
+      const { template, diagnostics } = await compile(files);
+      expect(template).toBeUndefined();
+      expect(diagnostics.map((item) => item.code)).toEqual(["unsafe-url"]);
+      expect(diagnostics[0]!.origins.map((origin) => origin.fileName)).toEqual([COMPONENT, ENTRY]);
+    });
+
+  it("refuses a literal site without a scheme and the unsubscribe placeholder", async () => {
+    const codes = async (call: string, component: string) =>
+      (await compile(link(call, component))).diagnostics.map((item) => item.code);
+    expect(
+      await codes('<my-link base="/"></my-link>', '<a href="{{ props.base }}/evil.example">x</a>'),
+    ).toEqual(["unresolved-asset"]);
+    const placeholder = samvaBrandPlugin.unsubscribeUrlPlaceholder;
+    expect(
+      await codes(
+        `<my-link base="${placeholder.slice(0, 4)}"></my-link>`,
+        `<a href="{{ props.base }}${placeholder.slice(4)}">x</a>`,
+      ),
+    ).toEqual(["reserved-url"]);
+  });
+
+  it("traces each part to where it was written", async () => {
+    const files = link(BASE, '<a href="{{ props.base }}/help">x</a>');
+    const { trace } = await usable(files);
+    const parts = trace!.values.filter((value) => value.attribute === "href");
+    expect(
+      parts.map(({ source, text }) => [
+        source.file,
+        text,
+        String(files[source.file]).slice(source.start, source.end),
+      ]),
+    ).toEqual([
+      [ENTRY, "https://example.com", "https://example.com"],
+      [COMPONENT, "/help", "/help"],
+    ]);
+  });
+});
+
 describe("unknown component suggestions", () => {
   it("suggests a component file the misspelling never reached", async () => {
     const result = await compile(card("<x-crad></x-crad>", "<p>fixed</p>\n"));
@@ -773,6 +916,41 @@ describe("assets", () => {
     const result = await compile(art('<img src="{{ props.art }}" alt="">\n'));
     expect(result.diagnostics).toEqual([]);
     expect(result.assets.map((asset) => asset.path)).toEqual(["templates/note/hero.png"]);
+  });
+});
+
+describe("assets named in parts", () => {
+  const picture = (call: string, component: string): Files =>
+    note(
+      call,
+      {},
+      {
+        "templates/note/art/hero.png": PNG,
+        "components/art/hero.png": OTHER_PNG,
+        "components/x-pic.html": component,
+      },
+    );
+  const pathsOf = async (files: Files) => (await usable(files)).assets.map((asset) => asset.path);
+
+  it("resolves the path from the file its beginning is written in", async () => {
+    expect(
+      await pathsOf(
+        picture('<x-pic dir="./art"></x-pic>', '<img src="{{ props.dir }}/hero.png" alt="">\n'),
+      ),
+    ).toEqual(["templates/note/art/hero.png"]);
+    expect(
+      await pathsOf(
+        picture('<x-pic name="hero"></x-pic>', '<img src="./art/{{ props.name }}.png" alt="">\n'),
+      ),
+    ).toEqual(["components/art/hero.png"]);
+  });
+
+  it("keeps that file when the parts are joined on the way", async () => {
+    const files = {
+      ...picture('<x-frame name="hero"></x-frame>', '<img data-bind-src="props.art" alt="">\n'),
+      "components/x-frame.html": '<x-pic art="./art/{{ props.name }}.png"></x-pic>\n',
+    };
+    expect(await pathsOf(files)).toEqual(["components/art/hero.png"]);
   });
 });
 

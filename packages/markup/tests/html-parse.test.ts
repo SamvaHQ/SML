@@ -119,6 +119,90 @@ describe("parseHtml offsets", () => {
   });
 });
 
+/** Source that HTML reads as less than was written, and the characters the finding points at. */
+const DAMAGE: readonly (readonly [name: string, source: string, slice: string])[] = [
+  [
+    "an open quote at the end of the file",
+    '<p>🎉 ok</p>\r\n<p class="quiet>Not you?</p>\r\n',
+    '<p class="quiet>',
+  ],
+  ["an open quote inside open elements", '<div><b>a</b><p title="x>b</p></div>', '<p title="x>'],
+  ["an opening tag cut off by the end of the file", '<p>a</p><p class="x"', '<p class="x"'],
+  ["a closing tag cut off by the end of the file", "<p>a</p", "</p"],
+  ["a tag cut off before its name", "<p>a</p><", "<"],
+  ["a closing tag cut off before its name", "<p>a</p></", "</"],
+  ["an open quote that ends at the next one", '<p class="a>1</p>\n<p class="b">2</p>', 'class="a>'],
+  [
+    "an open quote that ends at an unrelated attribute",
+    `<a href='x>one</a> <img src="y" alt='z'>`,
+    "href='x>",
+  ],
+  [
+    "an open quote that ends in a sentence",
+    '<p class="a>1</p>\n<p class=b>two "quoted" </p>',
+    'class="a>',
+  ],
+  ["an open quote that ends in an empty value", '<b id="a>1</b> <b id="">2</b>', 'id="a>'],
+  ["two open quotes", '<b id="a>1</b><b id="b=c>2</b>', 'id="a>'],
+  ["a quote too many", '<p class="a"">x</p>', 'class="a"">'],
+  ["a quote inside an unquoted value", '<p class=a"b>x</p>', 'class=a"b>'],
+  ["attributes with no space between them", '<p id="x"title="y">t</p>', 'id="x"title="y">'],
+  ["an opening tag without its end", "<p <b>x</b></p>", "<p <b>"],
+  ["a closing tag without its end", "<div>a</div <p>b</p>", "</div <p>"],
+  ["a closing tag with attributes", '<p>a</p class="x">', '</p class="x">'],
+  ["a closing tag without a name", "<p>a</>b</p>", "</>"],
+  ["an open comment", "<p>a</p><!-- note\n<p>b</p>", "<!-- note"],
+  ["an open comment that ends with the next one", "<!-- a\n<p>b</p>\n<!-- c -->", "<!-- a"],
+  ["a comment closed at once", "<p>a<!-->b--></p>", "<!-->"],
+  ["a comment closed by `--!>`", "<p><!-- a --!> b --></p>", "<!-- a --!>"],
+  ["a declaration", "<p><!foo> a</p>", "<!foo>"],
+  ["a processing instruction", '<?xml version="1.0"?><p>a</p>', '<?xml version="1.0"?>'],
+  ["a CDATA section", "<p><![CDATA[ hi ]]></p>", "<![CDATA[ hi ]]>"],
+  ["a closing tag that starts with a space", "<p>a</ b>c</p>", "</ b>"],
+  ["an open doctype", "<p>a</p><!doctype html", "<!doctype html"],
+  ["an open title", "<title>a\n<p>b</p>", "<title>"],
+  ["an open style", "<style>a\n<p>b</p>", "<style>"],
+  ["an open script", "<script><!-- <script></script>\n<p>b</p>", "<script>"],
+];
+
+describe("parseHtml damage", () => {
+  for (const [name, source, slice] of DAMAGE)
+    it(`refuses ${name} once, where it starts`, () => {
+      const { findings, damage } = parse(source);
+      expect(findings.map((finding) => [finding.code, slices(source, finding)])).toEqual([
+        ["html-structure", slice],
+      ]);
+      expect(findings[0]!.message).not.toBe("");
+      expect(findings[0]!.fix).not.toBe("");
+      expect(damage.map((item) => item.finding)).toEqual(findings);
+    });
+
+  it("reports every damaged place", () => {
+    const source = '<p id="a"title="b">x</p>\n<!foo>\n<!-- open';
+    expect(parse(source).findings.map((finding) => slices(source, finding))).toEqual([
+      'id="a"title="b">',
+      "<!foo>",
+      "<!-- open",
+    ]);
+  });
+
+  it("accepts markup that is unusual and complete", () => {
+    for (const source of [
+      "<!-- a -- b > c --><p>x</p>",
+      "<!----><!--[if mso]>x<![endif]--><!--[if !mso]><!--><p>x</p><!--<![endif]-->",
+      "<p>1 < 2 & 3 <4</p>",
+      `<a href=https://example.com/?a=b title="it's > <b>">x</a>`,
+      "<p\n  title = 'a'\n>x</p\n>",
+      "<td nowrap></td>",
+    ])
+      expect([source, parse(source).findings]).toEqual([source, []]);
+  });
+
+  it("keeps an unclosed element apart from damage: nothing in it is lost", () => {
+    expect(parse("<div><p>hi</div>").damage).toEqual([]);
+  });
+});
+
 interface Refusal {
   readonly name: string;
   readonly source: string;

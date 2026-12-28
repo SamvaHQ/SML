@@ -5,6 +5,7 @@ import {
   attributeReplacement,
   encodeAttribute,
   encodeText,
+  damageIn,
   inspectHtmlElement,
   isMarkupFile,
 } from "./html/edit";
@@ -524,6 +525,9 @@ export const applySourceReplacements = (
   if (options.profile !== undefined && result !== source) {
     const refusal = profileRefusal(source, result, options.profile);
     if (refusal !== null) return { ok: false, reason: refusal };
+    const damage = isMarkupFile(file) ? damageIn(result, file) : undefined;
+    if (damage !== undefined)
+      return { ok: false, reason: `This file is edited in Source until it is repaired: ${damage}` };
   }
   return { ok: true, source: result };
 };

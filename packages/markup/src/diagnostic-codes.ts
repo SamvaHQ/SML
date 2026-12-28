@@ -427,8 +427,9 @@ export const DIAGNOSTIC_CODES = codes({
 
   // HTML and text entries
   "html-structure": {
-    summary: "An HTML file has a tag that is not closed, not opened, or not part of a message.",
-    fix: "Close each element where it ends, and leave out the doctype.",
+    summary:
+      "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a doctype.",
+    fix: "Close each element, quote and comment where it ends, and leave out the doctype.",
   },
   "binding-syntax": {
     summary: "A placeholder or directive holds something other than one input path.",
@@ -477,7 +478,7 @@ export const DIAGNOSTIC_CODES = codes({
   },
   "missing-input": {
     summary: "A delivery leaves out a field the message always shows.",
-    fix: "Send the field, or guard the content that reads it with data-if.",
+    fix: "Send the field, or show the content that reads it only when the field is there.",
   },
   "invalid-input": {
     summary: "A delivery sends a field in a type the message cannot show.",

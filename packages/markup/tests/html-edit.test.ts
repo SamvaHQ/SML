@@ -223,6 +223,37 @@ describe("literal edits", () => {
   });
 });
 
+describe("text beside comments, entities and quotes", () => {
+  const SOURCES = [
+    "<p title='a &quot;b&quot;'>\n  <!-- one -->\n  Hi &amp; bye\n  <!-- two --></p>",
+    "<p><!-- a -->Tea&nbsp;&copy; <b>x</b><!-- b --> and &lt;more&gt;<!-- c --></p>",
+    "<p>{{ who }}<!-- a -->, <!-- b -->\u00A0you</p>",
+    "<div>\r\n  one &#39;1&#39;<!-- a -->\r\n  <i>two</i>\r\n</div>",
+  ];
+  for (const source of SOURCES)
+    it(`changes only the edited text of ${JSON.stringify(source)}`, () => {
+      const element = elementAt(source, source.slice(0, 2));
+      const fields = element.properties.filter((item) => item.syntax === "html-text");
+      expect(fields.length).toBeGreaterThan(0);
+      for (const field of fields) {
+        expect(source.slice(field.start, field.end)).not.toContain("<!--");
+        const next = applied(source, [literalReplacement(source, field, "New &amp; <text>")!]);
+        expect(next).toBe(
+          `${source.slice(0, field.start)}New &amp;amp; &lt;text>${source.slice(field.end)}`,
+        );
+      }
+    });
+
+  it("reads and writes a no-break space as part of the text", () => {
+    const source = "<p>10&nbsp;kg  of fish</p>";
+    const field = fieldOf(elementAt(source, "<p"), "children");
+    expect(field.value).toBe("10\u00A0kg of fish");
+    expect(applied(source, [literalReplacement(source, field, "10\u00A0kg of cod")!])).toBe(
+      "<p>10&nbsp;kg of cod</p>",
+    );
+  });
+});
+
 describe("class edits", () => {
   it("rewrites a written class list in place", () => {
     const heading = elementAt(SOURCE, "<h1");
@@ -358,6 +389,52 @@ describe("applySourceReplacements on HTML", () => {
       profile: { entry: ENTRY },
     });
     expect(result).toEqual({ ok: true, source: source.replace(">x<", ">y<") });
+  });
+});
+
+describe("a file whose markup is damaged", () => {
+  const DAMAGED = [
+    '<title>T</title>\n<p>x</p>\n<p class="a>Lost</p>\n',
+    "<title>T</title>\n<p>x</p>\n<!-- open\n<p>Lost</p>\n",
+    '<title>T</title>\n<p>x</p>\n<b id="a>Lost</b> <b id="b">y</b>\n',
+  ];
+  const replace = (source: string, before: string, after: string): SourceReplacement => {
+    const start = source.indexOf(before);
+    return { start, end: start + before.length, before, after };
+  };
+
+  it("has no element to edit", () => {
+    for (const source of DAMAGED)
+      expect(
+        inspectSourceElement(source, ENTRY, { fileName: ENTRY, lineNumber: 2, columnNumber: 1 }),
+      ).toBeNull();
+  });
+
+  it("is not written to, unless the edit repairs it", () => {
+    for (const source of DAMAGED)
+      expect(
+        applySourceReplacements(source, [replace(source, ">x<", ">y<")], {
+          profile: { entry: ENTRY },
+        }),
+      ).toMatchObject({ ok: false });
+    const [open] = DAMAGED;
+    expect(applied(open!, [replace(open!, 'class="a>', 'class="a">')])).toBe(
+      open!.replace('"a>', '"a">'),
+    );
+  });
+
+  it("is never the result of an edit", () => {
+    const source = '<title>T</title>\n<p class="a">x</p>\n<p class="b">y</p>\n';
+    for (const after of ["<!-- x", "</", "<p", '<b id="', "<!foo>", "<style>"]) {
+      const result = applySourceReplacements(source, [replace(source, "x", after)], {
+        profile: { entry: ENTRY },
+      });
+      expect([after, result.ok]).toEqual([after, false]);
+    }
+    const binding = replace(source, "x", "{{ <!-- }}");
+    expect(applySourceReplacements(source, [binding], { profile: { entry: ENTRY } })).toMatchObject(
+      { ok: false },
+    );
   });
 });
 
@@ -627,6 +704,154 @@ describe("whatsapp.html form", () => {
     expect(whatsapp(WHATSAPP, { kind: "buttonRemove", button: 3 })).toBe(
       WHATSAPP.replace("  <wa-copy-code>{{ code }}</wa-copy-code>\r\n", ""),
     );
+  });
+
+  const body = (content: string): string =>
+    BARE.replace("<wa-body>Ready</wa-body>", `<wa-body>${content}</wa-body>`);
+  const deliver = async (source: string, input: unknown) => {
+    const result = await compileTemplate({
+      files: { [WHATSAPP_FILE]: source },
+      entry: WHATSAPP_FILE,
+      assetBase: "https://assets.example",
+    });
+    return render(result.template!, input, { target: "whatsapp" });
+  };
+
+  it("locks a comment and writes the text on either side of it", async () => {
+    const source = body("<!-- approved --> Hi {{ name }}, <!-- keep --> shipped &amp; packed.");
+    expect(texts(form(source).body)).toEqual([
+      "",
+      "<!-- approved -->",
+      "Hi ",
+      "{{ name }}",
+      ", ",
+      "<!-- keep -->",
+      " shipped & packed.",
+    ]);
+    expect(form(source).body.map((segment) => segment.kind)).toEqual([
+      "text",
+      "locked",
+      "text",
+      "locked",
+      "text",
+      "locked",
+      "text",
+    ]);
+    for (const [segment, before, text] of [
+      [0, "", "Now: "],
+      [2, "Hi ", "Dear "],
+      [4, ", <", "; "],
+      [6, " shipped &amp; packed.", " sent."],
+    ] as const) {
+      const next = whatsapp(source, { kind: "text", part: "body", segment, text });
+      const expected =
+        segment === 0
+          ? source.replace("<!-- approved", "Now: <!-- approved")
+          : source.replace(before, segment === 4 ? `${text}<` : text);
+      expect(next).toBe(expected);
+      await compilesClean(WHATSAPP_FILE, next);
+    }
+    const { body: sent } = await deliver(source, { name: "Ada" });
+    expect(sent).toBe("Hi Ada,  shipped & packed.");
+  });
+
+  it("leaves the layout around a comment on its own line alone", async () => {
+    const source = body(
+      "\r\n    <!-- approved -->\r\n    Hi {{ name }}.\r\n    <!-- end -->\r\n  ",
+    );
+    expect(texts(form(source).body)).toEqual([
+      "",
+      "<!-- approved -->",
+      "Hi ",
+      "{{ name }}",
+      ".",
+      "<!-- end -->",
+      "",
+    ]);
+    expect(whatsapp(source, { kind: "text", part: "body", segment: 2, text: "Dear\n" })).toBe(
+      source.replace("Hi ", "Dear\r\n    "),
+    );
+    expect(whatsapp(source, { kind: "text", part: "body", segment: 4, text: "!" })).toBe(
+      source.replace("}}.", "}}!"),
+    );
+    expect((await deliver(source, { name: "Ada" })).body).toBe("Hi Ada.");
+  });
+
+  it("locks an element or a malformed placeholder inside the text", () => {
+    const source = body("a <b>bold</b> c {{ x + y }} d");
+    expect(texts(form(source).body)).toEqual(["a ", "<b>bold</b>", " c ", "{{ x + y }}", " d"]);
+    expect(whatsapp(source, { kind: "text", part: "body", segment: 2, text: " C " })).toBe(
+      source.replace(" c ", " C "),
+    );
+  });
+
+  it("keeps the comments of a header and a footer that are edited or emptied", async () => {
+    const source = lines(
+      '<wa-template language="en_US" category="utility">',
+      "  <wa-header><!-- h -->News &lt;1&gt;</wa-header>",
+      "  <wa-body>Ready</wa-body>",
+      "  <wa-footer>Bye<!-- f --></wa-footer>",
+      "</wa-template>",
+    );
+    expect(whatsapp(source, { kind: "text", part: "header", segment: 2, text: "Hey" })).toBe(
+      source.replace("News &lt;1&gt;", "Hey"),
+    );
+    const bare = whatsapp(
+      whatsapp(source, { kind: "text", part: "footer", segment: 0, text: "" }),
+      { kind: "text", part: "header", segment: 2, text: "" },
+    );
+    expect(bare).toBe(source.replace("News &lt;1&gt;", "").replace("Bye", ""));
+    await compilesClean(WHATSAPP_FILE, bare);
+    expect(await deliver(bare, {})).toMatchObject({ body: "Ready" });
+  });
+
+  it("locks a button that holds a comment", () => {
+    const source = WHATSAPP.replace(">Cancel<", "><!-- legal -->Cancel<");
+    expect(form(source).buttons[1]).toEqual({
+      kind: "locked",
+      summary: "<wa-reply><!-- legal -->Cancel</wa-reply>",
+    });
+    for (const edit of [
+      { kind: "buttonText", button: 1, text: "No" },
+      { kind: "buttonType", button: 1, type: "url" },
+    ] as const)
+      expect(editWhatsAppChannel(source, edit, WHATSAPP_FILE)).toMatchObject({ ok: false });
+  });
+
+  it("keeps a label as it is written when the button's type changes", () => {
+    const source = WHATSAPP.replace(">Cancel<", ">Yes &amp;&nbsp;no &#39;ok&#39;<");
+    expect(whatsapp(source, { kind: "buttonType", button: 1, type: "copy-code" })).toBe(
+      source.replace(
+        "<wa-reply>Yes &amp;&nbsp;no &#39;ok&#39;</wa-reply>",
+        "<wa-copy-code>Yes &amp;&nbsp;no &#39;ok&#39;</wa-copy-code>",
+      ),
+    );
+  });
+
+  it("locks the malformed placeholder of an sms.txt", () => {
+    const source = "Hi {{ a + b }} there";
+    const { segments } = readSmsChannel(source, SMS_FILE)!;
+    expect(texts(segments)).toEqual(["Hi ", "{{ a + b }}", " there"]);
+    expect(sms(source, { kind: "text", segment: 2, text: " you" })).toBe("Hi {{ a + b }} you");
+  });
+
+  it("has no form and no edit for a damaged file", () => {
+    for (const source of [
+      `${BARE}<!-- open`,
+      BARE.replace("Ready", 'Ready <b id="x>lost</b>'),
+      BARE.replace('category="utility"', 'category="utility'),
+    ]) {
+      expect(readWhatsAppChannel(source, WHATSAPP_FILE)).toBeUndefined();
+      for (const edit of [
+        { kind: "text", part: "body", segment: 0, text: "x" },
+        { kind: "buttonAdd", type: "url" },
+        { kind: "attribute", name: "language", value: "de" },
+      ] as const) {
+        const result = editWhatsAppChannel(source, edit, WHATSAPP_FILE);
+        expect(result.ok).toBe(false);
+        expect(reason(result)).not.toBe("The WhatsApp template is not editable here.");
+      }
+    }
   });
 
   it("keeps a placeholder readable after text ending in a brace", () => {

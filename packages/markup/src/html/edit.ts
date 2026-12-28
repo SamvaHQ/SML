@@ -33,11 +33,18 @@ import {
 export const isMarkupFile = (file: string | undefined): file is string =>
   file !== undefined && /\.(?:html|txt)$/.test(file);
 
+/** Why an HTML file cannot be edited in place: reading it drops part of what it holds. */
+export const damageIn = (source: string, file: string): string | undefined => {
+  const finding = file.endsWith(".html") ? parseHtml(file, source).damage[0]?.finding : undefined;
+  return finding === undefined ? undefined : `${finding.message} ${finding.fix}`;
+};
+
 /** Literal text as HTML source: nothing in it can open a tag, an entity or a placeholder. */
 export const encodeText = (value: string): string =>
   value
     .replace(/&(?=[#a-z0-9])/gi, "&amp;")
     .replaceAll("<", "&lt;")
+    .replaceAll("\u00A0", "&nbsp;")
     .replaceAll("{{", "&#123;&#123;")
     .replaceAll("}}", "&#125;&#125;");
 
@@ -66,7 +73,8 @@ export const attributeReplacement = (
   };
 };
 
-const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
+/** Text as a browser lays it out. A no-break space is part of the text, not of the layout. */
+const collapse = (text: string): string => text.replace(/[ \t\n\f\r]+/g, " ").replace(/^ | $/g, "");
 
 const attributeProperty = (attribute: HtmlAttribute): SourceProperty | undefined => {
   if (!attribute.hasValue) return undefined;
@@ -114,14 +122,16 @@ const textProperties = (source: string, element: HtmlElement): readonly SourcePr
     // A placeholder among text is shown where it stands and changed in Source.
     if (part.kind === "path" && !alone) return [];
     const raw = source.slice(part.start, part.end);
+    const [lead] = /^[ \t\n\f\r]*/.exec(raw)!;
+    const [tail] = /[ \t\n\f\r]*$/.exec(raw)!;
     return [
       {
         name: alone ? "children" : `text.${index}`,
         kind: part.kind === "path" ? "binding" : "literal",
         value: part.kind === "path" ? part.path : collapse(part.text),
         literalType: "string",
-        start: part.start + (raw.length - raw.trimStart().length),
-        end: part.end - (raw.length - raw.trimEnd().length),
+        start: part.start + lead.length,
+        end: part.end - tail.length,
         syntax: "html-text",
       },
     ];
@@ -171,7 +181,8 @@ export const inspectHtmlElement = (
     }
     return null;
   };
-  return find(parseHtml(file, source).children);
+  const { children, damage } = parseHtml(file, source);
+  return damage.length > 0 ? null : find(children);
 };
 
 // ── Channel forms ─────────────────────────────────────────────────────────────
@@ -184,7 +195,11 @@ const replace = (source: string, range: SourceRange, after: string): ChannelEdit
   ],
 });
 
-/** The segments of a run of parts: text on both sides of every placeholder, empty where none is. */
+/**
+ * The segments of a run of parts: text on both sides of everything locked, empty where none is.
+ * What the parts leave out of the range, such as a comment, is locked too, so writing a text
+ * segment touches that text only.
+ */
 const segmentsOf = (
   source: string,
   parts: readonly ValuePart[],
@@ -192,27 +207,27 @@ const segmentsOf = (
   read: (text: string) => string,
 ): readonly ChannelSegment[] => {
   const segments: ChannelSegment[] = [];
+  let start = range.start;
   let cursor = range.start;
   let text = "";
-  const flush = (end: number): void => {
-    segments.push({ kind: "text", text: read(text), start: cursor, end });
+  const lock = (from: number, to: number): void => {
+    segments.push({ kind: "text", text: read(text), start, end: from });
+    segments.push({ kind: "locked", summary: source.slice(from, to), start: from, end: to });
     text = "";
+    start = to;
+    cursor = to;
   };
   for (const part of parts) {
-    if (part.kind === "text") {
+    if (part.end <= range.start || part.start >= range.end) continue;
+    if (part.start > cursor) lock(cursor, part.start);
+    if (part.kind === "path") lock(part.start, part.end);
+    else {
       text += part.text;
-      continue;
+      cursor = Math.min(part.end, range.end);
     }
-    flush(part.start);
-    segments.push({
-      kind: "locked",
-      summary: source.slice(part.start, part.end),
-      start: part.start,
-      end: part.end,
-    });
-    cursor = part.end;
   }
-  flush(range.end);
+  if (cursor < range.end) lock(cursor, range.end);
+  segments.push({ kind: "text", text: read(text), start, end: range.end });
   return segments;
 };
 
@@ -279,10 +294,9 @@ interface WhatsAppParts {
 const whatsappParts = (source: string, file: string): WhatsAppParts | undefined => {
   const elements = (nodes: readonly HtmlNode[]) =>
     nodes.filter((node): node is HtmlElement => node.kind === "element");
-  const root = elements(parseHtml(file, source).children).find(
-    (element) => element.tag === "wa-template",
-  );
-  if (root === undefined) return undefined;
+  const { children, damage } = parseHtml(file, source);
+  const root = elements(children).find((element) => element.tag === "wa-template");
+  if (root === undefined || damage.length > 0) return undefined;
   const parts = elements(root.children);
   const kinds = Object.keys(BUTTON_TAGS) as readonly WhatsAppButtonKind[];
   return {
@@ -318,14 +332,32 @@ const elementSegments = (
   const segments = segmentsOf(source, partsOf(element), range, (text) =>
     lines ? text.replace(/[ \t]*\n[ \t]*/g, "\n") : text.replace(/\s+/g, " "),
   );
-  // The outer segments hold the layout whitespace the message drops.
-  return segments.map((segment, index) => {
-    if (segment.kind !== "text") return segment;
-    let { text } = segment;
-    if (index === 0) text = text.trimStart();
-    if (index === segments.length - 1) text = text.trimEnd();
-    return { ...segment, text };
-  });
+  return trimEdge(source, trimEdge(source, segments, "start"), "end");
+};
+
+/**
+ * Leave the layout whitespace at one end of the text, which the message drops, out of the segment
+ * there. A comment shows nothing, so the text behind it is at that end too.
+ */
+const trimEdge = (
+  source: string,
+  segments: readonly ChannelSegment[],
+  edge: "start" | "end",
+): readonly ChannelSegment[] => {
+  const trimmed = [...segments];
+  const step = edge === "start" ? 1 : -1;
+  for (let at = edge === "start" ? 0 : segments.length - 1; ; at += 2 * step) {
+    const segment = trimmed[at];
+    if (segment?.kind !== "text") return trimmed;
+    const raw = source.slice(segment.start, segment.end);
+    const text = edge === "start" ? segment.text.trimStart() : segment.text.trimEnd();
+    trimmed[at] =
+      edge === "start"
+        ? { ...segment, text, start: segment.end - raw.trimStart().length }
+        : { ...segment, text, end: segment.start + raw.trimEnd().length };
+    const next = trimmed[at + step];
+    if (text !== "" || next?.kind !== "locked" || !next.summary.startsWith("<!--")) return trimmed;
+  }
 };
 
 const attributeOf = (element: HtmlElement, name: string): HtmlAttribute | undefined =>
@@ -388,7 +420,8 @@ const writeText = (
 
 const buttonMarkup = (
   kind: WhatsAppButtonKind,
-  text: string,
+  /** The label as HTML source. */
+  label: string,
   values: { readonly url?: string; readonly phone?: string } = {},
 ): string => {
   const attribute =
@@ -397,7 +430,7 @@ const buttonMarkup = (
       : kind === "phone"
         ? ` number="${encodeAttribute(values.phone ?? PLACEHOLDER_PHONE, '"')}"`
         : "";
-  return `<${BUTTON_TAGS[kind]}${attribute}>${encodeText(text)}</${BUTTON_TAGS[kind]}>`;
+  return `<${BUTTON_TAGS[kind]}${attribute}>${label}</${BUTTON_TAGS[kind]}>`;
 };
 
 /** Add an element on its own line, indented like the one beside it. */
@@ -444,7 +477,10 @@ const buttonRow = (
     : { kind: "locked", summary: source.slice(element.start, element.end) };
 };
 
-/** The form model of a `whatsapp.html`, or undefined when it has no template to edit. */
+/**
+ * The form model of a `whatsapp.html`, or undefined when it has no template to edit or is too
+ * malformed to read whole.
+ */
 export const readHtmlWhatsApp = (source: string, file: string): WhatsAppChannelForm | undefined => {
   const parts = whatsappParts(source, file);
   const body = parts?.find("wa-body");
@@ -480,7 +516,7 @@ export const editHtmlWhatsApp = (
   const parts = whatsappParts(source, file);
   const body = parts?.find("wa-body");
   if (parts === undefined || body === undefined)
-    return refuse("The WhatsApp template is not editable here.");
+    return refuse(damageIn(source, file) ?? "The WhatsApp template is not editable here.");
   switch (edit.kind) {
     case "attribute":
       if (
@@ -527,14 +563,16 @@ export const editHtmlWhatsApp = (
         edit.name === "url" ? "href" : "number",
         edit.value,
       );
-    case "buttonType":
+    case "buttonType": {
+      const { openEnd, contentEnd } = target.element;
       return replace(
         source,
         target.element,
-        buttonMarkup(edit.type, row.text, {
+        buttonMarkup(edit.type, source.slice(openEnd, contentEnd ?? openEnd), {
           ...(row.url.kind === "literal" ? { url: row.url.value } : {}),
           ...(row.phone.kind === "literal" ? { phone: row.phone.value } : {}),
         }),
       );
+    }
   }
 };

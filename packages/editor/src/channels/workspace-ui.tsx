@@ -119,11 +119,11 @@ export function LockedRegion({ summary }: { readonly summary: string }) {
   );
 }
 
-/** A locked expression shown inline, where a full {@link LockedRegion} would crowd the row. */
+/** Locked source, such as an expression or a comment, shown inline, where a full {@link LockedRegion} would crowd the row. */
 export function LockedChip({ summary }: { readonly summary: string }) {
   return (
     <span
-      title="Locked expression. Edit it in Source."
+      title="Locked. Edit it in Source."
       data-testid="channel-workspace.locked-chip"
       className="border-border bg-surface-inset text-muted-foreground inline-flex max-w-full shrink-0 truncate rounded-md border border-dashed px-1.5 py-0.5 font-mono text-[11.5px]"
     >

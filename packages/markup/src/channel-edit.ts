@@ -33,7 +33,7 @@ export interface TextSegment {
   readonly end: number;
 }
 
-/** An expression, conditional or element the form does not edit, kept as authored. */
+/** An expression, conditional, element or HTML comment the form does not edit, kept as authored. */
 export interface LockedSegment {
   readonly kind: "locked";
   /** The authored source, shortened for display. */
@@ -69,7 +69,7 @@ export type WhatsAppButtonRow =
       readonly phone: AttributeState;
     }
   | {
-      /** A conditional, or a button whose label reads the input. */
+      /** A conditional, or a button whose label holds more than text. */
       readonly kind: "locked";
       readonly summary: string;
     };
