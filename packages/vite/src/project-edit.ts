@@ -108,6 +108,8 @@ export type ProjectEditResult =
 export interface EditOptions {
   /** Check and describe the edit without writing it. */
   readonly dryRun?: boolean | undefined;
+  /** Who is typing. Quick edits of one file under one name are one step to undo. */
+  readonly burst?: string | undefined;
 }
 
 export interface StepOptions extends EditOptions {
@@ -307,6 +309,7 @@ const applyEdit = async (
   options: ProjectOptions,
   edit: ProjectEdit,
   writer: ProjectWriter | undefined,
+  burst?: string,
 ): Promise<ProjectEditResult> => {
   const refuse = (kind: "stale" | "refused", message: string): Refusal =>
     refusal(edit.file, kind, message);
@@ -340,7 +343,7 @@ const applyEdit = async (
   if (writer !== undefined) {
     if (!(await writer.replace(join(root, edit.file), source, change.next)))
       return refuse("stale", `${edit.file} changed while the edit was checked. Read it again.`);
-    await noteEdit(root, { file: edit.file, before: source, after: change.next });
+    await noteEdit(root, { file: edit.file, before: source, after: change.next, burst });
   }
   return {
     ok: true,
@@ -363,11 +366,11 @@ const applyEdit = async (
 export const editProject = async (
   options: ProjectOptions,
   edit: ProjectEdit,
-  { dryRun = false }: EditOptions = {},
+  { dryRun = false, burst }: EditOptions = {},
 ): Promise<ProjectEditResult> => {
   if (dryRun) return applyEdit(options, edit, undefined);
   const done = await withProjectWriter(projectRoot(options), (writer) =>
-    applyEdit(options, edit, writer),
+    applyEdit(options, edit, writer, burst),
   );
   return done?.value ?? refusal(edit.file, "refused", EDIT_LOCK_BUSY);
 };

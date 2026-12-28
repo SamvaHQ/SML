@@ -255,7 +255,7 @@ const projectApi = (id: string, clientId: string): ProjectApi => {
   const send = (body: unknown) => answer<ProjectEditResult>("project", params, body);
   return {
     plan: (edit) => send({ action: "plan", edit: wireEdit(edit) }),
-    apply: (edit) => send({ action: "apply", edit: wireEdit(edit) }),
+    apply: (edit, options) => send({ action: "apply", edit: wireEdit(edit), ...options }),
     undo: (step) => send({ action: "undo", step }),
     redo: (step) => send({ action: "redo", step }),
     history: answer<ProjectHistory>("project", params),

@@ -532,11 +532,253 @@ describe("editing an HTML message where it is written", () => {
     ]);
   });
 
+  describe("through its markup", () => {
+    const HEADING = "Your parcel is ready";
+    const REPLY = "Reply to this email.";
+
+    const opened = async (label: string) => {
+      const mount = await mounted();
+      const { editor, view, select } = mount;
+      const writer = vi.spyOn(editor.host.writer, "save");
+      select(label);
+      fireEvent.click(await view.findByTestId("message-inspector.appearance"));
+      const field = () => view.getByTestId(/^design-properties\.text\./) as HTMLInputElement;
+      const write = (text: string) => {
+        fireEvent.change(field(), { target: { value: text } });
+        fireEvent.blur(field());
+      };
+      const review = (html: string) => {
+        fireEvent.change(view.getByTestId("source.insert"), { target: { value: html } });
+        fireEvent.click(view.getByTestId("source.review-insert"));
+      };
+      const use = () => view.getByTestId("source.apply-structure") as HTMLButtonElement;
+      return { ...mount, writer, field, write, review, use };
+    };
+
+    it("changes its own file by the project's edit, at the revision on screen", async () => {
+      const { editor, state, write, writer } = await opened(HEADING);
+      const before = { ...editor.files };
+      const { rev } = state().doc!;
+      write("Come and get it");
+      await waitFor(() => expect(has(state(), "Come and get it")).toBe(true));
+      expect(editor.files).toEqual({
+        ...before,
+        [PARCEL]: before[PARCEL]!.replace(HEADING, "Come and get it"),
+      });
+      expect(editor.applied).toMatchObject([
+        { template: "parcel-email", revision: rev, file: PARCEL },
+      ]);
+      expect(writer).not.toHaveBeenCalled();
+    });
+
+    it("changes a shared part, says who else reads it, and undoes it", async () => {
+      const { editor, view, state, write, writer } = await opened(REPLY);
+      const before = { ...editor.files };
+      expect(view.getByTestId("source.partial-warning").textContent).toContain(
+        "Shared by 2 messages: Parcel email and Notice email.",
+      );
+      write("Write to us.");
+      await waitFor(() => expect(has(state(), "Write to us.")).toBe(true));
+      expect(editor.files).toEqual({
+        ...before,
+        [FRAME]: before[FRAME]!.replace(REPLY, "Write to us."),
+      });
+      expect(view.getByTestId("editor.notice").textContent).toBe(
+        `Saved ${FRAME}. 2 messages changed.`,
+      );
+      const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
+      await waitFor(() => expect(undo.disabled).toBe(false));
+      fireEvent.click(undo);
+      await waitFor(() => expect(has(state(), REPLY)).toBe(true));
+      expect(editor.files).toEqual(before);
+      expect(writer).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["its own file", HEADING],
+      ["a shared part", REPLY],
+    ])(
+      "writes nothing the project refuses in %s, and keeps what was typed",
+      async (_name, label) => {
+        const { editor, view, state, field, write } = await opened(label);
+        const before = { ...editor.files };
+        editor.rules.refuses = (text) =>
+          text.includes("pale") ? "The words are too pale to read." : undefined;
+        write("A pale line");
+        await waitFor(() =>
+          expect(view.getByTestId("source.edit-error").textContent).toBe(
+            "The words are too pale to read.",
+          ),
+        );
+        expect(editor.files).toEqual(before);
+        expect(state().doc!.origin.authoredSource).toBe(before[PARCEL]);
+        expect(field().value).toBe("A pale line");
+        expect(state().actions.unsaved()).toBe(true);
+        write("A dark line");
+        await waitFor(() => expect(has(state(), "A dark line")).toBe(true));
+        expect(view.queryByTestId("source.edit-error")).toBeNull();
+      },
+    );
+
+    it("asks the project about a block before it offers to use it", async () => {
+      const { editor, view, state, review, use } = await opened(REPLY);
+      editor.rules.refuses = (text) => (text.includes("pale") ? "Too pale to read." : undefined);
+      review("<b> pale</b>");
+      expect(use().disabled).toBe(true);
+      await waitFor(() =>
+        expect(view.getByTestId("message-value.refusal").textContent).toBe("Too pale to read."),
+      );
+      expect(use().disabled).toBe(true);
+      review("<b> Cheers</b>");
+      await waitFor(() =>
+        expect(view.getByTestId("message-value.reach").textContent).toBe(
+          "Changes 2 messages: Parcel email, Notice email.",
+        ),
+      );
+      expect(editor.applied).toEqual([]);
+      fireEvent.click(use());
+      await waitFor(() => expect(has(state(), "Cheers")).toBe(true));
+      expect(editor.files[FRAME]).toContain(`${REPLY}<b> Cheers</b>`);
+    });
+
+    it("refuses a reviewed change once a file it was read with moved on", async () => {
+      const { editor, view, review, use } = await opened(REPLY);
+      review("<b> Cheers</b>");
+      await waitFor(() => expect(use().disabled).toBe(false));
+      // Nothing has told the editor yet.
+      editor.files[USUAL] = editor.files[USUAL]!.replace('"Mina"', '"Mina Rao"');
+      const before = { ...editor.files };
+      fireEvent.click(use());
+      await waitFor(() =>
+        expect(view.getByTestId("source.edit-error").textContent).toContain("files changed"),
+      );
+      expect(editor.files).toEqual(before);
+    });
+
+    it("duplicates a block from the style toolbar by the project's edit", async () => {
+      const { editor, view, state, writer } = await opened(HEADING);
+      act(() => state().actions.setCanvasMode("design"));
+      const duplicate = () => view.getByTestId("design-toolbar.duplicate") as HTMLButtonElement;
+      editor.rules.refuses = () => "Once is enough.";
+      fireEvent.click(await view.findByTestId("design-toolbar.duplicate"));
+      await waitFor(() =>
+        expect(view.getByTestId("editor.notice").textContent).toBe("Once is enough."),
+      );
+      expect(editor.files[PARCEL]!.split(HEADING)).toHaveLength(2);
+      editor.rules.refuses = () => undefined;
+      fireEvent.click(duplicate());
+      await waitFor(() => expect(editor.files[PARCEL]!.split(HEADING)).toHaveLength(3));
+      expect(writer).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("as its text is typed in a form", () => {
+    const pale = (text: string) => (text.includes("pale") ? "Too pale to read." : undefined);
+
+    const typing = async () => {
+      const mount = await mounted();
+      const { editor, state } = mount;
+      const writer = vi.spyOn(editor.host.writer, "save");
+      const shown = () => /<h1>(.*)<\/h1>/.exec(state().doc!.origin.authoredSource)![1]!;
+      /** What a channel's form asks for as its field comes to hold `text`. */
+      const typed = (text: string) =>
+        act(() => {
+          const { doc, actions } = state();
+          const source = doc!.origin.authoredSource;
+          const before = shown();
+          const start = source.indexOf(`<h1>${before}`) + "<h1>".length;
+          actions.applySourceEdit({
+            revision: doc!.rev,
+            source,
+            edits: [{ start, end: start + before.length, before, after: text }],
+            coalesceKey: "body-1",
+          });
+        });
+      return { ...mount, writer, typed, shown };
+    };
+
+    it("loses no character while the project makes the edits before it", async () => {
+      const { editor, state, typed, shown, writer } = await typing();
+      const text = "Come and get your parcel";
+      for (const length of Array.from(text, (_, at) => at + 1)) {
+        typed(text.slice(0, length));
+        expect(shown()).toBe(text.slice(0, length));
+        // oxlint-disable-next-line no-await-in-loop -- a pause now and then, as in typing, lets a save start
+        await act(() => new Promise((resolve) => setTimeout(resolve, length % 8 === 0 ? 320 : 5)));
+      }
+      await waitFor(() => expect(editor.files[PARCEL]).toContain(`<h1>${text}</h1>`));
+      await waitFor(() => expect(state().pendingAuthoredSource).toBeNull());
+      expect(shown()).toBe(text);
+      expect(editor.typed.length).toBeGreaterThan(1);
+      expect(editor.typed).toEqual(editor.applied);
+      expect(writer).not.toHaveBeenCalled();
+      expect(state().conflict).toBe(false);
+    });
+
+    it("keeps refused text on screen, unsaved, and saves it once it is mended", async () => {
+      const { editor, view, state, typed, shown } = await typing();
+      const before = editor.files[PARCEL];
+      editor.rules.refuses = pale;
+      typed("A pale line");
+      await waitFor(() => expect(state().storageError).toBe("Too pale to read."));
+      expect(shown()).toBe("A pale line");
+      expect(editor.files[PARCEL]).toBe(before);
+      expect(state().actions.unsaved()).toBe(true);
+      expect(view.getByTestId("storage.retry")).toBeDefined();
+      typed("A dark line");
+      await waitFor(() => expect(editor.files[PARCEL]).toContain("<h1>A dark line</h1>"));
+      await waitFor(() => expect(state().storageError).toBeNull());
+      await waitFor(() => expect(state().actions.unsaved()).toBe(false));
+    });
+
+    it("saves the newest text when the project refuses what was typed before it", async () => {
+      const { editor, state, typed } = await typing();
+      editor.rules.refuses = pale;
+      typed("A pale line");
+      await waitFor(() => expect(editor.applied).toHaveLength(1), { interval: 1 });
+      typed("A dark line");
+      await waitFor(() => expect(editor.files[PARCEL]).toContain("<h1>A dark line</h1>"));
+      await waitFor(() => expect(state().storageError).toBeNull());
+    });
+
+    it("settles when refused text goes back to what the file says", async () => {
+      const { editor, state, typed, shown } = await typing();
+      const before = shown();
+      editor.rules.refuses = pale;
+      typed("A pale line");
+      await waitFor(() => expect(state().storageError).not.toBeNull());
+      typed(before);
+      await waitFor(() => expect(state().storageError).toBeNull());
+      expect(state().pendingAuthoredSource).toBeNull();
+      expect(editor.applied).toHaveLength(1);
+      expect(state().actions.unsaved()).toBe(false);
+    });
+
+    it("mends an entry that does not compile the way Source writes it", async () => {
+      const { editor, state, typed, writer } = await typing();
+      const broken = editor.files[PARCEL]!.replace("{{ customer }}", "{{ customer. }}");
+      await act(() => editor.change(PARCEL, broken));
+      expect(state().doc!.preview.status).toBe("stale");
+      typed("Still here");
+      await waitFor(() => expect(editor.files[PARCEL]).toContain("<h1>Still here</h1>"));
+      expect(writer).toHaveBeenCalledOnce();
+      expect(editor.applied).toEqual([]);
+    });
+  });
+
   it("edits only through the source when the host has no project", async () => {
-    const { view, state, select } = await mounted({ project: false });
-    select("Open parcel");
+    const { editor, view, state, select } = await mounted({ project: false });
+    select("Your parcel is ready");
     expect(state().projectHistory).toBeNull();
     expect(view.queryByTestId("message-value.save")).toBeNull();
+    const before = editor.files[PARCEL]!;
+    const field = view.getByTestId(/^design-properties\.text\./);
+    fireEvent.change(field, { target: { value: "Come and get it" } });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(editor.files[PARCEL]).toBe(before.replace("Your parcel is ready", "Come and get it")),
+    );
+    expect(editor.applied).toEqual([]);
   });
 });
 

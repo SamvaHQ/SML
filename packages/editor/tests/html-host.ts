@@ -91,6 +91,10 @@ export interface HtmlProjectEditor {
   readonly files: Record<string, string>;
   /** Every edit the editor asked the project to make, in order. */
   readonly applied: ProjectEdit[];
+  /** Those of them it said were being typed. */
+  readonly typed: ProjectEdit[];
+  /** What only the examples show wrong, which the source alone does not say. */
+  readonly rules: { refuses: (text: string) => string | undefined };
   /** Change a file from outside the editor and tell it. */
   readonly change: (file: string, text: string) => Promise<void>;
   /** Edit another message with the project's tools, which this message has no reason to hear of. */
@@ -117,6 +121,8 @@ export const htmlProjectEditor = async (
 ): Promise<HtmlProjectEditor> => {
   const files: Record<string, string> = { ...BASE };
   const applied: ProjectEdit[] = [];
+  const typed: ProjectEdit[] = [];
+  const rules: HtmlProjectEditor["rules"] = { refuses: () => undefined };
   const undo: Array<{ id: string; file: string; before: string; after: string }> = [];
   let steps = 0;
   const redo: typeof undo = [];
@@ -194,6 +200,8 @@ export const htmlProjectEditor = async (
   /** What each message shows before and after a file changes, or why it cannot. */
   const outcome = async (file: string, after: string): Promise<ProjectEditResult> => {
     const { message } = await read();
+    const refused = rules.refuses(after);
+    if (refused !== undefined) return refusal("refused", refused);
     const next = { ...files, [file]: after };
     const templates = [];
     for (const id of message?.readers[file] ?? []) {
@@ -254,8 +262,9 @@ export const htmlProjectEditor = async (
       const text = await edited(edit);
       return typeof text === "string" ? outcome(edit.file, text) : text;
     },
-    apply: async (edit) => {
+    apply: async (edit, given) => {
       applied.push(edit);
+      if (given?.typing === true) typed.push(edit);
       const text = await edited(edit);
       if (typeof text !== "string") return text;
       const result = await outcome(edit.file, text);
@@ -312,6 +321,8 @@ export const htmlProjectEditor = async (
   return {
     files,
     applied,
+    typed,
+    rules,
     change: async (file, text) => {
       files[file] = text;
       await announce("external");

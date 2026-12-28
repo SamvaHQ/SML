@@ -132,6 +132,40 @@ test("a button's call takes no classes, and its label still does change", async 
   expect(await read(BUTTON)).toBe(before.button);
 });
 
+test("a look its messages cannot carry is written nowhere, and words are, in the message or a shared part", async ({
+  page,
+}) => {
+  const files = async () => ({ [EMAIL]: await read(EMAIL), [SHELL]: await read(SHELL) });
+  const before = await files();
+  const frame = await openMessage(page, EMAIL);
+  for (const [file, words, next] of [
+    [EMAIL, "Your gear is on its way", "Your parcel is on its way"],
+    [SHELL, "Questions? Reply to this email.", "Anything wrong? Write to us."],
+  ] as const) {
+    await frame.getByText(words).click();
+    await showInspector(page);
+    await showMarkup(page);
+    // Words in the page's own background are there to be read, and no client can show them.
+    const classes = page.getByTestId("source.classes");
+    await classes.fill("text-background");
+    await page.getByTestId("source.classes-add").click();
+    await expect(page.getByTestId("source.edit-error")).toContainText("contrast");
+    await expect(classes).toHaveValue("text-background");
+    expect(await files()).toEqual(before);
+    await classes.fill("");
+
+    const text = page.getByTestId(/^design-properties\.text\./);
+    await text.fill(next);
+    await text.press("Enter");
+    await expect(frame.getByText(next)).toBeVisible();
+    await expect(page.getByTestId("editor.notice")).toContainText(`Saved ${file}`);
+    expect(await files()).toEqual({ ...before, [file]: before[file]!.replace(words, next) });
+    await page.getByTestId("topbar.undo").click();
+    await expect(frame.getByText(words)).toBeVisible();
+    expect(await files()).toEqual(before);
+  }
+});
+
 test("content goes only into a component that shows it, and the source view takes any draft", async ({
   page,
 }) => {
@@ -418,6 +452,42 @@ test("WhatsApp and SMS files are edited as text around their placeholders", asyn
     .toBe(whatsapp.replace("Hi {{", "Hello {{"));
   // Its link ends in a value, so the preview reads the message's whole form.
   await expect(page.locator(".samva-editor-workspace").getByText("Track order")).toBeVisible();
+});
+
+test("text typed in a form is all kept while it saves, and refused text is out of the file until it is mended", async ({
+  page,
+}) => {
+  const path = "templates/shipped/sms.txt";
+  const start = await read(path);
+  await openMessage(page, path);
+  const body = page.getByTestId("sms-workspace.body-segment.1");
+  await body.press("End");
+  const typed = "from the workshop, packed by hand and ready for the trail, ";
+  await body.pressSequentially(typed, { delay: 30 });
+  await expect(body).toHaveValue(`Fieldwork order ${typed}`);
+  const written = start.replace("Fieldwork order ", `Fieldwork order ${typed}`);
+  await expect.poll(() => read(path)).toBe(written);
+  await expect(body).toBeFocused();
+  // However many saves it took, it is one thing to take back.
+  const undo = page.getByTestId("topbar.undo");
+  await undo.click();
+  await expect.poll(() => read(path)).toBe(start);
+  await expect(undo).toBeDisabled();
+
+  // The words alone fit in a WhatsApp body, and with this example's name and order they do not.
+  const channel = "templates/shipped/whatsapp.html";
+  const whatsapp = await read(channel);
+  await openMessage(page, channel);
+  const greeting = page.getByTestId("whatsapp-workspace.body.1");
+  const long = `${"word ".repeat(198)}Hi `;
+  await greeting.fill(long);
+  await expect(page.getByTestId("storage.retry")).toBeVisible();
+  await expect(page.getByText("Meta allows 1024").first()).toBeVisible();
+  await expect(greeting).toHaveValue(long);
+  expect(await read(channel)).toBe(whatsapp);
+  await greeting.fill("Hello ");
+  await expect.poll(() => read(channel)).toBe(whatsapp.replace("Hi {{", "Hello {{"));
+  await expect(page.getByTestId("storage.retry")).toHaveCount(0);
 });
 
 test("a WhatsApp comment outlives an edit beside it, and a file that loses text is not edited", async ({

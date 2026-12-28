@@ -197,7 +197,7 @@ const readProjectRequest = (body: unknown): ProjectRequest | undefined => {
     return step === undefined || typeof step === "string" ? { action, step } : undefined;
   if (action !== "plan" && action !== "apply") return undefined;
   const edit = readSourceEdit(body["edit"]) ?? readFileEdit(body["edit"]);
-  return edit === undefined ? undefined : { action, edit };
+  return edit === undefined ? undefined : { action, edit, typing: body["typing"] === true };
 };
 
 const readFileEdit = (value: unknown): ProjectEdit | undefined => {

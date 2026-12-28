@@ -58,7 +58,7 @@ import {
   type ProjectEdits,
   type ProjectNotice,
 } from "./project";
-import { createEditorSpine, type EditorSpine } from "./spine";
+import { createEditorSpine, type EditorSpine, type SourceSave } from "./spine";
 import { correspondingPath } from "./target-map";
 import {
   DOCUMENT_SELECTION,
@@ -1197,6 +1197,7 @@ export const createEditorBundle = (
       enqueueOptions?: {
         readonly coalesceKey?: string | undefined;
         readonly markdownSpan?: boolean | undefined;
+        readonly save?: SourceSave | undefined;
         /** The element-controls edit this write carries; any other write clears the last one. */
         readonly designEdit?: DesignEdit | undefined;
       },
@@ -1216,6 +1217,7 @@ export const createEditorBundle = (
       });
       spine.enqueueAuthoredSource(authoredSource, {
         coalesceKey: enqueueOptions?.coalesceKey ?? "authored-source",
+        save: enqueueOptions?.save,
       });
     };
     const history = (direction: "undo" | "redo"): void => {
@@ -1423,6 +1425,25 @@ export const createEditorBundle = (
           return;
         }
         if (result.source === input.source) return;
+        // The project checks an edit against every message that reads the file, and keeps its
+        // history. An entry that does not compile has no revision to check one against, so it is
+        // mended the way Source writes it.
+        const { message } = state.doc;
+        if (
+          projectEdits !== undefined &&
+          message !== undefined &&
+          (message.trace.revision === state.doc.rev || state.doc.preview.status === "current")
+        ) {
+          if (input.coalesceKey === undefined)
+            void projectEdits.apply({
+              template: message.template,
+              revision: state.doc.rev,
+              file: state.doc.origin.file,
+              replacements: input.edits,
+            });
+          else commitSource(result.source, { save: projectEdits.typed(result.source) });
+          return;
+        }
         const last = state.undoHistory.at(-1);
         set({
           ...(last !== undefined && joinsLastEntry(state, input.coalesceKey)

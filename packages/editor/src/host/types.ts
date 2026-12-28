@@ -642,8 +642,8 @@ export interface MessageComparison {
   /** Null when the earlier message cannot take this example. */
   readonly before: EmailRender | SmsRender | WhatsAppRender | null;
   /**
-   * Empty when a reader would notice nothing. Null when either message cannot show this example,
-   * which says nothing about what changed.
+   * Empty when a reader would notice nothing. Null when either message cannot show this example or
+   * the open source does not compile, which says nothing about what changed.
    */
   readonly changes: ReadonlyArray<MessageChange> | null;
 }
@@ -656,7 +656,14 @@ export interface MessageComparison {
 export interface AsyncProjectApi {
   /** Check an edit and say what it would change, without making it. */
   plan(edit: ProjectEdit): Promise<ProjectEditResult>;
-  apply(edit: ProjectEdit): Promise<ProjectEditResult>;
+  /**
+   * Check an edit and make it. `typing` marks one of a run of quick saves of text the author is
+   * still typing, which a host keeps as one step to undo.
+   */
+  apply(
+    edit: ProjectEdit,
+    options?: { readonly typing?: boolean | undefined },
+  ): Promise<ProjectEditResult>;
   /** Take back one step, or refuse as `stale` when another has taken its place. */
   undo(step: string): Promise<ProjectEditResult>;
   redo(step: string): Promise<ProjectEditResult>;

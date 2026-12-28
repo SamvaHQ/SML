@@ -116,14 +116,17 @@ which messages read each) gets controls made for it:
 
 With the `project` capability those edits are saved where they are written. The editor asks `plan`
 first and shows which messages change, or why the edit is refused; `apply` is bound to the revision
-it was read from. The host keeps the history, so Undo covers every file the message reads, names the
+it was read from. Look, markup and block edits from the element controls and the style toolbar go the
+same way, in the message or a part it shares. Text typed in an SMS or WhatsApp form is applied as it
+is typed, with `{ typing: true }`, so the host can keep the run as one step to undo; text it refuses
+stays in the form, unsaved, until it is mended. The host keeps the history, so Undo covers every file the message reads, names the
 file when it is not the open one, and refuses to step over a newer change. Drafts of message text and
 example values survive a change elsewhere. A change to the same words asks which to keep, and one that
 makes the same change lets the draft go. An image that changed after its replacement was picked, which
 the digests in `message.images` tell, asks too. `earlier` and `compare` put a **Compare** menu above
 the canvas: what changed as a list, then both messages at the same example,
-width and appearance. `changes` is null when either message cannot show the example, and the editor
-then says that what changed is not known. Comparison covers email.
+width and appearance. `changes` is null when either message cannot show the example or the open source
+does not compile, and the editor then says that what changed is not known. Comparison covers email.
 
 While a file the message reads is broken, the host keeps sending the last good render and
 `message` with `preview.status` `"stale"`. The message stays on screen, visual edits wait, and

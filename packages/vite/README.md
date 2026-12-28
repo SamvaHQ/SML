@@ -368,7 +368,8 @@ It writes only when the files are still at that revision, the range still holds 
 template of the project gains an error. `result.templates` lists each template the edit reaches, with
 what each example says differently, and `result.unaffected` the others; otherwise `result.kind` is
 `"stale"` (read the source again) or `"refused"`, with diagnostics. A third argument of
-`{ dryRun: true }` answers without writing. An edit with `content`, the new bytes, in place of
+`{ dryRun: true }` answers without writing, and `{ burst: "<who>" }` makes quick edits of one file under
+one name a single step to undo. An edit with `content`, the new bytes, in place of
 `replacements` replaces an image or a font. `undoProjectEdit` and `redoProjectEdit` are `sml undo`,
 and `compareExports` is `sml compare`.
 

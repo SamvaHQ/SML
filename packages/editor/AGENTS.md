@@ -35,11 +35,11 @@ boundaries—not compiler transforms—provide render isolation.
   in their review, before the change is made. Class names change only where they are literal (`classNameEdit`); a conditional
   `className` is refused, never overwritten.
 - One authored element is one source span, however many times it renders, so an edit changes every
-  rendered copy and the controls say how many. An element written in a partial (an origin outside
-  the entry) is edited only when the host offers `lifecycle`: the controls read the project files
-  through `inspect`, warn that every template using the partial changes, and save through
-  `updateFile`. Without it they are read-only and point at Source. Local undo history covers the
-  entry only.
+  rendered copy and the controls say how many. An element of a TSX template written in a partial
+  (an origin outside the entry) is edited only when the host offers `lifecycle`: the controls read
+  the project files through `inspect`, warn that every template using the partial changes, and
+  save through `updateFile`. Without it they are read-only and point at Source. Local undo history
+  covers the entry only.
 - A visual edit from the inspector or the Design toolbar passes `design` (its label and the
   control that made it) and `target` to `applySourceEdit`. It is an ordinary change on the one
   undo history; its first edit since the last saved version keeps `designBase` for Compare. While
@@ -47,12 +47,17 @@ boundaries—not compiler transforms—provide render isolation.
   origins still point into the held source for that element alone.
 - An HTML message (`doc.message`) is edited through the host's `project` capability, never by
   writing its files another way: `planProjectEdit` before offering Save, `applyProjectEdit` bound
-  to `message.trace.revision`. The host owns that history, so `undoAvailable`/`redoAvailable` read
-  `projectHistory` when there is one and the local stacks otherwise. Text not saved yet lives in
-  `valueDrafts` under the place it is written, with the text it replaces, so it follows its words
-  when others move and a change underneath it is shown, not overwritten. Undo names the step the
-  author was shown. A control that closes the document goes through the `leave` action,
-  and one that holds typed text itself reports it with `useHeldText`, so leaving asks about it.
+  to `message.trace.revision`. `applySourceEdit` sends an edit of the open file there too, so the
+  style toolbar and the SMS and WhatsApp forms follow it, and the element controls ask it about a
+  shared part. Text typed in a form is on screen before it is checked: a refusal keeps it there as
+  unsaved and the next text is tried again. Only Source, where a draft may be wrong for a while,
+  and the mending of an entry that does not compile go through the writer. The host owns that
+  history, so `undoAvailable`/`redoAvailable` read `projectHistory` when there is one and the
+  local stacks otherwise. Text not saved yet lives in `valueDrafts` under the place it is written,
+  with the text it replaces, so it follows its words when others move and a change underneath it
+  is shown, not overwritten. Undo names the step the author was shown. A control that closes the
+  document goes through the `leave` action, and one that holds typed text itself reports it with
+  `useHeldText`, so leaving asks about it.
 - `chrome/message-outline.ts` and `chrome/message-values.ts` are pure: the outline, the inspector
   and the request copied for an agent read the same answers. Say who owns a value and who else reads
   its file there, not in a component.

@@ -366,6 +366,28 @@ describe("an HTML message in the local editor", () => {
     await store.editProject(EMAIL, { action: "redo" }, CLIENT);
     expect(await text(EMAIL)).toContain(">Track it</a>");
   });
+
+  it("takes quick edits of text somebody is typing as one step, and any other as its own", async () => {
+    const { store, text, replace } = await started();
+    const source = await text(EMAIL);
+    for (const [from, to] of [
+      ["Open parcel", "Trac"],
+      ["Trac", "Track it"],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- each edit needs the revision of the last
+      const edit = await replace(EMAIL, `>${from}<`, `>${to}<`);
+      // oxlint-disable-next-line no-await-in-loop
+      const made = await store.editProject(EMAIL, { action: "apply", edit, typing: true }, CLIENT);
+      expect(made?.ok).toBe(true);
+    }
+    const typed = await text(EMAIL);
+    const edit = await replace(EMAIL, ">Track it<", ">See it<");
+    await store.editProject(EMAIL, { action: "apply", edit }, CLIENT);
+    await store.editProject(EMAIL, { action: "undo" }, CLIENT);
+    expect(await text(EMAIL)).toBe(typed);
+    await store.editProject(EMAIL, { action: "undo" }, CLIENT);
+    expect(await text(EMAIL)).toBe(source);
+  });
 });
 
 describe("the project route", () => {

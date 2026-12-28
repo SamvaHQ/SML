@@ -20,10 +20,16 @@ export interface EditorSpine {
    * a save from the old session that resolves late can never touch the new one.
    */
   readonly reload: () => void;
-  /** Queue a canonical TSX file replacement; the render arrives through the self change. */
+  /**
+   * Queue a canonical entry replacement; the render arrives through the self change. `save` stores
+   * it another way than the host's writer does, and fails the way the writer would.
+   */
   readonly enqueueAuthoredSource: (
     authoredSource: string,
-    options?: { readonly coalesceKey?: string | undefined },
+    options?: {
+      readonly coalesceKey?: string | undefined;
+      readonly save?: SourceSave | undefined;
+    },
   ) => void;
   /**
    * Resolves once the persist queue is empty and the last save has acked, so a
@@ -39,6 +45,9 @@ export interface EditorSpine {
   /** Adopt the revision returned by a persisted lifecycle operation and clear any conflict. */
   readonly adoptRev: (rev: RevisionToken) => void;
 }
+
+/** Store the whole entry over the revision last acknowledged, and say which one it has now. */
+export type SourceSave = (baseRev: RevisionToken) => Promise<{ readonly rev: RevisionToken }>;
 
 /** How the store observes the spine. Every callback fires synchronously with spine state settled. */
 export interface SpineCallbacks {
@@ -79,6 +88,7 @@ type QueueItem = {
   readonly kind: "authoredSource";
   readonly authoredSource: string;
   readonly coalesceKey?: string | undefined;
+  readonly save?: SourceSave | undefined;
 };
 
 /**
@@ -174,7 +184,7 @@ export const createEditorSpine = (
         // oxlint-disable-next-line samva/no-try-catch-or-throw -- Async host facade boundary (not Effect domain): `save` is a promise that rejects with the host's DocumentError; any rejection means our optimistic base diverged, which the spine resolves via the conflict/reload path.
         try {
           // oxlint-disable-next-line no-await-in-loop -- Serialization is the point: opaque host revs can't be predicted, so each save must carry the freshest ACKED rev, known only once the prior save returns. Parallelizing would break baseRev ordering.
-          const result = await writer.save(update);
+          const result = await (item.save === undefined ? writer.save(update) : item.save(rev));
           // A reload/dispose happened while this save was in flight: the queue and
           // rev now belong to a new session — leave them alone.
           if (generation !== drainGeneration) return;
@@ -185,6 +195,11 @@ export const createEditorSpine = (
           callbacks.onStorageError(null);
         } catch (error) {
           if (generation !== drainGeneration) return;
+          // What refused this text may not refuse the text typed since, which holds all of it.
+          if (isDocumentUnavailable(error) && item.save !== undefined && queue.length > 1) {
+            queue.shift();
+            continue;
+          }
           // A storage-unavailable rejection (quota / blocked store) is NOT a conflict:
           // the optimistic source is still correct and the host didn't advance. Keep
           // the queue intact, surface the reason, and stop draining until a retry —
@@ -312,6 +327,7 @@ export const createEditorSpine = (
         kind: "authoredSource",
         authoredSource,
         coalesceKey: options?.coalesceKey,
+        save: options?.save,
       };
       const tailIndex = queue.length - 1;
       const tail = queue[tailIndex];

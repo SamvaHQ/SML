@@ -8,12 +8,13 @@ import type {
   MessageComparison,
   RevisionToken,
 } from "@samva/editor/host";
+import { DocumentConflict, DocumentUnavailable } from "@samva/editor/host";
 import { Predicate } from "effect";
 
 import { withoutApplied, type ShownMessage } from "../chrome/message-values";
-import type { EditorSpine } from "./spine";
+import type { EditorSpine, SourceSave } from "./spine";
 import type { EditorState, EditorStore } from "./store";
-import { carryDrafts } from "./value-drafts";
+import { carryDrafts, changedSpan } from "./value-drafts";
 
 // Edits of the HTML project a message belongs to. The host owns their history, because an edit can
 // land in a shared component, the theme, an example or an image, and a reload must not lose the way
@@ -81,7 +82,7 @@ export const stepFile = (state: HistoryState, direction: "undo" | "redo"): strin
 export const countOf = (count: number, one: string): string =>
   `${count} ${count === 1 ? one : `${one}s`}`;
 
-const refusalText = (result: Extract<ProjectEditResult, { readonly ok: false }>): string =>
+export const refusalText = (result: Extract<ProjectEditResult, { readonly ok: false }>): string =>
   result.diagnostics[0]?.message ?? "This change could not be made.";
 
 const DONE = { apply: "Saved", undo: "Undid the last change to", redo: "Made again the change to" };
@@ -121,6 +122,11 @@ export interface ProjectEdits {
   readonly plan: (edit: ProjectEdit) => Promise<ProjectEditResult>;
   /** Make an edit. The draft it saves, when it is one, stands in until the message holds it. */
   readonly apply: (edit: ProjectEdit, draft?: string) => Promise<ProjectEditResult>;
+  /**
+   * Store the open file as somebody types in it. A refusal leaves the text unsaved, as a store that
+   * is full does, and the next text is tried again.
+   */
+  readonly typed: (source: string) => SourceSave;
   readonly step: (direction: "undo" | "redo") => void;
   readonly compareWith: (revision: RevisionToken | null) => void;
   /** Follow the document as it moves: its drafts, its history and what it is compared with. */
@@ -135,6 +141,8 @@ export const createProjectEdits = (
   let noticeId = 0;
   let historyRequest = 0;
   let compareRequest = 0;
+  /** The open file as the last typed save left it, until the message that follows it arrives. */
+  let stored: { readonly rev: RevisionToken; readonly source: string } | undefined;
 
   /** Compare with one earlier state. The document or example moving on asks again. */
   const compare = (revision: RevisionToken): void => {
@@ -234,6 +242,36 @@ export const createProjectEdits = (
       else next.set(draft, { ...saved, saved: true });
       store.setState({ valueDrafts: next });
       return result;
+    },
+    typed: (source) => async (baseRev) => {
+      const { doc } = store.getState();
+      if (doc?.message === undefined)
+        return Promise.reject(
+          new DocumentUnavailable({ reason: "There is no message to change." }),
+        );
+      const { file } = doc.origin;
+      const { template, files, trace } = doc.message;
+      const before = stored?.rev === baseRev ? stored.source : (files[file] ?? "");
+      if (before === source) {
+        // Nothing changes, so no message will follow to say that this text has landed.
+        if (trace.revision === baseRev)
+          store.setState((state) =>
+            state.pendingAuthoredSource === source ? { pendingAuthoredSource: null } : state,
+          );
+        return { rev: baseRev };
+      }
+      const result = await api.apply(
+        { template, revision: baseRev, file, replacements: [changedSpan(before, source)] },
+        { typing: true },
+      );
+      if (!result.ok)
+        return Promise.reject(
+          result.kind === "stale"
+            ? new DocumentConflict({ expectedRev: baseRev, actualRev: trace.revision })
+            : new DocumentUnavailable({ reason: refusalText(result) }),
+        );
+      stored = { rev: result.rev, source };
+      return { rev: result.rev };
     },
     step: (direction) => {
       const state = store.getState();

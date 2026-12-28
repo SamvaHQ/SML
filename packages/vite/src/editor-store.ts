@@ -769,7 +769,12 @@ export class EditorFileStore {
   async editProject(
     id: string,
     request:
-      | { readonly action: "plan" | "apply"; readonly edit: ProjectEdit }
+      | {
+          readonly action: "plan" | "apply";
+          readonly edit: ProjectEdit;
+          /** One of a run of quick saves of text somebody is typing. */
+          readonly typing?: boolean | undefined;
+        }
       | { readonly action: "undo" | "redo"; readonly step?: string | undefined },
     client?: string,
   ): Promise<(ProjectEditResult & { readonly rev: string }) | undefined> {
@@ -777,7 +782,10 @@ export class EditorFileStore {
     return this.serialize(async () => {
       if (!this.entries.has(id)) return undefined;
       const result = await ("edit" in request
-        ? editProject(this.projectOptions, request.edit, { dryRun: request.action === "plan" })
+        ? editProject(this.projectOptions, request.edit, {
+            dryRun: request.action === "plan",
+            burst: request.typing === true ? client : undefined,
+          })
         : request.action === "undo"
           ? undoProjectEdit(this.projectOptions, { step: request.step })
           : redoProjectEdit(this.projectOptions, { step: request.step }));
