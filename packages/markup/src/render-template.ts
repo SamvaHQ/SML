@@ -208,6 +208,8 @@ interface Ctx {
   /** The row each enclosing loop is on. */
   readonly rows: number[];
   iterations: number;
+  /** A condition is being tested: it decides what is shown, and shows nothing itself. */
+  testing: boolean;
   fmt: Fmt | undefined;
   /** The channel's rendered preheader, consumed by the first `{preheader:true}` marker. */
   preheader: string | undefined;
@@ -301,16 +303,25 @@ const missingField = (ctx: Ctx, path: string): string | undefined => {
   return undefined;
 };
 
-/** Read a bound path to show it, refusing an input that lacks a field the schema requires. */
+/**
+ * Read a bound path. One read to be shown refuses an input that lacks a field the schema requires;
+ * a condition may ask about any field.
+ */
 const readBound = (ctx: Ctx, scope: Scope, bind: unknown): unknown => {
   const value = resolvePath(ctx, scope, bind);
-  if ((value !== undefined && value !== null) || typeof bind !== "string") return value;
+  if (ctx.testing || (value !== undefined && value !== null) || typeof bind !== "string")
+    return value;
   const path = inputPath(scope, bind);
   const missing = path === undefined ? undefined : missingField(ctx, path);
   if (missing !== undefined && !ctx.diagnostics.some((item) => item.path === missing))
     report(ctx, "missing-input", `The input has no ${missing}, which this message shows.`, missing);
   return value;
 };
+
+/** Whether a value is empty because of a field already reported missing, rather than malformed. */
+const unsent = (ctx: Ctx, value: unknown): boolean =>
+  (value === undefined || value === null || value === "") &&
+  ctx.diagnostics.some((item) => item.code === "missing-input");
 
 // ── Values ────────────────────────────────────────────────────────────────────
 
@@ -417,7 +428,9 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
     return evalArgs(ctx, scope, node.concat, depth).map(textOf).join("");
   }
   if (has(node, "format")) {
-    return applyFormat(ctx, node.format, evalArgs(ctx, scope, node.args, depth));
+    const args = evalArgs(ctx, scope, node.args, depth);
+    if (args.some((arg) => unsent(ctx, arg))) return undefined;
+    return applyFormat(ctx, node.format, args);
   }
   if (has(node, "if")) {
     return evalPredicate(ctx, scope, node.if as CompiledPredicate, depth + 1)
@@ -426,6 +439,7 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
   }
   if (has(node, "op")) {
     const [left, right] = evalArgs(ctx, scope, node.args, depth);
+    if (unsent(ctx, left) || unsent(ctx, right)) return undefined;
     return arithmetic(
       node.op as CompiledArithmetic,
       finiteNumber(left, "An arithmetic operand"),
@@ -434,12 +448,14 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
   }
   if (has(node, "count")) {
     const items = evalValue(ctx, scope, node.count as CompiledValue, depth + 1);
+    if (unsent(ctx, items)) return undefined;
     if (!Array.isArray(items)) return invalid("count applies to an array.");
     return selectItems(ctx, scope, items, String(node.as), node.where as CompiledPredicate, depth)
       .length;
   }
   if (has(node, "length")) {
     const measured = evalValue(ctx, scope, node.length as CompiledValue, depth + 1);
+    if (unsent(ctx, measured)) return undefined;
     return typeof measured === "string" || Array.isArray(measured)
       ? measured.length
       : invalid("length applies to a string or an array.");
@@ -448,6 +464,19 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
 };
 
 const evalPredicate = (
+  ctx: Ctx,
+  scope: Scope,
+  predicate: CompiledPredicate,
+  depth: number,
+): boolean => {
+  const { testing } = ctx;
+  ctx.testing = true;
+  const holds = testPredicate(ctx, scope, predicate, depth);
+  ctx.testing = testing;
+  return holds;
+};
+
+const testPredicate = (
   ctx: Ctx,
   scope: Scope,
   predicate: CompiledPredicate,
@@ -952,9 +981,7 @@ const evalEach = (
 ): void => {
   const source = evalValue(ctx, scope, node.each, depth + 1);
   if (!Array.isArray(source)) {
-    // A list the input left out is already reported by its path.
-    if (source === undefined && ctx.diagnostics.some((item) => item.code === "missing-input"))
-      return;
+    if (unsent(ctx, source)) return;
     invalid("each needs an array.");
   }
   // A filtered or grouped row is not at the index the loop counts.
@@ -1354,6 +1381,7 @@ const createContext = (
     schema: template.schema,
     rows: [],
     iterations: 0,
+    testing: false,
     fmt: undefined,
     preheader: undefined,
     markerUsed: false,
@@ -1640,7 +1668,8 @@ const resolveButtons = (
         break;
       case "url": {
         const url = value(node.url);
-        if (!isSafeUrl(url)) invalid("A button URL must be an absolute https URL.");
+        if (!isSafeUrl(url) && !unsent(ctx, url))
+          invalid("A button URL must be an absolute https URL.");
         out.push({ type: "url", text: value(node.text), url });
         break;
       }
@@ -1679,7 +1708,12 @@ const renderWhatsApp = (
     whatsapp.header === undefined
       ? undefined
       : { type: whatsapp.header.type, text: plainText(ctx, whatsapp.header.content) };
-  if (header !== undefined && header.type !== "text" && !isSafeUrl(header.text))
+  if (
+    header !== undefined &&
+    header.type !== "text" &&
+    !isSafeUrl(header.text) &&
+    !unsent(ctx, header.text)
+  )
     invalid("A media header URL must be an absolute https URL.");
   const body = plainText(ctx, whatsapp.body);
   const footer = whatsapp.footer === undefined ? undefined : plainText(ctx, whatsapp.footer);
