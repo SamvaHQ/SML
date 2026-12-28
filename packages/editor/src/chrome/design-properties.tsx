@@ -343,9 +343,7 @@ export function DesignProperties({
   const isImage = tag === "img" || tag === "Image";
   const className = target.properties.find((field) => field.name === "className");
   const classesEditable =
-    !target.hasSpread &&
-    (className === undefined ||
-      (className.kind === "literal" && className.literalType === "string"));
+    !target.hasSpread && classNameEdit(source, target, { kind: "add", tokens: "x" }).ok;
   const tokens = plain(classTokens(className?.kind === "literal" ? className.value : ""));
   const allTokens = classTokens(className?.kind === "literal" ? className.value : "");
   const colorNames = new Set(colors.map((color) => color.name));

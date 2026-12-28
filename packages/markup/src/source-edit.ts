@@ -705,13 +705,18 @@ export type ClassNameOperation =
   | { readonly kind: "add"; readonly tokens: string }
   | { readonly kind: "remove"; readonly tokens: string };
 
+/** An HTML component's call. It takes only the props its own file reads, which is not at hand here. */
+const isComponentCall = (element: SourceElement): boolean =>
+  element.language === "html" && element.tag.includes("-");
+
 const tokens = (value: string): readonly string[] =>
   value.split(/\s+/).filter((item) => item !== "");
 
 /**
  * Edit an element's class list where it is written. A literal `className` is replaced, extended or
  * trimmed in place; a missing one is added; one that is a condition or any other expression is
- * refused, because rewriting it would discard the choice the author encoded.
+ * refused, because rewriting it would discard the choice the author encoded. An HTML component's
+ * call is styled in the component's file, so a list is not added there either.
  */
 export const classNameEdit = (
   source: string,
@@ -736,6 +741,11 @@ export const classNameEdit = (
     if (operation.kind === "remove") return { ok: true, edits: [] };
     const value = next([]);
     if (value === "") return { ok: true, edits: [] };
+    if (isComponentCall(element))
+      return {
+        ok: false,
+        reason: `<${element.tag}> is a component, so its styles are written in components/${element.tag}.html. Add classes there.`,
+      };
     return {
       ok: true,
       edits: [

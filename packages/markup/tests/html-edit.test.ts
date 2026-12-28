@@ -255,6 +255,25 @@ describe("text beside comments, entities and quotes", () => {
 });
 
 describe("class edits", () => {
+  it("adds none to a component's call, which only reads the props its file names", () => {
+    const call = elementAt(SOURCE, "<x-dish");
+    for (const operation of [
+      { kind: "add", tokens: "font-bold" },
+      { kind: "set", value: "font-bold" },
+    ] as const)
+      expect(classNameEdit(SOURCE, call, operation)).toEqual({
+        ok: false,
+        reason: expect.stringContaining("components/x-dish.html"),
+      });
+    expect(classNameEdit(SOURCE, call, { kind: "remove", tokens: "font-bold" })).toEqual({
+      ok: true,
+      edits: [],
+    });
+    // A prop the component does read is still edited at the call.
+    const label = literalReplacement(SOURCE, fieldOf(call, "label"), "Broth")!;
+    expect(applied(SOURCE, [label])).toBe(SOURCE.replace('"Soup"', '"Broth"'));
+  });
+
   it("rewrites a written class list in place", () => {
     const heading = elementAt(SOURCE, "<h1");
     const result = classNameEdit(SOURCE, heading, { kind: "add", tokens: "font-bold" });
