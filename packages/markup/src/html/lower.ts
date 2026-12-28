@@ -617,7 +617,7 @@ export class HtmlLowerer {
           ? "Remove it and keep its content."
           : tag === "style"
             ? 'Move the rules to theme.css, or to a stylesheet named by <link rel="stylesheet" href="./styles.css">.'
-            : "Use an element such as div, p, h1, a, img or table.",
+            : `Use an element such as div, p, h1, a, img or table. A component's name has a hyphen, as in components/my-${tag}.html.`,
       );
       return [];
     }

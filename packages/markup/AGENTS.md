@@ -51,6 +51,11 @@ Tooling entries are what a host (Vite, the CLI, the editor, the API, the templat
   compiled and rendered as a template that imports the brand. It imports no
   Vite, esbuild, Node builtins or caniemail, so it runs in Node, Bun, Workers and the browser
   (`tests/browser-entries.test.ts` loads it without `process`).
+  An entry named `email.html`, `whatsapp.html` or `sms.txt` is read as HTML or text instead of TSX
+  (README, "HTML and text entries") and compiles to the same compiled template. The result then also
+  carries `trace` (`TemplateTrace`): the file, range and component invocations behind each node and
+  value, and the `revision` of the files read. `readHtmlEntry` says what an entry's path names;
+  `checkInput(template, trace, input)` reports what an input lacks, at the place that needs it.
 - `@samva/markup/markdown` — `parseIssue(source, file)` reads typed YAML frontmatter and static
   Markdown/SML component tags into semantic nodes with exact source ranges; `compileIssue` inserts
   them into an email-only TSX layout (default `layout.tsx`) at one `IssueContent` directive imported
