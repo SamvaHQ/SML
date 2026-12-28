@@ -218,7 +218,8 @@ const lines = (text: string): readonly string[] =>
     .map((line) => line.trim())
     .filter((line) => line !== "");
 
-const linkLine = ({ text, href }: MessageLink): string => `${text} → ${href}`;
+/** A link as the plain-text version of an email writes it. */
+const linkLine = ({ text, href }: MessageLink): string => `${text} (${href})`;
 const imageLine = ({ src, alt }: MessageImage): string => (alt === "" ? src : `${src} (${alt})`);
 
 /** Every difference between two renders, words first. Empty when they are the same bytes. */
@@ -234,11 +235,15 @@ export const compareContent = (
     return [];
   const single = (part: "subject" | "preheader"): readonly MessageChange[] =>
     before[part] === after[part] ? [] : [{ part, before: before[part], after: after[part] }];
+  const links = listChanges("link", before.links.map(linkLine), after.links.map(linkLine));
   const changes = [
     ...single("subject"),
     ...single("preheader"),
-    ...listChanges("text", lines(before.text), lines(after.text)),
-    ...listChanges("link", before.links.map(linkLine), after.links.map(linkLine)),
+    // A button is a line of the text too; it is one change, so the link says it.
+    ...listChanges("text", lines(before.text), lines(after.text)).filter(
+      (text) => !links.some((link) => link.before === text.before && link.after === text.after),
+    ),
+    ...links,
     ...listChanges("image", before.images.map(imageLine), after.images.map(imageLine)),
   ];
   return changes.length > 0 ? changes : [{ part: "appearance" }];

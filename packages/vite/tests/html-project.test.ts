@@ -197,14 +197,9 @@ describe("editProject", () => {
               name: "usual",
               changes: [
                 {
-                  part: "text",
+                  part: "link",
                   before: "Open parcel (https://example.com/p/1)",
                   after: "See parcel (https://example.com/p/1)",
-                },
-                {
-                  part: "link",
-                  before: "Open parcel → https://example.com/p/1",
-                  after: "See parcel → https://example.com/p/1",
                 },
               ],
             },
@@ -315,26 +310,24 @@ describe("the editor's documents of an HTML project", () => {
     expect(html?.replaceAll(/ data-samva-instance="[^"]*"/g, "")).toBe(plain);
   });
 
-  it("sends an email the components it uses as they are now, and nothing else", async () => {
+  it("sends a message the files it reads as they are now, and no other", async () => {
     const shell = "components/plain-shell.html";
     const unused = { "components/spare-note.html": "<p>Spare</p>\n" };
     const root = await tempProject(htmlProject(unused));
     const store = new EditorFileStore({ root });
-    const components = async (path = EMAIL) => {
-      const snapshot = (await store.open(path))!;
-      return "components" in snapshot ? snapshot.components : undefined;
-    };
-    expect(await components()).toEqual({ [shell]: await readFile(join(root, shell), "utf8") });
-    expect(await components("templates/parcel/sms.txt")).toBeUndefined();
+    const files = async (path = EMAIL) => (await store.open(path))?.message?.files ?? {};
+    expect(await files()).toMatchObject({ [shell]: await readFile(join(root, shell), "utf8") });
+    expect(Object.keys(await files())).not.toContain("components/spare-note.html");
+    expect(Object.keys(await files("templates/parcel/sms.txt"))).not.toContain(shell);
 
     const changes: unknown[] = [];
     store.subscribe((change) => {
-      if (change.id === EMAIL) changes.push("components" in change && change.components);
+      if (change.id === EMAIL) changes.push(change.message?.files[shell]);
     });
     const next = "<main><slot></slot></main>\n";
     await writeFile(join(root, shell), next);
     await store.refreshAll();
-    expect(changes).toEqual([{ [shell]: next }]);
+    expect(changes).toEqual([next]);
   });
 
   it("refuses a save made against a revision a shared file has since moved", async () => {

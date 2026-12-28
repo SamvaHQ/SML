@@ -6,8 +6,15 @@ import {
   type DocumentChange,
   type DocumentError,
   type EditableEditorDocument,
+  type EarlierMessage,
   type EmailDocumentChange,
   type EditorDocument,
+  type MessageComparison,
+  type PageRender,
+  type RenderTarget,
+  type ProjectEdit,
+  type ProjectEditResult,
+  type ProjectHistory,
   type SmsDocumentChange,
   type ThemeStylesheets,
   type WhatsAppDocumentChange,
@@ -17,6 +24,7 @@ import {
   type DocumentReader,
   type EditorHost,
   type FixtureApi,
+  type ProjectApi,
   type ThemeApi,
 } from "@samva/editor/host/effect";
 import { Effect, Queue, Stream } from "effect";
@@ -56,15 +64,15 @@ type ServerContent =
       | "render"
       | "diagnostics"
       | "incompatibilities"
-      | "components"
+      | "message"
     >
   | Pick<
       SmsDocumentChange,
-      "channel" | "preview" | "fixtures" | "fixture" | "render" | "diagnostics"
+      "channel" | "preview" | "fixtures" | "fixture" | "render" | "diagnostics" | "message"
     >
   | Pick<
       WhatsAppDocumentChange,
-      "channel" | "preview" | "fixtures" | "fixture" | "render" | "diagnostics"
+      "channel" | "preview" | "fixtures" | "fixture" | "render" | "diagnostics" | "message"
     >;
 
 type ServerChange = ServerContent & {
@@ -186,7 +194,11 @@ const openStore = <Document extends EditorDocument>(
  * Showing another fixture re-renders the same build on the server, which
  * publishes the resulting document on the change stream like every other state.
  */
-const viewFixture = (id: string, clientId: string): FixtureApi => ({
+const viewFixture = (
+  id: string,
+  clientId: string,
+  onExample: FileHostOptions["onExample"],
+): FixtureApi => ({
   view: (fixture) =>
     Effect.gen(function* () {
       const response = yield* Effect.tryPromise({
@@ -198,7 +210,7 @@ const viewFixture = (id: string, clientId: string): FixtureApi => ({
           }),
         catch: (error) => new DocumentUnavailable({ reason: String(error) }),
       });
-      if (response.ok) return;
+      if (response.ok) return onExample?.(fixture);
       const fallback = `view fixture failed (${response.status})`;
       const reason = yield* Effect.tryPromise({
         try: () => response.json() as Promise<{ error?: string | undefined }>,
@@ -207,6 +219,65 @@ const viewFixture = (id: string, clientId: string): FixtureApi => ({
       return yield* new DocumentUnavailable({ reason });
     }),
 });
+
+/** One JSON answer from the plugin; a refusal carries its own words. */
+const answer = <A>(
+  path: string,
+  params: Record<string, string>,
+  body?: unknown,
+): Effect.Effect<A, DocumentUnavailable> =>
+  Effect.gen(function* () {
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        fetch(
+          apiUrl(path, params),
+          body === undefined
+            ? undefined
+            : {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify(body),
+              },
+        ),
+      catch: () => new DocumentUnavailable({ reason: "The local server did not answer." }),
+    });
+    const value = yield* Effect.tryPromise({
+      try: () => response.json() as Promise<A & { readonly error?: string | undefined }>,
+      catch: () => new DocumentUnavailable({ reason: `${path} failed (${response.status})` }),
+    });
+    if (!response.ok)
+      return yield* new DocumentUnavailable({
+        reason: value.error ?? `${path} failed (${response.status})`,
+      });
+    return value;
+  });
+
+const base64 = (bytes: Uint8Array): string => {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
+const wireEdit = (edit: ProjectEdit): unknown => {
+  if (!("content" in edit)) return edit;
+  const { content, ...target } = edit;
+  return { ...target, contentBase64: base64(content) };
+};
+
+/** Edits of the project the open message belongs to, made by the plugin on the files themselves. */
+const projectApi = (id: string, clientId: string): ProjectApi => {
+  const params = { id, client: clientId };
+  const send = (body: unknown) => answer<ProjectEditResult>("project", params, body);
+  return {
+    plan: (edit) => send({ action: "plan", edit: wireEdit(edit) }),
+    apply: (edit) => send({ action: "apply", edit: wireEdit(edit) }),
+    undo: send({ action: "undo" }),
+    redo: send({ action: "redo" }),
+    history: answer<ProjectHistory>("project", params),
+    earlier: answer<ReadonlyArray<EarlierMessage>>("earlier", { id }),
+    compare: (input) => answer<MessageComparison>("earlier", { id, ...input }),
+  };
+};
 
 /** The theme's stylesheets from the plugin, resolved to the tokens the inspector paints. */
 const themeApi: ThemeApi = {
@@ -257,12 +328,33 @@ const fileWriter = (id: string, clientId: string): DocumentWriter => ({
     }),
 });
 
+/** Ask for an example before a document opens. One it does not have leaves it on its own. */
+export const chooseExample = (id: string, fixture: string): Promise<void> =>
+  fetch(apiUrl("fixture", { id }), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ fixture }),
+  }).then(
+    () => undefined,
+    () => undefined,
+  );
+
 export interface FileHostOptions {
+  /** The file kind; the plugin edits projects of HTML files, and a TSX entry through its source. */
+  readonly sourceKind: "tsx" | "html";
+  readonly channel: "email" | "sms" | "whatsapp";
   /** The document id: the entry's project-relative path, with `#sms` or `#whatsapp` for those channels of a `.tsx` entry. */
   readonly id: string;
+  /** Told each example the author chooses, so a sibling channel can open on the same one. */
+  readonly onExample?: ((name: string) => void) | undefined;
 }
 
-export const createFileHost = ({ id }: FileHostOptions): EditorHost => {
+export const createFileHost = ({
+  id,
+  sourceKind,
+  channel,
+  onExample,
+}: FileHostOptions): EditorHost => {
   // A per-session client id lets the server attribute change origin: our own
   // fixture switch comes back as `self`, another tab's as `external`.
   const clientId = crypto.randomUUID();
@@ -275,7 +367,20 @@ export const createFileHost = ({ id }: FileHostOptions): EditorHost => {
     metadataAccess: "readonly",
     writer: fileWriter(id, clientId),
     document: { open: openStore<EditableEditorDocument>(id, clientId, last) },
-    fixtures: { status: "ready", api: viewFixture(id, clientId) },
+    fixtures: { status: "ready", api: viewFixture(id, clientId, onExample) },
     theme: { status: "ready", api: themeApi },
+    ...(sourceKind === "html"
+      ? { project: { status: "ready" as const, api: projectApi(id, clientId) } }
+      : {}),
+    ...(channel === "email"
+      ? {
+          render: (_entry: string, fixture: string, target: RenderTarget) =>
+            target === "web"
+              ? answer<PageRender | null>("page", { id, fixture }).pipe(
+                  Effect.orElseSucceed(() => null),
+                )
+              : Effect.succeed(null),
+        }
+      : {}),
   };
 };

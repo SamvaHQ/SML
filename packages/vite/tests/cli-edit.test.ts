@@ -41,7 +41,7 @@ describe("sml edit", () => {
     const plan = await run(root, "edit", ...words, "--dry-run");
     expect(plan).toMatchObject({ code: 0, err: "" });
     expect(plan.out).toContain(`Would write ${EMAIL}`);
-    expect(plan.out).toContain('text  "Open parcel (https://example.com/p/1)" → "See parcel');
+    expect(plan.out).toContain('link  "Open parcel (https://example.com/p/1)" → "See parcel');
     expect(plan.out).toContain("Not reached: notice-email, parcel-sms, parcel-whatsapp");
     expect(await text(EMAIL)).toBe(source);
 
@@ -166,10 +166,7 @@ describe("sml compare and sml capture", () => {
       "same",
       "same",
     ]);
-    expect(messages[0].changes.map((item: { part: string }) => item.part)).toEqual([
-      "text",
-      "link",
-    ]);
+    expect(messages[0].changes.map((item: { part: string }) => item.part)).toEqual(["link"]);
   });
 
   it("pairs captures taken the same way and says what kind each is", async () => {

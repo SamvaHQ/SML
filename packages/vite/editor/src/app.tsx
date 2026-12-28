@@ -1,6 +1,7 @@
 import { toAsyncHost } from "@samva/editor/host/effect";
 import {
   EditorGlyph,
+  EditorMessageSwitch,
   EditorProvider,
   EditorShell,
   LockedAction,
@@ -8,7 +9,7 @@ import {
 } from "@samva/editor/shell";
 import { useEffect, useMemo, useState } from "react";
 
-import { createFileHost } from "./host";
+import { chooseExample, createFileHost } from "./host";
 
 type TemplateChannel = "email" | "sms" | "whatsapp";
 
@@ -17,6 +18,9 @@ interface TemplateEntry {
   readonly name: string;
   readonly channel: TemplateChannel;
   readonly sourceKind: "tsx" | "html";
+  /** The message this is one channel of, and its language, for an HTML project. */
+  readonly family?: string | undefined;
+  readonly locale?: string | undefined;
 }
 
 interface CatalogDiagnostic {
@@ -42,7 +46,7 @@ const fetchJson = async <A,>(path: string): Promise<A> => {
   return response.json() as Promise<A>;
 };
 
-const useDarkMode = (): (() => void) => {
+const useDarkMode = (): readonly [dark: boolean, toggle: () => void] => {
   const [dark, setDark] = useState(
     () =>
       typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -50,54 +54,12 @@ const useDarkMode = (): (() => void) => {
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
   }, [dark]);
-  return () => setDark((value) => !value);
+  return [dark, () => setDark((value) => !value)];
 };
 
-function Rail({
-  onBack,
-  onToggleTheme,
-}: {
-  onBack?: (() => void) | undefined;
-  onToggleTheme: () => void;
-}) {
-  return (
-    <nav
-      aria-label="Samva editor"
-      className="border-border bg-background z-30 flex w-12 flex-none flex-col items-center gap-1 border-r py-3"
-    >
-      <span className="bg-primary text-primary-foreground mb-2 grid size-7 place-items-center rounded-lg text-[13px] font-bold">
-        S
-      </span>
-      {onBack ? (
-        <button
-          type="button"
-          title="Back to templates"
-          onClick={onBack}
-          className="text-muted-foreground hover:bg-muted hover:text-foreground grid size-8 place-items-center rounded-lg transition-colors"
-        >
-          <EditorGlyph name="arrowLeft" className="size-[16px]" />
-        </button>
-      ) : null}
-      <div className="flex-1" />
-      <button
-        type="button"
-        title="Toggle theme"
-        onClick={onToggleTheme}
-        className="text-muted-foreground hover:bg-muted hover:text-foreground grid size-8 place-items-center rounded-lg transition-colors dark:hidden"
-      >
-        <EditorGlyph name="moon" className="size-[16px]" />
-      </button>
-      <button
-        type="button"
-        title="Toggle theme"
-        onClick={onToggleTheme}
-        className="text-muted-foreground hover:bg-muted hover:text-foreground hidden size-8 place-items-center rounded-lg transition-colors dark:grid"
-      >
-        <EditorGlyph name="sun" className="size-[16px]" />
-      </button>
-    </nav>
-  );
-}
+const ThemeIcon = ({ dark }: { readonly dark: boolean }) => (
+  <EditorGlyph name={dark ? "sun" : "moon"} className="size-4" />
+);
 
 interface EditorAffordances {
   readonly publishingInstructions?:
@@ -115,31 +77,68 @@ const DEFAULT_AFFORDANCES: EditorAffordances = {
   authenticatedTitle: "The host provides authenticated capabilities.",
 };
 
+/** A session on one file, and the example it has on screen. */
+const openFile = (
+  id: string,
+  sourceKind: TemplateEntry["sourceKind"],
+  channel: TemplateChannel,
+) => {
+  let shown: string | undefined;
+  const onExample = (name: string): void => {
+    shown = name;
+  };
+  return {
+    host: toAsyncHost(createFileHost({ id, sourceKind, channel, onExample })),
+    example: () => shown,
+  };
+};
+
 function EditorView({
   template,
+  siblings,
   authenticated,
   editorAffordances,
+  onOpen,
   onBack,
-  onToggleTheme,
 }: {
   template: TemplateEntry;
+  /** Every channel and language of the same message, this one included. */
+  siblings: ReadonlyArray<TemplateEntry>;
   authenticated: boolean;
   editorAffordances: EditorAffordances;
+  onOpen: (id: string) => void;
   onBack: () => void;
-  onToggleTheme: () => void;
 }) {
   const publishingInstructions = editorAffordances.publishingInstructions;
-  const host = useMemo(() => toAsyncHost(createFileHost({ id: template.id })), [template.id]);
+  // The catalog hands out new entries as the project changes; the session is the document's.
+  const { id, sourceKind, channel } = template;
+  const { host, example } = useMemo(
+    () => openFile(id, sourceKind, channel),
+    [id, sourceKind, channel],
+  );
+  // The channels of a message share its examples, so the one on screen comes along.
+  const openSibling = (next: string) => {
+    const shown = example();
+    void (shown === undefined ? Promise.resolve() : chooseExample(next, shown)).then(() =>
+      onOpen(next),
+    );
+  };
   return (
     <EditorProvider key={`${template.id}:${template.channel}`} host={host}>
       <div className="relative h-dvh">
         <EditorShell
           contributions={[
-            {
-              slot: "frame.start",
-              id: "project-rail",
-              render: () => <Rail onBack={onBack} onToggleTheme={onToggleTheme} />,
-            },
+            ...(siblings.length > 1
+              ? [
+                  {
+                    slot: "document.switcher" as const,
+                    id: "message",
+                    render: () => (
+                      <EditorMessageSwitch variants={siblings} value={id} onSelect={openSibling} />
+                    ),
+                  },
+                ]
+              : []),
             // Test-send stays locked even with an API key: a send addresses a published template
             // by id, and a local file has none until it is published. The lock names that path
             // instead of faking the affordance.
@@ -168,141 +167,191 @@ function EditorView({
   );
 }
 
-const CHANNEL_META: Record<
-  TemplateChannel,
-  {
-    readonly icon: EditorIconName;
-    readonly label: string;
-    readonly className: string;
-  }
+const CHANNEL_META: Readonly<
+  Record<TemplateChannel, { readonly icon: EditorIconName; readonly label: string }>
 > = {
-  email: { icon: "envelope", label: "Email", className: "bg-sel-soft text-accent-email" },
-  sms: { icon: "message", label: "SMS", className: "bg-muted text-primary" },
-  whatsapp: {
-    icon: "chatBubble",
-    label: "WhatsApp",
-    className: "bg-status-success/10 text-status-success",
-  },
+  email: { icon: "envelope", label: "Email" },
+  sms: { icon: "message", label: "SMS" },
+  whatsapp: { icon: "chatBubble", label: "WhatsApp" },
 };
+
+/** Messages in the order the project lists them, each with its channels and languages. */
+const families = (
+  templates: ReadonlyArray<TemplateEntry>,
+): ReadonlyArray<readonly [name: string, entries: ReadonlyArray<TemplateEntry>]> => {
+  const groups = new Map<string, TemplateEntry[]>();
+  for (const template of templates) {
+    const key = template.family ?? template.id;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [template]);
+    else group.push(template);
+  }
+  const rank = { email: 0, sms: 1, whatsapp: 2 } as const;
+  return [...groups].map(([key, entries]) => [
+    key,
+    entries.toSorted(
+      (left, right) =>
+        rank[left.channel] - rank[right.channel] ||
+        // The language the others fall back to comes first.
+        (left.locale ?? "").localeCompare(right.locale ?? ""),
+    ),
+  ]);
+};
+
+function VariantButton({
+  template,
+  onOpen,
+}: {
+  readonly template: TemplateEntry;
+  readonly onOpen: (id: string) => void;
+}) {
+  const meta = CHANNEL_META[template.channel];
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(template.id)}
+      data-testid={`template-card.${template.id}`}
+      aria-label={`${template.name}, ${meta.label}`}
+      title={template.id}
+      className="border-border hover:bg-muted focus-visible:ring-ring/50 text-foreground flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[13px] outline-none focus-visible:ring-3 pointer-coarse:min-h-11"
+    >
+      <EditorGlyph name={meta.icon} className="text-muted-foreground size-3.5" />
+      {meta.label}
+      {template.locale === undefined ? null : (
+        <span className="text-muted-foreground text-xs">{template.locale}</span>
+      )}
+    </button>
+  );
+}
 
 function Picker({
   catalog,
   authenticated,
   editorAffordances,
+  dark,
   onOpen,
   onToggleTheme,
 }: {
   catalog: CatalogPayload;
   authenticated: boolean;
   editorAffordances: EditorAffordances;
-  onOpen: (template: TemplateEntry) => void;
+  dark: boolean;
+  onOpen: (id: string) => void;
   onToggleTheme: () => void;
 }) {
+  const themeLabel = dark ? "Light editor" : "Dark editor";
   return (
-    <div className="flex h-dvh">
-      <Rail onToggleTheme={onToggleTheme} />
-      <div className="bg-surface-inset min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[720px] px-6 py-16">
-          <div className="flex items-baseline justify-between">
-            <div>
-              <h1 className="text-foreground text-lg font-semibold">Templates</h1>
-              <p className="text-muted-foreground mt-1 text-[13px]">
-                Preview your templates and fixtures. Source edits save to your project.
-              </p>
-            </div>
-            <span
-              className={
-                authenticated
-                  ? "bg-status-success/12 text-status-success rounded-full px-2.5 py-1 text-[11px] font-medium"
-                  : "bg-muted text-muted-foreground rounded-full px-2.5 py-1 text-[11px] font-medium"
-              }
-              title={authenticated ? editorAffordances.authenticatedTitle : "Local editing only."}
-            >
-              {authenticated ? editorAffordances.authenticatedLabel : "Local only"}
-            </span>
+    <main className="bg-background h-dvh overflow-y-auto">
+      <div className="mx-auto max-w-[720px] px-5 py-12 sm:py-16">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-foreground text-lg font-semibold">Templates</h1>
+            <p className="text-muted-foreground mt-1 text-[13px]">
+              Open one to see it and change it. Edits save to the files in your project.
+            </p>
           </div>
-
-          {catalog.diagnostics.length > 0 ? (
-            <section
-              aria-label="Catalog diagnostics"
-              className="border-border bg-surface-elevated mt-6 overflow-hidden rounded-xl border"
+          <div className="flex shrink-0 items-center gap-1">
+            {authenticated ? (
+              <span
+                className="bg-status-success/12 text-status-success rounded-full px-2.5 py-1 text-[11px] font-medium"
+                title={editorAffordances.authenticatedTitle}
+              >
+                {editorAffordances.authenticatedLabel}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              title={themeLabel}
+              aria-label={themeLabel}
+              onClick={onToggleTheme}
+              className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none focus-visible:ring-3 pointer-coarse:size-11"
             >
-              {catalog.diagnostics.map((item, index) => (
-                <div
-                  key={`${item.file}:${item.code}:${index}`}
+              <ThemeIcon dark={dark} />
+            </button>
+          </div>
+        </div>
+
+        {catalog.diagnostics.length > 0 ? (
+          <section
+            aria-label="Problems in this project"
+            className="border-border mt-6 overflow-hidden rounded-xl border"
+          >
+            {catalog.diagnostics.map((item, index) => (
+              <div
+                key={`${item.file}:${item.code}:${index}`}
+                className={
+                  "px-4 py-3 text-[12px]" + (index > 0 ? " border-border-subtle border-t" : "")
+                }
+              >
+                <p
                   className={
-                    "px-4 py-3 text-[12px]" + (index > 0 ? " border-border-subtle border-t" : "")
+                    item.severity === "error" ? "text-status-error" : "text-status-warning"
                   }
                 >
-                  <p
-                    className={
-                      item.severity === "error" ? "text-status-error" : "text-status-warning"
-                    }
-                  >
-                    {item.file} · {item.code}
-                  </p>
-                  <p className="text-muted-foreground mt-0.5">{item.message}</p>
-                </div>
-              ))}
-            </section>
-          ) : null}
+                  {item.file} · {item.code}
+                </p>
+                <p className="text-foreground mt-0.5">{item.message}</p>
+              </div>
+            ))}
+          </section>
+        ) : null}
 
-          <ul className="border-border bg-surface-elevated mt-8 overflow-hidden rounded-xl border shadow-md">
-            {catalog.templates.length === 0 ? (
-              <li className="text-muted-foreground px-4 py-10 text-center text-[13px]">
-                No templates yet. Add a <code className="text-foreground">.tsx</code> template, or{" "}
-                <code className="text-foreground">templates/welcome/email.html</code> in an HTML
-                project.
-              </li>
-            ) : null}
-            {catalog.templates.map((template, index) => {
-              const meta = CHANNEL_META[template.channel];
-              return (
-                <li key={template.id}>
-                  <button
-                    type="button"
-                    onClick={() => onOpen(template)}
-                    data-testid={`template-card.${template.id}`}
-                    className={
-                      "hover:bg-muted flex w-full items-center gap-3 px-4 py-3 text-left transition-colors" +
-                      (index > 0 ? " border-border-subtle border-t" : "")
-                    }
-                  >
-                    <span
-                      className={`grid size-8 flex-none place-items-center rounded-lg ${meta.className}`}
-                    >
-                      <EditorGlyph name={meta.icon} className="size-[16px]" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="text-foreground block truncate text-[13px] font-medium">
-                        {template.name}
-                      </span>
-                      <span className="text-muted-foreground block truncate text-[12px]">
-                        {template.id}
-                      </span>
-                    </span>
-                    <span className="text-muted-foreground text-right text-[11px]">
-                      <span className="block">{meta.label}</span>
-                      <span className="block">Editable source</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        <ul className="divide-border-subtle border-border-subtle m-0 mt-8 list-none divide-y border-y p-0">
+          {catalog.templates.length === 0 ? (
+            <li className="text-muted-foreground py-10 text-center text-[13px]">
+              No templates yet. Add{" "}
+              <code className="text-foreground">templates/welcome/email.html</code> to an HTML
+              project, or a <code className="text-foreground">.tsx</code> template.
+            </li>
+          ) : null}
+          {families(catalog.templates).map(([key, entries]) => (
+            <li
+              key={key}
+              className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <span className="min-w-0">
+                <span className="text-foreground block truncate text-sm font-medium">
+                  {entries[0]!.name}
+                </span>
+                <span className="text-muted-foreground block truncate font-mono text-[11px]">
+                  {entries[0]!.family === undefined ? key : `templates/${key}`}
+                </span>
+              </span>
+              <span className="flex flex-wrap gap-1.5">
+                {entries.map((template) => (
+                  <VariantButton key={template.id} template={template} onOpen={onOpen} />
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
       </div>
-    </div>
+    </main>
   );
 }
 
+/** The open message is in the address, so a reload or a shared link comes back to it. */
+const openId = (): string | null => {
+  const id = decodeURIComponent(window.location.hash.slice(1));
+  return id === "" ? null : id;
+};
+
 export function App() {
-  const toggleTheme = useDarkMode();
+  const [dark, toggleTheme] = useDarkMode();
   const [authenticated, setAuthenticated] = useState(false);
   const [editorAffordances, setEditorAffordances] = useState(DEFAULT_AFFORDANCES);
   const [catalog, setCatalog] = useState<CatalogPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(openId);
+  useEffect(() => {
+    const follow = () => setSelectedId(openId());
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  }, []);
+  const open = (id: string | null) => {
+    window.location.hash = id === null ? "" : encodeURIComponent(id);
+    setSelectedId(id);
+  };
 
   useEffect(() => {
     let live = true;
@@ -363,10 +412,15 @@ export function App() {
     return (
       <EditorView
         template={selected}
+        siblings={catalog.templates.filter((template) =>
+          selected.family === undefined
+            ? template.id === selected.id
+            : template.family === selected.family,
+        )}
         authenticated={authenticated}
         editorAffordances={editorAffordances}
-        onBack={() => setSelectedId(null)}
-        onToggleTheme={toggleTheme}
+        onOpen={open}
+        onBack={() => open(null)}
       />
     );
   }
@@ -375,7 +429,8 @@ export function App() {
       catalog={catalog}
       authenticated={authenticated}
       editorAffordances={editorAffordances}
-      onOpen={(template) => setSelectedId(template.id)}
+      dark={dark}
+      onOpen={open}
       onToggleTheme={toggleTheme}
     />
   );

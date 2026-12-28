@@ -63,6 +63,19 @@ const showInspector = async (page: Page) => {
   if (await show.isVisible()) await show.click();
 };
 
+/** Write the first value the inspector shows and save it, as the project allows. */
+const saveValue = async (page: Page, text: string) => {
+  await page.getByTestId("message-value.input").first().fill(text);
+  await page.getByTestId("message-value.save").click();
+};
+
+/** Open the appearance and markup of the selected element, down to its exact source. */
+const showMarkup = async (page: Page) => {
+  const appearance = page.getByTestId("message-inspector.appearance");
+  if ((await appearance.getAttribute("aria-expanded")) !== "true") await appearance.click();
+  await page.getByTestId("source.advanced-toggle").click();
+};
+
 /** The text of the element the inspector is on, in the preview on screen. */
 const selectedText = async (page: Page) => {
   const path = await page
@@ -80,10 +93,8 @@ test("a button label is edited where the message uses the button", async ({ page
   const frame = await openMessage(page, EMAIL);
   await frame.getByText("Track order").click();
   await showInspector(page);
-  const label = page.getByTestId("design-properties.text.children");
-  await expect(label).toHaveValue("Track order");
-  await label.fill("Follow shipment");
-  await label.press("Enter");
+  await expect(page.getByTestId("message-value.input").first()).toHaveValue("Track order");
+  await saveValue(page, "Follow shipment");
   await expect(frame.getByRole("link", { name: "Follow shipment" })).toHaveAttribute(
     "href",
     "https://example.com/t/a93",
@@ -93,7 +104,7 @@ test("a button label is edited where the message uses the button", async ({ page
     .toBe(before.email.replace(">Track order<", ">Follow shipment<"));
   expect(await read(BUTTON)).toBe(before.button);
 
-  await page.getByTestId("source.undo").click();
+  await page.getByTestId("topbar.undo").click();
   await expect(frame.getByRole("link", { name: "Track order" })).toBeVisible();
   await expect.poll(() => read(EMAIL)).toBe(before.email);
 });
@@ -129,15 +140,13 @@ test("a button's call takes no classes, and its label still does change", async 
   await frame.getByText("Track order").click();
   await showInspector(page);
   const shown = await message.innerText();
-  await page.getByTestId("source.advanced-toggle").click();
+  await showMarkup(page);
   await expect(page.getByTestId("source.class-refusal")).toContainText(BUTTON);
   await expect(page.getByTestId("source.classes")).toHaveCount(0);
   expect(await read(EMAIL)).toBe(before.email);
   expect(await message.innerText()).toBe(shown);
 
-  const label = page.getByTestId("design-properties.text.children");
-  await label.fill("Follow shipment");
-  await label.press("Enter");
+  await saveValue(page, "Follow shipment");
   await expect(frame.getByRole("link", { name: "Follow shipment" })).toBeVisible();
   await expect
     .poll(() => read(EMAIL))
@@ -162,7 +171,7 @@ test("content goes only into a component that shows it, and the source view take
   await showInspector(page);
   const shown = await message.innerText();
   const reviewInsert = async (html: string) => {
-    await page.getByTestId("source.advanced-toggle").click();
+    await showMarkup(page);
     await page.getByTestId("source.structure-toggle").click();
     await page.getByTestId("source.insert").fill(html);
     await page.getByTestId("source.review-insert").click();
@@ -173,7 +182,7 @@ test("content goes only into a component that shows it, and the source view take
 
   // A move has nowhere to go inside the component either: this message does not write its content.
   await frame.getByText("Your gear is on its way").click();
-  await page.getByTestId("source.advanced-toggle").click();
+  await showMarkup(page);
   await page.getByTestId("source.structure-toggle").click();
   const target = await heading.getAttribute("data-samva-instance");
   await page.getByTestId("source.destination").selectOption(target);
@@ -261,6 +270,84 @@ test("a selected row stays selected when the input is reordered, and is dropped 
   await withItems(example.order.items.filter((item) => item.name !== "Rain cover"));
   await expect(frame.getByText("Rain cover")).toHaveCount(0);
   await expect(page.locator("[data-slot=editor-element-inspector]")).toHaveCount(0);
+});
+
+test("a shared image is replaced after another change to its file, for every message at once", async ({
+  page,
+}) => {
+  const MARK = "assets/mark.png";
+  const old = await readFile(join(root, MARK));
+  const next = await readFile(join(root, "assets/mark-dark.png"));
+  const frame = await openMessage(page, EMAIL);
+  const mark = frame.locator("img.mark-light");
+  const before = await mark.getAttribute("src");
+  const footer = (await read(SHELL)).replace("Reply to this email.", "We answer every email.");
+  await writeFile(join(root, SHELL), footer);
+  await expect(frame.getByText("We answer every email.")).toBeVisible();
+
+  await mark.click();
+  await showInspector(page);
+  await page
+    .getByTestId("message-value.file")
+    .setInputFiles({ name: "new.png", mimeType: "image/png", buffer: next });
+  await expect(page.getByTestId("message-value.scope").first()).toContainText("5 messages");
+  await page.getByTestId("message-value.save").click();
+  await expect.poll(() => mark.getAttribute("src")).not.toBe(before);
+  expect((await readFile(join(root, MARK))).equals(next)).toBe(true);
+  expect(await read(SHELL)).toBe(footer);
+
+  await expect(page.getByTestId("topbar.undo")).toHaveAccessibleName(new RegExp(MARK));
+  await page.getByTestId("topbar.undo").click();
+  await expect.poll(() => mark.getAttribute("src")).toBe(before);
+  expect((await readFile(join(root, MARK))).equals(old)).toBe(true);
+  expect(await read(SHELL)).toBe(footer);
+});
+
+test("on a phone the message comes first and is edited, compared and undone by keyboard", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const source = await read(EMAIL);
+  const frame = await openMessage(page, EMAIL);
+  await expect(frame.getByRole("link", { name: "Track order" })).toBeVisible();
+  await expect(page.getByTestId("shell.show-right")).toBeVisible();
+
+  const outline = page.getByTestId("shell.show-left");
+  await outline.focus();
+  await page.keyboard.press("Enter");
+  const part = page.locator("[data-slot=editor-outline-part] button", { hasText: "Track order" });
+  await part.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(outline).toBeFocused();
+
+  const edit = page.getByTestId("shell.show-right");
+  await edit.focus();
+  await page.keyboard.press("Enter");
+  const words = page.getByTestId("message-value.input").first();
+  await words.focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Follow shipment");
+  await expect(page.getByTestId("message-value.save")).toBeEnabled();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => read(EMAIL)).toContain("Follow shipment");
+  await expect(words).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeFocused();
+
+  await page.getByTestId("preview-bar.compare").click();
+  await page.getByTestId("preview-bar.compare.0").click();
+  await expect(page.getByTestId("compare.changes")).toContainText("Track order");
+  await expect(page.getByTestId("compare.changes")).toContainText("Follow shipment");
+  await page.getByTestId("compare.close").click();
+
+  await page.getByTestId("topbar.more").click();
+  await page.getByTestId("topbar.undo").click();
+  await expect.poll(() => read(EMAIL)).toBe(source);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
 });
 
 test("WhatsApp and SMS files are edited as text around their placeholders", async ({ page }) => {

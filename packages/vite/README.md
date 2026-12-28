@@ -212,12 +212,28 @@ any command line that is refused:
 }
 ```
 
-`check` adds `assetBase`. Its `findings` are about the command and the project as a whole; each
+`check` adds `assetBase`, and `upgrades` when a finding has a migration recipe. Its `findings` are about the command and the project as a whole; each
 entry of `templates` carries its own, with `locale`, `adaptations` and `registration` where they apply.
 `contract --json` writes `contracts`, and `changes` with `--against`. A finding about a place in a file has `file`, `line` and
 `column` too. `check` warns with `email-clipped` when an example is longer than the 102 KB Gmail shows. Beside the
 compiler's codes, the command reports `unknown-template`, `unknown-target`,
 `untraced-template`, `no-template`, `unknown-command`, `invalid-arguments` and `project-unreadable`.
+
+### The local editor
+
+`sml dev` lists the project's messages by folder and opens each with its channels, languages and
+examples. Select a part of an email to see every value it shows, where it is written and which
+messages share it. Change it there and the editor names the messages the change reaches before it
+is saved to the file that owns it: the message, a component, a language file, an example or an
+image. It refuses an edit that would break a message and one read from an older state of the files.
+Source opens every text file the message reads.
+
+Undo is the project's own history, the one `sml undo` uses, so it survives a reload and never steps
+over a change made since. Compare shows an email as it was earlier in the session beside the
+current one. A file that stops compiling leaves the last good preview on screen until it is fixed;
+one that another tool broke outside the open message is fixed there or in that tool.
+
+The preview is this project's compiler output in your browser. It is not a test of any inbox.
 
 ### Edits from the command line
 
@@ -286,6 +302,23 @@ A capture is a client capture unless `--kind browser` or `--kind synthetic` says
 every report repeats which. Captures taken the same way in both exports are shown as a pair. One of
 another version of the message, or whose picture was changed, is left out with a finding. `sml`
 takes no pictures itself, and the exported page in a browser is not a test of any inbox.
+
+### Moving a project to a newer release
+
+Keep what the project says and promises now, install the newer packages, and read what differs:
+
+```sh
+sml build --out before && sml contract --json > before.json
+bun add --dev @samva/markup@latest @samva/vite@latest
+sml check --json                 # each finding has a code, a file, a range and a fix
+sml compare before               # words, links, images and look, example by example
+sml contract --against before.json
+```
+
+When a finding is about a form an older release took, `sml check --json` adds `upgrades`: the
+migration recipe of each such code, once however many files have it. The same recipes are under
+Upgrades in `@samva/markup/reference.md`. Apply one to every file the check names, then check again.
+`sml undo` does not cover the install; commit before you start.
 
 ### Edits from code
 

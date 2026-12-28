@@ -23,6 +23,8 @@ export interface JournalEntry {
   readonly after: string;
   /** When it was written, as an ISO time. */
   readonly at: string;
+  /** Who is typing it, while quick saves of one file may still join this one step. */
+  readonly burst?: string | undefined;
 }
 
 export interface Journal {
@@ -31,6 +33,9 @@ export interface Journal {
   /** How many of them are in the files now; the rest can be redone. */
   readonly applied: number;
 }
+
+/** How long a pause ends one burst of typing. */
+const BURST_MS = 1500;
 
 const EMPTY: Journal = { entries: [], applied: 0 };
 
@@ -85,7 +90,9 @@ export const journalContent = async (
 /**
  * Note one write that has happened. Going back to the bytes the last edit started from is an undo
  * of it, however it was made, and going forward again is a redo; anything else is a new edit, and
- * what had been undone can no longer be redone. Called while the project's writer is held.
+ * what had been undone can no longer be redone. Saves of one file under one `burst` name, each soon
+ * after the last, are one step, as typing is one step in any editor. Called while the project's
+ * writer is held.
  */
 export const noteEdit = async (
   root: string,
@@ -93,6 +100,7 @@ export const noteEdit = async (
     readonly file: string;
     readonly before: string | Uint8Array;
     readonly after: string | Uint8Array;
+    readonly burst?: string | undefined;
   },
 ): Promise<void> => {
   const before = digestOf(edit.before);
@@ -113,9 +121,22 @@ export const noteEdit = async (
     writeFile(join(directory, before), edit.before),
     writeFile(join(directory, after), edit.after),
   ]);
+  const continues =
+    edit.burst !== undefined &&
+    last?.burst === edit.burst &&
+    last.file === edit.file &&
+    last.after === before &&
+    Date.now() - Date.parse(last.at) < BURST_MS;
   const entries = [
-    ...journal.entries.slice(0, journal.applied),
-    { id: randomUUID(), file: edit.file, before, after, at: new Date().toISOString() },
+    ...journal.entries.slice(0, continues ? journal.applied - 1 : journal.applied),
+    {
+      id: randomUUID(),
+      file: edit.file,
+      before: continues ? last.before : before,
+      after,
+      at: new Date().toISOString(),
+      ...(edit.burst === undefined ? {} : { burst: edit.burst }),
+    },
   ].slice(-LONGEST);
   await writeJournal(root, { entries, applied: entries.length });
 };

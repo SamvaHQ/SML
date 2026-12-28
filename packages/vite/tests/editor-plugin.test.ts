@@ -123,6 +123,7 @@ interface ChangeFrame {
   readonly id: string;
   readonly rev: string;
   readonly channel: string;
+  readonly preview: { readonly status: "current" | "stale" };
   readonly fixture?: string | null | undefined;
   readonly render?: EmailRender | null | undefined;
   readonly authoredSource?: string | undefined;
@@ -713,7 +714,7 @@ describe("samvaEditor vite plugin", () => {
     expect((await restored.next()).render?.html).toContain("background-color:#222222");
   });
 
-  it("keeps a document that stops compiling, with a null render and the findings, and recovers", async () => {
+  it("keeps a document that stops compiling on its last render, says so, and recovers", async () => {
     const path = join(root, "templates", "welcome.tsx");
     const broken = await subscribeToChanges(
       `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
@@ -724,7 +725,8 @@ describe("samvaEditor vite plugin", () => {
       "utf8",
     );
     const failed = await broken.next();
-    expect(failed.render).toBeNull();
+    expect(failed.preview.status).toBe("stale");
+    expect(failed.render?.html).toContain("Hello from a dependency, Ada");
     const snapshot = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
       .body as Snapshot;
     expect(snapshot.diagnostics).toContainEqual(expect.objectContaining({ code: "unknown-field" }));

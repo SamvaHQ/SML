@@ -17,7 +17,9 @@ import {
 } from "./editor-store";
 import { readThemeStylesheets } from "./editor-theme";
 import { isObject } from "./internal/guards";
+import { readSourceEdit } from "./internal/source-edit";
 import { isProjectFile, projectPath, SAMVA_DIR } from "./layout";
+import type { ProjectEdit } from "./project-edit";
 
 // samvaEditor() — the Vite dev-server surface for Samva templates. A template is
 // one TSX file compiled without running it, so the plugin owns the catalog, the
@@ -213,6 +215,29 @@ const readBody = (req: IncomingMessage): Promise<string> =>
     // oxlint-disable-next-line samva/no-error-constructor -- native HTTP stream failure boundary
     req.on("aborted", () => fail(new Error("Request body aborted.")));
   });
+
+type ProjectRequest = Parameters<EditorFileStore["editProject"]>[1];
+
+/** A project edit from the page. New image bytes travel as base64 inside the JSON. */
+const readProjectRequest = (body: unknown): ProjectRequest | undefined => {
+  if (!isObject(body)) return undefined;
+  const { action } = body;
+  if (action === "undo" || action === "redo") return { action };
+  if (action !== "plan" && action !== "apply") return undefined;
+  const edit = readSourceEdit(body["edit"]) ?? readFileEdit(body["edit"]);
+  return edit === undefined ? undefined : { action, edit };
+};
+
+const readFileEdit = (value: unknown): ProjectEdit | undefined => {
+  if (!isObject(value)) return undefined;
+  const { template, revision, file, contentBase64 } = value;
+  return typeof template === "string" &&
+    typeof revision === "string" &&
+    typeof file === "string" &&
+    typeof contentBase64 === "string"
+    ? { template, revision, file, content: Buffer.from(contentBase64, "base64") }
+    : undefined;
+};
 
 /** One SSE connection watching one document. Honors write backpressure by coalescing to latest-change-wins (revisions make intermediate frames droppable). */
 interface SseClient {
@@ -492,6 +517,50 @@ export const samvaEditor = (options: SamvaEditorPluginOptions = {}): Plugin => {
             const snapshot = await store.open(id);
             if (snapshot === undefined) return sendJson(res, 404, { error: "template not found" });
             return sendJson(res, 200, snapshot);
+          }
+
+          // Edits of an HTML project's files, whichever file owns the change, and their history.
+          if (pathname === `${apiPrefix}/project`) {
+            const id = query.get("id");
+            if (!id) return sendJson(res, 400, { error: "missing id" });
+            if (req.method === "GET") return sendJson(res, 200, await store.history());
+            if (req.method !== "POST") return sendJson(res, 405, { error: "Use GET or POST." });
+            if (!isTrustedSourceSave(req))
+              return sendJson(res, 403, { error: "Source saves require the editor origin." });
+            const raw = await readBody(req);
+            let request: ProjectRequest | undefined;
+            // oxlint-disable-next-line samva/no-try-catch-or-throw -- raw HTTP JSON parsing boundary
+            try {
+              request = readProjectRequest(JSON.parse(raw));
+            } catch {
+              return sendJson(res, 400, { error: "malformed JSON body" });
+            }
+            if (request === undefined)
+              return sendJson(res, 400, { error: "Expected a project edit." });
+            const result = await store.editProject(id, request, query.get("client") ?? undefined);
+            return result === undefined
+              ? sendJson(res, 404, { error: "template not found" })
+              : sendJson(res, 200, result);
+          }
+
+          if (pathname === `${apiPrefix}/page`) {
+            const [id, fixture] = [query.get("id"), query.get("fixture")];
+            if (id === null || fixture === null)
+              return sendJson(res, 400, { error: "missing id or fixture" });
+            return sendJson(res, 200, await store.page(id, fixture));
+          }
+
+          if (pathname === `${apiPrefix}/earlier`) {
+            const [id, revision, fixture] = ["id", "revision", "fixture"].map((name) =>
+              query.get(name),
+            );
+            if (id == null) return sendJson(res, 400, { error: "missing id" });
+            if (revision == null || fixture == null)
+              return sendJson(res, 200, await store.earlier(id));
+            const comparison = await store.compare(id, revision, fixture);
+            return comparison === undefined
+              ? sendJson(res, 404, { error: "That version is no longer kept." })
+              : sendJson(res, 200, comparison);
           }
 
           // The theme's stylesheets for the inspector's colour and font values.

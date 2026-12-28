@@ -368,7 +368,7 @@ describe("EditorFileStore", () => {
     });
   });
 
-  it("keeps a document that stops building, with a null render and the findings", async () => {
+  it("keeps a document that stops building on its last render, marked stale with the findings", async () => {
     const opened = (await store.open("templates/welcome.tsx"))!;
     const broken = WELCOME.replace("{input.name}</p>", "{input.nmae}</p>");
     await writeFile(welcomePath, broken, "utf8");
@@ -383,9 +383,10 @@ describe("EditorFileStore", () => {
     const failed = (await store.open("templates/welcome.tsx"))!;
     expect(failed).toMatchObject({
       channel: "email",
-      fixtures: [],
-      fixture: null,
-      render: null,
+      fixtures: opened.fixtures,
+      fixture: "first",
+      preview: { status: "stale", reason: expect.stringContaining("nmae") },
+      render: opened.render,
       diagnostics: [expect.objectContaining({ code: "unknown-field" })],
       origin: { authoredSource: broken },
     });
@@ -394,6 +395,7 @@ describe("EditorFileStore", () => {
     await writeFile(welcomePath, WELCOME, "utf8");
     await store.refreshAll();
     expect(await store.open("templates/welcome.tsx")).toMatchObject({
+      preview: { status: "current" },
       fixture: "first",
       render: { subject: "Welcome, Ada" },
     });

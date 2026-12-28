@@ -2,8 +2,6 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { text as readAll } from "node:stream/consumers";
 
-import type { SourceReplacement } from "@samva/markup/edit";
-
 import { COMPILER } from "./build";
 import {
   matches,
@@ -16,7 +14,7 @@ import {
   type CommandInput,
   type ReportedFinding,
 } from "./cli-findings";
-import { isObject } from "./internal/guards";
+import { readSourceEdit } from "./internal/source-edit";
 import type { MessageChange } from "./message-diff";
 import {
   editProject,
@@ -66,31 +64,13 @@ const answer = (
 
 const PATCH_SHAPE = `A patch is { "template", "revision", "file", "replacements": [{ "start", "end", "before", "after" }] }, as sml inspect --json names them.`;
 
-const isReplacement = (value: unknown): value is SourceReplacement =>
-  isObject(value) &&
-  Number.isInteger(value["start"]) &&
-  Number.isInteger(value["end"]) &&
-  typeof value["before"] === "string" &&
-  typeof value["after"] === "string";
-
 const patchOf = (source: string): ProjectEdit | undefined => {
-  let patch: unknown;
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- JSON.parse is the platform's JSON reader; its refusal becomes a finding.
   try {
-    patch = JSON.parse(source);
+    return readSourceEdit(JSON.parse(source));
   } catch {
     return undefined;
   }
-  if (!isObject(patch)) return undefined;
-  const { template, revision, file, replacements } = patch;
-  return typeof template === "string" &&
-    typeof revision === "string" &&
-    typeof file === "string" &&
-    Array.isArray(replacements) &&
-    replacements.length > 0 &&
-    replacements.every(isReplacement)
-    ? { template, revision, file, replacements }
-    : undefined;
 };
 
 /** The one place `before` stands in a file, or why there is not exactly one. */
