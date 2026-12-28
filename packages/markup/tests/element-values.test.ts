@@ -151,6 +151,119 @@ describe("changing one value", () => {
     );
   });
 
+  describe("beside a placeholder in an attribute", () => {
+    /** The email with a value changed: what the source is then, and what a reader gets. */
+    const changed = async (source: string, from: string, next: string) => {
+      const files = { ...SOURCES, [ENTRY]: source };
+      const { trace } = await compiled(files);
+      const value = trace.values.find((item) => item.text === from);
+      if (value === undefined) expect.unreachable(from);
+      const after = applied(source, valueReplacement(source, value, next));
+      const { preview } = await compiled({ ...files, [ENTRY]: after });
+      const shown = /<h1[^>]* title=("[^"]*"|'[^']*')/.exec(preview.html)?.[1]?.slice(1, -1);
+      return [
+        after.split("\n")[1],
+        shown?.replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&"),
+      ];
+    };
+    const named = (title: string) => `<title>x</title>\n<h1 title=${title}>Hello</h1>\n`;
+
+    it.each([
+      [
+        "after it",
+        `"Hi {{ customer.firstName }} friend"`,
+        " friend",
+        " pal",
+        `"Hi {{ customer.firstName }} pal"`,
+        "Hi Mina pal",
+      ],
+      [
+        "before it",
+        `"Hi {{ customer.firstName }} friend"`,
+        "Hi ",
+        "Dear ",
+        `"Dear {{ customer.firstName }} friend"`,
+        "Dear Mina friend",
+      ],
+      [
+        "between two",
+        `"{{ order.number }} for {{ customer.firstName }}!"`,
+        " for ",
+        " & to ",
+        `"{{ order.number }} & to {{ customer.firstName }}!"`,
+        "FW-2841 & to Mina!",
+      ],
+      [
+        "with its own quote",
+        `"Hi {{ customer.firstName }} friend"`,
+        " friend",
+        ` "pal's" &amp;`,
+        `"Hi {{ customer.firstName }} &quot;pal's&quot; &amp;amp;"`,
+        `Hi Mina "pal's" &amp;`,
+      ],
+      [
+        "in single quotes",
+        `'Hi {{ customer.firstName }} friend'`,
+        " friend",
+        ` "pal's"`,
+        `'Hi {{ customer.firstName }} "pal&#39;s"'`,
+        `Hi Mina "pal's"`,
+      ],
+      [
+        "after an apostrophe",
+        `"{{ customer.firstName }}'s order"`,
+        "'s order",
+        "'s parcel",
+        `"{{ customer.firstName }}'s parcel"`,
+        "Mina's parcel",
+      ],
+      [
+        "without quotes",
+        `Hi-{{customer.firstName}}-friend`,
+        "-friend",
+        ` "pal"`,
+        `"Hi-{{customer.firstName}} &quot;pal&quot;"`,
+        `Hi-Mina "pal"`,
+      ],
+      [
+        "with a brace",
+        `"Hi {{ customer.firstName }} friend"`,
+        "Hi ",
+        "Hi {",
+        `"Hi &#123;{{ customer.firstName }} friend"`,
+        "Hi {Mina friend",
+      ],
+    ])("%s", async (_name, title, from, next, after, shown) => {
+      expect(await changed(named(title), from, next)).toEqual([
+        `<h1 title=${after}>Hello</h1>`,
+        shown,
+      ]);
+    });
+
+    it("quotes a whole value that had no quotes", async () => {
+      expect(await changed(named("Hello"), "Hello", "Hi there")).toEqual([
+        '<h1 title="Hi there">Hello</h1>',
+        "Hi there",
+      ]);
+    });
+
+    it("in the text a component is given, and in the preview text", async () => {
+      const source = `<title>x</title>
+<meta name="preheader" content="For {{ customer.firstName }}, today">
+<x-frame tone="Calm, {{ customer.firstName }}, now">Hello</x-frame>
+`;
+      const files = { ...SOURCES, [ENTRY]: source };
+      const { trace } = await compiled(files);
+      for (const [from, next, after] of [
+        [", today", ' "now"', source.replace(", today", " &quot;now&quot;")],
+        [", now", ' "then"', source.replace(", now", " &quot;then&quot;")],
+      ] as const) {
+        const value = trace.values.find((item) => item.text === from)!;
+        expect(applied(source, valueReplacement(source, value, next))).toBe(after);
+      }
+    });
+  });
+
   it("refuses to write text over a value the input supplies", async () => {
     const { trace } = await compiled();
     const number = fieldValues(trace, "subject")[1]!;

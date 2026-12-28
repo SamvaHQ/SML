@@ -1,7 +1,7 @@
 import { isObject } from "../internal/guards";
 import type { EmailElementSelection } from "../preview";
 import type { SourceReplacement } from "../source-edit";
-import { attributeReplacement, encodeText } from "./edit";
+import { attributeTextReplacement, besidePlaceholder, encodeText } from "./edit";
 import { jsonValueRange, parseJson } from "./json";
 import type { TemplateTrace, TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
 
@@ -134,17 +134,17 @@ export const valueReplacement = (
 ): SourceReplacement | null => {
   if (value.text === undefined || value.translation !== undefined) return null;
   const { file, start, end } = value.source;
-  if (value.attribute !== undefined || passedText(value) !== undefined)
-    return attributeReplacement(source, { start, end }, next);
+  const html = file.endsWith(".html");
+  // The subject and the preview text can be written in an attribute too, which no value says.
+  const attribute = html ? attributeTextReplacement(source, file, { start, end }, next) : undefined;
+  if (attribute !== undefined) return attribute;
+  if (value.attribute !== undefined || passedText(value) !== undefined) return null;
   return {
     start,
     end,
     before: source.slice(start, end),
-    // A lone brace beside a placeholder would read as part of its braces.
-    after: file.endsWith(".html")
-      ? encodeText(next.replace(/[ \t]*[\r\n]+[ \t\r\n]*/g, " "))
-          .replace(/^\}/, "&#125;")
-          .replace(/\{$/, "&#123;")
+    after: html
+      ? besidePlaceholder(encodeText(next.replace(/[ \t]*[\r\n]+[ \t\r\n]*/g, " ")))
       : next,
   };
 };
