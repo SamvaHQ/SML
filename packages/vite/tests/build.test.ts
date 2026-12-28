@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -51,6 +51,14 @@ const changeTo = (
       resolve(changed);
     });
   });
+
+/** Rewrites a file until the session reports it: the OS starts to watch a moment after it is asked to. */
+const watching = async (session: Parameters<typeof changeTo>[0], root: string, path: string) => {
+  const seen = changeTo(session, path);
+  const content = await readFile(join(root, path));
+  const writes = setInterval(() => void writeFile(join(root, path), content), 100);
+  await withTimeout(seen, "watcher never started").finally(() => clearInterval(writes));
+};
 
 describe("buildTemplates", () => {
   it("compiles every template and renders every fixture through every channel", async () => {
@@ -160,6 +168,7 @@ describe("createTemplateBuildSession", () => {
     try {
       const initial = await session.build();
       expect(initial.files[0]?.template?.fixtures[0]?.email?.html).toContain("The Samva team");
+      await watching(session, root, "templates/watch.tsx");
 
       const changed = changeTo(session, "components/signature.tsx");
       await writeFile(
@@ -183,10 +192,11 @@ describe("createTemplateBuildSession", () => {
     try {
       const seen: string[] = [];
       session.subscribe((path) => seen.push(path));
+      await watching(session, root, "templates/a.tsx");
       await mkdir(join(root, ".samva/brands"), { recursive: true });
       await writeFile(join(root, ".samva/brands/acme.json"), "{}");
-      const marker = changeTo(session, "templates/a.tsx");
-      await writeFile(join(root, "templates/a.tsx"), emailTemplate("a", "changed"));
+      const marker = changeTo(session, "templates/b.tsx");
+      await writeFile(join(root, "templates/b.tsx"), emailTemplate("b"));
       await withTimeout(marker, "watcher reported no change");
       expect(seen.every((path) => !path.startsWith(".samva"))).toBe(true);
     } finally {

@@ -196,9 +196,10 @@ describe("writers of one project", () => {
     expect(await withProjectWriter(root, task, timing)).toBeUndefined();
     const attempts = refused.mock.calls.length;
     refused.mockImplementation(passes);
-    // Waits of at least 30, 60, 120, 240 and 480 ms leave room for no more than this in 600 ms.
+    // Waits of at least 30, 60, 120, 240 and 480 ms leave room for five in 600 ms. The last wait is
+    // cut to end at the deadline, and a timer can fire just before its time, which adds one.
     expect(attempts).toBeGreaterThan(0);
-    expect(attempts).toBeLessThanOrEqual(5);
+    expect(attempts).toBeLessThanOrEqual(6);
     expect(task).not.toHaveBeenCalled();
     expect(await read(root, EDIT_LOCK)).toBe(lock);
     expect(await left(root)).toEqual(["edit.lock"]);
