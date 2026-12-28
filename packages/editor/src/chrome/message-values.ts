@@ -123,6 +123,12 @@ const jsonEdit = (
   };
 };
 
+/**
+ * Words between the whitespace HTML folds into one space. A no-break space is not such whitespace:
+ * it is a character the author wrote, and it stays with the words.
+ */
+const WRITTEN = /^([ \t\n\f\r]*)([\s\S]*?)([ \t\n\f\r]*)$/;
+
 const OPENS = /[([{“‘"']$/;
 const CLOSES = /^[)\]}.,;:!?…”’]/;
 
@@ -135,11 +141,11 @@ const writtenEdit = (message: MessageSource, value: ElementValue): EditableValue
   const { file } = value.source;
   const source = message.files[file];
   if (source === undefined || value.text === undefined) return undefined;
-  const [, lead = "", text = "", trail = ""] = /^(\s*)([\s\S]*?)(\s*)$/.exec(value.text) ?? [];
+  const [, lead = "", text = "", trail = ""] = WRITTEN.exec(value.text) ?? [];
   const words = value.attribute === "href" || value.attribute === "src" ? value.text : text;
   const edit: EditableValue = {
     file,
-    text: words.replaceAll(/\s+/g, " "),
+    text: words.replaceAll(/[ \t\n\f\r]+/g, " "),
     multiline: value.attribute === undefined && words.length > 60,
     replace: (next) => {
       const spaced =

@@ -19,6 +19,7 @@ import { useEditorStore } from "../state/context";
 import { entryGuard } from "../state/derive";
 import { undoAvailable } from "../state/project";
 import { pendingDesignEdit } from "../state/store";
+import { fieldText, typedInto } from "../state/value-drafts";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { useContribution } from "./contributions";
@@ -818,9 +819,9 @@ function FixtureSourceSession() {
             aria-label="Fixture data source"
             data-testid="source.fixture-data"
             className={inputClass}
-            value={draft ?? fixture.source}
+            value={fieldText(draft ?? fixture.source)}
             onChange={(event) => {
-              setDraft(event.target.value);
+              setDraft(typedInto(draft ?? fixture.source, event.target.value));
               setReview(false);
             }}
             disabled={!editable || pending !== null}

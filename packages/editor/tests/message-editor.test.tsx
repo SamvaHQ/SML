@@ -13,6 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 
+import { earlierName } from "../src/chrome/compare-pane";
 import { EditorShell } from "../src/chrome/shell";
 import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
@@ -346,6 +347,95 @@ describe("editing an HTML message where it is written", () => {
     fireEvent.click(close);
     expect(state().comparison).toBeNull();
     expect(document.activeElement).toBe(view.getByTestId("preview-bar.compare"));
+  });
+
+  it("names the message it was opened with as that one after an undo and another edit", async () => {
+    const { view, state, select, type, save } = await mounted();
+    select("Open parcel");
+    type("See parcel");
+    await save();
+    await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+    const opened = state().earlierMessages;
+    const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
+    await waitFor(() => expect(undo.disabled).toBe(false));
+    fireEvent.click(undo);
+    await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
+    type("Track parcel");
+    await save();
+    await waitFor(() => expect(state().earlierMessages).toHaveLength(2));
+    const names = state().earlierMessages.map((_, index) =>
+      earlierName(state().earlierMessages, index),
+    );
+    expect(names[0]).toBe("When you opened it");
+    expect(names[1]).toMatch(/^As it was at /);
+    expect(opened.every(({ opened: first }) => first)).toBe(true);
+    act(() => state().actions.compareWith(state().earlierMessages[0]!.revision));
+    await waitFor(() =>
+      expect(view.getByTestId("compare").querySelector("h2")?.textContent).toBe(
+        "What changed since you opened it",
+      ),
+    );
+  });
+
+  it("does not say nothing changed when the earlier message cannot show the example", async () => {
+    const { editor, view, state } = await mounted();
+    const rename = (file: string) => editor.files[file]!.replaceAll("number", "reference");
+    editor.files[USUAL] = rename(USUAL);
+    await act(() => editor.change(PARCEL, rename(PARCEL)));
+    await waitFor(() => expect(state().earlierMessages).toHaveLength(1));
+    act(() => state().actions.compareWith(state().earlierMessages[0]!.revision));
+    const said = await waitFor(() => view.getByTestId("compare.unknown"));
+    expect(said.textContent).toContain("what changed is not known");
+    expect(view.getByTestId("compare").textContent).not.toMatch(/Nothing a reader sees/);
+    expect(view.queryByTestId("compare.changes")).toBeNull();
+  });
+
+  it("keeps a no-break space in words that are edited, and folds only what HTML folds", async () => {
+    const { editor, view, state, select, input, type, save } = await mounted();
+    const address = "<p>Fieldwork,&nbsp;1 Example\n    Street, Portland</p>";
+    await act(() =>
+      editor.change(FRAME, editor.files[FRAME]!.replace("<p>Reply to this email.</p>", address)),
+    );
+    const { label } = [...state().messageOutline!.index.values()].find(({ node }) =>
+      node.label.includes("Portland"),
+    )!.node;
+    select(label);
+    expect(input().value).toBe("Fieldwork,\u00a01 Example Street, Portland");
+    type(input().value.replace("Portland", "Salem"));
+    await save();
+    await waitFor(() => expect(has(state(), "Salem")).toBe(true));
+    expect(editor.files[FRAME]).toContain("<p>Fieldwork,&nbsp;1 Example Street, Salem</p>");
+    expect(view.queryByTestId("message-value.save")).toBeNull();
+  });
+
+  it("changes one word of a shared file whose lines end in CRLF, and no line ending", async () => {
+    const { editor, view, state } = await mounted();
+    const lines = [
+      "<div>",
+      "  <p>Fieldwork</p>",
+      "</div>",
+      "<slot></slot>",
+      "<p>Reply to us.</p>",
+      "",
+    ];
+    const source = lines.join("\r\n");
+    await act(() => editor.change(FRAME, source));
+    act(() => state().actions.openSource({ file: FRAME, start: 0, end: 0 }));
+    const field = await waitFor(
+      () => view.getByTestId("source-workspace.shared") as HTMLTextAreaElement,
+    );
+    fireEvent.change(field, {
+      target: { value: source.replaceAll("\r\n", "\n").replace("Reply to", "Write to") },
+    });
+    const press = view.getByTestId("source-workspace.save") as HTMLButtonElement;
+    await waitFor(() => expect(press.disabled).toBe(false));
+    fireEvent.click(press);
+    await waitFor(() => expect(has(state(), "Write to us.")).toBe(true));
+    expect(editor.files[FRAME]).toBe(source.replace("Reply to", "Write to"));
+    const [edit] = editor.applied;
+    expect(edit && "replacements" in edit && edit.replacements).toEqual([
+      expect.objectContaining({ before: "Reply", after: "Write" }),
+    ]);
   });
 
   it("edits only through the source when the host has no project", async () => {

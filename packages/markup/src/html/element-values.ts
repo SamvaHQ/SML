@@ -142,7 +142,7 @@ export const valueReplacement = (
     before: source.slice(start, end),
     // A lone brace beside a placeholder would read as part of its braces.
     after: file.endsWith(".html")
-      ? encodeText(next.replace(/\s*[\r\n]+\s*/g, " "))
+      ? encodeText(next.replace(/[ \t]*[\r\n]+[ \t\r\n]*/g, " "))
           .replace(/^\}/, "&#125;")
           .replace(/\{$/, "&#123;")
       : next,

@@ -9,7 +9,7 @@ import { useCheck, useEditBlock } from "../chrome/use-check";
 import { useValueDraft } from "../chrome/use-value-draft";
 import { useEditorStore } from "../state/context";
 import type { SourcePlace } from "../state/store";
-import { changedSpan } from "../state/value-drafts";
+import { changedSpan, fieldText, typedInto } from "../state/value-drafts";
 import { Button } from "../ui/button";
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "../ui/native-select";
 
@@ -46,8 +46,11 @@ function SourcePanel({
     const area = field.current;
     if (area === null || place == null) return;
     area.focus();
-    area.setSelectionRange(place.start, place.end);
-    const line = latest.current.source.slice(0, place.start).split("\n").length - 1;
+    // The place is in the file, and the field holds a shorter text when its lines end in CRLF.
+    const before = fieldText(latest.current.source.slice(0, place.start));
+    const within = fieldText(latest.current.source.slice(place.start, place.end));
+    area.setSelectionRange(before.length, before.length + within.length);
+    const line = before.split("\n").length - 1;
     area.scrollTop = Math.max(0, line * LINE_HEIGHT - area.clientHeight / 3);
     // Asked for once: the next time this opens, the text may no longer be there.
     latest.current.onPlaced?.();
@@ -66,8 +69,8 @@ function SourcePanel({
         data-testid={testId}
         readOnly={!editable}
         spellCheck={false}
-        value={source}
-        onChange={(event) => onChange?.(event.target.value)}
+        value={fieldText(source)}
+        onChange={(event) => onChange?.(typedInto(source, event.target.value))}
         className={cn(
           "border border-[color:var(--editor-well-border)] bg-[var(--editor-well-bg)] shadow-[var(--editor-well-shadow)]",
           "samva-editor-scroll text-foreground min-h-0 flex-1 resize-none border-t-0 p-4 font-mono text-[12.5px] leading-5 outline-none",
