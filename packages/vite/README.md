@@ -51,6 +51,12 @@ That mounts the UI at `/__samva/`, the API at `/__samva/api/*`, and the bundled 
 `/__samva/assets/*`. Requests outside the configured route pass through to the rest of the Vite
 middleware stack.
 
+The API changes files only for the editor page the same server serves. A write has to come from
+this machine with an `Origin` equal to the server's own scheme, host and port, so a page on another
+local port cannot make one, and neither can a tool that sends no `Origin`; those use `sml edit`.
+Open the editor at the address Vite prints. Behind a proxy that changes the scheme, host or port,
+the editor shows messages and refuses to save them.
+
 ## Options
 
 | Option              | Type                | Default                    | Description                                                                                                       |

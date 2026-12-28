@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isIP } from "node:net";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +16,7 @@ import {
 } from "./editor-store";
 import { readThemeStylesheets } from "./editor-theme";
 import { isObject } from "./internal/guards";
+import { isFromEditor } from "./internal/own-origin";
 import { readSourceEdit } from "./internal/source-edit";
 import { isProjectFile, projectPath, SAMVA_DIR } from "./layout";
 import type { ProjectEdit } from "./project-edit";
@@ -26,10 +26,10 @@ import type { ProjectEdit } from "./project-edit";
 // renders, the file watching and the transport, and evaluates nothing. The
 // compile is `compileTemplate` from `@samva/markup/compiler` and the render is
 // `render`, the calls the hosted build makes, so a local render cannot drift
-// from a published one. Source saves are privileged local-development
-// operations: the server binds to loopback by default and accepts them only
-// from a loopback client plus a strict localhost Origin, independent of the
-// request Host header.
+// from a published one. Writes are privileged local-development operations:
+// the server binds to loopback by default, and one gate in front of the API
+// takes a request that is not a read only from the editor page the server
+// itself serves (`internal/own-origin.ts`).
 //
 // Serving model: the editor UI is a PRE-BUILT static bundle (dist/editor),
 // served by this middleware — the same pattern vite-plugin-inspect and
@@ -161,37 +161,8 @@ const underRoute = (route: string, pathname: string): boolean =>
 const childRoute = (route: string, child: string): string =>
   route === "/" ? `/${child}` : `${route}/${child}`;
 
-const isLoopbackHostname = (hostname: string): boolean => {
-  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (normalized === "localhost" || normalized.endsWith(".localhost") || normalized === "::1")
-    return true;
-  if (isIP(normalized) !== 4) return false;
-  return normalized.split(".")[0] === "127";
-};
-
-const isLoopbackAddress = (address: string | undefined): boolean => {
-  if (address === undefined) return false;
-  const normalized = address.startsWith("::ffff:") ? address.slice("::ffff:".length) : address;
-  return isLoopbackHostname(normalized);
-};
-
-const isTrustedSourceSave = (req: IncomingMessage): boolean => {
-  if (!isLoopbackAddress(req.socket.remoteAddress)) return false;
-  const origin = req.headers.origin;
-  if (origin === undefined) return false;
-  // oxlint-disable-next-line samva/no-try-catch-or-throw -- the local HTTP request adapter treats malformed Origin headers as an untrusted source.
-  try {
-    const parsed = new URL(origin);
-    return (
-      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-      parsed.username === "" &&
-      parsed.password === "" &&
-      isLoopbackHostname(parsed.hostname)
-    );
-  } catch {
-    return false;
-  }
-};
+/** The methods that change nothing. Every other API request has to come from the editor page. */
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 
 // JSON may escape each source byte as six characters, plus the revision envelope.
 const MAX_BODY_BYTES = EDITOR_MAX_SOURCE_BYTES * 6 + 4096;
@@ -456,6 +427,10 @@ export const samvaEditor = (options: SamvaEditorPluginOptions = {}): Plugin => {
 
         void (async () => {
           // ── JSON / SSE API ──
+          // Before any branch, so a new kind of write is covered the day it is added.
+          if (apiRequest && !READ_METHODS.has(req.method ?? "") && !isFromEditor(req))
+            return sendJson(res, 403, { error: "Changes are accepted only from the editor page." });
+
           if (pathname === `${apiPrefix}/capabilities`) {
             return sendJson(res, 200, {
               authenticated,
@@ -477,9 +452,6 @@ export const samvaEditor = (options: SamvaEditorPluginOptions = {}): Plugin => {
             const id = query.get("id");
             if (!id) return sendJson(res, 400, { error: "missing id" });
             if (req.method === "POST") {
-              if (!isTrustedSourceSave(req)) {
-                return sendJson(res, 403, { error: "Source saves require the editor origin." });
-              }
               let body: unknown;
               // oxlint-disable-next-line samva/no-try-catch-or-throw -- raw HTTP JSON parsing boundary
               try {
@@ -526,8 +498,6 @@ export const samvaEditor = (options: SamvaEditorPluginOptions = {}): Plugin => {
             if (!id) return sendJson(res, 400, { error: "missing id" });
             if (req.method === "GET") return sendJson(res, 200, await store.history());
             if (req.method !== "POST") return sendJson(res, 405, { error: "Use GET or POST." });
-            if (!isTrustedSourceSave(req))
-              return sendJson(res, 403, { error: "Source saves require the editor origin." });
             const raw = await readBody(req);
             let request: ProjectRequest | undefined;
             // oxlint-disable-next-line samva/no-try-catch-or-throw -- raw HTTP JSON parsing boundary

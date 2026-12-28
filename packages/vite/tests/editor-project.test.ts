@@ -228,6 +228,8 @@ describe("the project route", () => {
       });
     const edit = await replace(SHELL, "by hand", "slowly");
     expect((await post({ action: "apply", edit }, "https://elsewhere.example")).status).toBe(403);
+    for (const action of ["undo", "redo"])
+      expect((await post({ action }, "http://127.0.0.1:1")).status).toBe(403);
     expect((await post({ action: "apply", edit: { ...edit, file: 1 } })).status).toBe(400);
     expect(await (await post({ action: "apply", edit })).json()).toMatchObject({ ok: true });
     expect(await text(SHELL)).toContain("Written slowly.");

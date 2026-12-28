@@ -96,6 +96,9 @@ what pins the compiler version your previews, checks, and builds use.
 - **An HTML entry's revision is its trace's.** The editor, `sml check` and an installed consumer
   report `trace.revision`, a digest of every file the entry reads, for the same files. An edit is
   bound to it and to the text it replaces.
+- **The dev server writes only for its own page.** `isFromEditor` compares `Origin` with the scheme,
+  host and port the request reached, in one gate in front of every API request that is not `GET` or
+  `HEAD`. Keep a new write behind that gate, and a read free of side effects.
 - **Every write by this package is journaled.** `noteEdit` records both sides of a write while the
   project's writer is held, so `sml undo` and the editor share one history. A new way to write a
   project file goes through `editProject` or `noteEdit`.
