@@ -272,7 +272,7 @@ if (!values["no-build"]) run(["bun", "run", "build"]);
 const stable = (await readManifest(join(repositoryRoot, "packages/markup/package.json"))).version;
 const [major, minor] = stable.split(".").map(Number);
 if (major === undefined || minor === undefined) throw new Error(`Unreadable version ${stable}`);
-const version = `${major}.${minor + 1}.0-local.${commit.slice(0, 12)}${dirty ? ".dirty" : ""}`;
+const version = `${major}.${minor + 1}.0-local.g${commit.slice(0, 12)}${dirty ? ".dirty" : ""}`;
 
 await mkdir(dirname(out), { recursive: true });
 const work = await mkdtemp(join(tmpdir(), "sml-kit-"));

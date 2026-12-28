@@ -75,7 +75,8 @@ bunx --no-install sml inspect shipped/email --target action --json
 bunx --no-install sml edit shipped/email --replace "Track order" --with "Follow shipment" --dry-run
 bunx --no-install sml build --out before
 bunx --no-install sml edit shipped/email --replace "Track order" --with "Follow shipment"
-bunx --no-install sml compare before --out report.html
+bunx --no-install sml build --out after
+bunx --no-install sml compare before after --out report.html
 bunx --no-install sml undo
 ```
 
