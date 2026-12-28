@@ -28,10 +28,36 @@ export interface ProjectSchemaOptions {
 }
 
 /** Keywords that relate fields to each other. */
-const RELATIONS = ["anyOf", "oneOf", "not", "if", "then", "else", "dependentSchemas"] as const;
+const RELATIONS = [
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "then",
+  "else",
+  "dependentSchemas",
+  "propertyNames",
+] as const;
 /** Keywords that relate the rows of a list to each other. */
 const ROW_RELATIONS = [...RELATIONS, "contains", "prefixItems"] as const;
-const ARRAY_LIMITS = ["minItems", "maxItems"] as const;
+/** The limits on how many of something there are, and which of two limits is the narrower. */
+const ARRAY_LIMITS = { minItems: Math.max, maxItems: Math.min } as const;
+const OBJECT_LIMITS = { minProperties: Math.max, maxProperties: Math.min } as const;
+
+/** The narrowest of each limit some schemas state. */
+const narrowest = (
+  facets: readonly Located[],
+  limits: Readonly<Record<string, (...values: number[]) => number>>,
+): Readonly<Record<string, number>> =>
+  Object.fromEntries(
+    Object.entries(limits).flatMap(([keyword, narrower]) => {
+      const values = facets.flatMap(({ schema }) => {
+        const value = isObject(schema) ? schema[keyword] : undefined;
+        return typeof value === "number" ? [value] : [];
+      });
+      return values.length === 0 ? [] : [[keyword, narrower(...values)]];
+    }),
+  );
 
 const nameKinds = (kinds: readonly Kind[]): string =>
   kinds.map((kind) => KIND_NAMES[kind]).join(" or ");
@@ -81,6 +107,11 @@ const withoutNull = (schema: Schema, kinds: readonly Kind[]): Schema => {
 class Projection {
   private readonly definitions: Definitions = new Map();
   private readonly strings: ReadonlySet<string>;
+  /**
+   * The objects the message reads every declared field of, and the lists it reads every row of whole.
+   * What counts or compares all they hold says the same of what the message reads.
+   */
+  private readonly entire = new Set<Slot>();
   private parts = 0;
 
   constructor(
@@ -177,13 +208,85 @@ class Projection {
       properties[name] = always.length > 0 || covered ? anyOf(shapes) : this.asked(child);
     }
     const type = this.type(located, "object", !optional || slot.needed.length > 0);
+    this.know(slot, this.names(slot, located));
+    const limits = this.sized(slot, located, required.length);
     const relations = this.relations(facets, slot, RELATIONS, type);
     return {
       ...type,
+      ...limits,
       properties,
+      // A field the contract does not name would count toward a limit it has no place in.
+      ...(Object.keys(limits).length > 0 && this.family.closed(located)
+        ? { additionalProperties: false }
+        : {}),
       ...(required.length === 0 ? {} : { required }),
       ...(relations.length === 0 ? {} : { allOf: relations }),
     };
+  }
+
+  private know(slot: Slot, entire: boolean): void {
+    if (entire) this.entire.add(slot);
+    else this.entire.delete(slot);
+  }
+
+  /** Whether the message reads every field the contract gives an object. */
+  private names(slot: Slot, located: readonly Located[]): boolean {
+    const declared = this.family.declared(located);
+    return declared !== undefined && [...declared].every((name) => slot.children.has(name));
+  }
+
+  /** Whether the message reads all there is of a value, however deep. */
+  private readsWhole(slot: Slot, located: readonly Located[]): boolean {
+    const kinds = this.family.kinds(located);
+    if (kinds === undefined) return false;
+    if (slot.row !== undefined)
+      return this.family.rows(located).rows.every((items) => this.readsWhole(slot.row!, items));
+    if (slot.children.size === 0) return !kinds.includes("object") && !kinds.includes("array");
+    return (
+      this.names(slot, located) &&
+      [...slot.children].every(([name, child]) => {
+        const { always, sometimes } = this.family.field(located, name);
+        return this.readsWhole(child, [...always, ...sometimes]);
+      })
+    );
+  }
+
+  /**
+   * The limits on how many fields an object has. They count the fields a message does not read too,
+   * and a delivery may leave those out, so only a message that reads them all is held to them.
+   */
+  private sized(
+    slot: Slot,
+    located: readonly Located[],
+    required: number,
+  ): Readonly<Record<string, number>> {
+    const facets = this.family.conjuncts(located);
+    const stated = narrowest(facets, OBJECT_LIMITS);
+    if (this.entire.has(slot)) return stated;
+    const { minProperties = 0, maxProperties = Infinity } = stated;
+    const declared = this.family.closed(located) ? this.family.declared(located)?.size : undefined;
+    // The fields it asks for, or those there are, can settle a limit by themselves.
+    const open = [
+      ...(minProperties > required ? ["minProperties"] : []),
+      ...(maxProperties < (declared ?? Infinity) ? ["maxProperties"] : []),
+    ];
+    for (const facet of facets) for (const keyword of open) this.unchecked(slot, facet, keyword);
+    return {};
+  }
+
+  /** Report a constraint of the contract that the schema of this message cannot carry. */
+  private unchecked(slot: Slot, facet: Located, keyword: string): void {
+    const at = under(facet, keyword);
+    if (at.schema === undefined || at.schema === false) return;
+    const what = slot.path.length === 0 ? "the input" : `\`${readPath(slot.path)}\``;
+    this.family.warn(
+      at,
+      "unchecked-constraint",
+      `\`${keyword}\` ${keyword === "uniqueItems" ? "compares every field of the rows" : "counts every field"} of ${what}, and this message does not read them all, so its deliveries are not held to it.`,
+      keyword === "uniqueItems"
+        ? "Check the rows before sending, or read every field the schema gives them."
+        : "List the fields that must be there under `required`, or check the number before sending.",
+    );
   }
 
   /** What these keywords of a contract say of the fields a message reads. */
@@ -343,6 +446,18 @@ class Projection {
             if (!said.every(isOpen)) own[keyword] = said;
           }
           break;
+        case "minProperties":
+        case "maxProperties":
+        case "uniqueItems":
+          if (this.entire.has(slot)) own[keyword] = value;
+          else {
+            exact = false;
+            this.unchecked(slot, located, keyword);
+          }
+          break;
+        case "propertyNames":
+          own[keyword] = this.whole(under(located, keyword));
+          break;
         default:
           // What is left limits every field, or a kind of value the message has no use for here.
           exact = false;
@@ -436,32 +551,21 @@ class Projection {
     if (!this.expects(slot, located, "array")) return {};
     const facets = this.family.conjuncts(located);
     const row = slot.row!;
-    const rows = this.family.rows(located);
-    const limits: Record<string, unknown> = {};
-    for (const { schema } of facets) {
-      if (!isObject(schema)) continue;
-      for (const keyword of ARRAY_LIMITS) {
-        const value = schema[keyword];
-        const known = limits[keyword];
-        if (value === undefined) continue;
-        limits[keyword] =
-          typeof value === "number" && typeof known === "number"
-            ? keyword === "minItems"
-              ? Math.max(value, known)
-              : Math.min(value, known)
-            : value;
-      }
-    }
+    const { rows, most } = this.family.rows(located);
+    const limits = narrowest(facets, ARRAY_LIMITS);
+    const bounds =
+      most === undefined
+        ? limits
+        : { ...limits, maxItems: Math.min(most, limits.maxItems ?? most) };
     const type = this.type(located, "array", slot.needed.length > 0);
-    const kept = this.relations(facets, slot, ROW_RELATIONS, type);
-    // Two objects can differ in a field the message does not read, and nothing it reads says so.
-    const kinds = rows.map((items) => this.family.kinds(items));
-    const unique =
-      row.reads.length > 0 &&
-      kinds.every(
-        (kind) => kind?.some((item) => item === "object" || item === "array") === false,
-      ) &&
-      facets.some(({ schema }) => isObject(schema) && schema.uniqueItems === true);
+    // Two rows can differ in a field the message does not read, and nothing it reads says so.
+    this.know(
+      slot,
+      rows.every((items) => this.readsWhole(row, items)),
+    );
+    const unique = facets.some(({ schema }) => isObject(schema) && schema.uniqueItems === true);
+    if (unique && !this.entire.has(slot))
+      for (const facet of facets) this.unchecked(slot, facet, "uniqueItems");
     const reads = row.children.size > 0 || row.row !== undefined || row.reads.length > 0;
     if (reads && rows.length === 0)
       this.report(
@@ -470,12 +574,21 @@ class Projection {
         `${this.family.path} does not say what \`${readPath(slot.path)}\` holds.`,
         "Give the list an `items` schema.",
       );
+    const shown = distinct(reads ? rows.map((items) => this.field(row, items, true)) : []);
+    // Rows that are all alike are said once, and a tuple of them only has an end.
+    const kept = this.relations(
+      facets,
+      slot,
+      shown.length === 1
+        ? ROW_RELATIONS.filter((keyword) => keyword !== "prefixItems")
+        : ROW_RELATIONS,
+      type,
+    );
     return {
       ...type,
-      ...limits,
-      ...(unique ? { uniqueItems: true } : {}),
-      items:
-        reads && rows.length > 0 ? anyOf(rows.map((items) => this.field(row, items, true))) : {},
+      ...bounds,
+      ...(unique && this.entire.has(slot) ? { uniqueItems: true } : {}),
+      items: shown.length > 0 ? anyOf(shown) : {},
       ...(kept.length === 0 ? {} : { allOf: kept }),
     };
   }

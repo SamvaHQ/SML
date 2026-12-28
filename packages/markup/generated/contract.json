@@ -3236,6 +3236,11 @@
       "fix": "Split the choice into fewer conditions, or move part of it to a partial."
     },
     {
+      "code": "unchecked-constraint",
+      "summary": "A limit in schema.json counts or compares fields this message does not read, so its deliveries are not held to it.",
+      "fix": "State what must be there with required, or check the limit in the code that sends."
+    },
+    {
       "code": "unguarded-optional",
       "summary": "An optional field is read outside a guard, so a send without it would render a blank.",
       "fix": "Guard it with {input.field && ...}, or make the field required."

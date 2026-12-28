@@ -324,12 +324,6 @@ describe("schema.json", () => {
       '<p>{{ name }}</p><p data-if="note">{{ note }}</p>',
       { name: "x", note: "n", gift: true, code: "c" },
     ],
-    [
-      "minProperties",
-      named({ minProperties: 3 }),
-      "<p>{{ name }}</p>",
-      { name: "x", note: "n", code: "c" },
-    ],
   ])(
     "asks nothing about a field a channel does not read, through %s",
     async (_name, schema, body, input) => {
@@ -382,6 +376,167 @@ describe("schema.json", () => {
     expect(result.diagnostics).toEqual([]);
     expect(problems(result, input)).toEqual([]);
     expect(problems(result, { rows: [{ id: "a" }, {}] })).not.toEqual([]);
+  });
+
+  const list = (rows: object) => object({ rows: { type: "array", ...rows } });
+  const object = (properties: object, more: object = {}) => ({
+    type: "object",
+    required: Object.keys(properties),
+    properties,
+    ...more,
+  });
+  const ROWS = '<p data-each="row in rows">{{ row }}</p>';
+  const rowsOf = (result: CompileResult) =>
+    (result.template!.schema as { properties: { rows: unknown } }).properties.rows;
+
+  it("reads a tuple of one kind as a list with an end", async () => {
+    const pair = { prefixItems: [text, text], items: false };
+    const result = await reads(list(pair), ROWS, { rows: ["a", "b"] });
+    expect(result.diagnostics).toEqual([]);
+    expect(rowsOf(result)).toEqual({ type: "array", maxItems: 2, items: text });
+    for (const rows of [[], ["a"], ["a", "b"], ["a", "b", "c"], ["a", 1]])
+      expect(problems(result, { rows }).length === 0, JSON.stringify(rows)).toBe(
+        allows(list(pair), { rows }),
+      );
+
+    const exact = await reads(list({ ...pair, minItems: 2, maxItems: 5 }), ROWS, {
+      rows: ["a", "b"],
+    });
+    expect(rowsOf(exact)).toEqual({ type: "array", minItems: 2, maxItems: 2, items: text });
+    // The end can be stated apart from the positions, or by a position itself.
+    for (const rows of [
+      { allOf: [{ prefixItems: [text, text] }], prefixItems: [text, text, false] },
+      { prefixItems: [text, text], allOf: [{ maxItems: 2 }], items: text },
+    ]) {
+      const same = await reads(list(rows), ROWS, { rows: ["a", "b"] });
+      expect(same.diagnostics).toEqual([]);
+      expect(rowsOf(same)).toEqual({ type: "array", maxItems: 2, items: text });
+    }
+  });
+
+  it("reads a tuple of objects, and keeps what differs between positions", async () => {
+    const row = (name: object) => object({ id: text, name });
+    const body = '<p data-each="row in rows" data-key="row.id">{{ row.name }}</p>';
+    const input = {
+      rows: [
+        { id: "a", name: "x" },
+        { id: "b", name: "y" },
+      ],
+    };
+    const alike = list({ prefixItems: [row(text), row(text)], items: false });
+    const result = await reads(alike, body, input);
+    expect(result.diagnostics).toEqual([]);
+    expect(rowsOf(result)).toMatchObject({ maxItems: 2, items: { required: ["id", "name"] } });
+    expect(problems(result, input)).toEqual([]);
+
+    const other = list({ prefixItems: [row(text), row({ type: "number" })], items: false });
+    const mixed = await reads(other, body, { rows: [input.rows[0], { id: "b", name: 2 }] });
+    expect(mixed.diagnostics).toEqual([]);
+    expect(problems(mixed, { rows: [input.rows[0], { id: "b", name: 2 }] })).toEqual([]);
+    expect(problems(mixed, input)).not.toEqual([]);
+  });
+
+  it("refuses a tuple with a position the message cannot show, and a list with no row", async () => {
+    const codes = async (rows: object, input: unknown) =>
+      (await reads(list(rows), ROWS, { rows: input })).diagnostics.map(({ message }) => message);
+    expect(
+      await codes({ prefixItems: [text, { type: "boolean" }], items: false }, ["a", true]),
+    ).toEqual([expect.stringContaining("`rows.*` can be true or false")]);
+    expect(await codes({ prefixItems: [text, {}], items: false }, ["a", "b"])).toEqual([
+      expect.stringContaining("gives `rows.*` no type"),
+    ]);
+    expect(await codes({ items: false }, [])).toEqual([
+      expect.stringContaining("does not say what `rows` holds"),
+    ]);
+  });
+
+  it("counts the fields of an object the message reads all of", async () => {
+    const one = {
+      type: "object",
+      minProperties: 1,
+      maxProperties: 1,
+      additionalProperties: false,
+      properties: { a: text, b: text },
+    };
+    const both = '<p data-if="a">{{ a }}</p><p data-if="b">{{ b }}</p>';
+    const result = await reads(one, both, { a: "A" });
+    expect(result.diagnostics).toEqual([]);
+    for (const input of [{ a: "A" }, { b: "B" }, {}, { a: "A", b: "B" }, { c: "C" }])
+      expect(problems(result, input).length === 0, JSON.stringify(input)).toBe(allows(one, input));
+
+    // The same through a definition, a nested object and limits in two places.
+    const nested = {
+      ...object({ pick: { $ref: "#/$defs/pick", allOf: [{ minProperties: 1 }] } }),
+      $defs: { pick: { ...one, minProperties: 0 } },
+    };
+    const inner = await reads(nested, both.replaceAll(/\b([ab])\b(?=["\s])/g, "pick.$1"), {
+      pick: { a: "A" },
+    });
+    expect(inner.diagnostics).toEqual([]);
+    for (const pick of [{ a: "A" }, {}, { a: "A", b: "B" }, { c: "C" }])
+      expect(problems(inner, { pick }).length === 0, JSON.stringify(pick)).toBe(
+        allows(nested, { pick }),
+      );
+  });
+
+  it.each<readonly [string, object, object]>([
+    ["minProperties", named({ minProperties: 3 }), { name: "x", note: "n", code: "c" }],
+    [
+      "maxProperties",
+      named({ maxProperties: 2, additionalProperties: false }),
+      { name: "x", code: "c" },
+    ],
+  ])(
+    "reports %s where it counts fields the message does not read",
+    async (keyword, schema, input) => {
+      const result = await reads(schema, "<p>{{ name }}</p>", input);
+      expect(result.diagnostics).toMatchObject([
+        {
+          severity: "warning",
+          code: "unchecked-constraint",
+          origins: [{ fileName: "templates/shipped/schema.json" }],
+        },
+      ]);
+      expect(result.diagnostics[0]!.message).toContain(`\`${keyword}\``);
+      expect(JSON.stringify(result.template!.schema)).not.toContain(keyword);
+      // A delivery of what the message reads, or of more, is not refused for what it leaves out.
+      expect(problems(result, input)).toEqual([]);
+      expect(problems(result, { name: "x" })).toEqual([]);
+    },
+  );
+
+  it("says nothing of a limit the fields it asks for already meet", async () => {
+    const schema = named({ minProperties: 1, maxProperties: 4, additionalProperties: false });
+    const result = await reads(schema, "<p>{{ name }}</p>", { name: "x" });
+    expect(result.diagnostics).toEqual([]);
+    expect(JSON.stringify(result.template!.schema)).not.toMatch(/Properties/);
+  });
+
+  it("compares rows it reads whole, and reports the others", async () => {
+    const schema = list({ uniqueItems: true, items: object({ id: text, name: text }) });
+    const twice = {
+      rows: [
+        { id: "a", name: "x" },
+        { id: "a", name: "x" },
+      ],
+    };
+    const once = {
+      rows: [
+        { id: "a", name: "x" },
+        { id: "b", name: "x" },
+      ],
+    };
+    const whole = await reads(
+      schema,
+      '<p data-each="row in rows">{{ row.id }} {{ row.name }}</p>',
+      once,
+    );
+    expect(whole.diagnostics).toEqual([]);
+    expect(problems(whole, twice)).toHaveLength(1);
+    expect(problems(whole, once)).toEqual([]);
+    const some = await reads(schema, '<p data-each="row in rows">{{ row.name }}</p>', once);
+    expect(some.diagnostics.map(({ code }) => code)).toEqual(["unchecked-constraint"]);
+    expect(problems(some, { rows: [{ name: "x" }, { name: "x" }] })).toEqual([]);
   });
 
   it("holds a field named after what every object inherits", async () => {

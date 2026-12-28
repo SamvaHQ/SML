@@ -498,6 +498,11 @@ export const DIAGNOSTIC_CODES = codes({
     summary: "An example file is not a JSON object.",
     fix: "Write one JSON object holding the input a send would carry.",
   },
+  "unchecked-constraint": {
+    summary:
+      "A limit in schema.json counts or compares fields this message does not read, so its deliveries are not held to it.",
+    fix: "State what must be there with required, or check the limit in the code that sends.",
+  },
   "missing-input": {
     summary: "A delivery leaves out a field the message always shows.",
     fix: "Send the field, or show the content that reads it only when the field is there.",

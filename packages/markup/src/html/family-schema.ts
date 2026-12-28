@@ -1,3 +1,4 @@
+import type { DiagnosticCode } from "../diagnostic-codes";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import { INPUT_SCHEMA_DIALECT, inputSchema, jsonSchema, type InputSchema } from "../input-schema";
 import { isObject } from "../internal/guards";
@@ -213,6 +214,11 @@ export class FamilySchema {
       { file: where.file, source: this.documents.get(where.file)?.source ?? "" },
       where.at,
     );
+  }
+
+  /** Report something true of the contract as it stands, where it is written. */
+  warn(where: Located, code: DiagnosticCode, message: string, fix: string): void {
+    this.findings.add(this.source(where), code, message, fix, { severity: "warning" });
   }
 
   private refuse(where: Located, message: string, fix: string): void {
@@ -507,22 +513,76 @@ export class FamilySchema {
   }
 
   /**
-   * What a schema says of the rows of a list: once when it says the same of every row, and otherwise
-   * for each position it describes and then for the rows after those.
+   * Every name a schema gives a field of an object, or `undefined` when it also describes fields it
+   * does not name.
    */
-  rows(located: readonly Located[]): readonly (readonly Located[])[] {
+  declared(
+    located: readonly Located[],
+    seen: Set<unknown> = new Set(),
+  ): ReadonlySet<string> | undefined {
+    const names = new Set<string>();
+    for (const next of this.conjuncts(located)) {
+      const { schema } = next;
+      if (!isObject(schema) || seen.has(schema)) continue;
+      seen.add(schema);
+      if (entriesOf(schema.patternProperties).length > 0 || isObject(schema.additionalProperties))
+        return undefined;
+      const inner = [
+        ...["anyOf", "oneOf"].flatMap((keyword) => {
+          const branches = schema[keyword];
+          return Array.isArray(branches)
+            ? [...branches.keys()].map((index) => under(next, keyword, String(index)))
+            : [];
+        }),
+        ...["not", "if", "then", "else"].map((keyword) => under(next, keyword)),
+        ...entriesOf(schema.dependentSchemas).map(([name]) =>
+          under(next, "dependentSchemas", name),
+        ),
+      ].map((item) => this.declared([item], seen));
+      for (const [name] of [...entriesOf(schema.properties), ...entriesOf(schema.dependentSchemas)])
+        names.add(name);
+      for (const name of [schema.required].flat()) if (typeof name === "string") names.add(name);
+      for (const found of inner) {
+        if (found === undefined) return undefined;
+        for (const name of found) names.add(name);
+      }
+    }
+    return names;
+  }
+
+  /** Whether an object holds nothing but the fields a schema names. */
+  closed(located: readonly Located[]): boolean {
+    return this.conjuncts(located).some(
+      ({ schema }) => isObject(schema) && schema.additionalProperties === false,
+    );
+  }
+
+  /**
+   * What a schema says of the rows of a list: once when it says the same of every row, and otherwise
+   * for each position it describes and then for the rows after those. A position it lets nothing into
+   * ends the list there, as `"items": false` does after a tuple.
+   */
+  rows(located: readonly Located[]): {
+    readonly rows: readonly (readonly Located[])[];
+    readonly most?: number;
+  } {
     const lists = this.conjuncts(located).filter(({ schema }) => isObject(schema));
     const prefix = (next: Located): number => {
       const written = step(next.schema, "prefixItems");
       return Array.isArray(written) ? written.length : 0;
     };
-    return Array.from({ length: Math.max(0, ...lists.map(prefix)) + 1 }, (_, index) =>
+    const rows = Array.from({ length: Math.max(0, ...lists.map(prefix)) + 1 }, (_, index) =>
       lists.flatMap((next) => {
         const row =
           index < prefix(next) ? under(next, "prefixItems", String(index)) : under(next, "items");
         return row.schema === undefined ? [] : [row];
       }),
-    ).filter((row) => row.length > 0);
+    );
+    const end = rows.findIndex((row) => row.some(({ schema }) => schema === false));
+    return {
+      rows: (end < 0 ? rows : rows.slice(0, end)).filter((row) => row.length > 0),
+      ...(end < 0 ? {} : { most: end }),
+    };
   }
 
   /** The type the contract gives a field, for a preparation that computes with it. */
@@ -530,7 +590,7 @@ export class FamilySchema {
     let located: readonly Located[] = [this.root];
     for (const segment of path) {
       if (segment === "*") {
-        located = this.rows(located)[0] ?? [];
+        located = this.rows(located).rows[0] ?? [];
         continue;
       }
       const { always, sometimes } = this.field(located, segment);

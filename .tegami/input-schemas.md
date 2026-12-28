@@ -17,6 +17,10 @@ the email reads leaves the WhatsApp and SMS contracts as they were. A union keep
 says of the fields a channel reads and asks nothing about the others. A family without `schema.json`
 works as before.
 
+A tuple closed with `"items": false` repeats as a list with a maximum length. `minProperties`,
+`maxProperties` and `uniqueItems` hold for a message that reads all they count or compare. For any
+other message they are left out with an `unchecked-constraint` warning at the keyword.
+
 `@samva/markup/compiler` exports `inputTypes`, which writes TypeScript types for the inputs, and
 `entryContract` and `compareContracts`, which report changes to validation, to what fills each
 WhatsApp placeholder, and to what Meta reviews, each on its own.

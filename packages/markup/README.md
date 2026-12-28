@@ -417,6 +417,19 @@ SMS. A union or condition keeps what it says of the fields that channel reads, s
 refuses an input the whole schema allows because of a field it does not read. A `$ref` may recurse
 through a field or `items`, not to itself for the same value.
 
+Some keywords speak of a whole object or list, and carry over like this:
+
+- `minProperties` and `maxProperties` hold for a message that reads every field the object declares,
+  with `additionalProperties: false` where the schema closes it. `uniqueItems` holds where every field
+  of a row is read. In a message that reads only some, they would refuse a delivery for what it left
+  out, so they are dropped with an `unchecked-constraint` warning at the keyword.
+- `prefixItems` with `"items": false` is a list with an end: positions of one kind repeat with
+  `data-each` as any list does, and `maxItems` keeps the length. Positions that differ keep their own
+  types, and one that a message cannot show is an error.
+- `not`, `if`, `dependentSchemas` and the branches of a union drop what they say of fields the message
+  does not read, without a warning. `additionalProperties: false` alone does too, so a channel accepts
+  a field only another channel reads.
+
 `inputTypes` prints TypeScript types for the inputs. `entryContract` records what a send must hold, what
 fills each WhatsApp placeholder and what Meta reviews; `compareContracts` reports what changed between
 two of them, each of the three on its own. It treats every changed WhatsApp binding as breaking, says
