@@ -685,14 +685,18 @@ class Evaluation {
         if (!words) return unfit();
         this.write(on.length);
         return this.list(on.split(rest[0] as string));
+      case "replace":
       case "replaceAll": {
         if (!words || rest[0] === "") return unfit();
         if (/\$[$&`']/.test(rest[1] as string))
           return this.refuse(
             "`$` before `$`, `&` or a quote has a meaning of its own in a replacement.",
           );
+        const parts = on.split(rest[0] as string);
         // Joined rather than replaced, so the size is known first.
-        return this.join(on.split(rest[0] as string), rest[1] as string);
+        return name === "replace" && parts.length > 2
+          ? this.join([parts[0]!, parts.slice(1).join(rest[0] as string)], rest[1] as string)
+          : this.join(parts, rest[1] as string);
       }
       case "padStart":
       case "padEnd": {

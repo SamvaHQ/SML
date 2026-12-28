@@ -34,6 +34,7 @@ export const PREPARE_CALLS = [
   "startsWith",
   "endsWith",
   "split",
+  "replace",
   "replaceAll",
   "padStart",
   "padEnd",

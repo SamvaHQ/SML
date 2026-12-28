@@ -161,7 +161,7 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     const n = order.number;
     return {
       parts: n.split("-"), pad: n.padStart(9, "0"), starts: n.startsWith("FW"),
-      swap: n.replaceAll("-", "$ "), cut: n.slice(3), first: n.at(0), upper: n.toLowerCase(),
+      swap: n.replaceAll("-", "$ "), once: "a-b-c-d".replace("-", "+"), none: n.replace("?", "!"), cut: n.slice(3), first: n.at(0), upper: n.toLowerCase(),
       text: String(12.5) + n, max: Math.max(...order.items.map((item) => item.price)),
       round: Math.round(2.5) + Math.floor(-1.5) + Math.trunc(3.9) + Math.abs(-4),
     };`),
