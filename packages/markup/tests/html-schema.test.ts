@@ -504,6 +504,72 @@ describe("checkInput and the renderer", () => {
     );
   });
 
+  describe("a field that one place guards and another always shows", () => {
+    const CARD = { "components/x-card.html": '<div data-if="props.note"><slot></slot></div>\n' };
+    const ROWS = { standard: { rows: [{ note: "n" }] } };
+    for (const [name, body, example, extra, path, at] of [
+      [
+        "in the entry",
+        '<p data-if="note">{{ note }}</p>\n<p>Note: {{ note }}</p>',
+        { standard: { note: "n" } },
+        {},
+        "note",
+        "<p>Note: ",
+      ],
+      [
+        "in the slot of a component",
+        '<x-card data-bind-note="note">{{ note }}</x-card>\n<p>Note: {{ note }}</p>',
+        { standard: { note: "n" } },
+        CARD,
+        "note",
+        "<p>Note: ",
+      ],
+      [
+        "in a row",
+        '<p data-each="row in rows"><b data-if="row.note">{{ row.note }}</b> Note: {{ row.note }}</p>',
+        ROWS,
+        {},
+        "rows.0.note",
+        "</b> Note: ",
+      ],
+      [
+        "in another loop over the list",
+        '<p data-each="row in rows"><b data-if="row.note">{{ row.note }}</b></p>\n<p data-each="row in rows">Note: {{ row.note }}</p>',
+        ROWS,
+        {},
+        "rows.0.note",
+        '">Note: ',
+      ],
+    ] as const)
+      it(`is located where it is needed, ${name}`, async () => {
+        const absent = path === "note" ? {} : { rows: [{}] };
+        const files = visit(body, { ...example, short: absent }, extra);
+        const { diagnostics, template, trace } = await compile(files);
+        const needed = files[ENTRY]!.indexOf(at) + at.length;
+        const findings = [...diagnostics, ...checkInput(template!, trace!, absent)];
+        expect(findings.map((item) => [item.code, item.span!.start, slice(files, item)])).toEqual(
+          ["fixture-invalid", "missing-input"].map((code) => [
+            code,
+            needed,
+            path === "note" ? "{{ note }}" : "{{ row.note }}",
+          ]),
+        );
+        expect(findings[0]!.message).toContain(`\`${path}\` is absent`);
+      });
+
+    it("is located at the list a loop needs, and at the attribute a component is given", async () => {
+      const files = visit(
+        '<div data-if="rows"><p data-each="row in rows">Row</p></div>\n<x-list data-bind-rows="rows"></x-list>',
+        { standard: { rows: [1] } },
+        { "components/x-list.html": '<p data-each="row in props.rows">Row</p>\n' },
+      );
+      const { template, trace } = await usable(files);
+      const [finding, ...others] = checkInput(template, trace, {});
+      expect(others).toEqual([]);
+      expect(slice(files, finding!)).toBe('data-bind-rows="rows"');
+    });
+  });
+
   it("reports a wrong type as invalid input", async () => {
     const { template, trace } = await usable(DELIVERY);
     const [finding] = checkInput(template, trace, {

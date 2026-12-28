@@ -319,13 +319,19 @@ export const inputProblems = (
   ];
 };
 
-/** The first place that shows the field a problem is about, or one of the fields under it. */
+/**
+ * The first place that shows the field a problem is about, or one of the fields under it. A place
+ * that shows it only when it is present comes after every place that needs it.
+ */
 export const problemSite = (
   problem: InputProblem,
   values: readonly TraceValue[],
 ): { readonly where: TraceSource; readonly callers: readonly TraceSource[] } | undefined => {
   const path = problem.path.map((part) => (typeof part === "number" ? "*" : part)).join(".");
-  const shown = values.filter((value) => value.input !== undefined && value.field !== "condition");
+  const guarded = (value: TraceValue): number => Number(value.guarded?.includes(path) === true);
+  const shown = values
+    .filter((value) => value.input !== undefined && value.field !== "condition")
+    .toSorted((left, right) => guarded(left) - guarded(right));
   const found =
     shown.find((value) => value.input === path) ??
     shown.find((value) => value.input!.startsWith(`${path}.`));

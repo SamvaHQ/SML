@@ -165,6 +165,16 @@ const prefixes = (path: string): readonly string[] => {
   return segments.map((_, index) => segments.slice(0, index + 1).join("."));
 };
 
+/** What the conditions around a place already found present of the input path it reads. */
+const guards = (scope: Scope, place: InputPlace): Pick<TraceValue, "guarded"> => {
+  const compiled = prefixes(place.path);
+  const guarded = prefixes(place.input.join(".")).filter((_, index) => {
+    const path = compiled[index - place.input.length + compiled.length];
+    return path !== undefined && scope.proven.has(path);
+  });
+  return guarded.length === 0 ? {} : { guarded };
+};
+
 const joined = (parts: readonly CompiledValue[]): CompiledValue =>
   parts.length === 0 ? "" : parts.length === 1 ? parts[0]! : { concat: parts };
 
@@ -390,6 +400,7 @@ export class HtmlLowerer {
           ...traced,
           input: prop.place.input.join("."),
           ...(prop.through.length === 0 ? {} : { through: prop.through }),
+          ...guards(scope, prop.place),
         });
         return { bind: prop.place.path };
       case "text":
@@ -537,6 +548,7 @@ export class HtmlLowerer {
       ...around(scope),
       input: target.place.input.join("."),
       ...(target.through.length === 0 ? {} : { through: target.through }),
+      ...guards(scope, target.place),
     });
     // Names are unique across the template: a slot's content runs inside its component's loops.
     const count = (this.loopNames.get(name) ?? 0) + 1;

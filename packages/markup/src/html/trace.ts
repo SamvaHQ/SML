@@ -62,6 +62,8 @@ export interface TraceValue {
   readonly input?: string | undefined;
   /** The invocation attributes a prop was passed through, innermost first. */
   readonly through?: readonly TraceSource[] | undefined;
+  /** `input` and the paths above it that a condition around the value already found present. */
+  readonly guarded?: readonly string[] | undefined;
   /**
    * Which link or button of the message the value belongs to, counted from 0. A link's address and
    * its label share the number, wherever each was written.
