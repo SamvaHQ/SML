@@ -18,9 +18,12 @@ fixed text, examples from `whatsapp.review.json` and review samples; render exam
 `whatsappSend`, `whatsappBindings` and `whatsappRegistrationRequest` from `@samva/markup/render`
 project a template to a send's parameters, the input behind each of them, and the creation request.
 
-A body that starts or ends with a variable, quick replies that are not together, and a second
-copy-code button are now errors in `whatsapp.html`, because Meta refuses them. The warning for a
-long button label starts at 40 characters, Meta's limit, instead of 25.
+A body that starts or ends with a variable, quick replies that are not together, a second copy-code
+button, and a header, body, footer or button label whose fixed words pass Meta's limit are now
+errors in `whatsapp.html`, because Meta refuses them. So is a fixed value no send could carry, such
+as `latitude="200"` or `expires="tomorrow"`. The limit of a button label is 40 characters, Meta's
+own, instead of 25. A media header's address that is not https, or has a space in it, is refused when it
+is rendered, not only when it is sent.
 
 The editor previews every form. A message with a part its visual form cannot hold is edited in
 Source.

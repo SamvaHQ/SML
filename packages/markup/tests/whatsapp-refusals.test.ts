@@ -15,6 +15,7 @@ const utility = (parts: string, attributes?: string) => template("utility", part
 const marketing = (parts: string, attributes?: string) => template("marketing", parts, attributes);
 const inUtility = (parts: string) => utility(`${BODY}${parts}`);
 const inMarketing = (parts: string) => marketing(`${BODY}${parts}`);
+const booked = (booking: string) => utility(`<wa-header>Tour</wa-header>${BODY}${booking}`);
 const times = (count: number, part: string) =>
   Array.from({ length: count }, (_, index) => part.replaceAll("#", String(index + 1))).join("");
 const authentication = (otp: string, attributes = "") =>
@@ -88,6 +89,21 @@ const FAMILIES: Readonly<Record<string, readonly Case[]>> = {
     ],
   ],
   "text and variables": [
+    [
+      "fixed words past a header's limit",
+      utility(`<wa-header>${long(61)}</wa-header>${BODY}`),
+      ["whatsapp-length", long(61)],
+    ],
+    [
+      "fixed words past a footer's limit",
+      inUtility(`<wa-footer>${long(61)}</wa-footer>`),
+      ["whatsapp-length", long(61)],
+    ],
+    [
+      "fixed words past a body's limit around a variable",
+      utility(`<wa-body>${long(1025)} {{ name }}.</wa-body>`),
+      ["whatsapp-length", `${long(1025)} {{ name }}.`],
+    ],
     [
       "a body that starts with a variable",
       utility("<wa-body>{{ name }}, hello.</wa-body>"),
@@ -440,6 +456,46 @@ const FAMILIES: Readonly<Record<string, readonly Case[]>> = {
       ["whatsapp-variable-name", "Bring {{ item }}."],
     ],
   ],
+  "fixed values a send would refuse": [
+    [
+      "a place off the globe",
+      header('type="location" latitude="200" longitude="abc"'),
+      ["invalid-attribute", 'latitude="200"'],
+      ["invalid-attribute", 'longitude="abc"'],
+    ],
+    [
+      "an offer that ends on a word",
+      inMarketing(`<wa-offer expires="tomorrow">Ends soon</wa-offer>${URL}`),
+      ["invalid-attribute", 'expires="tomorrow"'],
+    ],
+    [
+      "a booking on a date without its zone",
+      booked('<wa-booking start="2027-01-04T09:00" location="Pier 1"></wa-booking>'),
+      ["invalid-attribute", 'start="2027-01-04T09:00"'],
+    ],
+    [
+      "a booking on a day that is not in the calendar",
+      booked('<wa-booking start="2027-13-04T09:00Z" location="Pier 1"></wa-booking>'),
+      ["invalid-attribute", 'start="2027-13-04T09:00Z"'],
+    ],
+    [
+      "a booking's place past its limit",
+      booked(`<wa-booking start="{{ start }}" location="${long(101)}"></wa-booking>`),
+      ["invalid-attribute", `location="${long(101)}"`],
+    ],
+    [
+      "a booking's email address past its limit",
+      booked(
+        `<wa-booking start="{{ start }}" location="Pier 1" email="${long(255)}"></wa-booking>`,
+      ),
+      ["invalid-attribute", `email="${long(255)}"`],
+    ],
+    [
+      "a call's payload past its limit",
+      inUtility(`<wa-call payload="${long(513)}"></wa-call>`),
+      ["invalid-attribute", `payload="${long(513)}"`],
+    ],
+  ],
   "carousels and their cards": [
     [
       "a utility carousel",
@@ -506,6 +562,27 @@ const FAMILIES: Readonly<Record<string, readonly Case[]>> = {
       "product cards with different buttons",
       carousel(`<wa-card>${PRODUCT}</wa-card><wa-card>${PRODUCT}${URL}</wa-card>`),
       ["whatsapp-card-shape", "<wa-card>"],
+    ],
+    [
+      "product cards whose buttons open different apps",
+      carousel(
+        times(
+          2,
+          `<wa-card>${PRODUCT}<wa-url href="https://example.com/a" meta-app-id="#" android-href="app://a">Open</wa-url></wa-card>`,
+        ),
+      ),
+      ["whatsapp-card-shape", "<wa-card>"],
+    ],
+    [
+      "a tap target on product cards",
+      carousel(
+        times(
+          2,
+          `<wa-card>${PRODUCT}<wa-url href="https://example.com/a" tap-target="Shop">Open</wa-url></wa-card>`,
+        ),
+      ),
+      ["whatsapp-combination", 'tap-target="Shop"'],
+      ["whatsapp-combination", 'tap-target="Shop"'],
     ],
   ],
   "catalogs, lists and products": [

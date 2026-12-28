@@ -13,9 +13,8 @@ import {
 import { joinPieces, oneLine } from "../../html/text";
 import type { TraceField, TraceSource } from "../../html/trace";
 import { isObject } from "../../internal/guards";
-import { staticLength } from "../../sml/static-length";
 import type { CompiledWhatsAppText, WhatsAppParameterMode } from "../message";
-import { characterCount } from "../rules";
+import { characterCount, type WhatsAppValueRule } from "../rules";
 import { WHATSAPP_ELEMENTS, isWhatsAppTag, type WhatsAppAttribute } from "./grammar";
 
 // Reads the attributes, the text and the rows of `whatsapp.html`, and reports what cannot be read
@@ -254,6 +253,7 @@ export class WhatsAppReader {
     attribute: HtmlAttribute | undefined,
     field: TraceField,
     exact = false,
+    rule?: WhatsAppValueRule,
   ): CompiledValue | undefined {
     if (attribute === undefined) return undefined;
     if (this.document.source.slice(attribute.valueStart, attribute.valueEnd).trim() === "")
@@ -267,6 +267,13 @@ export class WhatsAppReader {
       this.lowerer.value(scope, attribute.parts, { field, attribute: attribute.name }),
     );
     this.written.set(value, attribute);
+    if (typeof value === "string" && rule?.accepts(value) === false)
+      return this.error(
+        attribute,
+        "invalid-attribute",
+        `\`${attribute.name}\` must be ${rule.requires}, and every send would be refused.`,
+        `Write ${rule.requires}, or a placeholder the input fills.`,
+      );
     return value === "" ? undefined : value;
   }
 
@@ -449,24 +456,15 @@ export class WhatsAppReader {
   }
 
   /** Warn when a part's own words already pass what Meta allows. */
-  measured(
-    element: HtmlElement,
-    what: string,
-    text: CompiledWhatsAppText,
-    limit: number,
-    severity: "error" | "warning" = "warning",
-  ): void {
-    const words = text.filter((piece) => typeof piece === "string").join("");
-    const length = severity === "error" ? characterCount(words) : staticLength(words);
-    if (length <= limit) return;
-    const finding = [
-      this.inside(element),
-      "whatsapp-length",
-      `The ${what} is at least ${length} characters, and Meta allows ${limit}.`,
-      `Shorten the ${what}.`,
-    ] as const;
-    if (severity === "error") this.error(...finding);
-    else this.warn(...finding);
+  measured(element: HtmlElement, what: string, text: CompiledWhatsAppText, limit: number): void {
+    const length = characterCount(text.filter((piece) => typeof piece === "string").join(""));
+    if (length > limit)
+      this.error(
+        this.inside(element),
+        "whatsapp-length",
+        `The ${what} is at least ${length} characters, and Meta allows ${limit}.`,
+        `Shorten the ${what}.`,
+      );
   }
 
   // ── Rows ───────────────────────────────────────────────────────────────────

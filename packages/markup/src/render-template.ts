@@ -47,6 +47,7 @@ import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "./prep
 import { VIEW_VARIABLE, type CompiledPreparation } from "./prepare/ir";
 import { smsSegmentInfo } from "./sms-segments";
 import { renderWhatsAppMessage } from "./whatsapp/render";
+import { URL_LITERAL } from "./whatsapp/rules";
 
 // Rendering a compiled template is a pure function of the template and the input. Untrusted data
 // flows through here into markup, so every value is escaped for its context, every attribute is
@@ -1877,7 +1878,7 @@ const renderWhatsApp = (
   if (
     header !== undefined &&
     header.type !== "text" &&
-    !isSafeUrl(header.text) &&
+    !(isSafeUrl(header.text) && URL_LITERAL.test(header.text)) &&
     !unsent(ctx, header.text)
   )
     invalid("A media header URL must be an absolute https URL.");

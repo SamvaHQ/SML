@@ -144,3 +144,33 @@ export const characterCount = (text: string): number => Array.from(text).length;
 /** A date and time with its zone, as ISO 8601 writes it. */
 export const ZONED_DATE_TIME =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+const DEGREES = /^-?\d{1,3}(?:\.\d+)?$/;
+const degrees = (limit: number): WhatsAppValueRule => ({
+  accepts: (text) => DEGREES.test(text) && Math.abs(Number(text)) <= limit,
+  requires: `a number of degrees between -${limit} and ${limit}`,
+});
+const atMost = (limit: number): WhatsAppValueRule => ({
+  accepts: (text) => characterCount(text) <= limit,
+  requires: `at most ${limit} characters`,
+});
+
+/** What one value has to be, whether the template fixes it or the input brings it. */
+export interface WhatsAppValueRule {
+  readonly accepts: (text: string) => boolean;
+  /** The words after "must be". */
+  readonly requires: string;
+}
+
+/** The rules of the values whose form Meta states. */
+export const WHATSAPP_VALUE_RULES = {
+  latitude: degrees(90),
+  longitude: degrees(180),
+  instant: {
+    accepts: (text) => ZONED_DATE_TIME.test(text) && !Number.isNaN(Date.parse(text)),
+    requires: "an ISO 8601 date and time with its zone",
+  },
+  bookingLocation: atMost(WHATSAPP_FORM_LIMITS.bookingLocation),
+  bookingEmail: atMost(WHATSAPP_FORM_LIMITS.bookingEmail),
+  callPayload: atMost(WHATSAPP_FORM_LIMITS.callPayload),
+} as const satisfies Readonly<Record<string, WhatsAppValueRule>>;

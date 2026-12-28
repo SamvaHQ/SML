@@ -152,13 +152,13 @@ describe("whatsapp.html", () => {
     ["footer", `<wa-body>b</wa-body><wa-footer>${"f".repeat(61)}</wa-footer>`, "f".repeat(61)],
     ["button label", `<wa-body>b</wa-body><wa-reply>${"r".repeat(41)}</wa-reply>`, "r".repeat(41)],
   ] as const)
-    it(`warns about a ${name} over Meta's limit and still compiles`, async () => {
+    it(`refuses a ${name} whose fixed words pass Meta's limit`, async () => {
       const source = wrap(parts);
       const result = await compile(WHATSAPP, source);
-      expect(result.template).toBeDefined();
+      expect(result.template).toBeUndefined();
       expect(result.diagnostics).toHaveLength(1);
       const [finding] = result.diagnostics;
-      expect(finding).toMatchObject({ code: "whatsapp-length", severity: "warning" });
+      expect(finding).toMatchObject({ code: "whatsapp-length", severity: "error" });
       expect(finding!.fix).not.toBe("");
       expect(source.slice(finding!.span!.start, finding!.span!.end)).toBe(slice);
     });

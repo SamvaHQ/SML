@@ -327,6 +327,38 @@ describe("a send", () => {
     ).toEqual(["The header image must be an absolute https URL."]);
   });
 
+  it("refuses a media address with a space when it renders, as when it sends", () => {
+    const photo = lower(
+      template(
+        "utility",
+        '<wa-header type="image" src="https://example.com/{{ file }}.jpg" sample="https://example.com/a.jpg"></wa-header><wa-body>Hello there.</wa-body>',
+      ),
+      { alone: true },
+    ).template();
+    for (const read of [
+      () => render(photo, { file: "a b" }, { target: "whatsapp" }),
+      () => whatsappSend(photo, { file: "a b" }),
+    ])
+      expect(read).toThrow(/absolute https URL/);
+    expect(render(photo, { file: "a%20b" }, { target: "whatsapp" }).header?.text).toBe(
+      "https://example.com/a%20b.jpg",
+    );
+  });
+
+  it("refuses a stored footer past Meta's limit", () => {
+    const short = lower(
+      template("utility", "<wa-body>Hello there.</wa-body><wa-footer>Bye</wa-footer>"),
+      { alone: true },
+    ).template();
+    const long = {
+      ...short,
+      whatsapp: { ...short.whatsapp!, footer: ["f".repeat(61)] },
+    };
+    expect(() => whatsappSend(long, {})).toThrow(
+      "The footer is 61 characters, and Meta allows 60.",
+    );
+  });
+
   it("throws only a render error for a compiled message that is not one", () => {
     const { whatsapp, ...rest } = carousel;
     const base: object = whatsapp!.message!;

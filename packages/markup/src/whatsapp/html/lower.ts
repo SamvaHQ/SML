@@ -47,7 +47,9 @@ import {
   WHATSAPP_MEDIA_EXTENSIONS,
   WHATSAPP_RULES_SNAPSHOT,
   WHATSAPP_TTL_SECONDS,
+  WHATSAPP_VALUE_RULES as RULES,
   type WhatsAppMediaType,
+  type WhatsAppValueRule,
 } from "../rules";
 import { isWhatsAppTag } from "./grammar";
 import { WhatsAppReader, type Attributes, type Range } from "./reader";
@@ -311,10 +313,10 @@ class WhatsAppLowering {
           `A location header needs \`${name}\`.`,
           `Write ${name}="{{ place.${name} }}".`,
         );
-    const value = (name: string): CompiledValue | undefined =>
-      read.value(scope, attributes.get(name), "header");
-    const latitude = value("latitude");
-    const longitude = value("longitude");
+    const value = (name: string, rule?: WhatsAppValueRule): CompiledValue | undefined =>
+      read.value(scope, attributes.get(name), "header", false, rule);
+    const latitude = value("latitude", RULES.latitude);
+    const longitude = value("longitude", RULES.longitude);
     const name = value("name");
     const address = value("address");
     return latitude === undefined || longitude === undefined
@@ -502,12 +504,11 @@ class WhatsAppLowering {
     element: HtmlElement,
     limit: number,
     what: string,
-    severity: "error" | "warning",
   ): CompiledWhatsAppText | undefined {
     const { read } = this;
     read.attributes(element);
     const { text, edge } = read.text(this.input.scope, element, "body", manyLines);
-    read.measured(element, what, text, limit, severity);
+    read.measured(element, what, text, limit);
     if (text.length === 0)
       return read.error(
         element,
@@ -602,14 +603,7 @@ class WhatsAppLowering {
         );
       return options.fallback ?? "";
     }
-    // The limit every plain button shares stays a warning, as it is for a TSX template.
-    read.measured(
-      element,
-      "button label",
-      [label],
-      limit,
-      limit === LIMITS.buttonText ? "warning" : "error",
-    );
+    read.measured(element, "button label", [label], limit);
     return label;
   }
 
@@ -712,7 +706,13 @@ class WhatsAppLowering {
         return this.flow(element, attributes);
       case "wa-call": {
         const ttl = read.integer(attributes.get("ttl-minutes"), FORM.callTtlMinutes);
-        const payload = value("payload");
+        const payload = read.value(
+          scope,
+          attributes.get("payload"),
+          "button",
+          false,
+          RULES.callPayload,
+        );
         const button: CompiledWhatsAppMessageButton = {
           type: "voice-call",
           text: this.label(element, FORM.callText, {
@@ -830,12 +830,12 @@ class WhatsAppLowering {
   ): CompiledWhatsAppMessageButton | undefined {
     const { read } = this;
     const { scope } = this.input;
-    const value = (name: string): CompiledValue | undefined =>
-      read.value(scope, attributes.get(name), "button");
-    const start = value("start");
-    const location = value("location");
+    const value = (name: string, rule?: WhatsAppValueRule): CompiledValue | undefined =>
+      read.value(scope, attributes.get(name), "button", false, rule);
+    const start = value("start", RULES.instant);
+    const location = value("location", RULES.bookingLocation);
     const phone = value("phone");
-    const email = value("email");
+    const email = value("email", RULES.bookingEmail);
     const bookingUrl = this.url(attributes.get("href"));
     const manage = attributes.get("manage-href");
     if (manage !== undefined && literalOf(manage) === undefined)
@@ -858,7 +858,7 @@ class WhatsAppLowering {
         );
     }
     const { text: notes, variables } = read.text(scope, element, "button", manyLines);
-    read.measured(element, "booking notes", notes, FORM.bookingNotes, "error");
+    read.measured(element, "booking notes", notes, FORM.bookingNotes);
     if (variables > 0 && read.mode === "positional")
       read.error(
         read.inside(element),
@@ -1057,6 +1057,17 @@ class WhatsAppLowering {
     return { type: "media", cards: lowered.map(({ card }) => card) };
   }
 
+  /** Refuse the tap target of a card's button. */
+  private untargeted(part: HtmlElement, button: CompiledWhatsAppMessageButton | undefined): void {
+    if (button?.type === "url" && button.tapTarget !== undefined)
+      this.read.error(
+        part.attributes.find((item) => item.name === "tap-target")!,
+        "whatsapp-combination",
+        "A tap target belongs to a message with one address, not to a card.",
+        "Remove `tap-target`.",
+      );
+  }
+
   private mediaCard(
     element: HtmlElement,
     parts: readonly HtmlElement[],
@@ -1073,7 +1084,7 @@ class WhatsAppLowering {
         headed = true;
         header = this.header(part, ["image", "video"]);
       } else if (part.tag === "wa-body" && body === undefined)
-        body = this.body(part, FORM.cardBody, "card body", "error");
+        body = this.body(part, FORM.cardBody, "card body");
       else if (CARD_BUTTONS.has(part.tag)) {
         if (++count > FORM.cardButtons)
           read.error(
@@ -1085,13 +1096,7 @@ class WhatsAppLowering {
         const button = this.input.lowerer.action(() =>
           this.button(part, category, FORM.cardButtonText),
         );
-        if (button?.type === "url" && button.tapTarget !== undefined)
-          read.error(
-            part.attributes.find((item) => item.name === "tap-target")!,
-            "whatsapp-combination",
-            "A tap target belongs to a message with one address, not to a card.",
-            "Remove `tap-target`.",
-          );
+        this.untargeted(part, button);
         if (button !== undefined) buttons.push(button);
       } else if (!this.deferred(part))
         read.error(
@@ -1156,10 +1161,13 @@ class WhatsAppLowering {
               "Meta does not document how a send fills the address of a product card's button.",
               "Write a fixed address, or leave the button out for Meta's own.",
             );
-          else
-            button =
-              this.input.lowerer.action(() => this.button(part, undefined, FORM.cardButtonText)) ??
-              button;
+          else {
+            const written = this.input.lowerer.action(() =>
+              this.button(part, undefined, FORM.cardButtonText),
+            );
+            this.untargeted(part, written);
+            button = written ?? button;
+          }
         } else
           read.error(
             read.opening(part),
@@ -1175,7 +1183,7 @@ class WhatsAppLowering {
           "Every card has the same parts: the first shows a product, and this one does not.",
           'Add <wa-product sku="…" catalog="…"></wa-product>.',
         );
-      const key = JSON.stringify(button);
+      const key = JSON.stringify([button, this.extras.get(button)]);
       if (shared !== undefined && shared.key !== key)
         read.error(
           read.opening(card),
@@ -1243,19 +1251,25 @@ class WhatsAppLowering {
           header = this.header(element, ["text", "image", "video", "document", "location"]);
           break;
         case "wa-body": {
-          const [limit, severity] = has("wa-offer")
-            ? ([FORM.offerBody, "error"] as const)
+          const limit = has("wa-offer")
+            ? FORM.offerBody
             : has("wa-product")
-              ? ([FORM.productBody, "error"] as const)
-              : ([LIMITS.body, "warning"] as const);
-          body = this.body(element, limit, "body", severity) ?? [];
+              ? FORM.productBody
+              : LIMITS.body;
+          body = this.body(element, limit, "body") ?? [];
           break;
         }
         case "wa-footer":
           footer = this.footer(element);
           break;
         case "wa-offer": {
-          const expires = read.value(scope, read.attributes(element).get("expires"), "body");
+          const expires = read.value(
+            scope,
+            read.attributes(element).get("expires"),
+            "body",
+            false,
+            RULES.instant,
+          );
           const text = this.label(element, FORM.offerText);
           offer = { text, ...(expires === undefined ? {} : { expires }) };
           break;
@@ -1649,7 +1663,7 @@ class WhatsAppLowering {
     const elements = element.children.filter((node) => node.kind === "element");
     const text = read.label(this.input.scope, element, new Set(["wa-app"]));
     if (text !== undefined) {
-      read.measured(element, "button label", [text], FORM.otpText, "error");
+      read.measured(element, "button label", [text], FORM.otpText);
       const length = characterCount(text);
       if (length > FORM.otpTextEverywhere && length <= FORM.otpText)
         read.warn(
