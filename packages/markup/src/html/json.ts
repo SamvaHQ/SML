@@ -46,12 +46,12 @@ const TOKEN = /\s*("(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+)/y;
 
 /**
  * The range of the value at a path of keys and indexes, in a text that parses. A path that leaves
- * the document ends at the last value it reaches.
+ * the document ends at the last value it reaches, and `found` is false.
  */
 const jsonRange = (
   source: string,
   path: readonly (string | number)[],
-): { readonly start: number; readonly end: number } => {
+): { readonly start: number; readonly end: number; readonly found: boolean } => {
   let at = 0;
   const token = (): { readonly text: string; readonly start: number } => {
     TOKEN.lastIndex = at;
@@ -76,6 +76,7 @@ const jsonRange = (
     return { start: first.start, end: at };
   };
   let value = token();
+  let reached = true;
   for (const segment of path) {
     const outer = { value, at };
     const list = value.text === "[";
@@ -101,10 +102,20 @@ const jsonRange = (
       }
     if (!found) {
       ({ value, at } = outer);
+      reached = false;
       break;
     }
   }
-  return whole(value);
+  return { ...whole(value), found: reached };
+};
+
+/** The range of the value at a path, or nothing when the document has none there. */
+export const jsonValueRange = (
+  source: string,
+  path: readonly (string | number)[],
+): { readonly start: number; readonly end: number } | undefined => {
+  const { start, end, found } = jsonRange(source, path);
+  return found ? { start, end } : undefined;
 };
 
 /** A place in a JSON file, as a trace states it. */
@@ -112,6 +123,6 @@ export const jsonSource = (
   { file, source }: JsonFile,
   path: readonly (string | number)[] = [],
 ): TraceSource => {
-  const range = jsonRange(source, path);
-  return { file, ...range, ...lineColumn(buildLineMap(source), range.start) };
+  const { start, end } = jsonRange(source, path);
+  return { file, start, end, ...lineColumn(buildLineMap(source), start) };
 };

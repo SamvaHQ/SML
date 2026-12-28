@@ -9,7 +9,7 @@ import {
 } from "@samva/editor/host";
 import { compileTemplate } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
-import { previewEmail } from "@samva/markup/edit";
+import { previewEmail, previewPage } from "@samva/markup/edit";
 import { render as renderMessage } from "@samva/markup/render";
 
 import {
@@ -20,7 +20,6 @@ import {
   NIMBUS_THEME_CSS,
   NIMBUS_THEME_FILE,
 } from "./nimbus-template";
-import { renderPage } from "./page-render";
 
 // A host that does what a real one does: it holds the authored TSX, compiles it with the static
 // compiler in the browser, renders the viewed fixture from the IR, and answers each save with the
@@ -231,7 +230,11 @@ export const createCompiledHost = async (): Promise<CompiledHostControls> => {
       }
       // oxlint-disable-next-line samva/no-try-catch-or-throw -- Plain library boundary: the renderer signals a refused render by throwing; the page then shows no preview.
       try {
-        return renderPage(template, compiled.fixtures[requested], `rev_${previewCounter}`);
+        return {
+          kind: "page",
+          revision: `rev_${previewCounter}`,
+          ...previewPage(template, compiled.fixtures[requested]),
+        };
       } catch {
         return null;
       }

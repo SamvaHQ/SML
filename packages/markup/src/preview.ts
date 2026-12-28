@@ -1,11 +1,12 @@
-import type { CompiledTemplate } from "./compiled-template";
+import type { CompiledTemplate, RenderedPosition } from "./compiled-template";
 import type { BrandPlugin } from "./email/brand-plugin";
+import { escapeAttribute, escapeText } from "./email/html";
 import type { TemplateTrace, TraceLoop, TraceSource } from "./html/trace";
 import { isObject } from "./internal/guards";
 import { mapSources } from "./ir/sources";
 import type { PrepareOrigins } from "./prepare/evaluate";
 import { VIEW_VARIABLE } from "./prepare/ir";
-import { preparedView, renderEmail } from "./render-template";
+import { preparedView, render, renderEmail } from "./render-template";
 import type { JsxSourceLocation } from "./source-locations";
 
 // A rendered email is what a visual editor points at, and source is what it edits. These are the
@@ -273,31 +274,29 @@ const indexSources = (template: CompiledTemplate): CompiledTemplate => {
   return { ...template, email: { ...template.email, body } };
 };
 
+/** How a preview renders one fixture. */
+export interface PreviewOptions {
+  readonly locale?: string | undefined;
+  readonly timeZone?: string | undefined;
+  readonly brandPlugin?: BrandPlugin | undefined;
+  /**
+   * The trace the compile returned beside this template. With it, each selection's origins run
+   * from the authored element out through every component that placed it, and a repeated element
+   * says which row it shows.
+   */
+  readonly trace?: TemplateTrace | undefined;
+}
+
 /**
- * Render one fixture with an instance path stamped on every element, and the selection each path
- * resolves to. The selections come from the spans the compiler recorded, so a click on the canvas
- * lands on the exact node of the source that produced it.
+ * Stamp an instance path on every element a render reported, and resolve each path to the source
+ * that produced the element.
  */
-export const previewEmail = (
+const stampInstances = (
+  rendered: { readonly html: string; readonly positions?: readonly RenderedPosition[] | undefined },
   template: CompiledTemplate,
   input: unknown,
-  options: {
-    readonly locale?: string | undefined;
-    readonly timeZone?: string | undefined;
-    readonly brandPlugin?: BrandPlugin | undefined;
-    /**
-     * The trace the compile returned beside this template. With it, each selection's origins run
-     * from the authored element out through every component that placed it, and a repeated element
-     * says which row it shows.
-     */
-    readonly trace?: TemplateTrace | undefined;
-  } = {},
-): EmailPreview => {
-  const { trace, ...settings } = options;
-  const rendered = renderEmail(trace === undefined ? template : indexSources(template), input, {
-    ...settings,
-    positions: true,
-  });
+  { trace, ...settings }: PreviewOptions,
+): { readonly html: string; readonly selections: readonly EmailElementSelection[] } => {
   const sources = template.sources ?? [];
   const inputRows: PrepareOrigins = new WeakMap();
   const view = trace === undefined ? undefined : preparedView(template, input, settings, inputRows);
@@ -381,13 +380,66 @@ export const previewEmail = (
       element.src !== undefined &&
       (element.parent === undefined || element.parent.src !== element.src),
   }));
-  const selections = emailSelections(positions);
+  return { html, selections: emailSelections(positions) };
+};
+
+/**
+ * Render one fixture with an instance path stamped on every element, and the selection each path
+ * resolves to. The selections come from the spans the compiler recorded, so a click on the canvas
+ * lands on the exact node of the source that produced it.
+ */
+export const previewEmail = (
+  template: CompiledTemplate,
+  input: unknown,
+  options: PreviewOptions = {},
+): EmailPreview => {
+  const { trace, ...settings } = options;
+  const rendered = renderEmail(trace === undefined ? template : indexSources(template), input, {
+    ...settings,
+    positions: true,
+  });
   return {
     subject: rendered.subject,
     preheader: rendered.preheader,
-    html,
     text: rendered.text,
-    selections,
+    ...stampInstances(rendered, template, input, options),
+    ...(trace === undefined ? {} : { revision: trace.revision }),
+  };
+};
+
+/** The web page of one fixture, as a complete document with the identity of every element. */
+export interface PagePreview {
+  readonly html: string;
+  readonly selections: readonly EmailElementSelection[];
+  /** The revision of the source every selection points into, for a preview given a trace. */
+  readonly revision?: string;
+}
+
+/**
+ * Render the web page of the same body `previewEmail` shows, stamped the same way. A path names an
+ * element of its own render: the page has none of the tables an email adds, so the two are matched
+ * by origin and row, not by path.
+ */
+export const previewPage = (
+  template: CompiledTemplate,
+  input: unknown,
+  options: PreviewOptions = {},
+): PagePreview => {
+  const { trace, ...settings } = options;
+  const page = render(trace === undefined ? template : indexSources(template), input, {
+    ...settings,
+    target: "web",
+  });
+  const stamped = stampInstances(page, template, input, options);
+  const { lang = "en", dir, title = "", styles } = page.headHints;
+  const head = `<!doctype html><html lang="${escapeAttribute(lang)}"${dir === undefined ? "" : ` dir="${dir}"`}><head><meta charset="utf-8"><title>${escapeText(title)}</title><style>${styles}</style></head><body>`;
+  return {
+    html: `${head}${stamped.html}</body></html>`,
+    selections: stamped.selections.map((selection) => ({
+      ...selection,
+      start: selection.start + head.length,
+      end: selection.end + head.length,
+    })),
     ...(trace === undefined ? {} : { revision: trace.revision }),
   };
 };
