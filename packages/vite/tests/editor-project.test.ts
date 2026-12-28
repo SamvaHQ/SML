@@ -264,6 +264,29 @@ describe("an HTML message in the local editor", () => {
     expect(refused.changes).toBeNull();
   });
 
+  it("says nothing about what changed while the open source does not compile", async () => {
+    const { root, store, email, text, replace, apply } = await started();
+    const opened = await email();
+    await apply(await replace(EMAIL, "Open parcel", "Track it"));
+    const good = await email();
+    const source = await text(EMAIL);
+    await writeFile(join(root, EMAIL), source.replace("Track it", "{{ parcel. }}"));
+    await store.refreshAll();
+    const broken = await email();
+    // The last message that compiled stays on screen, and is not what the source says now.
+    expect(broken.preview.status).toBe("stale");
+    expect(broken.render.html).toBe(good.render.html);
+    expect(await store.compare(EMAIL, opened.rev, "usual")).toMatchObject({
+      before: { html: opened.render.html },
+      changes: null,
+    });
+    await writeFile(join(root, EMAIL), source);
+    await store.refreshAll();
+    expect((await store.compare(EMAIL, opened.rev, "usual"))?.changes).toMatchObject([
+      { part: "link" },
+    ]);
+  });
+
   it("lists the message it was opened with once, whatever was undone on the way", async () => {
     const { store, email, replace, apply } = await started();
     const opened = (await email()).rev;

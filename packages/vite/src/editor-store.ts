@@ -827,7 +827,7 @@ export class EditorFileStore {
     const earlier = this.builds.get(id)?.find((build) => build.revision === revision);
     if (entry === undefined || earlier === undefined || !entry.content.fixtures.includes(fixture))
       return undefined;
-    return compareBuilds(
+    const comparison = compareBuilds(
       earlier,
       entry.compiled,
       entry.template.channel,
@@ -835,6 +835,8 @@ export class EditorFileStore {
       this.options.assetBase,
       this.projectOptions.assetBase,
     );
+    // While the source does not compile, `compiled` is the last build that did, not what is open.
+    return entry.broken === undefined ? comparison : { ...comparison, changes: null };
   }
 
   /**

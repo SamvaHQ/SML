@@ -105,7 +105,8 @@ what pins the compiler version your previews, checks, and builds use.
 - **A comparison says only what both exports show.** A message missing from an export that had an
   error in its entry is `failed`, never `removed` or `added`, and one given other example data says
   so. `catalog.json` holds the errors, the `incomplete` entries and a digest of each example's data.
-  In the editor, `changes` is null when either message cannot show the example.
+  In the editor, `changes` is null when either message cannot show the example, and while the open
+  source does not compile, when the message on screen is the last one that did.
 - **A capture proves only the bytes it names.** `readCaptures` drops one whose digest, revision or
   picture differs from the export, and every surface prints its `kind`. Never present a browser
   render or a synthetic capture as an inbox test.
