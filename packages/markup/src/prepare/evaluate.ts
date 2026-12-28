@@ -674,17 +674,21 @@ class Evaluation {
         this.unplace(total);
         return total;
       }
-      case "sort":
-        return this.own(
-          this.sorted(items, (left, right) => {
-            const order = run(left, right);
-            return typeof order === "number"
-              ? order
-              : this.refuse(
-                  `The order of two items is a number, such as a.total - b.total, and this is ${describe(order)}.`,
-                );
-          }),
-        );
+      case "sort": {
+        // The items are taken before any two are compared. `undefined` never is: it comes last.
+        const present = items.filter((item) => item !== undefined);
+        const missing = Array.from({ length: length - present.length }, () => undefined);
+        this.store(missing.length);
+        const ordered = this.sorted(present, (left, right) => {
+          const order = run(left, right);
+          return typeof order === "number"
+            ? order
+            : this.refuse(
+                `The order of two items is a number, such as a.total - b.total, and this is ${describe(order)}.`,
+              );
+        });
+        return this.own([...ordered, ...missing]);
+      }
       default:
         return this.malformed();
     }

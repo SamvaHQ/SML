@@ -441,6 +441,32 @@ const ENTANGLED: Readonly<Record<string, string>> = {
       const { note = other(), id } = row; ids.push(note + id);
     }
     return { a, b, joined: [a, b].join("-"), first, second, c, d, given, ids, left: pair[1], after: named.d };`),
+  "sorting lists with nothing in some places": body(`
+    const by = (a, b) => (a ?? 0) - (b ?? 0); const shown = (list) => list.map((n) => n ?? "-").join(" ");
+    let compared = 0; const some = [undefined, 2, undefined, 1]; const none = [undefined, undefined];
+    const notes = order.items.map((item) => item.note).toSorted((a, b) => ((a ?? "") < (b ?? "") ? -1 : 1));
+    return {
+      up: shown(some.toSorted(by)), down: shown([...some].sort((a, b) => b - a)),
+      none: shown(none.toSorted((a, b) => { compared++; return by(a, b); })),
+      one: shown([undefined, 3].toSorted((a, b) => { compared++; return a - b; })), compared,
+      nulls: shown([null, 2, undefined, -1].toSorted(by)), some: shown(some),
+      size: some.toSorted(by).length, last: some.toSorted(by).at(-1) === undefined,
+      notes: notes.map((note) => note ?? "-"),
+    };`),
+  "sorting a list its comparison adds to": body(`
+    const items = [4, 3, 2, 1]; const rows = []; for (const item of order.items) rows.push(item);
+    const sorted = items.toSorted((a, b) => { if (items.length === 4) items.push(5); return a - b; });
+    const length = rows.length; let first = true;
+    const ranked = rows.toSorted((a, b) => {
+      if (first) { first = false; rows.push({ ...a, id: "late" }); }
+      return a.price - b.price;
+    });
+    const seen = new Set(); const again = [3, 1, 2];
+    const kept = again.toSorted((a, b) => { seen.add(a); seen.add(b); if (again.length < 9) again.push(0); return b - a; });
+    return {
+      result: sorted.join("-") + "/" + items.join("-"), ranked: ranked.map((item) => item.id),
+      same: ranked.length === length, kept, seen: [...seen].toSorted((a, b) => a - b), grew: again.length > 3,
+    };`),
   "Map.groupBy of what its function changes": body(`
     const items = [1]; const set = new Set([1, 2, 3]); const map = new Map([["a", 1]]); const at = [];
     const sizes = (groups) => [...groups.entries()].map(([key, rows]) => key + ":" + rows.length);

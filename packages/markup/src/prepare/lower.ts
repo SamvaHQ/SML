@@ -2811,7 +2811,9 @@ class PrepareLowerer {
       case "forEach":
         return { ir: each("forEach", [item, position]).ir, shape: ABSENT };
       case "toSorted": {
-        const { ir, lambda } = each("sort", [item, item]);
+        // `undefined` is put last without being compared.
+        const compared = without(item, "undefined");
+        const { ir, lambda } = each("sort", [compared, compared]);
         const result = { ir: null, shape: lambda.shape };
         this.need(result, fn, ["number"], "a number that orders two items");
         return { ir, shape: this.listOf(node, item) };
