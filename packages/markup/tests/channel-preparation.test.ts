@@ -155,3 +155,37 @@ export function prepare({ amount, due }) {
     );
   });
 });
+
+describe("an entry's identity", () => {
+  it("stays when a direct value becomes a prepared one", async () => {
+    const at = async (binding: string) =>
+      entryContract(
+        await compile("whatsapp.html", {
+          "whatsapp.html": message(`Hi {{ ${binding} }}, thanks.`),
+          "prepare.js": "export function prepare({ name }) {\n  return { name };\n}\n",
+          "email.html": "<title>Hi</title><p>{{ name }}</p>",
+          "sms.txt": "Hi {{ name }}",
+          "examples/standard.json": { name: "Ada" },
+          "whatsapp.review.json": { name: "Ada" },
+        }),
+      );
+    const [before, after] = [await at("name"), await at("view.name")];
+    expect([before.locale, after.locale]).toEqual([undefined, undefined]);
+    const changes = compareContracts([before], [after]);
+    expect(changes.filter(({ change }) => /^entry-/.test(change))).toEqual([]);
+    expect(changes.filter(({ review }) => review === "binding")).toMatchObject([
+      { path: "body.1", change: "parameter-remapped" },
+    ]);
+    expect(changes.filter(({ review }) => review === "registration")).toEqual([]);
+  });
+
+  it("stays when an email states the language it is written in", async () => {
+    const at = async (open: string) =>
+      entryContract(
+        await compile("email.html", {
+          "email.html": `${open}<head><title>Order</title></head><body><p>{{ view.promo }}</p></body></html>`,
+        }),
+      );
+    expect(compareContracts([await at("<html>")], [await at('<html lang="en-US">')])).toEqual([]);
+  });
+});

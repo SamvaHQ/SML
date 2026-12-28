@@ -249,13 +249,17 @@ const digestOf = async (value: unknown): Promise<string> => {
 export const entryContract = async (result: {
   readonly template: CompiledTemplate;
   readonly registration?: WhatsAppRegistration | undefined;
+  /**
+   * The language the entry's file is for. The template's own `locale` is how it formats, which a
+   * change inside the message can set, so it names no entry.
+   */
   readonly locale?: string | undefined;
   readonly channel?: Channel | undefined;
 }): Promise<EntryContract> => {
   const { template } = result;
   const channel =
     result.channel ?? (template.whatsapp ? "whatsapp" : template.sms ? "sms" : "email");
-  const locale = result.locale ?? template.locale;
+  const { locale } = result;
   const validation = canonicalSchema(template.schema);
   const binding =
     channel === "whatsapp" && template.whatsapp !== undefined
