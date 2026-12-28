@@ -7,8 +7,8 @@ import type { AssetEntry } from "@samva/markup/brand";
 import { TEMPLATE_NAME_PATTERN } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 
-import { finding, renderChannelFixture, renderEmailFixtures } from "./compile";
-import { digestOf } from "./internal/edit-journal";
+import { finding, hasErrors, renderChannelFixture, renderEmailFixtures } from "./compile";
+import { digestOf, digestOfJson } from "./internal/edit-journal";
 import { SAMVA_DIR, toPosix } from "./layout";
 import { loadProject, projectRoot, type LoadedProject, type ProjectOptions } from "./load";
 import { compileBase, restoreBase } from "./local-assets";
@@ -125,6 +125,11 @@ export interface ExportedFixture {
   readonly whatsapp?: string | undefined;
   /** SHA-256 of each file named above, so a later reader can tell it is still the one written. */
   readonly digests: Readonly<Record<string, string>>;
+  /**
+   * SHA-256 of the example's data. Two exports of one example say whether they were given the same
+   * input without holding values no message shows.
+   */
+  readonly input: string;
 }
 
 export interface ProjectExportReceipt {
@@ -137,6 +142,11 @@ export interface ProjectExportReceipt {
   }[];
   readonly assets: { readonly base: string; readonly assets: readonly AssetEntry[] };
   readonly diagnostics: readonly EmailDiagnostic[];
+  /**
+   * The entries an error kept from being written in full, so that a message missing here is not
+   * read as one the project no longer has. Absent when an error is about the project as a whole.
+   */
+  readonly incomplete?: readonly string[] | undefined;
 }
 
 /**
@@ -196,8 +206,10 @@ export const exportProject = async (
     ...[...catalog.templates, ...catalog.issues].flatMap((entry) => entry.diagnostics),
   ];
   const templates: ProjectExportReceipt["templates"][number][] = [];
+  const incomplete = catalog.failures.map((failure) => failure.entryPath);
   // oxlint-disable no-await-in-loop -- A few small writes per template; sequential keeps the receipt in catalog order.
   for (const entry of [...catalog.templates, ...catalog.issues]) {
+    const found = diagnostics.length;
     const directory = exportPath(
       out,
       entry.entryPath.endsWith(".md") ? "issues" : "templates",
@@ -205,6 +217,7 @@ export const exportProject = async (
     );
     if (directory === undefined) {
       diagnostics.push(unsafeExportName("Template id", entry.id));
+      incomplete.push(entry.entryPath);
       continue;
     }
     await mkdir(directory, { recursive: true });
@@ -262,8 +275,11 @@ export const exportProject = async (
             }
           : {}),
         digests,
+        input: digestOfJson(entry.fixtures[fixture]),
       });
     }
+    if (hasErrors([...entry.diagnostics, ...diagnostics.slice(found)]))
+      incomplete.push(entry.entryPath);
     templates.push({
       id: entry.id,
       entryPath: entry.entryPath,
@@ -289,6 +305,7 @@ export const exportProject = async (
     templates,
     assets: { base, assets: catalog.assets },
     diagnostics,
+    ...(hasErrors(project.diagnostics) ? {} : { incomplete }),
   };
   await mkdir(out, { recursive: true });
   await writeFile(

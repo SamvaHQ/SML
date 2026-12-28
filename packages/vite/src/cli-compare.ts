@@ -6,14 +6,16 @@ import { COMPILER } from "./build";
 import { changeText } from "./cli-edit";
 import { misused, printed, problem, reported, type CommandInput } from "./cli-findings";
 import { comparisonPage } from "./compare-page";
-import { hasErrors } from "./compile";
 import {
   CAPTURE_DIRECTORY,
   CAPTURE_SCHEMA,
   captureConditions,
   captureLabel,
   compareExports,
+  isWorthShowing,
+  notes,
   readExport,
+  summary,
   type ClientCapture,
   type ComparedMessage,
   type ExportComparison,
@@ -29,6 +31,7 @@ import { exportProject } from "./project";
 const messageText = (message: ComparedMessage): string =>
   [
     `  ${message.status} ${message.template}  ${message.example}  ${message.target}`,
+    ...notes(message).map((note) => `      ${note}`),
     ...message.changes.map(changeText),
     ...message.captures.map(({ before, after }) => {
       const sides = [before && "before", after && "after"].filter((item) => item !== undefined);
@@ -36,16 +39,8 @@ const messageText = (message: ComparedMessage): string =>
     }),
   ].join("\n");
 
-const comparisonText = ({ messages }: ExportComparison): string => {
-  const same = messages.filter(
-    ({ status, captures }) => status === "same" && captures.length === 0,
-  );
-  const rest = messages.filter((message) => !same.includes(message));
-  return [
-    ...rest.map(messageText),
-    `${messages.filter(({ status }) => status !== "same").length} of ${messages.length} rendered examples differ.`,
-  ].join("\n");
-};
+const comparisonText = ({ messages }: ExportComparison): string =>
+  [...messages.filter(isWorthShowing).map(messageText), ...summary(messages)].join("\n");
 
 export const compare = async (input: CommandInput): Promise<number> => {
   const { root, names, values, io } = input;
@@ -73,23 +68,19 @@ export const compare = async (input: CommandInput): Promise<number> => {
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- the temporary export is removed however the comparison ends.
   try {
     // The same address for every image as the export compared with, or each would read as changed.
-    const receipt =
-      temporary === undefined
-        ? undefined
-        : await exportProject({
-            root,
-            out: temporary,
-            assetBase: (await readExport(before))?.assetBase,
-          });
+    if (temporary !== undefined)
+      await exportProject({
+        root,
+        out: temporary,
+        assetBase: (await readExport(before))?.assetBase,
+      });
     const result = await compareExports(before, after);
     if ("missing" in result)
       return misuse(
         `${relative(root, result.missing) || result.missing} holds no export.`,
         "Write one with sml build --out <dir>.",
       );
-    // A message that no longer compiles is not one that was removed.
-    const failed = (receipt?.diagnostics ?? []).filter((item) => hasErrors([item]));
-    const findings = [...failed, ...result.diagnostics].map((item) => reported(item));
+    const findings = result.diagnostics.map((item) => ({ ...reported(item), export: item.export }));
     if (values.out !== undefined) {
       const out = resolve(root, values.out);
       await mkdir(dirname(out), { recursive: true });
@@ -103,7 +94,13 @@ export const compare = async (input: CommandInput): Promise<number> => {
       );
     else {
       io.out(comparisonText(result));
-      if (findings.length > 0) io.err(findings.map(printed).join("\n"));
+      for (const [side, name] of [
+        ["before", first],
+        ["after", second ?? "the project now"],
+      ] as const) {
+        const wrong = findings.filter((item) => item.export === side);
+        if (wrong.length > 0) io.err([`In ${name}:`, ...wrong.map(printed)].join("\n"));
+      }
     }
     return ok ? 0 : 1;
   } finally {

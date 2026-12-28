@@ -295,6 +295,14 @@ sml compare before
 sml build --out after && sml compare before after --out report.html
 ```
 
+An error in either export is reported with the export it is in, and the command exits with 1. A
+message it kept out is `failed`, not `removed`: what changed in it is not known. Each message also
+says whether both exports gave its example the same data. When `input` is `changed`, the example
+itself was edited and the differences are not the message's alone; `unknown` means an older version
+wrote one of the exports. An export keeps a SHA-256 digest of each example's data, not the data. A
+digest of a value that is easy to guess can be matched by guessing, so keep real customer data out
+of examples.
+
 `sml capture` keeps a picture of an exported page beside the export, with what is needed to say what
 it proves: the client and platform, the viewport, the theme, whether images were shown, when it was
 taken, and the revision and digest of the message.

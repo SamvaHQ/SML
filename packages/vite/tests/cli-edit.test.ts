@@ -1,4 +1,4 @@
-import { readFile, utimes, writeFile } from "node:fs/promises";
+import { readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -283,12 +283,150 @@ describe("sml compare and sml capture", () => {
     expect(`${out}${err}`).not.toContain("Not yours");
   });
 
+  const statuses = (messages: readonly { template: string; status: string }[]) =>
+    Object.fromEntries(messages.map(({ template, status }) => [template, status]));
+
+  /** The project with an example value its email cannot do without taken away, or put back. */
+  const withUrl = async (root: string, given: boolean) => {
+    const path = join(root, "templates/parcel/examples/usual.json");
+    const example = JSON.parse(await readFile(path, "utf8"));
+    const { url: _url, ...rest } = example.parcel;
+    const parcel = given ? { ...rest, url: "https://example.com/p/1" } : rest;
+    await writeFile(path, JSON.stringify({ ...example, parcel }));
+  };
+
   it("does not call a message removed when it stopped compiling", async () => {
     const { root, text } = await exported();
     await writeFile(join(root, EMAIL), (await text(EMAIL)).replace("parcel.url", "parcel.link"));
-    const { code, ok, findings } = await answered(root, "compare", "before");
+    const { code, ok, findings, messages } = await answered(root, "compare", "before");
     expect({ code, ok }).toEqual({ code: 1, ok: false });
-    expect(findings[0]).toMatchObject({ file: EMAIL });
+    expect(findings[0]).toMatchObject({ file: EMAIL, export: "after" });
+    expect(statuses(messages)).toMatchObject({ "parcel-email": "failed", "parcel-sms": "same" });
+  });
+
+  it.each([
+    ["after", "second"],
+    ["before", "first"],
+  ])("reads the errors the %s export was written with", async (side, which) => {
+    const { root, text } = await started();
+    // Another example keeps the message compiling without it.
+    await writeFile(
+      join(root, "templates/parcel/examples/whole.json"),
+      await text("templates/parcel/examples/usual.json"),
+    );
+    await withUrl(root, side === "after");
+    await run(root, "build", "--out", "before");
+    await withUrl(root, side === "before");
+    await run(root, "build", "--out", "after");
+    // Mended since: only the export still knows.
+    await withUrl(root, true);
+
+    const { code, ok, findings, messages } = await answered(root, "compare", "before", "after");
+    expect({ code, ok }).toEqual({ code: 1, ok: false });
+    expect(findings.map((item: { export: string }) => item.export)).toEqual([side]);
+    expect(findings[0]).toMatchObject({ severity: "error", examples: ["usual"] });
+    expect(findings[0].message).toContain("url");
+    expect(
+      messages.map((item: { template: string; example: string; status: string }) =>
+        [item.template, item.example, item.status].join(" "),
+      ),
+    ).toEqual([
+      "parcel-email usual failed",
+      "parcel-email whole same",
+      "parcel-sms usual same",
+      "parcel-sms whole same",
+      "parcel-whatsapp usual same",
+      "parcel-whatsapp whole same",
+    ]);
+
+    const terminal = await run(root, "compare", "before", "after", "--out", "report.html");
+    expect(terminal.code).toBe(1);
+    expect(terminal.err).toContain(`In ${side}:`);
+    expect(terminal.err).toContain(findings[0].message);
+    expect(terminal.out).toContain(`Not in the ${which} export because of an error there`);
+    expect(terminal.out).toContain("0 of 6 rendered examples differ.\n1 could not be compared.");
+    expect(terminal.out).not.toMatch(/removed|added/);
+    const page = await text("report.html");
+    expect(page).toContain(`Errors in ${side}`);
+    expect(page).toContain("Not compared");
+    expect(page).not.toMatch(/Removed|Added/);
+  });
+
+  it("does not guess what an older export with errors was missing", async () => {
+    const { root, text } = await started();
+    await withUrl(root, false);
+    await run(root, "build", "--out", "before");
+    const catalog = JSON.parse(await text("before/catalog.json"));
+    expect(catalog.incomplete).toEqual([EMAIL]);
+    const { incomplete: _incomplete, ...older } = catalog;
+    await writeFile(join(root, "before/catalog.json"), JSON.stringify(older));
+    await withUrl(root, true);
+    const { code, messages } = await answered(root, "compare", "before");
+    expect(code).toBe(1);
+    expect(statuses(messages)).toMatchObject({ "parcel-email": "failed" });
+  });
+
+  it("still says a message was removed, or added, when both exports are whole", async () => {
+    const { root } = await started();
+    await run(root, "build", "--out", "before");
+    await rm(join(root, "templates/parcel/sms.txt"));
+    await run(root, "build", "--out", "after");
+    const removed = await answered(root, "compare", "before", "after");
+    expect(removed.code).toBe(0);
+    expect(statuses(removed.messages)).toMatchObject({ "parcel-sms": "removed" });
+    const added = await answered(root, "compare", "after", "before");
+    expect(statuses(added.messages)).toMatchObject({ "parcel-sms": "added" });
+  });
+
+  it("says when an example was given other data, and keeps the values to itself", async () => {
+    const { root, text } = await started();
+    const path = "templates/parcel/examples/usual.json";
+    const example = JSON.parse(await text(path));
+    const write = (value: unknown) => writeFile(join(root, path), JSON.stringify(value));
+    await run(root, "build", "--out", "before");
+    const { parcel, reader } = example;
+    // The same data written in another order is the same data.
+    await write({ parcel, reader });
+    expect((await answered(root, "compare", "before")).messages[0]).toMatchObject({
+      status: "same",
+      input: "same",
+    });
+    // The text message names no reader: its bytes are the same, and its input is not.
+    await write({ reader: { name: "Zoe" }, parcel });
+    await run(root, "build", "--out", "after");
+    expect(await text("after/catalog.json")).not.toContain("Zoe");
+    const { code, ok, messages } = await answered(root, "compare", "before", "after");
+    expect({ code, ok }).toEqual({ code: 0, ok: true });
+    expect(
+      messages.map((item: { template: string; status: string; input: string }) => [
+        item.template,
+        item.status,
+        item.input,
+      ]),
+    ).toEqual([
+      ["parcel-email", "changed", "changed"],
+      ["parcel-sms", "same", "changed"],
+      ["parcel-whatsapp", "changed", "changed"],
+    ]);
+    expect(messages[0].changes).toEqual([
+      { part: "text", before: "Hello, Ada.", after: "Hello, Zoe." },
+    ]);
+    const { out } = await run(root, "compare", "before", "after", "--out", "report.html");
+    const page = await text("report.html");
+    for (const said of [out, page]) {
+      expect(said).toContain("The example data differs between the two");
+      expect(said).toContain("parcel-sms");
+    }
+
+    await writeFile(
+      join(root, "before/catalog.json"),
+      (await text("before/catalog.json")).replaceAll(/,\s*"input": "[\da-f]{64}"/g, ""),
+    );
+    const older = await answered(root, "compare", "before", "after");
+    expect(older.messages[0]).toMatchObject({ status: "changed", input: "unknown" });
+    expect((await run(root, "compare", "before", "after")).out).toContain(
+      "An older version wrote one of these exports",
+    );
   });
 
   it("finds nothing changed in a project exported for its own image address", async () => {
@@ -306,7 +444,7 @@ describe("sml compare and sml capture", () => {
     await run(root, "compare", "be#fore 50%", "after", "--out", "report.html");
     const page = await text("report.html");
     expect(page).toContain('src="be%23fore%2050%25/templates/parcel-email/usual.html"');
-    expect(page).toContain("differ between be#fore 50% and after");
+    expect(page).toContain("Before is be#fore 50% and after is after.");
   });
 });
 

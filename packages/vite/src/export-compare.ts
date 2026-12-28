@@ -4,7 +4,7 @@ import { basename, isAbsolute, join } from "node:path";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { RenderedWhatsApp } from "@samva/markup/render";
 
-import { finding } from "./compile";
+import { finding, hasErrors } from "./compile";
 import { digestOf } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
 import {
@@ -88,6 +88,8 @@ interface ExportedMessage {
   readonly target: Target;
   readonly file: string;
   readonly digest: string;
+  /** The digest of the data it was given, when the export says. */
+  readonly input?: string | undefined;
   readonly content: MessageContent;
 }
 
@@ -96,7 +98,10 @@ export interface ReadExport {
   readonly images: readonly AddressedImage[];
   /** Where its pages look for their images. */
   readonly assetBase?: string | undefined;
+  /** The errors the export was written with, and what is wrong with its files now. */
   readonly diagnostics: readonly EmailDiagnostic[];
+  /** The entries whose messages may be missing because of those, or that any may be. */
+  readonly incomplete: readonly string[] | "any";
 }
 
 const text = (value: unknown): string | undefined =>
@@ -114,6 +119,32 @@ const json = (source: string | undefined): unknown => {
 const read = (path: string): Promise<string | undefined> =>
   readFile(path, "utf8").catch(() => undefined);
 
+/** An error an export was written with; what an older version wrote may lack a field. */
+const savedError = (value: {
+  readonly [key: PropertyKey]: unknown;
+}): readonly EmailDiagnostic[] => {
+  const { severity, code, message } = value;
+  if (severity !== "error" || typeof code !== "string" || typeof message !== "string") return [];
+  const origins = list(value["origins"]).flatMap(({ fileName, lineNumber, columnNumber }) =>
+    typeof fileName === "string" &&
+    typeof lineNumber === "number" &&
+    typeof columnNumber === "number"
+      ? [{ fileName, lineNumber, columnNumber }]
+      : [],
+  );
+  const fixtures = Array.isArray(value["fixtures"])
+    ? value["fixtures"].filter((item) => typeof item === "string")
+    : [];
+  const fix = text(value["fix"]);
+  return [
+    finding(code, "error", message, {
+      origins,
+      ...(fixtures.length === 0 ? {} : { fixtures }),
+      ...(fix === undefined ? {} : { fix }),
+    }),
+  ];
+};
+
 const list = (value: unknown): readonly { readonly [key: PropertyKey]: unknown }[] =>
   Array.isArray(value) ? value.filter(isObject) : [];
 
@@ -121,7 +152,13 @@ const list = (value: unknown): readonly { readonly [key: PropertyKey]: unknown }
 export const readExport = async (directory: string): Promise<ReadExport | undefined> => {
   const catalog = json(await read(join(directory, "catalog.json")));
   if (!isObject(catalog) || !Array.isArray(catalog["templates"])) return undefined;
-  const diagnostics: EmailDiagnostic[] = [];
+  const diagnostics: EmailDiagnostic[] = list(catalog["diagnostics"]).flatMap(savedError);
+  const named = catalog["incomplete"];
+  const incomplete: string[] | undefined = Array.isArray(named)
+    ? named.filter((item) => typeof item === "string")
+    : hasErrors(diagnostics)
+      ? undefined
+      : [];
   const messages: ExportedMessage[] = [];
   // oxlint-disable no-await-in-loop -- A few small reads per message; in turn keeps the report in catalog order.
   for (const template of list(catalog["templates"])) {
@@ -157,7 +194,10 @@ export const readExport = async (directory: string): Promise<ReadExport | undefi
         const plainFile = target === "email" ? text(fixture["text"]) : undefined;
         const source = await written(file);
         const plain = plainFile === undefined ? "" : await written(plainFile);
-        if (source === undefined || plain === undefined) continue;
+        if (source === undefined || plain === undefined) {
+          incomplete?.push(entry);
+          continue;
+        }
         messages.push({
           template: id,
           entry,
@@ -166,6 +206,7 @@ export const readExport = async (directory: string): Promise<ReadExport | undefi
           target,
           file,
           digest: digestOf(source),
+          input: text(fixture["input"]),
           content:
             target === "email"
               ? emailContent({
@@ -187,7 +228,7 @@ export const readExport = async (directory: string): Promise<ReadExport | undefi
     typeof path === "string" && typeof url === "string" ? [{ path, url }] : [],
   );
   const assetBase = isObject(assets) ? text(assets["base"]) : undefined;
-  return { messages, images, assetBase, diagnostics };
+  return { messages, images, assetBase, diagnostics, incomplete: incomplete ?? "any" };
 };
 
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): value is T =>
@@ -301,8 +342,16 @@ export interface ComparedMessage {
   readonly entry: string;
   readonly example: string;
   readonly target: Target;
-  /** `changed` and `same` are about the exported bytes; a removed message is only in the first. */
-  readonly status: "added" | "removed" | "changed" | "same";
+  /**
+   * `changed` and `same` are about the exported bytes; a removed message is only in the first.
+   * `failed`: an error kept it out of one export, so nothing is known about what changed.
+   */
+  readonly status: "added" | "removed" | "changed" | "same" | "failed";
+  /**
+   * Whether both exports gave the example the same data. When it `changed`, the differences are not
+   * the message's alone. `unknown`: an older version wrote one of them. Absent without both sides.
+   */
+  readonly input?: "same" | "changed" | "unknown" | undefined;
   readonly revisions: { readonly before?: string | undefined; readonly after?: string | undefined };
   readonly files: { readonly before?: string | undefined; readonly after?: string | undefined };
   /** Words, links and images first; `appearance` alone when only the look differs. */
@@ -310,10 +359,59 @@ export interface ComparedMessage {
   readonly captures: readonly CaptureComparison[];
 }
 
+/** Something wrong with one of the two exports. */
+export interface ExportFinding extends EmailDiagnostic {
+  readonly export: "before" | "after";
+}
+
 export interface ExportComparison {
   readonly messages: readonly ComparedMessage[];
-  readonly diagnostics: readonly EmailDiagnostic[];
+  readonly diagnostics: readonly ExportFinding[];
 }
+
+/** Whether an export that does not hold a message says that the project had none. */
+const isWithout = ({ incomplete }: ReadExport, entry: string): boolean =>
+  incomplete !== "any" && !incomplete.includes(entry);
+
+const inputOf = (before: ExportedMessage, after: ExportedMessage): ComparedMessage["input"] =>
+  before.input === undefined || after.input === undefined
+    ? "unknown"
+    : before.input === after.input
+      ? "same"
+      : "changed";
+
+/** What a reader has to know before the differences of one message. */
+export const notes = ({ status, input, files }: ComparedMessage): readonly string[] => [
+  ...(status === "failed"
+    ? [
+        `Not in the ${files.before === undefined ? "first" : "second"} export because of an error there, so what changed is not known.`,
+      ]
+    : []),
+  ...(input === "changed"
+    ? ["The example data differs between the two, so not every difference is the message's own."]
+    : []),
+];
+
+/** Whether a report about what changed has something to say about a message. */
+export const isWorthShowing = ({ status, input, captures }: ComparedMessage): boolean =>
+  status !== "same" || input === "changed" || captures.length > 0;
+
+/** The whole comparison in a line, and what it could not tell. */
+export const summary = (messages: readonly ComparedMessage[]): readonly string[] => {
+  const count = (keep: (message: ComparedMessage) => boolean): number =>
+    messages.filter(keep).length;
+  const failed = count(({ status }) => status === "failed");
+  const unknown = count(({ input }) => input === "unknown");
+  return [
+    `${count(({ status }) => status !== "same" && status !== "failed")} of ${messages.length} rendered examples differ.`,
+    ...(failed === 0 ? [] : [`${failed} could not be compared.`]),
+    ...(unknown === 0
+      ? []
+      : [
+          `An older version wrote one of these exports, so whether ${unknown} of them had the same example data is not known.`,
+        ]),
+  ];
+};
 
 /** The conditions two captures must share before a difference between them means anything. */
 export const captureConditions = (
@@ -365,12 +463,17 @@ export const compareExports = async (
         target,
         status:
           one === undefined
-            ? "added"
+            ? isWithout(left, entry)
+              ? "added"
+              : "failed"
             : two === undefined
-              ? "removed"
+              ? isWithout(right, entry)
+                ? "removed"
+                : "failed"
               : changes.length > 0
                 ? "changed"
                 : "same",
+        ...(one === undefined || two === undefined ? {} : { input: inputOf(one, two) }),
         revisions: { before: one?.revision, after: two?.revision },
         files: { before: one?.file, after: two?.file },
         changes,
@@ -383,10 +486,14 @@ export const compareExports = async (
   return {
     messages,
     diagnostics: [
-      ...left.diagnostics,
-      ...right.diagnostics,
-      ...old.diagnostics,
-      ...now.diagnostics,
+      ...[...left.diagnostics, ...old.diagnostics].map((item): ExportFinding => ({
+        ...item,
+        export: "before",
+      })),
+      ...[...right.diagnostics, ...now.diagnostics].map((item): ExportFinding => ({
+        ...item,
+        export: "after",
+      })),
     ],
   };
 };

@@ -102,6 +102,10 @@ what pins the compiler version your previews, checks, and builds use.
 - **Every write by this package is journaled.** `noteEdit` records both sides of a write while the
   project's writer is held, so `sml undo` and the editor share one history. A new way to write a
   project file goes through `editProject` or `noteEdit`.
+- **A comparison says only what both exports show.** A message missing from an export that had an
+  error in its entry is `failed`, never `removed` or `added`, and one given other example data says
+  so. `catalog.json` holds the errors, the `incomplete` entries and a digest of each example's data.
+  In the editor, `changes` is null when either message cannot show the example.
 - **A capture proves only the bytes it names.** `readCaptures` drops one whose digest, revision or
   picture differs from the export, and every surface prints its `kind`. Never present a browser
   render or a synthetic capture as an inbox test.

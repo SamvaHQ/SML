@@ -42,6 +42,18 @@ const EMPTY: Journal = { entries: [], applied: 0 };
 export const digestOf = (content: string | Uint8Array): string =>
   createHash("sha256").update(content).digest("hex");
 
+/** The digest of a JSON value, whatever order its fields were written in. */
+export const digestOfJson = (value: unknown): string =>
+  digestOf(
+    JSON.stringify(value, (_key, item: unknown) =>
+      isObject(item)
+        ? Object.fromEntries(
+            Object.entries(item).toSorted(([left], [right]) => (left < right ? -1 : 1)),
+          )
+        : item,
+    ) ?? "",
+  );
+
 const isEntry = (value: unknown): value is JournalEntry =>
   isObject(value) &&
   ["id", "file", "before", "after", "at"].every((key) => typeof value[key] === "string") &&

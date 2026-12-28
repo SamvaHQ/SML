@@ -1,11 +1,16 @@
 import { escapeAttribute as escape } from "@samva/markup/render";
 
+import { reported } from "./cli-findings";
 import {
   CAPTURE_DIRECTORY,
   captureLabel,
+  isWorthShowing,
+  notes,
+  summary,
   type ClientCapture,
   type ComparedMessage,
   type ExportComparison,
+  type ExportFinding,
 } from "./export-compare";
 import type { MessageChange } from "./message-diff";
 
@@ -52,7 +57,10 @@ const shown = (side: string, base: string, file: string | undefined): string =>
 
 const section = (message: ComparedMessage, before: string, after: string): string => `<section>
 <h2>${escape(message.template)}, ${escape(message.example)}</h2>
-<p class="quiet">${message.status === "same" ? "The same bytes" : capitalized(message.status)} · ${escape(message.entry)}</p>
+<p class="quiet">${message.status === "same" ? "The same bytes" : message.status === "failed" ? "Not compared" : capitalized(message.status)} · ${escape(message.entry)}</p>
+${notes(message)
+  .map((note) => `<p>${escape(note)}</p>`)
+  .join("")}
 ${message.changes.length === 0 ? "" : `<table><thead><tr><th scope="col">Part</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>${message.changes.map(changeRow).join("")}</tbody></table>`}
 <h3>Exported files in this browser, not an inbox test</h3>
 <div class="pair">${shown("Before", before, message.files.before)}${shown("After", after, message.files.after)}</div>
@@ -65,24 +73,40 @@ ${message.captures
   .join("\n")}
 </section>`;
 
+/** What is wrong with one of the exports, and where to put it right. */
+const problems = (
+  side: ExportFinding["export"],
+  name: string,
+  diagnostics: readonly ExportFinding[],
+): string => {
+  const wrong = diagnostics.filter((item) => item.export === side);
+  return wrong.length === 0
+    ? ""
+    : `<section><h2>Errors in ${escape(name)}</h2><ul>${wrong
+        .map((item) => {
+          const { message, fix, file, line } = reported(item);
+          return `<li>${file === undefined ? "" : `${escape(file)}:${line} `}${escape(message)}${fix === undefined ? "" : ` ${escape(fix)}`}</li>`;
+        })
+        .join("")}</ul></section>`;
+};
+
 /** A page about one comparison. `before` and `after` are the exports, relative to the page. */
 export const comparisonPage = (
   { messages, diagnostics }: ExportComparison,
   before: string,
   after: string,
 ): string => {
-  const differing = messages.filter(({ status }) => status !== "same");
-  const relevant = messages.filter(
-    ({ status, captures }) => status !== "same" || captures.length > 0,
-  );
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>What changed</title><style>${STYLE}</style></head>
 <body>
 <h1>What changed</h1>
-<p class="quiet">${differing.length} of ${messages.length} rendered examples differ between ${escape(before)} and ${escape(after)}.</p>
-${diagnostics.length === 0 ? "" : `<section><h2>Left out</h2><ul>${diagnostics.map((item) => `<li>${escape(item.message)}</li>`).join("")}</ul></section>`}
-${relevant.map((message) => section(message, before, after)).join("\n")}
+<p class="quiet">Before is ${escape(before)} and after is ${escape(after)}. ${escape(summary(messages).join(" "))}</p>
+${problems("before", before, diagnostics)}${problems("after", after, diagnostics)}
+${messages
+  .filter(isWorthShowing)
+  .map((message) => section(message, before, after))
+  .join("\n")}
 </body>
 </html>
 `;
