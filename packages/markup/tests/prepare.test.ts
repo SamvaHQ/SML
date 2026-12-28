@@ -374,6 +374,26 @@ const ENTANGLED: Readonly<Record<string, string>> = {
     const [x, y] = [say("x"), 2];
     const picked = order.items.length > 2 ? say("many") : say("few");
     return { log, size, c: row.c, x, y, picked };`),
+  "defaults of a helper, after all it is given": body(`
+    const calls = []; let n = 0;
+    const next = (name) => { calls.push(name); n++; return n; };
+    const take = (a = next("no a"), b, c = next("no c")) => a * 100 + b * 10 + c;
+    const two = take(undefined, next("b"));
+    const three = take(next("a"), next("b"), undefined, next("more"));
+    const most = take(undefined, next("b"), next("c"), next("more"), next("still more"));
+    const labels = [];
+    const label = (note = next("no note"), at) => { labels.push(note + ":" + at); };
+    for (const item of order.items) label(item.note, next(item.id), next("more"));
+    return { two, three, most, labels, calls, n };`),
+  "patterns of a helper, after all it is given": body(`
+    const pack = { size: 1, parts: ["a"] }; let n = 1;
+    const grow = (name) => { pack.size = pack.size + 1; pack.parts.push(name); n++; return n; };
+    const read = (m, { size, parts: [one = "none", two = "none"] }, by, { size: again } = { size: grow("late") }) =>
+      ({ m, size, one, two, by, again });
+    const given = read(n, pack, grow("b"), pack);
+    const left = read(n, pack, grow("c"));
+    const fresh = read(n, { size: n, parts: [] }, grow("d"), { size: n }, grow("e"));
+    return { given, left, fresh, n, size: pack.size, parts: pack.parts };`),
   "a list looked through while it is filled": body(`
     const seen = new Set(); const kept = []; let twice = 0;
     for (const item of order.items) {
@@ -559,6 +579,29 @@ describe("a jump in a loop", () => {
     const read = new Set(program.reads.map(({ input }) => input.join(".")));
     read.delete("order");
     expect([...read].sort()).toEqual(reads);
+  });
+});
+
+describe("what a helper is given", () => {
+  const source = body(`
+    const missed = []; const seen = [];
+    const miss = () => { missed.push(1); return "Parcel"; };
+    const see = (id) => { seen.push(id); return id; };
+    const name = (title = miss(), at, { price } = { price: 0 }) => title + price;
+    for (const item of order.items) name(item.title, see(item.id), item, item.qty);
+    return { missed: missed.length, seen };`);
+
+  // A default asks whether the field is there; the pattern and the last argument change nothing.
+  it.each([
+    ["missed", ["order.items.*.title"]],
+    ["seen.*", []],
+  ])("asks a message that shows `%s` only for what that takes", (path, fields) => {
+    const program = projected(source, SPLIT, [path])!;
+    const read = new Set(program.reads.map(({ input }) => input.join(".")));
+    expect([...read].filter((input) => input.startsWith("order.items.*."))).toEqual(fields);
+    expect(valueAt(run(program, SPLIT), path)).toEqual(
+      path === "missed" ? 0 : SPLIT.order.items.map(({ id }) => id),
+    );
   });
 });
 
@@ -903,6 +946,14 @@ describe("a preparation stops at its limits", () => {
       let n = 0; for (const i of order.items) n += Math.max(...[], ...ids); return { n };`);
     expect(evaluate(spread, rows(200))).toEqual({ n: 200 });
     expect(refusal(spread, rows(230)).message).toContain("50000 list");
+  });
+  it("of what a helper is given before its defaults", () => {
+    const source = body(`let a = [1];
+      const grow = (n = 1, list, more) => { a = [...list, ...list]; return n; };
+      let n = 0; for (const i of order.items) n += grow(undefined, a, [...a]);
+      return { n };`);
+    expect(evaluate(source, rows(10))).toEqual({ n: 10 });
+    expect(refusal(source, rows(80)).message).toContain("50000 list");
   });
   it("of numbers, when every list it takes the largest of is empty", () => {
     const source = body("return { most: Math.max(...order.items, ...order.items) };");

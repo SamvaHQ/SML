@@ -2221,20 +2221,41 @@ class PrepareLowerer {
     return this.enter(node, target, () => {
       const inside = this.inner(target.scope);
       const params = children(target.node, "params");
-      // Arguments are read before the function's own names exist, so none can hide another.
-      const steps = params.flatMap((param, index) => {
+      // Arguments are read before the function's own names exist, so none can hide another. All of
+      // them are computed before a default or a pattern is, and a name takes its value either way.
+      const first = params.findIndex((param) => param.type !== "Identifier");
+      const staged: PrepareStep[] = [];
+      const bound: PrepareStep[] = [];
+      for (const [index, param] of params.entries()) {
         const arg = args[index];
-        if (arg === undefined)
-          return this.bind(param, { ir: { absent: true }, shape: ABSENT }, inside, false, param);
-        return this.using(arg.value.ir, arg.given, () =>
-          this.bind(param, arg.value, inside, false, arg.node),
+        if (arg === undefined) {
+          bound.push(
+            ...this.bind(param, { ir: { absent: true }, shape: ABSENT }, inside, false, param),
+          );
+          continue;
+        }
+        const { value, given, node: from } = arg;
+        const waits = param.type !== "Identifier" && (index > first || index < args.length - 1);
+        if (!waits) {
+          staged.push(
+            ...this.using(value.ir, given, () => this.bind(param, value, inside, false, from)),
+          );
+          continue;
+        }
+        const id = this.unique(param, "_argument");
+        const held: Lowered = { ir: { get: id }, shape: value.shape };
+        staged.push(
+          ...this.using(value.ir, given, () => {
+            const steps = this.bind(param, held, inside, false, from);
+            bound.push(...steps);
+            return steps.length === 0 ? [] : [{ let: id, value: value.ir }];
+          }),
         );
-      });
-      const extra = args
-        .slice(params.length)
-        .flatMap((arg) => this.using(arg.value.ir, arg.given, () => []));
+      }
+      for (const { value, given } of args.slice(params.length))
+        staged.push(...this.using(value.ir, given, () => []));
       const [body, shape] = this.functionBody(target.node, inside, result);
-      return { ir: { run: [...steps, ...extra, ...body] }, shape };
+      return { ir: { run: [...staged, ...bound, ...body] }, shape };
     });
   }
 
