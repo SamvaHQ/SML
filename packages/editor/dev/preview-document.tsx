@@ -19,6 +19,8 @@ interface LifecycleEvent {
 
 declare global {
   interface Window {
+    /** A message a test wants the host to send in place of the fixture's own. */
+    hostMessage?: string;
     previewLifecycle: { events: LifecycleEvent[]; live: number; duplicates: number };
   }
 }
@@ -42,7 +44,7 @@ body {font-family: ParserFont}
 <!-- ${revision} --></body></html>`;
 
 const withFixture = (render: EmailRender | null): EmailRender | null =>
-  render === null ? null : { ...render, html: fixtureHtml(render.revision) };
+  render === null ? null : { ...render, html: window.hostMessage ?? fixtureHtml(render.revision) };
 
 const createHost = (): AsyncEditableEditorHost => {
   const host = createPromiseHost();

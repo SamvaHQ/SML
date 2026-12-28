@@ -257,7 +257,10 @@ The default variant remains `ghost` for secondary actions.
 `EditorProvider` accepts `preparePreviewDocument?: (html: string) => PreparedPreviewDocument`.
 Both the editing canvas and Preview call it before writing to the attached iframe. Only the
 returned `html` reaches that parser. Canvas passes the original host HTML; Preview applies its
-forced light/dark scheme before calling preparation.
+forced light/dark scheme before calling preparation. Either way the editor writes its own policy
+ahead of the message, so the message runs no script and opens no frame, and a timed refresh in it
+does not count. Only a complete standard doctype may come before that policy: a message that puts
+anything else first is shown in quirks mode.
 
 ```tsx
 import { EditorProvider, EditorShell, type PreparedPreviewDocument } from "@samva/editor/shell";
