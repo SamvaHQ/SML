@@ -76,7 +76,7 @@ for (const id of ["shipped", "order-confirmed"])
     expect(await sweep(page, html(entry.compiled, input), WIDTHS)).toEqual({});
     for (const width of [320, 375]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(page.locator(".item").first()).toContainText(UNBROKEN);
+      await expect(page.locator(".item-name").first()).toContainText(UNBROKEN);
       for (const part of [page.locator(".item-price").first(), page.locator(".action a")]) {
         const box = (await part.boundingBox())!;
         expect(box.x).toBeGreaterThanOrEqual(0);
