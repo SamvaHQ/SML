@@ -296,6 +296,15 @@ test("a shared image is replaced after another change to its file, for every mes
   expect((await readFile(join(root, MARK))).equals(next)).toBe(true);
   expect(await read(SHELL)).toBe(footer);
 
+  // Dark appearance shows the other mark, so the selected one has nothing to outline.
+  const chip = frame.locator("[data-samva-chip]");
+  await expect(chip).toHaveCount(1);
+  await page.getByTestId("preview-bar.dark").click();
+  await expect(frame.locator("img.mark-dark")).toBeVisible();
+  await expect(chip).toHaveCount(0);
+  await page.getByTestId("preview-bar.dark").click();
+  await expect(chip).toHaveCount(1);
+
   await expect(page.getByTestId("topbar.undo")).toHaveAccessibleName(new RegExp(MARK));
   await page.getByTestId("topbar.undo").click();
   await expect.poll(() => mark.getAttribute("src")).toBe(before);
