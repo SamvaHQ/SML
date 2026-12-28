@@ -379,6 +379,14 @@ class PrepareLowerer {
   private changes(shape: Shape): void {
     if (this.demand?.collection(shape) === true) this.notes.effect = true;
   }
+  /**
+   * Record that something a loop does at the start of each turn is kept. It comes before the body,
+   * so `continue` skips none of it, and whatever ends the loop skips it for the turns left.
+   */
+  private everyTurn(node: Node): void {
+    const id = this.loops.at(-1)?.id;
+    if (id !== undefined) this.notes.kept.push([id, node.start]);
+  }
   /** Whether a jump at a place skips something its function or its loop keeps. */
   private decides(node: Node, jump: "next" | "stop" | "return"): boolean {
     const { demand, frame } = this;
@@ -1125,6 +1133,7 @@ class PrepareLowerer {
               constant,
               right,
             );
+            if (steps.length > 0) this.everyTurn(pattern);
           }
           steps = [...steps, ...this.body(child(node, "body")!, inside)];
           return { for: variable, of: list.ir, do: steps, src: this.src(node) };
@@ -1190,6 +1199,7 @@ class PrepareLowerer {
             this.need(value, limit, ["number"], "a number");
             return value;
           });
+          if (reached.effect) this.everyTurn(limit);
           return [end, reached, this.body(child(node, "body")!, inside), turn] as const;
         },
         (loop, head) => [head, ...loop.stop],

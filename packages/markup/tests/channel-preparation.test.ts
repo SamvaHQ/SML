@@ -211,3 +211,69 @@ describe("a value a preparation leaves blank", () => {
     expect(() => whatsappSend(template, { name: "  " })).toThrow("is blank");
   });
 });
+
+describe("a value counted at the start of a loop's turns", () => {
+  it.each([
+    [
+      "a default of the row, with a break",
+      `const again = () => { counted.push(1); return "Parcel"; };
+  for (const { id, title = again() } of order.items) {
+    if (id === "end") break;
+    shown.push(title);
+  }`,
+      4,
+    ],
+    [
+      "the limit, with a break",
+      `const again = () => { counted.push(1); return order.items.length; };
+  for (let i = 0; i < again(); i++) {
+    if (i === 2) break;
+    shown.push(order.items[i].id);
+  }`,
+      3,
+    ],
+    [
+      "the limit, with a return from a helper",
+      `const again = () => { counted.push(1); return order.items.length; };
+  const show = () => {
+    for (let i = 0; i < again(); i++) {
+      if (order.items[i].id === "end") return;
+      shown.push(order.items[i].id);
+    }
+  };
+  show();`,
+      4,
+    ],
+  ])("is the same in every message: %s", async (_, loop, count) => {
+    const input = {
+      order: {
+        items: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "end" }, { id: "d", title: "Tent" }],
+      },
+    };
+    const files = {
+      "email.html":
+        '<title>T</title><p data-each="l in view.shown">{{ l }}</p><p>{{ view.count }}</p>',
+      "sms.txt": "{{ view.count }}",
+      "whatsapp.html": message("There are {{ view.count }} here."),
+      "whatsapp.review.json": input,
+      "prepare.js": `export function prepare({ order }) {
+  const counted = [];
+  const shown = [];
+  ${loop}
+  return { shown, count: counted.length };
+}
+`,
+      "examples/standard.json": input,
+    };
+    const [email, sms, whatsapp] = await Promise.all(
+      ["email.html", "sms.txt", "whatsapp.html"].map((entry) => compile(entry, files)),
+    );
+    expect(render(email!.template, input, { target: "email" }).text).toMatch(
+      new RegExp(`\\b${count}$`),
+    );
+    expect(render(sms!.template, input, { target: "sms" }).text).toBe(String(count));
+    expect(render(whatsapp!.template, input, { target: "whatsapp" }).body).toBe(
+      `There are ${count} here.`,
+    );
+  });
+});

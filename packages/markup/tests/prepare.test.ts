@@ -387,6 +387,61 @@ const ENTANGLED: Readonly<Record<string, string>> = {
       if (item.price > 100) m.delete(item.shipment);
     }
     return { rows: [...m].map(([key, value]) => ({ key, id: value.id, total: value.total })), id: current.id };`),
+  "a break that ends the defaults of the rows after it": body(`
+    const unnamed = []; const labels = [];
+    const nameIt = () => { unnamed.push(1); return "Parcel " + unnamed.length; };
+    for (const { id, note = nameIt() } of order.items) {
+      if (id === order.items[1]?.id) break;
+      labels.push(note);
+    }
+    return { labels, unnamed: unnamed.length };`),
+  "a break that ends the checks of a limit": body(`
+    const checks = []; const shown = [];
+    const most = () => { checks.push(1); return order.items.length; };
+    for (let i = 0; i < most(); i++) {
+      if (i === 1) break;
+      shown.push(order.items[i].id);
+    }
+    return { shown, checks: checks.length };`),
+  "a return that ends the defaults of the rows after it": body(`
+    const unnamed = []; const labels = [];
+    const nameIt = () => { unnamed.push(1); return "Parcel"; };
+    const label = (last) => {
+      for (const { id, note: [first = "-"] = [nameIt()] } of order.items.map((item) => ({ id: item.id, note: undefined }))) {
+        if (id === last) return;
+        labels.push(first);
+      }
+    };
+    label(order.items[1]?.id);
+    return { labels, unnamed: unnamed.length };`),
+  "a return that ends the checks of a limit": body(`
+    const checks = []; const shown = [];
+    const most = () => { checks.push(1); return order.items.length; };
+    const show = () => {
+      for (let i = 0; i < most(); i++) {
+        if (order.items[i].price > 5) return;
+        shown.push(order.items[i].id);
+      }
+    };
+    show();
+    return { shown, checks: checks.length };`),
+  "ways out of loops inside a map and another loop": body(`
+    const unnamed = []; const checks = []; const labels = []; const shown = [];
+    const nameIt = () => { unnamed.push(1); return "Parcel"; };
+    const most = () => { checks.push(1); return order.items.length; };
+    const titles = order.items.slice(0, 5).map((outer) => {
+      for (const { id, note = nameIt() } of order.items) {
+        if (id === outer.id) break;
+        labels.push(note);
+      }
+      return outer.title;
+    });
+    for (const outer of order.items.slice(0, 5))
+      for (let i = 0; i < most(); i++) {
+        if (order.items[i].id === outer.id) break;
+        shown.push(i);
+      }
+    return { titles, labels, shown, unnamed: unnamed.length, checks: checks.length };`),
 };
 
 const INPUTS: Readonly<Record<string, unknown>> = {
@@ -444,6 +499,39 @@ describe("what a message takes of a preparation", () => {
           }
       }
     });
+});
+
+describe("a jump in a loop", () => {
+  const source = body(`
+    const unnamed = []; const checks = []; const labels = []; const shown = [];
+    const nameIt = () => { unnamed.push(1); return "Parcel"; };
+    const most = () => { checks.push(1); return order.items.length; };
+    for (const { id, title = nameIt(), note } of order.items) {
+      if (id === order.number) break;
+      if (note === "skip") continue;
+      labels.push(title);
+    }
+    for (let i = 0; i < most(); i++) {
+      if (order.items[i].price > 5) break;
+      if (order.items[i].shipment === "skip") continue;
+      shown.push(order.items[i].qty);
+    }
+    return { labels, shown, unnamed: unnamed.length, checks: checks.length, count: order.items.length };`);
+
+  // `continue` skips nothing at the start of a turn, so what decides it stays with the lists.
+  it.each([
+    ["count", ["order.items"]],
+    [
+      "unnamed",
+      ["order.items", "order.items.*", "order.items.*.id", "order.items.*.title", "order.number"],
+    ],
+    ["checks", ["order.items", "order.items.*", "order.items.*.price"]],
+  ])("asks a message that shows `%s` only for what decides it", (path, reads) => {
+    const program = projected(source, SPLIT, [path])!;
+    const read = new Set(program.reads.map(({ input }) => input.join(".")));
+    read.delete("order");
+    expect([...read].sort()).toEqual(reads);
+  });
 });
 
 describe("the grouped shipment", () => {
