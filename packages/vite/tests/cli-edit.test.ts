@@ -133,6 +133,33 @@ describe("sml edit", () => {
   });
 });
 
+describe("sml edit of a project that has to be fixed first", () => {
+  it("names the configuration, not the template", async () => {
+    const { root } = await started();
+    await writeFile(join(root, "sml.json"), "{");
+    const result = await answered(
+      root,
+      ...["edit", "parcel/email", "--replace", "Hello", "--with", "Hi"],
+    );
+    expect(result.code).toBe(1);
+    expect(codes(result.findings)).toEqual(["invalid-project-config"]);
+  });
+
+  it("refuses an example no email may show", async () => {
+    const { root, text } = await started();
+    const example = "templates/parcel/examples/usual.json";
+    const source = await text(example);
+    const result = await answered(
+      root,
+      ...["edit", "parcel/email", "--file", example],
+      ...["--replace", "https://example.com/p/1", "--with", "http://example.com/p/1"],
+    );
+    expect(result).toMatchObject({ code: 1, kind: "refused", written: false });
+    expect(codes(result.findings)).toContain("unsafe-url");
+    expect(await text(example)).toBe(source);
+  });
+});
+
 describe("sml compare and sml capture", () => {
   const exported = async () => {
     const project = await started();
@@ -150,7 +177,7 @@ describe("sml compare and sml capture", () => {
       root,
       ...["capture", `${side}/templates/parcel-email/usual.html`, "--image", "shot.png"],
       ...["--client", "Apple Mail 18", "--platform", "macOS 27", "--viewport", "600x900"],
-      ...extra,
+      ...["--kind", "client", ...extra],
     );
   };
 
@@ -197,27 +224,89 @@ describe("sml compare and sml capture", () => {
 
   it("leaves out a capture of another version, another picture or another export", async () => {
     const { root, text } = await exported();
-    await picture(root, "before");
-    await picture(root, "before", "--theme", "dark");
-    await picture(root, "before", "--images", "blocked");
-    const stem = "before/captures/parcel-email.usual.email.apple-mail-18.macos-27.600x900";
+    const stem = async (...extra: readonly string[]) =>
+      `before/captures/${(await picture(root, "before", ...extra)).capture.image.file.slice(0, -4)}`;
+    const usual = await stem();
+    const dark = await stem("--theme", "dark");
+    const blocked = await stem("--images", "blocked");
     const amend = async (path: string, from: string, to: string) =>
       writeFile(join(root, path), (await text(path)).replace(from, to));
-    await amend(`${stem}.light.json`, '"digest": "', '"digest": "0');
-    await amend(`${stem}.light.no-images.json`, "parcel-email", "elsewhere");
-    await writeFile(join(root, `${stem}.dark.png`), "other");
+    await amend(`${usual}.json`, '"digest": "', '"digest": "0');
+    await amend(`${blocked}.json`, "parcel-email", "elsewhere");
+    await writeFile(join(root, `${dark}.png`), "other");
     const { code, findings, messages } = await answered(root, "compare", "before");
     expect(code).toBe(1);
     expect(codes(findings)).toEqual(["altered-capture", "stale-capture", "unrelated-capture"]);
     expect(messages[0].captures).toEqual([]);
   });
 
-  it("does not compare an exported file someone changed", async () => {
+  it("keeps the captures of two clients apart, and only pictures", async () => {
     const { root } = await exported();
-    await writeFile(join(root, "before/templates/parcel-email/usual.html"), "<p>Other</p>");
-    const { code, findings } = await answered(root, "compare", "before");
+    const names = new Set<string>();
+    for (const client of ["メール", "受信箱", "Mail (18)", "Mail 18"])
+      // oxlint-disable-next-line no-await-in-loop -- one picture file, kept once for each client
+      names.add((await picture(root, "before", "--client", client)).capture.image.file);
+    expect(names.size).toBe(4);
+    await writeFile(join(root, "notes.png"), "not a picture");
+    for (const extra of [
+      ["--image", "notes.png"],
+      ["--image", "package.json"],
+      ["--viewport", "390x844x9"],
+      ["--viewport", "Infinityx844"],
+      ["--kind", "inbox"],
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- one command at a time
+      expect((await picture(root, "before", ...extra)).code).toBe(2);
+  });
+
+  it.each(["html", "txt"])(
+    "does not compare an exported .%s file someone changed",
+    async (kind) => {
+      const { root } = await exported();
+      await writeFile(join(root, `before/templates/parcel-email/usual.${kind}`), "<p>Other</p>");
+      const { code, findings } = await answered(root, "compare", "before");
+      expect(code).toBe(1);
+      expect(codes(findings)).toEqual(["export-altered"]);
+    },
+  );
+
+  it("reads no file outside the export its catalog is in", async () => {
+    const { root, text } = await exported();
+    await writeFile(join(root, "secret.txt"), "Not yours");
+    const catalog = await text("before/catalog.json");
+    await writeFile(
+      join(root, "before/catalog.json"),
+      catalog.replace('"text": "templates/parcel-email/usual.txt"', '"text": "../secret.txt"'),
+    );
+    const { out, err, code } = await run(root, "compare", "before");
     expect(code).toBe(1);
-    expect(codes(findings)).toEqual(["export-altered"]);
+    expect(`${out}${err}`).not.toContain("Not yours");
+  });
+
+  it("does not call a message removed when it stopped compiling", async () => {
+    const { root, text } = await exported();
+    await writeFile(join(root, EMAIL), (await text(EMAIL)).replace("parcel.url", "parcel.link"));
+    const { code, ok, findings } = await answered(root, "compare", "before");
+    expect({ code, ok }).toEqual({ code: 1, ok: false });
+    expect(findings[0]).toMatchObject({ file: EMAIL });
+  });
+
+  it("finds nothing changed in a project exported for its own image address", async () => {
+    const { root } = await started();
+    await run(root, "build", "--out", "before", "--asset-base", "https://cdn.example.com/mail");
+    const { out } = await run(root, "compare", "before");
+    expect(out).toContain("0 of 3 rendered examples differ.");
+  });
+
+  it("links a report to exports whose folders have marks an address reads", async () => {
+    const { root, text } = await started();
+    await run(root, "build", "--out", "be#fore 50%");
+    await run(root, "edit", "parcel/email", "--replace", "Hello", "--with", "Hi");
+    await run(root, "build", "--out", "after");
+    await run(root, "compare", "be#fore 50%", "after", "--out", "report.html");
+    const page = await text("report.html");
+    expect(page).toContain('src="be%23fore%2050%25/templates/parcel-email/usual.html"');
+    expect(page).toContain("differ between be#fore 50% and after");
   });
 });
 

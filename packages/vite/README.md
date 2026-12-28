@@ -295,11 +295,11 @@ taken, and the revision and digest of the message.
 
 ```sh
 sml capture after/templates/shipped-email/standard.html --image phone.png \
-  --client "Apple Mail 18" --platform "iOS 27" --viewport 390x844 --theme dark
+  --kind client --client "Apple Mail 18" --platform "iOS 27" --viewport 390x844 --theme dark
 ```
 
-A capture is a client capture unless `--kind browser` or `--kind synthetic` says otherwise, and
-every report repeats which. Captures taken the same way in both exports are shown as a pair. One of
+`--kind` says what the picture is worth: `client` for a real mail or messaging client, `browser` for
+the exported page in a browser, `synthetic` for a made-up example. Every report repeats it. Captures taken the same way in both exports are shown as a pair. One of
 another version of the message, or whose picture was changed, is left out with a finding. `sml`
 takes no pictures itself, and the exported page in a browser is not a test of any inbox.
 

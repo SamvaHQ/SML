@@ -155,7 +155,70 @@ describe("an edit of a project", () => {
   });
 });
 
+describe("an edit whose damage only shows in an example", () => {
+  it.each([
+    [
+      "an address no email may link to",
+      EXAMPLE,
+      "https://example.com/p/1",
+      "javascript:x",
+      "unsafe-url",
+    ],
+    ["text no one can read", "theme.css", "#1b1d1c", "#ffffff", "email-contrast"],
+  ])("is refused for %s", async (_name, file, before, after, code) => {
+    const { root, text, replace } = await started();
+    await writeFile(
+      join(root, "theme.css"),
+      "@theme { --color-ink: #1b1d1c; }\np { color: var(--color-ink); background-color: #ffffff; }\n",
+    );
+    const source = await text(file);
+    const result = await editProject({ root }, await replace(file, before, after));
+    expect(result).toMatchObject({ ok: false, kind: "refused" });
+    expect(result.ok ? [] : result.diagnostics.map((item) => item.code)).toContain(code);
+    expect(await text(file)).toBe(source);
+  });
+
+  it("is allowed where the example was no better before", async () => {
+    const { root, text, replace } = await started();
+    await writeFile(
+      join(root, "theme.css"),
+      "p { color: #eeeeee; background-color: #ffffff; }\na { color: #1b1d1c; }\n",
+    );
+    // Still too light, and closer to right.
+    expect(
+      await editProject({ root }, await replace("theme.css", "#eeeeee", "#dddddd")),
+    ).toMatchObject({ ok: true, written: true });
+    expect(await text("theme.css")).toContain("#dddddd");
+  });
+});
+
 describe("the history of a project's edits", () => {
+  it("comes to an end in both directions when an edit went back to earlier words", async () => {
+    const { root, text } = await started();
+    const source = await text(EMAIL);
+    const store = new EditorFileStore({ root, assetBase });
+    let rev = (await store.open(EMAIL))!.rev;
+    const save = async (next: string, client: string) => {
+      const saved = await store.saveSource(EMAIL, rev, next, client);
+      rev = saved.ok ? saved.rev : "";
+    };
+    await save(source.replace("Open", "See"), "one");
+    // One burst of typing that passes through other words and ends where the file began.
+    await save(source.replace("Open", "Sees"), "two");
+    await save(source, "two");
+    const steps = async (step: typeof undoProjectEdit) => {
+      let count = 0;
+      // oxlint-disable-next-line no-await-in-loop -- one step after another until there is none
+      while (count < 9 && (await step({ root })).ok) count += 1;
+      return count;
+    };
+    const back = await steps(undoProjectEdit);
+    expect(back).toBe(2);
+    expect(await steps(redoProjectEdit)).toBe(back);
+    expect(await text(EMAIL)).toBe(source);
+    expect((await editHistory({ root })).redo).toBeUndefined();
+  });
+
   it("goes back and forward through edits of different files, bytes included", async () => {
     const { root, text, revision, replace } = await started();
     const files = async () => (await loadProject({ root, assetBase })).files;

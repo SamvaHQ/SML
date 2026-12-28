@@ -1,4 +1,3 @@
-import { assetUrl } from "@samva/markup/brand";
 import { previewEmail, previewPage, type EmailElementSelection } from "@samva/markup/edit";
 import type { TemplateTrace } from "@samva/markup/edit";
 import type { RenderedWhatsApp } from "@samva/markup/render";
@@ -7,7 +6,13 @@ import { renderChannelFixture, type CompiledEntry, type TemplateChannel } from "
 import type { CompiledProject } from "./compile";
 import type { ProjectFiles } from "./layout";
 import { restoreBase } from "./local-assets";
-import { compareContent, exampleContent, nameImages, type MessageChange } from "./message-diff";
+import {
+  addressedImages,
+  compareContent,
+  exampleContent,
+  nameImages,
+  type MessageChange,
+} from "./message-diff";
 
 // What the local editor shows of one message: its renders with instance paths, the source behind
 // an HTML one, and an earlier build of it beside the current one.
@@ -42,7 +47,6 @@ export interface EditorPageRender {
 /** The files behind an HTML message, and who else reads each of them. */
 export interface EditorMessageSource {
   readonly template: string;
-  readonly family?: string | undefined;
   readonly trace: TemplateTrace;
   readonly files: Readonly<Record<string, string>>;
   readonly readers: Readonly<Record<string, readonly string[]>>;
@@ -59,7 +63,7 @@ export const readersOf = (project: Pick<CompiledProject, "templates">): FileRead
 };
 
 export const messageSource = (
-  { id, family, trace }: CompiledEntry,
+  { id, trace }: CompiledEntry,
   files: ProjectFiles,
   readers: FileReaders,
 ): EditorMessageSource | undefined =>
@@ -67,7 +71,6 @@ export const messageSource = (
     ? undefined
     : {
         template: id,
-        ...(family === undefined ? {} : { family }),
         trace,
         files: Object.fromEntries(
           trace.files.flatMap((path) => {
@@ -179,10 +182,7 @@ export const compareBuilds = (
     exampleContent(entry, channel, fixture),
     exampleContent(current, channel, fixture),
   ];
-  const images = [...entry.assets, ...current.assets].map((asset) => ({
-    path: asset.path,
-    url: assetUrl(asset, compiledBase ?? ""),
-  }));
+  const images = addressedImages([...entry.assets, ...current.assets], compiledBase);
   return {
     before,
     changes:

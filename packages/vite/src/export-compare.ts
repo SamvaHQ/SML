@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { RenderedWhatsApp } from "@samva/markup/render";
@@ -55,6 +55,22 @@ export interface ClientCapture {
   readonly image: { readonly file: string; readonly sha256: string };
 }
 
+const KINDS: Readonly<Record<CaptureKind, string>> = {
+  client: "client capture",
+  browser: "browser render, not an inbox test",
+  synthetic: "synthetic example, not evidence",
+};
+
+/** What a capture is worth and how it was taken, in one line. */
+export const captureLabel = ({
+  kind,
+  client,
+  viewport,
+  theme,
+  images,
+}: Pick<ClientCapture, "kind" | "client" | "viewport" | "theme" | "images">): string =>
+  `${KINDS[kind]}: ${client.name} on ${client.platform}, ${viewport.width}×${viewport.height}, ${theme}, images ${images}`;
+
 /** The exported file of each target. */
 const TARGETS = [
   ["email", "html"],
@@ -78,6 +94,8 @@ interface ExportedMessage {
 export interface ReadExport {
   readonly messages: readonly ExportedMessage[];
   readonly images: readonly AddressedImage[];
+  /** Where its pages look for their images. */
+  readonly assetBase?: string | undefined;
   readonly diagnostics: readonly EmailDiagnostic[];
 }
 
@@ -114,25 +132,32 @@ export const readExport = async (directory: string): Promise<ReadExport | undefi
       const example = text(fixture["fixture"]);
       const digests = fixture["digests"];
       if (example === undefined) continue;
+      /** One file of this example, when it is still the one the export wrote. */
+      const written = async (file: string): Promise<string | undefined> => {
+        const known = isObject(digests) ? text(digests[file]) : undefined;
+        const inside = !isAbsolute(file) && !file.split(/[/\\]/).includes("..");
+        const source = inside ? await read(join(directory, file)) : undefined;
+        if (source !== undefined && known !== undefined && digestOf(source) === known)
+          return source;
+        diagnostics.push(
+          finding(
+            "export-altered",
+            "error",
+            known === undefined
+              ? `${file} has no digest in catalog.json, so an older version wrote this export.`
+              : `${file} is not the file this export wrote.`,
+            { origins: [{ fileName: file, lineNumber: 1, columnNumber: 1 }] },
+          ),
+        );
+        return undefined;
+      };
       for (const [target, key] of TARGETS) {
         const file = text(fixture[key]);
         if (file === undefined) continue;
-        const known = isObject(digests) ? text(digests[file]) : undefined;
-        const source = await read(join(directory, file));
-        if (source === undefined || known === undefined || digestOf(source) !== known) {
-          diagnostics.push(
-            finding(
-              "export-altered",
-              "error",
-              known === undefined
-                ? `${file} has no digest in catalog.json, so an older version wrote this export.`
-                : `${file} is not the file this export wrote.`,
-              { origins: [{ fileName: file, lineNumber: 1, columnNumber: 1 }] },
-            ),
-          );
-          continue;
-        }
-        const plain = text(fixture["text"]);
+        const plainFile = target === "email" ? text(fixture["text"]) : undefined;
+        const source = await written(file);
+        const plain = plainFile === undefined ? "" : await written(plainFile);
+        if (source === undefined || plain === undefined) continue;
         messages.push({
           template: id,
           entry,
@@ -140,14 +165,14 @@ export const readExport = async (directory: string): Promise<ReadExport | undefi
           example,
           target,
           file,
-          digest: known,
+          digest: digestOf(source),
           content:
             target === "email"
               ? emailContent({
                   subject: text(fixture["subject"]) ?? "",
                   preheader: text(fixture["preheader"]),
                   html: source,
-                  text: plain === undefined ? "" : ((await read(join(directory, plain))) ?? ""),
+                  text: plain,
                 })
               : target === "sms"
                 ? smsContent(source)
@@ -161,7 +186,8 @@ export const readExport = async (directory: string): Promise<ReadExport | undefi
   const images = (isObject(assets) ? list(assets["assets"]) : []).flatMap(({ path, url }) =>
     typeof path === "string" && typeof url === "string" ? [{ path, url }] : [],
   );
-  return { messages, images, diagnostics };
+  const assetBase = isObject(assets) ? text(assets["base"]) : undefined;
+  return { messages, images, assetBase, diagnostics };
 };
 
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): value is T =>
@@ -190,7 +216,9 @@ const isCapture = (value: unknown): value is ClientCapture => {
     oneOf(message["target"], ["email", "sms", "whatsapp"]) &&
     oneOf(value["theme"], ["light", "dark"]) &&
     oneOf(value["images"], ["shown", "blocked"]) &&
-    [viewport["width"], viewport["height"]].every((size) => Number(size) > 0) &&
+    [viewport["width"], viewport["height"]].every(
+      (size) => Number.isInteger(size) && Number(size) > 0,
+    ) &&
     !Number.isNaN(Date.parse(String(value["capturedAt"])))
   );
 };
@@ -288,7 +316,9 @@ export interface ExportComparison {
 }
 
 /** The conditions two captures must share before a difference between them means anything. */
-const conditions = (capture: ClientCapture): string =>
+export const captureConditions = (
+  capture: Pick<ClientCapture, "kind" | "client" | "viewport" | "theme" | "images">,
+): string =>
   JSON.stringify([
     capture.kind,
     capture.client.name,
@@ -344,9 +374,9 @@ export const compareExports = async (
         revisions: { before: one?.revision, after: two?.revision },
         files: { before: one?.file, after: two?.file },
         changes,
-        captures: [...new Set([...olds, ...news].map(conditions))].map((same) => ({
-          before: olds.find((item) => conditions(item) === same),
-          after: news.find((item) => conditions(item) === same),
+        captures: [...new Set([...olds, ...news].map(captureConditions))].map((same) => ({
+          before: olds.find((item) => captureConditions(item) === same),
+          after: news.find((item) => captureConditions(item) === same),
         })),
       };
     });

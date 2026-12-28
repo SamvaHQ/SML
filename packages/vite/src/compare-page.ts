@@ -1,5 +1,8 @@
+import { escapeAttribute as escape } from "@samva/markup/render";
+
 import {
   CAPTURE_DIRECTORY,
+  captureLabel,
   type ClientCapture,
   type ComparedMessage,
   type ExportComparison,
@@ -9,13 +12,6 @@ import type { MessageChange } from "./message-diff";
 // The page `sml compare --out` writes: what changed in words, then the two exported pages side by
 // side, then any captures under a label that says what each one is worth. It links to the exports
 // and holds no script, so it opens from disk.
-
-const escape = (text: string): string =>
-  text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 
 const STYLE = `
 :root{color-scheme:light dark;--ink:light-dark(#1b1d1c,#eceeec);--quiet:light-dark(#5b625f,#a5adaa);--line:light-dark(#dcdfdd,#353b39);--ground:light-dark(#fff,#151817)}
@@ -30,38 +26,38 @@ iframe{width:100%;height:720px;border:1px solid var(--line);background:#fff}img{
 const changeRow = ({ part, before, after }: MessageChange): string =>
   part === "appearance"
     ? `<tr><td>Appearance</td><td colspan="2">The words, links and images are the same.</td></tr>`
-    : `<tr><td>${part[0]!.toUpperCase()}${part.slice(1)}</td><td>${escape(before ?? "—")}</td><td>${escape(after ?? "—")}</td></tr>`;
+    : `<tr><td>${capitalized(part)}</td><td>${escape(before ?? "—")}</td><td>${escape(after ?? "—")}</td></tr>`;
 
-const KINDS: Readonly<Record<ClientCapture["kind"], string>> = {
-  client: "Client capture",
-  browser: "Browser render, not an inbox test",
-  synthetic: "Synthetic example, not evidence",
-};
+const capitalized = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** A folder's name can hold characters that mean something else in an address. */
+const address = (...parts: readonly string[]): string =>
+  escape(parts.join("/").split("/").map(encodeURIComponent).join("/"));
 
 const captured = (side: string, base: string, capture: ClientCapture | undefined): string =>
   `<figure><figcaption>${side}${capture === undefined ? ": not captured" : `, ${escape(capture.capturedAt)}`}</figcaption>${
     capture === undefined
       ? ""
-      : `<img src="${escape(`${base}/${CAPTURE_DIRECTORY}/${capture.image.file}`)}" alt="${escape(`${side}: ${capture.message.template} in ${capture.client.name}`)}">`
+      : `<img src="${address(base, CAPTURE_DIRECTORY, capture.image.file)}" alt="${escape(`${side}: ${capture.message.template} in ${capture.client.name}`)}">`
   }</figure>`;
 
 const shown = (side: string, base: string, file: string | undefined): string =>
   `<figure><figcaption>${side}${file === undefined ? ": not in this export" : ""}</figcaption>${
     file === undefined
       ? ""
-      : `<iframe sandbox title="${escape(`${side}: ${file}`)}" src="${escape(`${base}/${file}`)}"></iframe><p><a href="${escape(`${base}/${file}`)}">Open the page</a></p>`
+      : `<iframe sandbox title="${escape(`${side}: ${file}`)}" src="${address(base, file)}"></iframe><p><a href="${address(base, file)}">Open the page</a></p>`
   }</figure>`;
 
 const section = (message: ComparedMessage, before: string, after: string): string => `<section>
 <h2>${escape(message.template)}, ${escape(message.example)}</h2>
-<p class="quiet">${message.status === "same" ? "The same bytes" : message.status[0]!.toUpperCase() + message.status.slice(1)} · ${escape(message.entry)}</p>
+<p class="quiet">${message.status === "same" ? "The same bytes" : capitalized(message.status)} · ${escape(message.entry)}</p>
 ${message.changes.length === 0 ? "" : `<table><thead><tr><th scope="col">Part</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody>${message.changes.map(changeRow).join("")}</tbody></table>`}
 <h3>Exported files in this browser, not an inbox test</h3>
 <div class="pair">${shown("Before", before, message.files.before)}${shown("After", after, message.files.after)}</div>
 ${message.captures
   .map((pair) => {
     const one = (pair.after ?? pair.before)!;
-    return `<h3>${KINDS[one.kind]}: ${escape(one.client.name)} on ${escape(one.client.platform)}, ${one.viewport.width}×${one.viewport.height}, ${one.theme}, images ${one.images}</h3>
+    return `<h3>${escape(capitalized(captureLabel(one)))}</h3>
 <div class="pair">${captured("Before", before, pair.before)}${captured("After", after, pair.after)}</div>`;
   })
   .join("\n")}

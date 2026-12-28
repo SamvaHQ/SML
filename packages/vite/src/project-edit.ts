@@ -1,14 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { ASSET_CONTENT_TYPES, assetUrl, isAssetPath } from "@samva/markup/brand";
+import { isAssetPath } from "@samva/markup/brand";
 import { introducedErrors } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { SourceReplacement } from "@samva/markup/edit";
 
 import {
   compileProject,
+  emailCompatibility,
   finding,
+  renderChannelFixture,
+  renderEmailFixtures,
+  type CompiledEntry,
   type CompiledProject,
   type CompileProjectInput,
   type TemplateChannel,
@@ -17,14 +21,22 @@ import {
   digestOf,
   journalContent,
   noteEdit,
+  noteStep,
   readJournal,
   type JournalEntry,
 } from "./internal/edit-journal";
+import { contentTypeOf, isOtherKind } from "./internal/file-kind";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import type { ProjectFiles } from "./layout";
 import { projectRoot, readProject, type ProjectOptions } from "./load";
 import { compileBase } from "./local-assets";
-import { compareContent, exampleContent, nameImages, type MessageChange } from "./message-diff";
+import {
+  addressedImages,
+  compareContent,
+  exampleContent,
+  nameImages,
+  type MessageChange,
+} from "./message-diff";
 
 // Edits of an HTML project that a tool makes for someone: bound to the revision they were read
 // from, checked by compiling the whole project with them, described by what each message says
@@ -65,7 +77,7 @@ export interface EditedTemplate {
   readonly family?: string | undefined;
   readonly channel: TemplateChannel;
   readonly locale?: string | undefined;
-  /** Its revisions. A side on which it does not compile has none. */
+  /** Its revisions; for a TSX template, a digest of what it compiles to. None where it does not compile. */
   readonly before?: string | undefined;
   readonly after?: string | undefined;
   /** The examples that come out differently; the others render the same bytes. */
@@ -98,17 +110,29 @@ export interface EditOptions {
   readonly dryRun?: boolean | undefined;
 }
 
+export interface StepOptions extends EditOptions {
+  /** The `id` of the step to take, from `editHistory`; without it, whichever is next. */
+  readonly step?: string | undefined;
+}
+
 type Refusal = Extract<ProjectEditResult, { readonly ok: false }>;
 
-const refusal = (file: string, kind: "stale" | "refused", message: string): Refusal => ({
+const refusal = (
+  file: string | undefined,
+  kind: "stale" | "refused",
+  message: string,
+): Refusal => ({
   ok: false,
   kind,
   diagnostics: [
     finding(kind === "stale" ? "stale-edit" : "edit-refused", "error", message, {
-      origins: [{ fileName: file, lineNumber: 1, columnNumber: 1 }],
+      origins: file === undefined ? [] : [{ fileName: file, lineNumber: 1, columnNumber: 1 }],
     }),
   ],
 });
+
+const revisionOf = (entry: CompiledEntry): string =>
+  entry.trace?.revision ?? digestOf(JSON.stringify([entry.compiled, entry.fixtures]));
 
 const errorsIn = (project: CompiledProject): readonly EmailDiagnostic[] => [
   ...project.failures.flatMap((entry) => entry.diagnostics),
@@ -117,6 +141,46 @@ const errorsIn = (project: CompiledProject): readonly EmailDiagnostic[] => [
     ...Object.values(entry.fixtureDiagnostics ?? {}).flat(),
   ]),
 ];
+
+/** What goes wrong only once an entry's examples render, and in the clients they are sent to. */
+const errorsShown = (entry: CompiledEntry): readonly EmailDiagnostic[] => {
+  const known = new Set(Object.values(entry.fixtureDiagnostics ?? {}).flat());
+  const rendered = entry.channels.flatMap((channel) => {
+    if (channel === "email") {
+      const examples = renderEmailFixtures(entry);
+      return [
+        ...examples.flatMap((example) => example.diagnostics),
+        ...emailCompatibility(entry, examples),
+      ];
+    }
+    return Object.keys(entry.fixtures).flatMap((name) => {
+      const result = renderChannelFixture(entry, channel, name);
+      return result.ok ? [] : result.diagnostics;
+    });
+  });
+  return rendered.filter((item) => item.severity === "error" && !known.has(item));
+};
+
+/**
+ * The errors an edit brings to the examples of the templates it reaches. A finding of the same
+ * kind that was there before, such as a contrast that is now better but still too low, is no new one.
+ */
+const introducedInExamples = (
+  before: CompiledProject,
+  after: CompiledProject,
+): readonly EmailDiagnostic[] =>
+  after.templates.flatMap((now) => {
+    const old = before.templates.find((entry) => entry.entryPath === now.entryPath);
+    if (old !== undefined && revisionOf(old) === revisionOf(now)) return [];
+    const errors = errorsShown(now);
+    if (errors.length === 0) return [];
+    const known = old === undefined ? [] : errorsShown(old);
+    const count = (items: readonly EmailDiagnostic[], code: string): number =>
+      items.filter((item) => item.code === code).length;
+    return introducedErrors(known, errors).filter(
+      ({ code }) => count(errors, code) > count(known, code),
+    );
+  });
 
 /** The first of these files that no longer holds the bytes the project was read with. */
 const changedFile = async (
@@ -134,32 +198,6 @@ const changedFile = async (
   return paths.find((_, index) => changed[index]);
 };
 
-/** The first bytes of each kind of file, so a photo cannot be saved as a PNG by its name. */
-const SIGNATURES: Readonly<Record<string, readonly (readonly [number, string])[]>> = {
-  "image/png": [[0, "\u0089PNG\r\n\u001A\n"]],
-  "image/jpeg": [[0, "\u00FF\u00D8\u00FF"]],
-  "image/gif": [[0, "GIF8"]],
-  "image/webp": [
-    [0, "RIFF"],
-    [8, "WEBP"],
-  ],
-  "font/woff2": [[0, "wOF2"]],
-};
-
-const contentTypeOf = (file: string): string | undefined =>
-  ASSET_CONTENT_TYPES[file.slice(file.lastIndexOf(".")).toLowerCase()];
-
-const wrongKind = (file: string, content: Uint8Array): boolean => {
-  const signature = SIGNATURES[contentTypeOf(file) ?? ""];
-  return (
-    signature !== undefined &&
-    !signature.every(
-      ([at, bytes]) =>
-        Buffer.from(content.subarray(at, at + bytes.length)).toString("latin1") === bytes,
-    )
-  );
-};
-
 /** The file with the edit in it, or why it cannot be made. */
 const edited = (
   edit: ProjectEdit,
@@ -168,7 +206,7 @@ const edited = (
   if ("content" in edit) {
     if (typeof source === "string" || !isAssetPath(edit.file))
       return refusal(edit.file, "refused", `${edit.file} is text. Edit it with replacements.`);
-    if (wrongKind(edit.file, edit.content))
+    if (isOtherKind(edit.file, edit.content))
       return refusal(
         edit.file,
         "refused",
@@ -223,7 +261,8 @@ const describe = (
     const now = after.templates.find((entry) => entry.entryPath === path);
     const entry = now ?? old;
     if (entry === undefined) continue;
-    if (old?.trace?.revision === now?.trace?.revision) {
+    const [from, to] = [old && revisionOf(old), now && revisionOf(now)];
+    if (from === to) {
       unaffected.push(entry.id);
       continue;
     }
@@ -232,10 +271,10 @@ const describe = (
       ...Object.keys(old?.fixtures ?? {}),
       ...Object.keys(now?.fixtures ?? {}),
     ]);
-    const images = [...(old?.assets ?? []), ...(now?.assets ?? [])].map((asset) => ({
-      path: asset.path,
-      url: assetUrl(asset, compileBase(assetBase) ?? ""),
-    }));
+    const images = addressedImages(
+      [...(old?.assets ?? []), ...(now?.assets ?? [])],
+      compileBase(assetBase),
+    );
     const empty = { text: "", links: [], images: [], digest: "" };
     templates.push({
       id: entry.id,
@@ -243,8 +282,8 @@ const describe = (
       ...(entry.family === undefined ? {} : { family: entry.family }),
       channel,
       ...(entry.locale === undefined ? {} : { locale: entry.locale }),
-      ...(old?.trace === undefined ? {} : { before: old.trace.revision }),
-      ...(now?.trace === undefined ? {} : { after: now.trace.revision }),
+      ...(from === undefined ? {} : { before: from }),
+      ...(to === undefined ? {} : { after: to }),
       examples: [...names].flatMap((name) => {
         const left = old === undefined ? undefined : exampleContent(old, channel, name);
         const right = now === undefined ? undefined : exampleContent(now, channel, name);
@@ -290,7 +329,10 @@ const applyEdit = async (
   const change = edited(edit, source);
   if (!("next" in change)) return change;
   const after = await compileProject(withFile(input, edit.file, change.next));
-  const introduced = introducedErrors(errorsIn(before), errorsIn(after));
+  const introduced = [
+    ...introducedErrors(errorsIn(before), errorsIn(after)),
+    ...introducedInExamples(before, after),
+  ];
   if (introduced.length > 0) return { ok: false, kind: "refused", diagnostics: introduced };
   const moved = await changedFile(root, input.files, target.trace.files);
   if (moved !== undefined)
@@ -345,12 +387,19 @@ export const editHistory = async (options: Pick<ProjectOptions, "root">): Promis
 const step = async (
   options: ProjectOptions,
   direction: "undo" | "redo",
+  wanted: string | undefined,
   writer: ProjectWriter | undefined,
 ): Promise<ProjectEditResult> => {
   const root = projectRoot(options);
   const entry = (await editHistory(options))[direction];
   if (entry === undefined)
-    return refusal("", "refused", `There is no edit to ${direction} in this project.`);
+    return refusal(undefined, "refused", `There is no edit to ${direction} in this project.`);
+  if (wanted !== undefined && entry.id !== wanted)
+    return refusal(
+      entry.file,
+      "stale",
+      `Another edit was made since. The next one to ${direction} is now in ${entry.file}.`,
+    );
   const [from, to] =
     direction === "undo" ? [entry.after, entry.before] : [entry.before, entry.after];
   const [disk, content] = await Promise.all([
@@ -377,7 +426,7 @@ const step = async (
   if (writer !== undefined) {
     if (!(await writer.replace(join(root, entry.file), disk, content)))
       return refusal(entry.file, "stale", `${entry.file} is changing now. Try again.`);
-    await noteEdit(root, { file: entry.file, before: disk, after: content });
+    await noteStep(root, direction);
   }
   return {
     ok: true,
@@ -390,13 +439,13 @@ const step = async (
 const stepped = async (
   options: ProjectOptions,
   direction: "undo" | "redo",
-  dryRun: boolean,
+  { dryRun = false, step: wanted }: StepOptions,
 ): Promise<ProjectEditResult> => {
-  if (dryRun) return step(options, direction, undefined);
+  if (dryRun) return step(options, direction, wanted, undefined);
   const done = await withProjectWriter(projectRoot(options), (writer) =>
-    step(options, direction, writer),
+    step(options, direction, wanted, writer),
   );
-  return done?.value ?? refusal("", "refused", EDIT_LOCK_BUSY);
+  return done?.value ?? refusal(undefined, "refused", EDIT_LOCK_BUSY);
 };
 
 /**
@@ -406,11 +455,11 @@ const stepped = async (
  */
 export const undoProjectEdit = (
   options: ProjectOptions,
-  { dryRun = false }: EditOptions = {},
-): Promise<ProjectEditResult> => stepped(options, "undo", dryRun);
+  how: StepOptions = {},
+): Promise<ProjectEditResult> => stepped(options, "undo", how);
 
 /** Make the edit again that was undone last, under the same rule. */
 export const redoProjectEdit = (
   options: ProjectOptions,
-  { dryRun = false }: EditOptions = {},
-): Promise<ProjectEditResult> => stepped(options, "redo", dryRun);
+  how: StepOptions = {},
+): Promise<ProjectEditResult> => stepped(options, "redo", how);

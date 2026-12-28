@@ -6,9 +6,12 @@ import { COMPILER } from "./build";
 import { changeText } from "./cli-edit";
 import { misused, printed, problem, reported, type CommandInput } from "./cli-findings";
 import { comparisonPage } from "./compare-page";
+import { hasErrors } from "./compile";
 import {
   CAPTURE_DIRECTORY,
   CAPTURE_SCHEMA,
+  captureConditions,
+  captureLabel,
   compareExports,
   readExport,
   type ClientCapture,
@@ -16,20 +19,12 @@ import {
   type ExportComparison,
 } from "./export-compare";
 import { digestOf } from "./internal/edit-journal";
+import { contentTypeOf, isOtherKind } from "./internal/file-kind";
 import { toPosix } from "./layout";
 import { exportProject } from "./project";
 
 // `sml compare` and `sml capture`: what changed between two exports, and the pictures of them that
 // someone took. The words, links and images come before any picture, because those can be exact.
-
-const KINDS: Readonly<Record<ClientCapture["kind"], string>> = {
-  client: "client capture",
-  browser: "browser render, not an inbox test",
-  synthetic: "synthetic example, not evidence",
-};
-
-export const captureLabel = (capture: ClientCapture): string =>
-  `${KINDS[capture.kind]}: ${capture.client.name} on ${capture.client.platform}, ${capture.viewport.width}×${capture.viewport.height}, ${capture.theme}, images ${capture.images}`;
 
 const messageText = (message: ComparedMessage): string =>
   [
@@ -77,14 +72,24 @@ export const compare = async (input: CommandInput): Promise<number> => {
   const after = temporary ?? resolve(root, second ?? "");
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- the temporary export is removed however the comparison ends.
   try {
-    if (temporary !== undefined) await exportProject({ root, out: temporary });
+    // The same address for every image as the export compared with, or each would read as changed.
+    const receipt =
+      temporary === undefined
+        ? undefined
+        : await exportProject({
+            root,
+            out: temporary,
+            assetBase: (await readExport(before))?.assetBase,
+          });
     const result = await compareExports(before, after);
     if ("missing" in result)
       return misuse(
         `${relative(root, result.missing) || result.missing} holds no export.`,
         "Write one with sml build --out <dir>.",
       );
-    const findings = result.diagnostics.map((item) => reported(item));
+    // A message that no longer compiles is not one that was removed.
+    const failed = (receipt?.diagnostics ?? []).filter((item) => hasErrors([item]));
+    const findings = [...failed, ...result.diagnostics].map((item) => reported(item));
     if (values.out !== undefined) {
       const out = resolve(root, values.out);
       await mkdir(dirname(out), { recursive: true });
@@ -120,6 +125,7 @@ const exportAround = async (path: string): Promise<string | undefined> => {
   // oxlint-enable no-await-in-loop
 };
 
+/** For a reader of the folder; the digest behind it is what tells two clients apart. */
 const slug = (text: string): string =>
   text
     .toLowerCase()
@@ -134,22 +140,24 @@ export const capture = async (input: CommandInput): Promise<number> => {
       problem(
         "invalid-arguments",
         message,
-        `Run sml capture <exported file> --image <picture> --client "Apple Mail 18" --platform "macOS 27" --viewport 600x900 [--theme dark] [--images blocked] [--kind browser|synthetic].`,
+        `Run sml capture <exported file> --image <picture> --client "Apple Mail 18" --platform "macOS 27" --viewport 600x900 --kind client|browser|synthetic [--theme dark] [--images blocked].`,
       ),
     );
   const [page] = names;
-  const { client, platform, theme = "light", images = "shown", kind = "client" } = values;
-  const [width, height] = (values.viewport ?? "").split("x").map(Number);
+  const { client, platform, theme = "light", images = "shown", kind } = values;
+  const [, width, height] = /^([1-9]\d{0,4})x([1-9]\d{0,4})$/.exec(values.viewport ?? "") ?? [];
   if (page === undefined || names.length > 1)
     return misuse("Name the exported file the picture shows.");
   if (values.image === undefined || client === undefined || platform === undefined)
     return misuse("A capture needs --image, --client and --platform.");
-  if (width === undefined || height === undefined || !(width > 0) || !(height > 0))
+  if (width === undefined || height === undefined)
     return misuse("--viewport is the visible width and height, such as 600x900.");
   if (theme !== "light" && theme !== "dark") return misuse("--theme is light or dark.");
   if (images !== "shown" && images !== "blocked") return misuse("--images is shown or blocked.");
   if (kind !== "client" && kind !== "browser" && kind !== "synthetic")
-    return misuse("--kind is client, browser or synthetic.");
+    return misuse(
+      "Say what the picture is with --kind: client for a real mail or messaging client, browser for the exported page in a browser, or synthetic for a made-up example.",
+    );
   const path = resolve(root, page);
   const directory = await exportAround(path);
   const found = directory === undefined ? undefined : await readExport(directory);
@@ -163,6 +171,15 @@ export const capture = async (input: CommandInput): Promise<number> => {
   ]);
   if (bytes === undefined || taken === undefined)
     return misuse(`There is no picture at ${values.image}.`);
+  if (contentTypeOf(picture)?.startsWith("image/") !== true || isOtherKind(picture, bytes))
+    return misuse(`${values.image} is not a PNG, JPEG, GIF or WebP picture.`);
+  const taking = {
+    kind,
+    client: { name: client, platform },
+    viewport: { width: Number(width), height: Number(height) },
+    theme,
+    images,
+  } as const;
   const name = [
     message.template,
     message.example,
@@ -173,12 +190,12 @@ export const capture = async (input: CommandInput): Promise<number> => {
     theme,
     ...(images === "blocked" ? ["no-images"] : []),
     ...(kind === "client" ? [] : [kind]),
+    digestOf(captureConditions(taking)).slice(0, 8),
   ].join(".");
   const image = `${name}${extname(picture).toLowerCase()}`;
   const record: ClientCapture = {
     schema: CAPTURE_SCHEMA,
-    kind,
-    client: { name: client, platform },
+    ...taking,
     message: {
       template: message.template,
       entry: message.entry,
@@ -187,9 +204,6 @@ export const capture = async (input: CommandInput): Promise<number> => {
       target: message.target,
       digest: message.digest,
     },
-    viewport: { width, height },
-    theme,
-    images,
     capturedAt: taken.mtime.toISOString(),
     image: { file: image, sha256: digestOf(bytes) },
   };

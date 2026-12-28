@@ -221,8 +221,9 @@ type ProjectRequest = Parameters<EditorFileStore["editProject"]>[1];
 /** A project edit from the page. New image bytes travel as base64 inside the JSON. */
 const readProjectRequest = (body: unknown): ProjectRequest | undefined => {
   if (!isObject(body)) return undefined;
-  const { action } = body;
-  if (action === "undo" || action === "redo") return { action };
+  const { action, step } = body;
+  if (action === "undo" || action === "redo")
+    return step === undefined || typeof step === "string" ? { action, step } : undefined;
   if (action !== "plan" && action !== "apply") return undefined;
   const edit = readSourceEdit(body["edit"]) ?? readFileEdit(body["edit"]);
   return edit === undefined ? undefined : { action, edit };

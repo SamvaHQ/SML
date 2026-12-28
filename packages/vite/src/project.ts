@@ -40,10 +40,10 @@ export {
   type ProjectEdit,
   type ProjectEditResult,
   type SourceEdit,
+  type StepOptions,
 } from "./project-edit";
 export {
   compareExports,
-  readCaptures,
   type CaptureComparison,
   type CaptureKind,
   type ClientCapture,

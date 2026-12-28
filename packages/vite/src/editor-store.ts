@@ -341,6 +341,24 @@ const behind = (shown: EditorContent, diagnostics: readonly EmailDiagnostic[]): 
   diagnostics,
 });
 
+/**
+ * The last render of a message whose source compiles and whose example does not show. Its values are
+ * read and edited in the files as they are now. An element of the render is a place in them only
+ * while the source it was rendered from has the same parts in the same places.
+ */
+const outlived = (
+  shown: EditorContent,
+  now: EditorContent,
+  diagnostics: readonly EmailDiagnostic[],
+): EditorContent => {
+  const content = { ...behind(shown, diagnostics), message: now.message };
+  return content.channel !== "email" ||
+    content.render === null ||
+    JSON.stringify(shown.message?.trace.nodes) === JSON.stringify(now.message?.trace.nodes)
+    ? content
+    : { ...content, render: { ...content.render, selections: [] } };
+};
+
 /** Two builds of one document differ when what the editor shows differs. */
 const moved = (before: CachedDocument | undefined, entry: CachedDocument): boolean => {
   if (before === undefined) return true;
@@ -514,7 +532,7 @@ export class EditorFileStore {
             ? {
                 ...next,
                 content: {
-                  ...behind(shown, diagnostics),
+                  ...outlived(shown, next.content, diagnostics),
                   ...(fixture === null ? {} : { fixtures }),
                 },
               }
@@ -742,7 +760,7 @@ export class EditorFileStore {
     id: string,
     request:
       | { readonly action: "plan" | "apply"; readonly edit: ProjectEdit }
-      | { readonly action: "undo" | "redo" },
+      | { readonly action: "undo" | "redo"; readonly step?: string | undefined },
     client?: string,
   ): Promise<(ProjectEditResult & { readonly rev: string }) | undefined> {
     await this.ensureLoaded();
@@ -751,8 +769,8 @@ export class EditorFileStore {
       const result = await ("edit" in request
         ? editProject(this.projectOptions, request.edit, { dryRun: request.action === "plan" })
         : request.action === "undo"
-          ? undoProjectEdit(this.projectOptions)
-          : redoProjectEdit(this.projectOptions));
+          ? undoProjectEdit(this.projectOptions, { step: request.step })
+          : redoProjectEdit(this.projectOptions, { step: request.step }));
       // A stale edit means the files moved on before the watcher said so.
       if (result.ok ? result.written : result.kind === "stale") await this.rebuildFor(id, client);
       const entry = this.entries.get(id);

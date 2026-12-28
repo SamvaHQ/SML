@@ -55,7 +55,6 @@ describe("an HTML message in the local editor", () => {
     const { email, store } = await started();
     const { message, rev } = await email();
     expect(message.template).toBe("parcel-email");
-    expect(message.family).toBe("parcel");
     expect(message.trace.revision).toBe(rev);
     expect(Object.keys(message.files)).toContain(SHELL);
     expect(Object.keys(message.files)).not.toContain(MARK);
@@ -105,6 +104,25 @@ describe("an HTML message in the local editor", () => {
     expect((await email()).render.html).toContain("Written slowly.");
   });
 
+  it("can still be mended after an example it cannot show", async () => {
+    const { root, store, email, text, replace, apply } = await started();
+    const good = await email();
+    const source = await text(EXAMPLE);
+    const broken = source.replace("https://example.com/p/1", "javascript:x");
+    await writeFile(join(root, EXAMPLE), broken);
+    await store.refreshAll();
+    const shown = await email();
+    expect(shown.preview.status).toBe("stale");
+    expect(shown.render.html).toBe(good.render.html);
+    expect(shown.message.trace.revision).toBe(shown.rev);
+    expect(shown.message.files[EXAMPLE]).toBe(broken);
+
+    const mended = await apply(await replace(EXAMPLE, "javascript:x", "https://example.com/p/1"));
+    expect(mended).toMatchObject({ ok: true, written: true });
+    expect((await email()).preview.status).toBe("current");
+    expect(await text(EXAMPLE)).toBe(source);
+  });
+
   it("keeps the last good render while its source, a component or its example is broken", async () => {
     const { root, store, email, text } = await started();
     const good = await email();
@@ -122,7 +140,9 @@ describe("an HTML message in the local editor", () => {
       const behind = await email();
       expect(behind.preview.status, file).toBe("stale");
       expect(behind.render, file).toEqual(good.render);
-      expect(behind.message, file).toEqual(good.message);
+      // Source that has no compile is read as it was; an example that does not parse, as it is.
+      if (file === EXAMPLE) expect(behind.message.files[EXAMPLE]).toBe(broken);
+      else expect(behind.message, file).toEqual(good.message);
       expect(behind.rev, file).not.toBe(good.rev);
       // oxlint-disable-next-line no-await-in-loop
       expect(await store.page(EMAIL, "usual"), file).toBeNull();

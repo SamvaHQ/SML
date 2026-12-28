@@ -5,6 +5,7 @@ import { text as readAll } from "node:stream/consumers";
 import { COMPILER } from "./build";
 import {
   matches,
+  misconfigured,
   misused,
   printed,
   problem,
@@ -124,7 +125,9 @@ const requested = async ({
   if (swapsFile && values.file === undefined)
     return usage("Name the image or font that --with-file replaces with --file.");
 
-  const { catalog, files } = await loadProject({ root, assetBase: UNSERVED });
+  const { catalog, files, diagnostics } = await loadProject({ root, assetBase: UNSERVED });
+  if (misconfigured(diagnostics))
+    return reported(diagnostics.find((item) => misconfigured([item]))!);
   const found = catalog.templates.filter((entry) => matches(name, entry));
   const [entry] = found;
   if (entry === undefined) {
@@ -173,12 +176,15 @@ const requested = async ({
 
 export const edit = async (input: CommandInput): Promise<number> => {
   const wanted = await requested(input);
-  if ("code" in wanted)
-    return misused(
+  if ("code" in wanted) {
+    const code = misused(
       { command: "edit", json: input.values.json, io: input.io },
       wanted,
       printed(wanted),
     );
+    // The command is fine when it is the project that has to be fixed first.
+    return ["invalid-project-config", "edit-refused"].includes(wanted.code) ? 1 : code;
+  }
   return answer(
     input,
     await editProject({ root: input.root }, wanted, { dryRun: input.values["dry-run"] === true }),

@@ -87,9 +87,18 @@ export const journalContent = async (
   return content !== undefined && digestOf(content) === digest ? content : undefined;
 };
 
+/** Note that the writer took the step `readJournal` offered, back or forward. */
+export const noteStep = async (root: string, direction: "undo" | "redo"): Promise<void> => {
+  const journal = await readJournal(root);
+  await writeJournal(root, {
+    ...journal,
+    applied: journal.applied + (direction === "undo" ? -1 : 1),
+  });
+};
+
 /**
  * Note one write that has happened. Going back to the bytes the last edit started from is an undo
- * of it, however it was made, and going forward again is a redo; anything else is a new edit, and
+ * of it, whoever wrote them, and going forward again is a redo; anything else is a new edit, and
  * what had been undone can no longer be redone. Saves of one file under one `burst` name, each soon
  * after the last, are one step, as typing is one step in any editor. Called while the project's
  * writer is held.

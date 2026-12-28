@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-
+import { assetUrl, type AssetEntry } from "@samva/markup/brand";
 import type { RenderedWhatsApp } from "@samva/markup/render";
 
 import {
@@ -8,6 +7,7 @@ import {
   type CompiledEntry,
   type TemplateChannel,
 } from "./compile";
+import { digestOf } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
 
 // What a reader would notice between two renders of one message. The words, links and images come
@@ -43,9 +43,6 @@ export interface MessageChange {
   readonly before?: string | undefined;
   readonly after?: string | undefined;
 }
-
-export const sha256 = (content: string | Uint8Array): string =>
-  createHash("sha256").update(content).digest("hex");
 
 const ENTITIES: Readonly<Record<string, string>> = {
   amp: "&",
@@ -96,14 +93,14 @@ export const emailContent = (rendered: {
   preheader: rendered.preheader,
   text: rendered.text,
   ...htmlContent(rendered.html),
-  digest: sha256(rendered.html),
+  digest: digestOf(rendered.html),
 });
 
 export const smsContent = (text: string): MessageContent => ({
   text,
   links: [],
   images: [],
-  digest: sha256(text),
+  digest: digestOf(text),
 });
 
 /** Every string a form beyond body and buttons holds, such as the cards of a carousel. */
@@ -138,7 +135,7 @@ export const whatsAppContent = (message: RenderedWhatsApp): MessageContent => {
               : button.type,
     })),
     images: media ? [{ src: message.header!.text, alt: "" }] : [],
-    digest: sha256(JSON.stringify(message)),
+    digest: digestOf(JSON.stringify(message)),
   };
 };
 
@@ -254,6 +251,12 @@ export interface AddressedImage {
   readonly path: string;
   readonly url: string;
 }
+
+export const addressedImages = (
+  assets: readonly AssetEntry[],
+  base: string | undefined,
+): readonly AddressedImage[] =>
+  assets.map((asset) => ({ path: asset.path, url: assetUrl(asset, base ?? "") }));
 
 /**
  * Name the project's own images by file. An address holds the digest of the bytes, so eight

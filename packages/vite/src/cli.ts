@@ -53,7 +53,7 @@ export const USAGE = `sml <command>
   undo [--redo] [--dry-run] [--json]             Take back the last edit, or make it again.
   compare <export> [<export>] [--out <page>] [--json]
                                                  Show what changed since an export, or between two.
-  capture <file> --image <picture> --client <name> --platform <name> --viewport <w>x<h>
+  capture <file> --kind <what> --image <picture> --client <name> --platform <name> --viewport <w>x<h>
                                                  Keep a picture of an exported message beside it.
 
 A template is a message (shipped), one channel of it (shipped/email), one language of that
