@@ -625,15 +625,21 @@ export interface ProjectHistory {
 /** An earlier state of the open message the host still holds. */
 export interface EarlierMessage {
   readonly revision: RevisionToken;
-  /** When it was first seen, as an ISO time. */
+  /** When it last became the current one, as an ISO time. */
   readonly at: string;
+  /** The message as it stood when it was opened. At most one is. */
+  readonly opened: boolean;
 }
 
 /** An earlier message and the open one, both given the example on screen. */
 export interface MessageComparison {
   /** Null when the earlier message cannot take this example. */
   readonly before: EmailRender | SmsRender | WhatsAppRender | null;
-  readonly changes: ReadonlyArray<MessageChange>;
+  /**
+   * Empty when a reader would notice nothing. Null when either message cannot show this example,
+   * which says nothing about what changed.
+   */
+  readonly changes: ReadonlyArray<MessageChange> | null;
 }
 
 /**
@@ -649,7 +655,7 @@ export interface AsyncProjectApi {
   undo(step: string): Promise<ProjectEditResult>;
   redo(step: string): Promise<ProjectEditResult>;
   history(): Promise<ProjectHistory>;
-  /** The earlier states of the open message, newest first. */
+  /** The earlier states of the open message, each once, the one last current first. */
   earlier(): Promise<ReadonlyArray<EarlierMessage>>;
   compare(input: {
     readonly revision: RevisionToken;

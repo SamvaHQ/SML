@@ -1,4 +1,4 @@
-import type { EarlierMessage, MessageChange } from "@samva/editor/host";
+import type { EarlierMessage, MessageChange, MessageComparison } from "@samva/editor/host";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -14,12 +14,12 @@ import { usePreviewScheme } from "./use-preview-scheme";
 const at = (iso: string): string =>
   new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-/** An earlier message by when it was: the oldest is how it stood when the editor opened it. */
+/** An earlier message by when it was. */
 // oxlint-disable-next-line react/only-export-components -- The preview bar names the same states in its menu.
 export const earlierName = (earlier: ReadonlyArray<EarlierMessage>, index: number): string => {
   const message = earlier[index];
   if (message === undefined) return "An earlier message";
-  if (index === earlier.length - 1) return "When you opened it";
+  if (message.opened) return "When you opened it";
   return index === 0 ? "Before the last change" : `As it was at ${at(message.at)}`;
 };
 
@@ -27,7 +27,7 @@ export const earlierName = (earlier: ReadonlyArray<EarlierMessage>, index: numbe
 const comparedWith = (earlier: ReadonlyArray<EarlierMessage>, index: number): string => {
   const message = earlier[index];
   if (message === undefined) return "What changed";
-  if (index === earlier.length - 1) return "What changed since you opened it";
+  if (message.opened) return "What changed since you opened it";
   return index === 0 ? "What the last change did" : `What changed since ${at(message.at)}`;
 };
 
@@ -42,7 +42,15 @@ const PART_NAMES: Readonly<Record<MessageChange["part"], string>> = {
 
 const side = (value: string | undefined): string => (value === undefined ? "Nothing" : value);
 
-function ChangeList({ changes }: { readonly changes: ReadonlyArray<MessageChange> }) {
+function ChangeList({ result: { before, changes } }: { readonly result: MessageComparison }) {
+  if (changes === null)
+    return (
+      <p role="status" data-testid="compare.unknown" className="px-3 py-2.5 text-xs">
+        {before === null
+          ? "The earlier message cannot show this example, so what changed is not known. Choose an example both can show."
+          : "The message as it is now cannot show this example, so what changed is not known. Fix the example or choose another."}
+      </p>
+    );
   if (changes.length === 0)
     return (
       <p className="text-muted-foreground px-3 py-2.5 text-xs">
@@ -162,7 +170,7 @@ export function ComparePane() {
             Comparing…
           </p>
         ) : (
-          <ChangeList changes={result.changes} />
+          <ChangeList result={result} />
         )}
       </div>
       <div

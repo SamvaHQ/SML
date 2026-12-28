@@ -18,7 +18,7 @@ import {
   type RenderedFixture,
   type TemplateChannel,
 } from "./compile";
-import { isDeliverableBase } from "./local-assets";
+import { isDeliverableBase, UNSERVED } from "./local-assets";
 import {
   createProjectSession,
   loadProject,
@@ -106,11 +106,9 @@ export interface TemplateBuildSession {
  * A build needs an https base for imported assets and reports one finding when it has none, so a
  * template that imports an asset still compiles and renders and the finding is the only noise.
  */
-const PLACEHOLDER_ORIGIN = "https://assets.invalid";
-
 const withCompileBase = (options: BuildTemplatesOptions): BuildTemplatesOptions => ({
   ...options,
-  assetBase: isDeliverableBase(options.assetBase ?? "") ? options.assetBase : PLACEHOLDER_ORIGIN,
+  assetBase: isDeliverableBase(options.assetBase ?? "") ? options.assetBase : UNSERVED,
 });
 
 const assetFindings = (
@@ -142,7 +140,7 @@ const GMAIL_CLIP_BYTES = 102 * 1024;
 
 const clipped = (rendered: RenderedFixture | undefined): readonly TemplateDiagnostic[] => {
   const bytes = Buffer.byteLength(rendered?.rendered?.html ?? "", "utf8");
-  return bytes < GMAIL_CLIP_BYTES
+  return bytes <= GMAIL_CLIP_BYTES
     ? []
     : [
         {

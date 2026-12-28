@@ -31,7 +31,7 @@ import { isObject } from "./internal/guards";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import { isWithin, projectPath, templateDirectories } from "./layout";
 import { loadProject, type LoadedProject, type ProjectOptions } from "./load";
-import { compileBase } from "./local-assets";
+import { compileBase, sentBytes } from "./local-assets";
 import {
   editHistory,
   editProject,
@@ -291,12 +291,17 @@ const buildChannel = (
       }),
       content: (revision, wanted) => {
         const fixture = chooseFixture(fixtures, wanted);
+        const render = fixture === null ? null : previewRender(entry, fixture, revision, assetBase);
+        const sent = delivered.find((result) => result.fixture === fixture)?.rendered?.html;
         return {
           channel: "email",
           preview: { status: "current" },
           fixtures,
           fixture,
-          render: fixture === null ? null : previewRender(entry, fixture, revision, assetBase),
+          render:
+            render === null || sent === undefined
+              ? render
+              : { ...render, sentBytes: sentBytes(sent, assetBase) },
           diagnostics,
           incompatibilities,
           ...source,
@@ -371,7 +376,7 @@ interface ServedAsset {
   readonly bytes: Uint8Array;
 }
 
-/** How many builds of one document are kept: the first, and the latest of the rest. */
+/** How many builds of one document are kept: the one it was opened with, and the latest others. */
 const KEPT_BUILDS = 12;
 
 export class EditorFileStore {
@@ -393,7 +398,7 @@ export class EditorFileStore {
   private readonly fixtures = new Map<string, string>();
   private readonly listeners = new Set<(change: StoreChange) => void>();
   private readonly catalogListeners = new Set<() => void>();
-  /** Every build of a document this server showed, oldest first. */
+  /** The builds of a document this server showed, each once, in the order they were last current. */
   private readonly builds = new Map<string, readonly EarlierBuild[]>();
   /** The bytes behind those builds' images, by content address. */
   private readonly served = new Map<string, ServedAsset>();
@@ -575,12 +580,17 @@ export class EditorFileStore {
   private keepBuild(id: string, { rev, compiled }: CachedDocument): void {
     const kept = this.builds.get(id) ?? [];
     if (kept.at(-1)?.revision === rev) return;
-    // Undoing comes back to an earlier build, which is then the latest again.
-    const others = kept.filter((build, index) => index === 0 || build.revision !== rev);
-    const next = [...others, { revision: rev, at: new Date().toISOString(), entry: compiled }];
+    // Undoing comes back to an earlier build, which is then the latest again and still the same one.
+    const opened =
+      kept.length === 0 || kept.some((build) => build.opened && build.revision === rev);
+    const next: readonly EarlierBuild[] = [
+      ...kept.filter((build) => build.revision !== rev),
+      { revision: rev, at: new Date().toISOString(), opened, entry: compiled },
+    ];
+    const extra = next.length > KEPT_BUILDS ? next.find((build) => !build.opened) : undefined;
     this.builds.set(
       id,
-      next.length > KEPT_BUILDS ? [next[0]!, ...next.slice(1 - KEPT_BUILDS)] : next,
+      next.filter((build) => build !== extra),
     );
   }
 
@@ -771,8 +781,10 @@ export class EditorFileStore {
         : request.action === "undo"
           ? undoProjectEdit(this.projectOptions, { step: request.step })
           : redoProjectEdit(this.projectOptions, { step: request.step }));
-      // A stale edit means the files moved on before the watcher said so.
-      if (result.ok ? result.written : result.kind === "stale") await this.rebuildFor(id, client);
+      if (result.ok && result.written) await this.rebuildFor(id, client);
+      // The files moved on before the watcher said so. That change is somebody else's, and a client
+      // told otherwise would keep saving over the revision from before it.
+      if (!result.ok && result.kind === "stale") await this.rebuild(true);
       const entry = this.entries.get(id);
       return entry === undefined ? undefined : { ...result, rev: entry.rev };
     });
@@ -795,12 +807,12 @@ export class EditorFileStore {
   }
 
   /** The earlier builds of a document, newest first. */
-  async earlier(id: string): Promise<ReadonlyArray<Pick<EarlierBuild, "revision" | "at">>> {
+  async earlier(id: string): Promise<ReadonlyArray<Omit<EarlierBuild, "entry">>> {
     await this.ensureLoaded();
     const shown = this.entries.get(id)?.content.render?.revision;
     return (this.builds.get(id) ?? [])
       .filter((build) => build.revision !== shown)
-      .map(({ revision, at }) => ({ revision, at }))
+      .map(({ revision, at, opened }) => ({ revision, at, opened }))
       .toReversed();
   }
 

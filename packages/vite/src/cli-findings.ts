@@ -15,9 +15,6 @@ export interface CliOutput {
   readonly err: (text: string) => void;
 }
 
-/** Stands in for an image address while nothing is sent. */
-export const UNSERVED = "https://assets.invalid";
-
 // ── Findings ────────────────────────────────────────────────────────────────
 
 export interface ReportedFinding {

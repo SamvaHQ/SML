@@ -120,7 +120,8 @@ it was read from. The host keeps the history, so Undo covers every file the mess
 file when it is not the open one, and refuses to step over a newer change. Unsaved text survives a
 change elsewhere, and a change to the same words asks which to keep. `earlier` and `compare` put a
 **Compare** menu above the canvas: what changed as a list, then both messages at the same example,
-width and appearance. Comparison covers email.
+width and appearance. `changes` is null when either message cannot show the example, and the editor
+then says that what changed is not known. Comparison covers email.
 
 While a file the message reads is broken, the host keeps sending the last good render and
 `message` with `preview.status` `"stale"`. The message stays on screen, visual edits wait, and

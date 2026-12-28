@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { createServer } from "vite";
 
+import { buildTemplates } from "../src/build";
 import { EditorFileStore, type StoreChange } from "../src/editor-store";
 import { samvaEditor } from "../src/index";
+import { UNSERVED } from "../src/local-assets";
 import type { ProjectEdit } from "../src/project";
 import { cleanupProjects, htmlProject, LOGO, tempProject } from "./support/project";
 
@@ -104,6 +106,36 @@ describe("an HTML message in the local editor", () => {
     expect((await email()).render.html).toContain("Written slowly.");
   });
 
+  it.each(["plan", "apply", "undo"] as const)(
+    "hears a change a stale %s found as somebody else's, and saves its own text after it",
+    async (action) => {
+      const { root, store, replace, apply, email, text } = await started();
+      await apply(await replace(SHELL, "by hand", "at sea"));
+      const edit = await replace(EMAIL, "Open parcel", "Track it");
+      const changes: StoreChange[] = [];
+      store.subscribe((change) => changes.push(change));
+      await writeFile(join(root, SHELL), (await text(SHELL)).replace("at sea", "slowly"));
+      const answer = await store.editProject(
+        EMAIL,
+        action === "undo" ? { action } : { action, edit },
+        CLIENT,
+      );
+      expect(answer).toMatchObject({ ok: false, kind: "stale" });
+      expect(changes.map(({ id, sourceClient }) => [id, sourceClient])).toContainEqual([
+        EMAIL,
+        undefined,
+      ]);
+      expect(changes.every(({ sourceClient }) => sourceClient === undefined)).toBe(true);
+      // The page follows what it was told, with nothing read again.
+      const { rev } = changes.find(({ id }) => id === EMAIL)!;
+      const source = (await email()).origin.authoredSource;
+      const mine = source.replace("Open parcel", "See parcel");
+      expect(await store.saveSource(EMAIL, rev, mine, CLIENT)).toMatchObject({ ok: true });
+      expect(await text(EMAIL)).toBe(mine);
+      expect((await email()).render.html).toContain("Written slowly.");
+    },
+  );
+
   it("can still be mended after an example it cannot show", async () => {
     const { root, store, email, text, replace, apply } = await started();
     const good = await email();
@@ -179,9 +211,9 @@ describe("an HTML message in the local editor", () => {
       first.rev,
     ]);
     const comparison = (await store.compare(EMAIL, first.rev, "usual"))!;
-    expect(comparison.before).toEqual(first.render);
-    expect(comparison.changes.map(({ part }) => part)).toEqual(["link", "image"]);
-    expect(comparison.changes[0]).toEqual({
+    expect(comparison.before).toEqual({ ...first.render, sentBytes: undefined });
+    expect(comparison.changes?.map(({ part }) => part)).toEqual(["link", "image"]);
+    expect(comparison.changes?.[0]).toEqual({
       part: "link",
       before: "Open parcel (https://example.com/p/1)",
       after: "Track it (https://example.com/p/1)",
@@ -189,6 +221,96 @@ describe("an HTML message in the local editor", () => {
     expect(store.asset(oldImage)?.bytes).toEqual(LOGO);
     expect(await store.compare(EMAIL, "unknown", "usual")).toBeUndefined();
   });
+
+  it("says nothing about what changed when either message cannot show the example", async () => {
+    const { root, store, email, text } = await started();
+    const opened = await email();
+    const rename = async (path: string, from: string, to: string) =>
+      writeFile(join(root, path), (await text(path)).replaceAll(from, to));
+    // A field renamed in every message and its example: the message opened needs the old name.
+    for (const path of [EMAIL, "templates/parcel/whatsapp.html"])
+      // oxlint-disable-next-line no-await-in-loop -- one file at a time
+      await rename(path, "parcel.url", "parcel.link");
+    await rename(EXAMPLE, '"url"', '"link"');
+    await store.refreshAll();
+    expect((await email()).preview.status).toBe("current");
+    expect(await store.compare(EMAIL, opened.rev, "usual")).toEqual({
+      before: null,
+      changes: null,
+    });
+    // And the other way round: the message as it is now links to what is no address.
+    await rename(EXAMPLE, '"link"', '"url"');
+    await rename("templates/parcel/whatsapp.html", "parcel.link", "parcel.url");
+    await rename(EMAIL, "parcel.link", "parcel.code");
+    await store.refreshAll();
+    expect((await email()).preview.status).toBe("stale");
+    const refused = (await store.compare(EMAIL, opened.rev, "usual"))!;
+    expect(refused.before).toMatchObject({ html: opened.render.html });
+    expect(refused.changes).toBeNull();
+  });
+
+  it("lists the message it was opened with once, whatever was undone on the way", async () => {
+    const { store, email, replace, apply } = await started();
+    const opened = (await email()).rev;
+    await apply(await replace(EMAIL, "Open parcel", "Track it"));
+    const tracked = (await email()).rev;
+    await store.editProject(EMAIL, { action: "undo" }, CLIENT);
+    expect((await store.earlier(EMAIL)).map(({ revision }) => revision)).toEqual([tracked]);
+    await apply(await replace(EMAIL, "Open parcel", "See parcel"));
+    expect(
+      (await store.earlier(EMAIL)).map(({ revision, opened: first }) => [revision, first]),
+    ).toEqual([
+      [opened, true],
+      [tracked, false],
+    ]);
+    for (let count = 0; count < 14; count += 1)
+      // oxlint-disable-next-line no-await-in-loop -- each edit needs the revision of the last
+      await apply(await replace(SHELL, "Written", `Written ${count}`));
+    const kept = await store.earlier(EMAIL);
+    expect(new Set(kept.map(({ revision }) => revision)).size).toBe(kept.length);
+    expect(kept.filter(({ opened: first }) => first)).toEqual([
+      expect.objectContaining({ revision: opened }),
+    ]);
+  });
+
+  it("weighs the email as `sml check` does, whatever the editor adds to show it", async () => {
+    const { root, store, email, text } = await started();
+    const row = (index: number) => {
+      const name = `row-${String(index).padStart(4, "0")}`;
+      return { id: name, label: `${name} `.repeat(12) };
+    };
+    const example = JSON.parse(await text(EXAMPLE));
+    const weigh = async (rows: number, pad = "") => {
+      const lines = Array.from({ length: rows }, (_, index) => row(index));
+      const parcel = { ...example.parcel, code: `P-1${pad}`, lines };
+      await writeFile(join(root, EXAMPLE), JSON.stringify({ ...example, parcel }));
+      await store.refreshAll();
+      const { render } = await email();
+      const { files } = await buildTemplates({ root, assetBase: UNSERVED });
+      const [example_] = files.find(({ id }) => id === EMAIL)!.template!.fixtures;
+      const sent = Buffer.byteLength(example_!.email!.html);
+      const clipped = example_!.diagnostics.some(({ code }) => code === "email-clipped");
+      return { sent, clipped, sentBytes: render.sentBytes!, shown: Buffer.byteLength(render.html) };
+    };
+    const LIMIT = 102 * 1024;
+    const [ten, twenty] = [await weigh(10), await weigh(20)];
+    const each = (twenty.sent - ten.sent) / 10;
+    // As close under the limit as whole rows come, then to the byte with a longer title.
+    const rows = 10 + Math.floor((LIMIT - ten.sent) / each) - 2;
+    const under = await weigh(rows);
+    expect(under.sent).toBeLessThan(LIMIT);
+    expect(under.shown).toBeGreaterThan(LIMIT);
+    const wide = await weigh(rows, "x");
+    const pad = "x".repeat(Math.floor((LIMIT - under.sent) / (wide.sent - under.sent)));
+    const near = await weigh(rows, pad);
+    const over = await weigh(rows, `${pad}x`);
+    expect(LIMIT - near.sent).toBeLessThan(wide.sent - under.sent);
+    for (const { sent, sentBytes, clipped } of [ten, under, near, over]) {
+      expect(sentBytes).toBe(sent);
+      expect(clipped).toBe(sentBytes > LIMIT);
+    }
+    expect([near.clipped, over.clipped]).toEqual([false, true]);
+  }, 30_000);
 
   it("takes quick saves of one file from one page as one step", async () => {
     const { store, email, text } = await started();

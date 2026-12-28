@@ -11,11 +11,11 @@ import {
   problem,
   reported,
   unknownTemplate,
-  UNSERVED,
   type CommandInput,
   type ReportedFinding,
 } from "./cli-findings";
 import { readSourceEdit } from "./internal/source-edit";
+import { UNSERVED } from "./local-assets";
 import type { MessageChange } from "./message-diff";
 import {
   editProject,

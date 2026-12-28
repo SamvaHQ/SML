@@ -28,6 +28,8 @@ export interface EditorEmailRender {
   readonly preheader?: string | undefined;
   readonly html: string;
   readonly text: string;
+  /** The size of the email as it is sent, which `html` is not: it is marked for the editor. */
+  readonly sentBytes?: number | undefined;
   readonly selections: ReadonlyArray<EmailElementSelection>;
 }
 
@@ -150,14 +152,17 @@ export const channelRender = (
 /** One earlier build of a document, kept while the server runs. */
 export interface EarlierBuild {
   readonly revision: string;
-  /** When it was first seen, as an ISO time. */
+  /** When it last became the current one, as an ISO time. */
   readonly at: string;
+  /** The first build of the document, as it stood when the editor opened it. */
+  readonly opened: boolean;
   readonly entry: CompiledEntry;
 }
 
 export interface EditorComparison {
   readonly before: EditorEmailRender | EditorChannelRender | null;
-  readonly changes: readonly MessageChange[];
+  /** Null when either build cannot show the example: that says nothing about what changed. */
+  readonly changes: readonly MessageChange[] | null;
 }
 
 /** An earlier build and the current one, both given the input the current one is shown with. */
@@ -187,7 +192,7 @@ export const compareBuilds = (
     before,
     changes:
       left === undefined || right === undefined
-        ? []
+        ? null
         : nameImages(compareContent(left, right), images),
   };
 };

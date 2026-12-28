@@ -20,7 +20,6 @@ import {
   reported,
   suggested,
   unknownTemplate,
-  UNSERVED,
   upgradesFor,
   type CliOutput,
   type CommandInput,
@@ -28,6 +27,7 @@ import {
 } from "./cli-findings";
 import { hasErrors, type CompiledEntry } from "./compile";
 import { startDevServer } from "./dev";
+import { UNSERVED } from "./local-assets";
 import { exportProject, loadProject, type ProjectFiles } from "./project";
 
 export type { CliOutput, ReportedFinding } from "./cli-findings";

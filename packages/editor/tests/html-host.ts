@@ -124,6 +124,7 @@ export const htmlProjectEditor = async (
   let publish: ((change: never) => void) | null = null;
   let last: Content | undefined;
   let showing = "usual";
+  let opened: string | undefined;
   const storage = { available: true };
 
   const read = async () => {
@@ -158,7 +159,9 @@ export const htmlProjectEditor = async (
       };
     }
     const rev = message.trace.revision;
-    if (seen[0]?.revision !== rev) seen.unshift({ revision: rev, files: { ...files } });
+    opened ??= rev;
+    const others = seen.filter(({ revision }) => revision !== rev);
+    seen.splice(0, seen.length, { revision: rev, files: { ...files } }, ...others);
     return {
       rev,
       authoredSource: files[PARCEL]!,
@@ -272,15 +275,23 @@ export const htmlProjectEditor = async (
       return { undo: stepOf(undo.at(-1)), redo: stepOf(redo.at(-1)) };
     },
     earlier: async () =>
-      seen.slice(1).map(({ revision }) => ({ revision, at: "2026-12-28T09:00:00.000Z" })),
+      seen.slice(1).map(({ revision }) => ({
+        revision,
+        at: "2026-12-28T09:00:00.000Z",
+        opened: revision === opened,
+      })),
     compare: async ({ revision, fixture }) => {
       const then = seen.find((state) => state.revision === revision);
       if (then === undefined) return Promise.reject(new Error("unknown revision"));
-      const { examples } = await builtFrom(then.files, PARCEL);
+      // The earlier message under the example as it is now, as every host compares.
+      const { examples } = await builtFrom({ ...then.files, [USUAL]: files[USUAL]! }, PARCEL);
       const email = examples?.find(({ name }) => name === fixture)?.email;
       return {
         before: email === undefined ? null : { revision, ...email },
-        changes: [{ part: "link", before: "Open parcel", after: "See parcel" }],
+        changes:
+          email === undefined
+            ? null
+            : [{ part: "link", before: "Open parcel", after: "See parcel" }],
       };
     },
   };

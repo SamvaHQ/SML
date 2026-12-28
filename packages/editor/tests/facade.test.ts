@@ -479,7 +479,9 @@ describe("toAsyncHost project", () => {
           history: Effect.succeed({
             undo: { id: "rev_1", file: edit.file, at: "2026-12-28T09:00:00.000Z" },
           }),
-          earlier: Effect.succeed([{ revision: "rev_1", at: "2026-12-28T09:00:00.000Z" }]),
+          earlier: Effect.succeed([
+            { revision: "rev_1", at: "2026-12-28T09:00:00.000Z", opened: true },
+          ]),
           compare: ({ revision }) => Effect.succeed({ before: renderAt(revision), changes: [] }),
         },
       },
