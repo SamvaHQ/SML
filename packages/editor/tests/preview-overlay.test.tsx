@@ -7,7 +7,8 @@ import { NIMBUS_WELCOME_TSX } from "@samva/editor/mock";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { EmailFrame } from "../src/canvas/email-frame";
-import { COPY_CODE_LABEL, PreviewOverlay } from "../src/chrome/preview-overlay";
+import { COPY_CODE_LABEL } from "../src/channels/whatsapp-message";
+import { PreviewOverlay } from "../src/chrome/preview-overlay";
 import { EditorProvider } from "../src/state/provider";
 import { markupEditor, SMS_TSX, WHATSAPP_TSX } from "./markup-host";
 import { emitChange, mockEditor } from "./mock-host";

@@ -521,14 +521,33 @@ const buttonRow = (
     : { kind: "locked", summary: source.slice(element.start, element.end) };
 };
 
+const FORM_TAGS: ReadonlySet<string> = new Set([
+  "wa-header",
+  "wa-body",
+  "wa-footer",
+  ...Object.values(BUTTON_TAGS),
+]);
+
+/** Whether the form can show everything the template holds: text parts, and four kinds of button. */
+const fitsForm = ({ root }: WhatsAppParts): boolean =>
+  root.children.every(
+    (node) =>
+      node.kind !== "element" ||
+      (FORM_TAGS.has(node.tag) &&
+        (node.tag !== "wa-header" ||
+          node.attributes.every(
+            (attribute) => attribute.name !== "type" || literalOf(attribute) === "text",
+          ))),
+  );
+
 /**
- * The form model of a `whatsapp.html`, or undefined when it has no template to edit or is too
- * malformed to read whole.
+ * The form model of a `whatsapp.html`, or undefined when it has no template to edit, is too
+ * malformed to read whole, or holds a part the form would leave out.
  */
 export const readHtmlWhatsApp = (source: string, file: string): WhatsAppChannelForm | undefined => {
   const parts = whatsappParts(source, file);
   const body = parts?.find("wa-body");
-  if (parts === undefined || body === undefined) return undefined;
+  if (parts === undefined || body === undefined || !fitsForm(parts)) return undefined;
   const header = parts.find("wa-header");
   const footer = parts.find("wa-footer");
   const variables = [header, body, footer, ...parts.buttons.map(({ element }) => element)].flatMap(
@@ -559,7 +578,7 @@ export const editHtmlWhatsApp = (
 ): ChannelEditResult => {
   const parts = whatsappParts(source, file);
   const body = parts?.find("wa-body");
-  if (parts === undefined || body === undefined)
+  if (parts === undefined || body === undefined || !fitsForm(parts))
     return refuse(damageIn(source, file) ?? "The WhatsApp template is not editable here.");
   switch (edit.kind) {
     case "attribute":
@@ -608,7 +627,10 @@ export const editHtmlWhatsApp = (
         edit.value,
       );
     case "buttonType": {
-      const { openEnd, contentEnd } = target.element;
+      const { openEnd, contentEnd, attributes } = target.element;
+      const kept = attributes.find(({ name }) => name !== "href" && name !== "number");
+      if (kept !== undefined)
+        return refuse(`Another kind of button has no \`${kept.name}\`. Change it in Source.`);
       return replace(
         source,
         target.element,

@@ -309,4 +309,38 @@ describe("the files of an HTML project", () => {
     await waitFor(() => expect(editor.saves).toHaveLength(1));
     expect(lastSave(editor.saves)).toBe(source.replace("Hi {{", "Hello {{"));
   });
+
+  it("shows a message its form cannot hold, and leaves it to Source", async () => {
+    const source = `<wa-template language="en_US" category="marketing">
+  <wa-body>New this week.</wa-body>
+  <wa-carousel>
+    <wa-card>
+      <wa-header type="image" src="https://example.com/lamp.jpg" sample="https://example.com/lamp.jpg"></wa-header>
+      <wa-body>The lamp</wa-body>
+      <wa-reply>Tell me more</wa-reply>
+    </wa-card>
+    <wa-card>
+      <wa-header type="image" src="https://example.com/rope.jpg" sample="https://example.com/rope.jpg"></wa-header>
+      <wa-body>The rope</wa-body>
+      <wa-reply>Tell me more</wa-reply>
+    </wa-card>
+  </wa-carousel>
+</wa-template>
+`;
+    const editor = markupEditor("whatsapp", source, {
+      file: "templates/shipped/whatsapp.html",
+      beside: { "templates/shipped/examples/standard.json": "{}" },
+    });
+    const view = render(
+      <EditorProvider host={editor.host}>
+        <WhatsAppWorkspace />
+      </EditorProvider>,
+    );
+    const message = await waitFor(() => view.getByTestId("whatsapp-message"));
+    expect(message.textContent).toContain("New this week.");
+    expect(message.textContent).toContain("The rope");
+    expect(message.querySelectorAll("img")).toHaveLength(2);
+    expect(view.queryByTestId("whatsapp-workspace.body.1")).toBeNull();
+    expect(view.container.textContent).toContain("edited in Source");
+  });
 });

@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { MOBILE_WIDTH, type DeviceMode } from "../canvas/device";
 import { EmailFrame } from "../canvas/email-frame";
+import { WhatsAppMessage } from "../channels/whatsapp-message";
 import { SmsCounter } from "../channels/workspace-ui";
 import { useEditorStore } from "../state/context";
 import { CompatibilityReport } from "./compatibility-report";
@@ -16,16 +17,6 @@ type Scheme = "light" | "dark";
 type PreviewView = "preview" | "html" | "text" | "payload" | "source";
 
 const DEVICE_WIDTH: Record<DeviceMode, number> = { desktop: 600, mobile: MOBILE_WIDTH };
-
-/** The glyph before a flow button's label, marking that the button opens a WhatsApp Flow form. */
-const FLOW_GLYPH = "\u25A4";
-
-/**
- * The label shown for a WhatsApp copy-code button. Exported as the content contract:
- * the preview renders this exact copy for copy-code buttons (the code itself is
- * masked), and the test asserts against the same constant.
- */
-export const COPY_CODE_LABEL = "Copy code";
 
 export interface PreviewOverlayProps {
   readonly open: boolean;
@@ -246,32 +237,7 @@ function OpenPreviewOverlay({ onClose }: { readonly onClose: () => void }) {
                     <SmsCounter text={doc.render.text} className="mt-4 text-center text-xs" />
                   </>
                 ) : doc.channel === "whatsapp" && doc.render !== null ? (
-                  <div className="bg-surface-inset rounded-xl p-3.5">
-                    {doc.render.header !== undefined && doc.render.header.text !== "" && (
-                      <p className="mb-1 font-semibold">{doc.render.header.text}</p>
-                    )}
-                    <p className="whitespace-pre-wrap">{doc.render.body}</p>
-                    {doc.render.footer !== undefined && doc.render.footer !== "" && (
-                      <p className="text-muted-foreground mt-2 text-xs">{doc.render.footer}</p>
-                    )}
-                    {doc.render.buttons.map((button, index) => (
-                      <div
-                        key={`${button.type}-${index}`}
-                        className="border-border-subtle text-accent-email mt-2 border-t pt-2 text-center text-xs"
-                      >
-                        {button.type === "copy-code" ? (
-                          COPY_CODE_LABEL
-                        ) : button.type === "flow" ? (
-                          <>
-                            <span aria-hidden="true">{FLOW_GLYPH} </span>
-                            {button.text}
-                          </>
-                        ) : (
-                          button.text
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                  <WhatsAppMessage render={doc.render} />
                 ) : (
                   <pre className="text-status-error whitespace-pre-wrap">
                     The current draft did not build, so there is nothing to preview.

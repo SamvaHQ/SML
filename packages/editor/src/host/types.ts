@@ -1,5 +1,6 @@
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { EmailElementSelection } from "@samva/markup/edit";
+import type { RenderedWhatsAppMessage } from "@samva/markup/render";
 import { Data } from "effect";
 
 // The host contract is plain TypeScript over markup's own types, and the host an embedder
@@ -222,6 +223,8 @@ export interface WhatsAppRender {
   readonly body: string;
   readonly footer?: string;
   readonly buttons: ReadonlyArray<WhatsAppRenderedButton>;
+  /** The whole message, for a form the fields above cannot hold, such as a carousel. */
+  readonly message?: RenderedWhatsAppMessage | undefined;
 }
 
 interface SmsContent extends ChannelContent<SmsRender> {

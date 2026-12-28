@@ -21,3 +21,6 @@ project a template to a send's parameters, the input behind each of them, and th
 A body that starts or ends with a variable, quick replies that are not together, and a second
 copy-code button are now errors in `whatsapp.html`, because Meta refuses them. The warning for a
 long button label starts at 40 characters, Meta's limit, instead of 25.
+
+The editor previews every form. A message with a part its visual form cannot hold is edited in
+Source.
