@@ -14,12 +14,16 @@ TSX entry. Projects without `sml.json` are read as before.
 
 `@samva/vite` installs an `sml` command with `dev`, `check`, `inspect` and `build`. `check --json`
 reports findings with their file, range and fix, and `inspect` shows where each part of a message is
-written. `editProject` from `@samva/vite/project` replaces such a range after checking the project's
-revision and the text it replaces.
+written. A name that matches no template is a finding too, and exits with 2.
+
+`editProject` from `@samva/vite/project` replaces such a range after checking the project's revision
+and the text it replaces. Edits and the local editor's saves on one project take turns,
+across processes, so two edits read from the same revision cannot both be written.
 
 `@samva/markup/compiler` returns a `trace` beside the compiled template of an HTML or text entry, and
 exports `readHtmlEntry` and `checkInput`.
 
 Editor hosts: `contractVersion` is `2026-12-28.1`. An email, SMS or WhatsApp document can carry
 `origin.kind: "html"`, and `selections` of a repeated element can carry `row.key`, which the editor
-follows when the input is reordered.
+follows when the input is reordered. Clicking a message selects an element in Safari as it does
+elsewhere, and a link in it is not followed.

@@ -24,7 +24,9 @@ one. Publishing and hosted synchronization are not here: they are ordinary Git p
   `createProjectSession()`, `exportProject()`, `editProject()` (revision-guarded source edits in an
   HTML project) and the render helpers over a compiled entry.
 - `sml` (bin) — `dev`, `check`, `inspect` and `build` over the same functions, for a project that has
-  no Samva CLI. `check` and `inspect` take `--json`; exit codes are 0, 1 for findings, 2 for misuse.
+  no Samva CLI. `check` and `inspect` take `--json`, which writes one document holding `ok`,
+  `findings` and `templates`, failures included. Exit codes are 0, 1 for findings, 2 for misuse, which
+  includes any template name or `--target` that matches nothing.
 
 Install `@samva/markup`, `@samva/vite`, and the `vite` peer as dev dependencies of the template
 project and keep them in its lockfile. The CLI's `templates check`, `templates build`,

@@ -159,10 +159,41 @@ sml inspect shipped/email --target action        # the file and range each part 
 sml build --out dist                             # every example as files
 ```
 
-`sml check` and `sml build` exit with 1 when something has to be fixed and 2 when the command names
-nothing. A missing value blocks the example that lacks it, on the channels that need it. Until
-`--asset-base` names the https address of the project's images, a check uses a stand-in and its JSON
-says `"assetBase": null`.
+`sml` exits with 0 when clean, 1 when something in the project has to be fixed and 2 when the
+command is misused or names nothing: an unknown command or flag, and for `check` and `inspect` a
+`--root` that is no directory, a project with no templates, or any template name or `--target` that
+matches nothing. One unknown name makes the exit code 2 even when the others match, and `check`
+still reports the ones that do. `inspect` also exits with 2 for a TSX or Markdown template, which it
+does not trace.
+
+A missing value blocks the example that lacks it, on the channels that need it. Until `--asset-base`
+names the https address of the project's images, a check uses a stand-in and its JSON says
+`"assetBase": null`.
+
+With `--json`, `check` and `inspect` write one JSON document to stdout however they end, and so does
+any command line that is refused:
+
+```json
+{
+  "ok": false,
+  "compiler": "@samva/markup@<version>",
+  "findings": [
+    {
+      "severity": "error",
+      "code": "unknown-template",
+      "message": "No template matches shiped.",
+      "fix": "Did you mean shipped? The project has shipped-email, shipped-sms.",
+      "callers": []
+    }
+  ],
+  "templates": []
+}
+```
+
+`check` adds `assetBase`. Its `findings` are about the command and the project as a whole; each
+entry of `templates` carries its own. A finding about a place in a file has `file`, `line` and
+`column` too. Beside the compiler's codes, the command reports `unknown-template`, `unknown-target`,
+`untraced-template`, `no-template`, `unknown-command`, `invalid-arguments` and `project-unreadable`.
 
 ### Edits from code
 

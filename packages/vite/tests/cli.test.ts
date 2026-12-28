@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { cp, mkdir, readFile, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
@@ -16,6 +16,29 @@ const run = async (root: string, ...argv: readonly string[]) => {
     err: (text) => void err.push(text),
   });
   return { code, out: out.join("\n"), err: err.join("\n") };
+};
+
+/** One JSON document is the whole of stdout, and nothing is said beside it. */
+const answered = async (root: string, ...argv: readonly string[]) => {
+  const { code, out, err } = await run(root, ...argv, "--json");
+  expect(err).toBe("");
+  return { code, ...JSON.parse(out) };
+};
+
+const codes = (findings: readonly { readonly code: string }[]) => findings.map((item) => item.code);
+
+const ids = (templates: readonly { readonly id: string }[]) => templates.map((item) => item.id);
+
+const BROKEN = { "templates/notice/email.html": "<title>Notice</title>\n<shel></shel>\n" };
+
+const fieldwork = async () => {
+  const root = await tempProject({});
+  const source = resolve(import.meta.dirname, "../../../examples/fieldwork");
+  await cp(source, root, {
+    recursive: true,
+    filter: (path) => !/\/(?:node_modules|dist)(?:\/|$)/.test(path.slice(source.length)),
+  });
+  return root;
 };
 
 const UNLINKED = {
@@ -93,6 +116,134 @@ describe("sml check", () => {
   });
 });
 
+describe("sml check selectors", () => {
+  it("checks what matches and reports each name that does not", async () => {
+    const root = await fieldwork();
+    const result = await answered(root, "check", "shipped/email", "typo", "shiped", "--examples");
+    expect(result).toMatchObject({ code: 2, ok: false, assetBase: null });
+    expect(ids(result.templates)).toEqual(["shipped-email"]);
+    expect(result.templates[0].ok).toBe(true);
+    expect(result.templates[0].examples.length).toBeGreaterThan(0);
+    expect(codes(result.findings)).toEqual(["unknown-template", "unknown-template"]);
+    const [typo, shiped] = result.findings;
+    expect(typo).toMatchObject({ severity: "error", message: "No template matches typo." });
+    expect(typo.fix).toContain("shipped-email");
+    expect(typo.fix).toContain("reset-email");
+    expect(typo.fix).not.toContain("Did you mean");
+    expect(shiped.fix).toContain("Did you mean shipped? ");
+
+    const text = await run(root, "check", "shipped/email", "typo");
+    expect(text.code).toBe(2);
+    expect(text.out).toContain("✓ shipped-email");
+    expect(text.err).toContain("unknown-template");
+    expect(text.err).toContain("No template matches typo.");
+  });
+
+  it("reports names when none of them matches", async () => {
+    const root = await fieldwork();
+    const result = await answered(root, "check", "shipped/emial", "nobody");
+    expect(result).toMatchObject({ code: 2, ok: false, templates: [] });
+    expect(result.findings.map((item: { message: string }) => item.message)).toEqual([
+      "No template matches shipped/emial.",
+      "No template matches nobody.",
+    ]);
+    expect(result.findings[0].fix).toContain("Did you mean shipped/email? ");
+    const text = await run(root, "check", "nobody");
+    expect(text).toMatchObject({ code: 2, out: "" });
+    expect(text.err).toContain("shipped-sms");
+  });
+
+  it("takes a message as a group and a repeated name once", async () => {
+    const root = await fieldwork();
+    const group = await answered(root, "check", "shipped", "shipped", "shipped-email");
+    expect(group).toMatchObject({ code: 0, ok: true, findings: [] });
+    expect(ids(group.templates).toSorted()).toEqual([
+      "shipped-email",
+      "shipped-sms",
+      "shipped-whatsapp",
+    ]);
+    const unknown = await answered(root, "check", "typo", "typo");
+    expect(codes(unknown.findings)).toEqual(["unknown-template"]);
+  });
+
+  it("points at a file whose id is unknown because it does not compile", async () => {
+    const root = await tempProject({
+      "templates/old.tsx": emailTemplate("old"),
+      "templates/torn.tsx": "export default (",
+    });
+    const result = await answered(root, "check", "torn");
+    expect(result.code).toBe(2);
+    expect(result.findings[0].fix).toContain("templates/torn.tsx did not compile");
+  });
+});
+
+describe("sml --json failures", () => {
+  it("reports a project with no templates, and the names asked of it", async () => {
+    const root = await tempProject({ "sml.json": '{ "profile": "html" }' });
+    const all = await answered(root, "check");
+    expect(all).toMatchObject({ code: 2, ok: false, assetBase: null, templates: [] });
+    expect(codes(all.findings)).toEqual(["no-template"]);
+    expect(all.findings[0].fix).toContain("templates/<message>/email.html");
+    expect(codes((await answered(root, "check", "typo")).findings)).toEqual([
+      "no-template",
+      "unknown-template",
+    ]);
+    const inspected = await answered(root, "inspect", "typo");
+    expect(inspected).toMatchObject({ code: 2, ok: false, templates: [] });
+    expect(codes(inspected.findings)).toEqual(["no-template", "unknown-template"]);
+  });
+
+  it("reports the configuration rather than the names when it cannot be read", async () => {
+    const root = await tempProject(htmlProject({ "sml.json": "{" }));
+    for (const argv of [
+      ["check", "parcel"],
+      ["inspect", "parcel"],
+    ]) {
+      const result = await answered(root, ...argv);
+      expect(result).toMatchObject({ code: 1, ok: false, templates: [] });
+      expect(codes(result.findings)).toEqual(["invalid-project-config"]);
+    }
+  });
+
+  it.each(["check", "inspect"])("reports a project %s cannot read", async (command) => {
+    const root = await tempProject(htmlProject());
+    await rm(join(root, "theme.css"));
+    await mkdir(join(root, "theme.css"));
+    const result = await answered(root, command, "parcel");
+    expect(result).toMatchObject({ code: 1, ok: false, templates: [] });
+    expect(codes(result.findings)).toEqual(["project-unreadable"]);
+    const text = await run(root, command, "parcel");
+    expect(text).toMatchObject({ code: 1, out: "" });
+    expect(text.err).toContain("project-unreadable");
+  });
+
+  it.each(["check", "inspect"])("reports a --root %s cannot find", async (command) => {
+    const root = await tempProject({});
+    const result = await answered(root, command, "parcel", "--root", "elsewhere");
+    expect(result).toMatchObject({ code: 2, ok: false, templates: [] });
+    expect(result.findings[0]).toMatchObject({ code: "project-unreadable" });
+    expect(result.findings[0].message).toContain(join(root, "elsewhere"));
+  });
+
+  it.each([
+    [["check", "--fast"], "invalid-arguments", "--fast"],
+    [["check", "--port", "1"], "invalid-arguments", "--port"],
+    [["check", "--root"], "invalid-arguments", "--root"],
+    [["build"], "invalid-arguments", "--json"],
+    [["inspect"], "invalid-arguments", "Name one template"],
+    [["inspect", "parcel/email", "typo"], "invalid-arguments", "parcel/email, typo"],
+    [["publish"], "unknown-command", "publish"],
+    [[], "unknown-command", "Name a command"],
+  ] as const)("answers %j with one document", async (argv, code, said) => {
+    const root = await tempProject(htmlProject());
+    const result = await answered(root, ...argv);
+    expect(result).toMatchObject({ code: 2, ok: false, templates: [] });
+    expect(codes(result.findings)).toEqual([code]);
+    expect(result.findings[0].message).toContain(said);
+    expect(result.findings[0].fix).toEqual(expect.any(String));
+  });
+});
+
 describe("sml inspect", () => {
   it("shows an action's label and address with the characters written there", async () => {
     const root = await tempProject(htmlProject());
@@ -113,6 +264,56 @@ describe("sml inspect", () => {
     for (const id of ["parcel-email", "parcel-sms", "parcel-whatsapp"])
       expect(result.out).toContain(`${id}  revision `);
     expect(result.out).not.toContain("parcel.lines");
+  });
+
+  it("reports an unknown name with the ids to choose from", async () => {
+    const root = await fieldwork();
+    const result = await answered(root, "inspect", "shiped/email");
+    expect(result).toMatchObject({ code: 2, ok: false, templates: [] });
+    expect(codes(result.findings)).toEqual(["unknown-template"]);
+    expect(result.findings[0].message).toBe("No template matches shiped/email.");
+    expect(result.findings[0].fix).toContain("Did you mean shipped/email? ");
+    expect(result.findings[0].fix).toContain("reset-email");
+  });
+
+  it("reports why a template does not compile, beside the channels that do", async () => {
+    const alone = await answered(await tempProject(htmlProject(BROKEN)), "inspect", "notice");
+    expect(alone).toMatchObject({ code: 1, ok: false, templates: [] });
+    expect(alone.findings.length).toBeGreaterThan(0);
+    expect(alone.findings[0]).toMatchObject({
+      severity: "error",
+      file: "templates/notice/email.html",
+    });
+
+    const root = await tempProject(
+      htmlProject({ "templates/parcel/whatsapp.html": "<shel></shel>\n" }),
+    );
+    const mixed = await answered(root, "inspect", "parcel");
+    expect(mixed).toMatchObject({ code: 1, ok: false });
+    expect(ids(mixed.templates)).toEqual(["parcel-email", "parcel-sms"]);
+    expect(mixed.findings[0].file).toBe("templates/parcel/whatsapp.html");
+    const text = await run(root, "inspect", "parcel");
+    expect(text.out).toContain("parcel-sms  revision ");
+    expect(text.err).toContain("templates/parcel/whatsapp.html");
+  });
+
+  it("reports a TSX template it does not trace", async () => {
+    const root = await tempProject({ "templates/old.tsx": emailTemplate("old") });
+    const result = await answered(root, "inspect", "old");
+    expect(result).toMatchObject({ code: 2, ok: false, templates: [] });
+    expect(codes(result.findings)).toEqual(["untraced-template"]);
+    expect(result.findings[0].message).toContain("old is written in TSX");
+  });
+
+  it("reports a --target that matches nothing", async () => {
+    const root = await tempProject(htmlProject());
+    const result = await answered(root, "inspect", "parcel", "--target", "parcel.cod");
+    expect(result).toMatchObject({ code: 2, ok: false });
+    expect(codes(result.findings)).toEqual(["unknown-target"]);
+    expect(result.findings[0].fix).toContain("Did you mean parcel.code? ");
+    expect(result.templates).toHaveLength(3);
+    const partly = await answered(root, "inspect", "parcel", "--target", "action");
+    expect(partly).toMatchObject({ code: 0, ok: true, findings: [] });
   });
 
   it("explains a message it cannot trace", async () => {

@@ -1,11 +1,11 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { TemplateTrace, TraceSource, TraceValue } from "@samva/markup/compiler";
 import { DIAGNOSTIC_CODES, type TemplateDiagnostic } from "@samva/markup/diagnostics";
 
-import { buildTemplates, type BuildFile, type TemplateBuild } from "./build";
+import { buildTemplates, COMPILER, type BuildFile, type TemplateBuild } from "./build";
 import { hasErrors, type CompiledEntry } from "./compile";
 import { startDevServer } from "./dev";
 import { exportProject, loadProject, PROJECT_CONFIG, type ProjectFiles } from "./project";
@@ -127,8 +127,13 @@ interface Named {
   readonly channels: readonly string[];
 }
 
+const normalized = (name: string): string => name.replace(/^\.\//, "").replace(/\/$/, "");
+
+/** The channel an HTML entry's file name says it is, for an entry with no compiled template. */
+const channelOf = (entryPath: string): string => /(\w+)\.\w+$/.exec(entryPath)?.[1] ?? "";
+
 const matches = (name: string, entry: Named): boolean => {
-  const wanted = name.replace(/^\.\//, "").replace(/\/$/, "");
+  const wanted = normalized(name);
   return (
     wanted === entry.entryPath ||
     wanted === entry.id ||
@@ -137,6 +142,117 @@ const matches = (name: string, entry: Named): boolean => {
         entry.channels.some((channel) => wanted === `${entry.family}/${channel}`)))
   );
 };
+
+// ── Findings about the command ──────────────────────────────────────────────
+
+/** A finding about what the command was asked for, or about the project it was asked of. */
+const problem = (code: string, message: string, fix: string): ReportedFinding => ({
+  severity: "error",
+  code,
+  message,
+  fix,
+  callers: [],
+});
+
+/** The JSON document of a command that has no templates to report. */
+const emptyReport = (
+  command: string | undefined,
+  findings: readonly ReportedFinding[],
+  assetBase?: string | undefined,
+): string =>
+  JSON.stringify(
+    {
+      ok: false,
+      compiler: COMPILER,
+      ...(command === "check" ? { assetBase: assetBase ?? null } : {}),
+      findings,
+      templates: [],
+    },
+    null,
+    2,
+  );
+
+/** Answer a command line that asks for nothing, in the form it asked for. */
+const misused = (
+  {
+    command,
+    json,
+    io,
+  }: {
+    readonly command: string | undefined;
+    readonly json: boolean | undefined;
+    readonly io: CliOutput;
+  },
+  finding: ReportedFinding,
+  text: string = finding.message,
+): number => {
+  if (json === true) io.out(emptyReport(command, [finding]));
+  else io.err(text);
+  return 2;
+};
+
+const distance = (left: string, right: string): number => {
+  let row = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (const [at, char] of [...left].entries()) {
+    const next = [at + 1];
+    for (let column = 0; column < right.length; column++)
+      next.push(
+        Math.min(
+          next[column]! + 1,
+          row[column + 1]! + 1,
+          row[column]! + (char === right[column] ? 0 : 1),
+        ),
+      );
+    row = next;
+  }
+  return row[right.length]!;
+};
+
+/** The candidate a mistyped name most plausibly meant. */
+const nearest = (wanted: string, candidates: readonly string[]): string | undefined => {
+  const limit = Math.min(3, Math.ceil(wanted.length / 4), wanted.length - 1);
+  return candidates
+    .map((candidate) => ({ candidate, edits: distance(wanted, candidate) }))
+    .filter(({ edits }) => edits <= limit)
+    .toSorted((left, right) => left.edits - right.edits)[0]?.candidate;
+};
+
+const suggested = (wanted: string, candidates: readonly string[]): string => {
+  const meant = nearest(wanted, candidates);
+  return meant === undefined ? "" : `Did you mean ${meant}? `;
+};
+
+const unknownTemplate = (name: string, entries: readonly Named[]): ReportedFinding => {
+  const families = entries.flatMap(({ family }) => (family === undefined ? [] : [family]));
+  const variants = entries.flatMap(({ family, channels }) =>
+    family === undefined ? [] : channels.map((channel) => `${family}/${channel}`),
+  );
+  const ids = entries.flatMap(({ id }) => (id === undefined ? [] : [id]));
+  const paths = entries.map(({ entryPath }) => entryPath);
+  // An entry that did not compile may declare the id asked for, and only its path names it.
+  const unnamed = entries.flatMap(({ id, entryPath }) => (id === undefined ? [entryPath] : []));
+  const known = entries.map(({ id, entryPath }) => id ?? entryPath);
+  return problem(
+    "unknown-template",
+    `No template matches ${name}.`,
+    known.length === 0
+      ? "The project has no templates yet, so add one before naming it."
+      : `${suggested(normalized(name), [...new Set([...families, ...variants, ...ids, ...paths])])}The project has ${known.join(", ")}.${unnamed.length === 0 ? "" : ` ${unnamed.join(", ")} did not compile, so name it by file.`}`,
+  );
+};
+
+const noTemplates = async (root: string): Promise<ReportedFinding> =>
+  problem(
+    "no-template",
+    "No templates here.",
+    (await readFile(join(root, PROJECT_CONFIG)).catch(() => undefined)) === undefined
+      ? `An HTML project has ${PROJECT_CONFIG} at its root, holding { "profile": "html" }.`
+      : "Add templates/<message>/email.html, whatsapp.html or sms.txt.",
+  );
+
+/** Without its configuration a project has no readable list of templates to hold a name against. */
+const misconfigured = (diagnostics: readonly TemplateDiagnostic[]): boolean =>
+  diagnostics.some(({ code }) => code === "invalid-project-config");
 
 // ── check ───────────────────────────────────────────────────────────────────
 
@@ -211,38 +327,32 @@ interface CommandInput {
   readonly io: CliOutput;
 }
 
-const nothingFound = async (root: string): Promise<string> =>
-  (await readFile(join(root, PROJECT_CONFIG)).catch(() => undefined)) === undefined
-    ? `No templates here. An HTML project has ${PROJECT_CONFIG} at its root, holding { "profile": "html" }.`
-    : "No templates here. Add templates/<message>/email.html, whatsapp.html or sms.txt.";
-
 const check = async ({ root, names, values, io }: CommandInput): Promise<number> => {
   const assetBase = values["asset-base"];
   const result = await buildTemplates({ root, assetBase: assetBase ?? UNSERVED });
-  const wanted = result.files.filter(
-    (file) =>
-      names.length === 0 ||
-      names.some((name) =>
-        matches(name, {
-          id: file.templateId,
-          family: file.family,
-          entryPath: file.id,
-          channels: file.template?.channels ?? [/(\w+)\.\w+$/.exec(file.id)?.[1] ?? ""],
-        }),
-      ),
-  );
-  if (wanted.length === 0 && !hasErrors(result.diagnostics)) {
-    io.err(
-      result.files.length === 0
-        ? await nothingFound(root)
-        : `No template matches ${names.join(", ")}. The project has ${result.files.map((file) => file.templateId ?? file.id).join(", ")}.`,
-    );
-    return 2;
-  }
+  const entries = result.files.map((file) => ({
+    file,
+    id: file.templateId,
+    family: file.family,
+    entryPath: file.id,
+    channels: file.template?.channels ?? [channelOf(file.id)],
+  }));
+  const wanted = entries
+    .filter((entry) => names.length === 0 || names.some((name) => matches(name, entry)))
+    .map(({ file }) => file);
+  const missing = [
+    ...(entries.length === 0 && !hasErrors(result.diagnostics) ? [await noTemplates(root)] : []),
+    ...(misconfigured(result.diagnostics)
+      ? []
+      : names
+          .filter((name) => !entries.some((entry) => matches(name, entry)))
+          .map((name) => unknownTemplate(name, entries))),
+  ];
   const examples = values.examples === true;
   const templates = wanted.map((file) => checkReport(file, examples));
   const project = result.diagnostics.map((item) => reported(item));
-  const ok = !hasErrors(result.diagnostics) && wanted.every((file) => file.ok);
+  const ok =
+    missing.length === 0 && !hasErrors(result.diagnostics) && wanted.every((file) => file.ok);
   if (values.json === true)
     io.out(
       JSON.stringify(
@@ -251,16 +361,19 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
           compiler: result.compilerVersion,
           // Without an address for its images a message can be checked, and not yet sent.
           assetBase: assetBase ?? null,
-          findings: project,
+          findings: [...project, ...missing],
           templates,
         },
         null,
         2,
       ),
     );
-  else
-    io.out([...project.map(printed), ...templates.map((t) => checkText(t, examples))].join("\n"));
-  return ok ? 0 : 1;
+  else {
+    const text = [...project.map(printed), ...templates.map((t) => checkText(t, examples))];
+    if (text.length > 0) io.out(text.join("\n"));
+    if (missing.length > 0) io.err(missing.map(printed).join("\n"));
+  }
+  return missing.length > 0 ? 2 : ok ? 0 : 1;
 };
 
 // ── inspect ─────────────────────────────────────────────────────────────────
@@ -310,56 +423,107 @@ const inspectText = (value: ReturnType<typeof inspected>): string => {
   ].join("\n");
 };
 
+const untraced = (name: string, entryPath: string): ReportedFinding =>
+  problem(
+    "untraced-template",
+    `${name} is written in ${entryPath.endsWith(".md") ? "Markdown" : "TSX"}, which this command does not trace.`,
+    "Read its source file. sml inspect traces the templates of an HTML project.",
+  );
+
+const unknownTarget = (
+  target: string,
+  name: string,
+  values: readonly TraceValue[],
+): ReportedFinding => {
+  const targets = [
+    ...new Set([
+      "action",
+      "subject",
+      "preheader",
+      "text",
+      ...values.flatMap(({ input }) => (input === undefined ? [] : [input])),
+    ]),
+  ];
+  return problem(
+    "unknown-target",
+    `--target ${target} matches nothing in ${name}.`,
+    `${suggested(target, targets)}A target is action, subject, preheader, text, or an input path: ${targets.slice(4).join(", ") || "this template reads none"}.`,
+  );
+};
+
 const inspect = async ({ root, names, values, io }: CommandInput): Promise<number> => {
   const [name] = names;
-  if (name === undefined || names.length > 1) {
-    io.err("Name one template, such as sml inspect shipped/email.");
-    return 2;
-  }
+  if (name === undefined || names.length > 1)
+    return misused(
+      { command: "inspect", json: values.json, io },
+      problem(
+        "invalid-arguments",
+        name === undefined
+          ? "Name one template, such as sml inspect shipped/email."
+          : `Name one template, not ${names.join(", ")}.`,
+        "Run sml inspect <template> with a message, channel, id or file. sml check lists them.",
+      ),
+    );
   const { catalog, files, diagnostics } = await loadProject({ root, assetBase: UNSERVED });
-  const found = catalog.templates.filter((entry) => matches(name, entry));
-  const failed = catalog.failures.filter((entry) =>
-    matches(name, {
-      ...entry,
-      channels: [/(\w+)\.\w+$/.exec(entry.entryPath)?.[1] ?? ""],
-    }),
+  const compiled = [...catalog.templates, ...catalog.issues];
+  const failures = catalog.failures.map((entry) => ({
+    ...entry,
+    channels: [channelOf(entry.entryPath)],
+  }));
+  const found = compiled.filter((entry) => matches(name, entry));
+  const failed = failures.filter((entry) => matches(name, entry));
+  const traced = found.flatMap((entry: CompiledEntry) =>
+    entry.trace === undefined ? [] : [{ entry, trace: entry.trace }],
   );
-  if (found.length === 0) {
-    const findings = [...diagnostics, ...failed.flatMap((entry) => entry.diagnostics)];
-    if (failed.length === 0) {
-      io.err(
-        `No template matches ${name}. The project has ${catalog.templates.map((entry) => entry.id).join(", ") || "none"}.`,
-      );
-      return 2;
+  const templates = traced.map(({ entry, trace }) => ({
+    id: entry.id,
+    family: entry.family,
+    channel: trace.channel,
+    entry: entry.entryPath,
+    revision: trace.revision,
+    files: trace.files,
+    values: trace.values
+      .filter((value) => targeted(values.target, value))
+      .map((value) => inspected(value, files)),
+  }));
+  const unmatched = async (): Promise<readonly ReportedFinding[]> => {
+    if (failed.length > 0) return [];
+    const [first] = found;
+    if (first === undefined) {
+      if (misconfigured(diagnostics)) return [];
+      const entries = [...compiled, ...failures];
+      return [
+        ...(entries.length === 0 && !hasErrors(diagnostics) ? [await noTemplates(root)] : []),
+        unknownTemplate(name, entries),
+      ];
     }
-    io.err(findings.map((item) => printed(reported(item))).join("\n"));
-    return 1;
-  }
-  const templates = found.flatMap((entry: CompiledEntry) =>
-    entry.trace === undefined
-      ? []
-      : [
-          {
-            id: entry.id,
-            family: entry.family,
-            channel: entry.trace.channel,
-            entry: entry.entryPath,
-            revision: entry.trace.revision,
-            files: entry.trace.files,
-            values: entry.trace.values
-              .filter((value) => targeted(values.target, value))
-              .map((value) => inspected(value, files)),
-          },
-        ],
-  );
-  if (templates.length === 0) {
-    io.err(`${name} is written in TSX, which this command does not trace.`);
-    return 2;
-  }
-  io.out(
-    values.json === true
-      ? JSON.stringify({ templates }, null, 2)
-      : templates
+    if (templates.length === 0) return [untraced(name, first.entryPath)];
+    return values.target !== undefined && templates.every((item) => item.values.length === 0)
+      ? [
+          unknownTarget(
+            values.target,
+            name,
+            traced.flatMap(({ trace }) => trace.values),
+          ),
+        ]
+      : [];
+  };
+  const missing = await unmatched();
+  const broken = failed.flatMap((entry) => entry.diagnostics);
+  // The project's own findings explain a name that leads nowhere; a clean answer leaves them to check.
+  const findings = [
+    ...(missing.length > 0 || broken.length > 0 || misconfigured(diagnostics)
+      ? [...diagnostics, ...broken].map((item) => reported(item))
+      : []),
+    ...missing,
+  ];
+  const ok = findings.every((item) => item.severity !== "error");
+  if (values.json === true)
+    io.out(JSON.stringify({ ok, compiler: COMPILER, findings, templates }, null, 2));
+  else {
+    if (templates.length > 0)
+      io.out(
+        templates
           .map((template) =>
             [
               `${template.id}  revision ${template.revision.slice(0, 12)}`,
@@ -367,8 +531,10 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
             ].join("\n"),
           )
           .join("\n"),
-  );
-  return 0;
+      );
+    if (findings.length > 0) io.err(findings.map(printed).join("\n"));
+  }
+  return missing.length > 0 ? 2 : ok ? 0 : 1;
 };
 
 // ── build and dev ───────────────────────────────────────────────────────────
@@ -402,19 +568,45 @@ const COMMANDS: Readonly<Record<string, (input: CommandInput) => Promise<number>
   build,
 };
 
+/** The commands that answer with a report, so a project they cannot read is part of the answer. */
+const REPORTING: readonly string[] = ["check", "inspect"];
+
+const unreadable = (cause: unknown): ReportedFinding =>
+  problem(
+    "project-unreadable",
+    `The project could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+    "Fix what the message names and run the command again.",
+  );
+
 /** Run one command. Resolves to the exit code: 0 clean, 1 findings to fix, 2 misuse. */
 export const runCli = async (
   argv: readonly string[],
   cwd: string,
   io: CliOutput,
 ): Promise<number> => {
+  // Read from the arguments themselves, so a command line that does not parse still answers in JSON.
+  const end = argv.indexOf("--");
+  const json = argv
+    .slice(0, end === -1 ? argv.length : end)
+    .some((argument) => argument === "--json" || argument.startsWith("--json="));
+  const [asked] = parseArgs({
+    args: [...argv],
+    options: OPTIONS,
+    allowPositionals: true,
+    strict: false,
+  }).positionals;
+  const refuse = (code: string, message: string, text = `${message}\n\n${USAGE}`): number =>
+    misused(
+      { command: asked, json, io },
+      problem(code, message, "Run sml --help for the commands and their flags."),
+      text,
+    );
   let parsed: ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>;
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- parseArgs reports an unknown flag by throwing.
   try {
     parsed = parseArgs({ args: [...argv], options: OPTIONS, allowPositionals: true });
   } catch (error) {
-    io.err(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
-    return 2;
+    return refuse("invalid-arguments", error instanceof Error ? error.message : String(error));
   }
   const { values, positionals } = parsed;
   const [name, ...names] = positionals;
@@ -423,15 +615,33 @@ export const runCli = async (
     return 0;
   }
   const command = name !== undefined && Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
-  if (name === undefined || command === undefined) {
-    io.err(name === undefined ? USAGE : `sml has no command ${name}.\n\n${USAGE}`);
-    return 2;
-  }
+  if (name === undefined || command === undefined)
+    return name === undefined
+      ? refuse("unknown-command", "Name a command.", USAGE)
+      : refuse("unknown-command", `sml has no command ${name}.`);
   const accepted: readonly string[] = [...ACCEPTED[name]!, "root", "help"];
   const stray = Object.keys(values).find((key) => !accepted.includes(key));
-  if (stray !== undefined) {
-    io.err(`sml ${name} does not take --${stray}.\n\n${USAGE}`);
-    return 2;
+  if (stray !== undefined)
+    return refuse("invalid-arguments", `sml ${name} does not take --${stray}.`);
+  const root = resolve(cwd, values.root ?? ".");
+  const input = { root, names: [...new Set(names)], values, io };
+  if (!REPORTING.includes(name)) return command(input);
+  if ((await stat(root).catch(() => undefined))?.isDirectory() !== true) {
+    const absent = problem(
+      "project-unreadable",
+      `There is no directory at ${root}.`,
+      "Name the project's folder with --root <dir>.",
+    );
+    return misused(
+      { command: name, json: values.json, io },
+      absent,
+      `${absent.message} ${absent.fix}`,
+    );
   }
-  return command({ root: resolve(cwd, values.root ?? "."), names, values, io });
+  return command(input).catch((cause: unknown) => {
+    const finding = unreadable(cause);
+    if (values.json === true) io.out(emptyReport(name, [finding], values["asset-base"]));
+    else io.err(printed(finding));
+    return 1;
+  });
 };
