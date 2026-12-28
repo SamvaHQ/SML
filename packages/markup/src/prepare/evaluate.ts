@@ -30,6 +30,11 @@ export interface PrepareOptions {
   readonly origins?: PrepareOrigins | undefined;
 }
 
+/** What finding the next item of a list costs, in the characters `PREPARE_LIMITS.scan` counts. */
+const ITEM_COST = 8;
+/** What a formatter costs, in the same characters: it can have to read a language's rules. */
+const FORMAT_COST = 16 * PREPARE_LIMITS.scan;
+
 type Dictionary = Record<string, unknown>;
 type Flow = { readonly value: unknown } | "next" | "stop" | undefined;
 
@@ -41,6 +46,39 @@ const isRecord = (value: unknown): value is Dictionary =>
   !(value instanceof Map) &&
   !(value instanceof Set);
 const has = (value: object, key: string): boolean => Object.hasOwn(value, key);
+
+/** Whether two paths run through different rows of one list, as two items of an order do. */
+const areSiblings = (left: string, right: string): boolean => {
+  const [a, b] = [left.split("."), right.split(".")];
+  const at = a.findIndex((segment, index) => segment !== b[index]);
+  return at >= 0 && at < b.length && /^\d+$/.test(a[at]!) && /^\d+$/.test(b[at]!);
+};
+
+/** Where each `needle` starts, as `replace` or `replaceAll` finds them. */
+const matches = (text: string, needle: string, all: boolean): readonly number[] => {
+  const found: number[] = [];
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at)) {
+    found.push(at);
+    at += Math.max(1, needle.length);
+    // An empty needle is found once more at the end, and then again at the same place.
+    if (!all || at > text.length) break;
+  }
+  return found;
+};
+
+/** How long a replacement is at one match, with `$$`, `$&`, `` $` `` and `$'` written out. */
+const replacedLength = (text: string, needle: string, replacement: string, at: number): number => {
+  const written: Readonly<Record<string, number>> = {
+    $$: 1,
+    "$&": needle.length,
+    "$`": at,
+    "$'": text.length - at - needle.length,
+  };
+  return [...replacement.matchAll(/\$[$&`']/g)].reduce(
+    (length, [pattern]) => length + written[pattern]! - pattern.length,
+    replacement.length,
+  );
+};
 
 const describe = (value: unknown): string => {
   if (value === undefined) return "missing";
@@ -65,10 +103,18 @@ class Evaluation {
   /** Lists, records, maps and sets this run created. The input is not among them. */
   private readonly owned = new WeakSet<object>();
   private readonly origins: PrepareOrigins | undefined;
-  /** The input rows the record being written has read, when origins are kept. */
+  /** The input rows the value being computed has read, when origins are kept. */
   private rows: Set<string> | undefined;
-  /** The input rows the loops around the current step are on. */
-  private readonly visiting: string[] = [];
+  /** The input rows each variable was computed from. */
+  private readonly sources = new Map<string, ReadonlySet<string>>();
+  /** For each loop around the current step, the input row it is on, when it is on one. */
+  private readonly visiting: (string | undefined)[] = [];
+  /** The `[key, item]` pairs a visit of entries made, each of which stands for its item. */
+  private readonly pairs = new WeakSet<object>();
+  /** The records that hold a list, Map, Set or record this run created. */
+  private readonly holders = new WeakMap<object, object[]>();
+  /** Objects the input holds in more than one place, which no one path names. */
+  private readonly shared = new WeakSet<object>();
   private steps = 0;
   private entries = 0;
   private characters = 0;
@@ -95,7 +141,11 @@ class Evaluation {
 
   private name(value: unknown, path: string, depth: number): void {
     if (typeof value !== "object" || value === null || depth > PREPARE_LIMITS.depth) return;
-    if (path !== "") this.origins!.set(value, path);
+    if (this.shared.has(value)) return;
+    if (this.origins!.has(value)) {
+      this.origins!.delete(value);
+      this.shared.add(value);
+    } else if (path !== "") this.origins!.set(value, path);
     for (const [key, item] of Object.entries(value))
       this.name(item, path === "" ? key : `${path}.${key}`, depth + 1);
   }
@@ -117,6 +167,23 @@ class Evaluation {
     if (this.characters > PREPARE_LIMITS.characters)
       this.exceed(`creates more than ${PREPARE_LIMITS.characters} characters of text`);
   }
+  /** Account for reading text or a list, which writes nothing and still takes as long as it is. */
+  private scan(length: number): void {
+    this.steps += length / PREPARE_LIMITS.scan;
+    if (this.steps > PREPARE_LIMITS.steps)
+      this.exceed(`takes more than ${PREPARE_LIMITS.steps} operations`);
+  }
+  /** Account for finding a key, which reads all of one that is text. */
+  private key(value: unknown): unknown {
+    if (typeof value === "string") this.scan(value.length);
+    return value;
+  }
+  /** `===`, which reads two texts of one length to their end. */
+  private same(left: unknown, right: unknown): boolean {
+    if (typeof left === "string" && typeof right === "string" && left.length === right.length)
+      this.scan(left.length);
+    return left === right;
+  }
   private own<Value extends object>(value: Value): Value {
     this.owned.add(value);
     return value;
@@ -126,17 +193,67 @@ class Evaluation {
     return this.own([...items]);
   }
 
+  // ── Origins ───────────────────────────────────────────────────────────────
+
   /** Run one turn of a loop over `item`, remembering the input row it is on. */
   private turn<Result>(item: unknown, run: () => Result): Result {
-    const row =
-      this.origins !== undefined && typeof item === "object" && item !== null
-        ? this.origins.get(item)
-        : undefined;
-    if (row === undefined) return run();
-    this.visiting.push(row);
+    if (this.origins === undefined) return run();
+    const row = Array.isArray(item) && this.pairs.has(item) ? (item[1] as unknown) : item;
+    this.visiting.push(this.rowOf(row));
     const result = run();
     this.visiting.pop();
     return result;
+  }
+
+  /** The input row a value is, or stands for. */
+  private rowOf(value: unknown): string | undefined {
+    const origin =
+      typeof value === "object" && value !== null ? this.origins?.get(value) : undefined;
+    return origin !== undefined && /\.\d+$/.test(origin) ? origin : undefined;
+  }
+
+  /** Note that the value being computed reads an input row. */
+  private reading(owner: unknown): void {
+    const row = this.rows === undefined ? undefined : this.rowOf(owner);
+    if (row !== undefined) this.rows!.add(row);
+  }
+
+  /** Compute a value, and say which input rows it read. */
+  private noting<Value>(compute: () => Value): readonly [Value, ReadonlySet<string>] {
+    const outer = this.rows;
+    const rows = new Set<string>();
+    if (this.origins !== undefined) this.rows = rows;
+    const value = compute();
+    this.rows = outer;
+    return [value, rows];
+  }
+
+  /** Reading a variable reads what this turn computed it from. What an earlier turn read is past. */
+  private recall(name: string): void {
+    const row = this.visiting.at(-1);
+    if (this.rows === undefined || row === undefined) return;
+    for (const source of this.sources.get(name) ?? [])
+      if (source === row || source.startsWith(`${row}.`) || row.startsWith(`${source}.`))
+        this.rows.add(source);
+  }
+
+  /** Remember that a record holds what this run created, since a change to it changes the record. */
+  private hold(record: object, value: unknown): void {
+    if (this.origins === undefined || typeof value !== "object" || value === null) return;
+    if (!this.owned.has(value)) return;
+    const holders = this.holders.get(value) ?? [];
+    holders.push(record);
+    this.holders.set(value, holders);
+  }
+
+  /** A record this run created no longer stands for one input row, nor does one that holds it. */
+  private unplace(value: unknown): void {
+    if (this.origins === undefined || typeof value !== "object" || value === null) return;
+    if (!this.owned.has(value)) return;
+    this.origins.delete(value);
+    const holders = this.holders.get(value) ?? [];
+    this.holders.delete(value);
+    for (const holder of holders) this.unplace(holder);
   }
 
   // ── Steps ─────────────────────────────────────────────────────────────────
@@ -155,23 +272,33 @@ class Evaluation {
     if (!isRecord(step)) return this.malformed();
     if (Array.isArray(step.src)) this.src = step.src as unknown as CompiledSource;
     if (has(step, "let")) {
-      this.variables.set(String(step.let), this.value(step.value, depth + 1));
+      const [value, rows] = this.noting(() => this.value(step.value, depth + 1));
+      this.variables.set(String(step.let), value);
+      if (this.origins !== undefined) this.sources.set(String(step.let), rows);
       return undefined;
     }
     if (has(step, "put")) {
       const target = this.value(step.of, depth + 1);
       const name = String(step.put);
-      const value = this.value(step.value, depth + 1);
+      const [value, rows] = this.noting(() => this.value(step.value, depth + 1));
       if (!isRecord(target) || !this.owned.has(target) || FORBIDDEN.has(name))
         return this.refuse(
           `\`${name}\` can be set on an object this file creates, and this is ${describe(target)} of the input.`,
         );
       this.store();
       target[name] = value;
+      const row = this.rowOf(target);
+      if (
+        row === undefined ||
+        row !== this.visiting.at(-1) ||
+        [...rows].some((other) => areSiblings(row, other))
+      )
+        this.unplace(target);
+      this.hold(target, value);
       return undefined;
     }
     if (has(step, "for")) {
-      for (const item of this.iterate(this.value(step.of, depth + 1))) {
+      for (const item of this.visited(step.of, depth + 1)) {
         this.spend(depth);
         this.variables.set(String(step.for), item);
         const flow = this.turn(item, () => this.block(step.do, depth + 1));
@@ -214,11 +341,35 @@ class Evaluation {
   private iterate(value: unknown): Iterable<unknown> {
     if (Array.isArray(value)) return value as readonly unknown[];
     if (value instanceof Set) return value;
-    if (value instanceof Map) return this.pairs(value);
+    if (value instanceof Map) return this.entriesOf(value);
     return this.refuse(`A loop needs a list, and this is ${describe(value)}.`);
   }
-  private *pairs(map: ReadonlyMap<unknown, unknown>): Iterable<unknown> {
-    for (const pair of map) yield this.list(pair);
+  /** The items of what a loop or a spread is written over, which may be the visit of a collection. */
+  private visited(node: unknown, depth: number): Iterable<unknown> {
+    if (!isRecord(node) || !has(node, "visit")) return this.iterate(this.value(node, depth));
+    const of = this.value(node.of, depth);
+    const collection = Array.isArray(of) ? (of as readonly unknown[]) : of;
+    if (!Array.isArray(collection) && !(collection instanceof Map) && !(collection instanceof Set))
+      return this.refuse(
+        `\`${String(node.visit)}\` needs a list, a Map or a Set, and this is ${describe(of)}.`,
+      );
+    switch (node.visit) {
+      case "keys":
+        return collection.keys();
+      case "values":
+        return collection.values();
+      case "entries":
+        return this.entriesOf(collection.entries());
+      default:
+        return this.malformed();
+    }
+  }
+  private *entriesOf(entries: Iterable<readonly [unknown, unknown]>): Iterable<unknown> {
+    for (const entry of entries) {
+      const pair = this.list(entry);
+      this.pairs.add(pair);
+      yield pair;
+    }
   }
 
   // ── Values ────────────────────────────────────────────────────────────────
@@ -229,7 +380,10 @@ class Evaluation {
     if (typeof node === "number") return Number.isFinite(node) ? node : this.malformed();
     if (!isRecord(node)) return this.malformed();
     const next = depth + 1;
-    if (has(node, "get")) return this.variables.get(String(node.get));
+    if (has(node, "get")) {
+      this.recall(String(node.get));
+      return this.variables.get(String(node.get));
+    }
     if (has(node, "field")) {
       const owner = this.value(node.of, next);
       if (node.optional === true && (owner === undefined || owner === null)) return undefined;
@@ -237,8 +391,8 @@ class Evaluation {
     }
     if (has(node, "item")) {
       const owner = this.value(node.of, next);
-      const index = this.value(node.item, next);
       if (node.optional === true && (owner === undefined || owner === null)) return undefined;
+      const index = this.value(node.item, next);
       if (!Array.isArray(owner))
         return this.refuse(`\`[…]\` reads a list by position, and this is ${describe(owner)}.`);
       return typeof index === "number"
@@ -251,7 +405,7 @@ class Evaluation {
       const items: unknown[] = this.own([]);
       for (const part of this.array(node.list)) {
         if (isRecord(part) && has(part, "spread"))
-          for (const item of this.iterate(this.value(part.spread, next))) {
+          for (const item of this.visited(part.spread, next)) {
             this.store();
             items.push(item);
           }
@@ -283,6 +437,11 @@ class Evaluation {
       const [left, right] = this.pair(node.fallback);
       return this.value(left, next) ?? this.value(right, next);
     }
+    if (has(node, "default")) {
+      const [left, right] = this.pair(node.default);
+      const value = this.value(left, next);
+      return value === undefined ? this.value(right, next) : value;
+    }
     if (has(node, "not")) return !this.value(node.not, next);
     if (has(node, "missing")) {
       const value = this.value(node.missing, next);
@@ -298,6 +457,7 @@ class Evaluation {
     }
     if (has(node, "format")) {
       const args = this.array(node.args).map((arg) => this.value(arg, next));
+      this.formatting(args);
       const text = this.options.format(String(node.format), args);
       this.write(text.length);
       return text;
@@ -317,7 +477,7 @@ class Evaluation {
   private args(parts: readonly unknown[], depth: number): unknown[] {
     return parts.flatMap((part) => {
       if (!isRecord(part) || !has(part, "spread")) return [this.value(part, depth)];
-      return this.list([...this.iterate(this.value(part.spread, depth))]);
+      return this.list([...this.visited(part.spread, depth)]);
     });
   }
   private pair(value: unknown): readonly unknown[] {
@@ -333,9 +493,19 @@ class Evaluation {
   }
 
   private record(parts: readonly unknown[], depth: number): unknown {
-    const outer = this.rows;
-    const read = this.origins === undefined ? undefined : new Set<string>();
-    this.rows = read;
+    let copied = false;
+    const [record, rows] = this.noting(() => this.written(parts, depth, () => (copied = true)));
+    if (this.origins === undefined) return record;
+    for (const row of rows) this.rows?.add(row);
+    // A record written from the row a loop is on stands for that row. One that also reads another
+    // row of the list, or extends a record that stands for none, is a group or a total.
+    const row = this.visiting.at(-1);
+    if (row !== undefined && rows.has(row) && !copied)
+      if (![...rows].some((other) => areSiblings(row, other))) this.origins.set(record, row);
+    return record;
+  }
+
+  private written(parts: readonly unknown[], depth: number, copies: () => void): Dictionary {
     const record: Dictionary = this.own({});
     for (const part of parts) {
       if (isRecord(part) && has(part, "spread")) {
@@ -344,31 +514,35 @@ class Evaluation {
         if (!isRecord(from))
           this.refuse(`\`...\` in an object copies an object, and this is ${describe(from)}.`);
         this.reading(from);
+        if (this.owned.has(from) && this.rowOf(from) === undefined) copies();
         for (const [name, value] of Object.entries(from)) {
           if (FORBIDDEN.has(name)) continue;
           this.store();
           record[name] = value;
+          this.hold(record, value);
         }
         continue;
       }
       const [name, value] = this.pair(part);
       if (typeof name !== "string" || FORBIDDEN.has(name)) this.malformed();
       this.store();
-      record[name as string] = this.value(value, depth);
+      const written = this.value(value, depth);
+      record[name as string] = written;
+      this.reading(written);
+      this.hold(record, written);
     }
-    this.rows = outer;
-    // A record a loop writes from the row it is on stands for that row. One that reads a row it is
-    // not on, such as the first of a group, stands for more than that row.
-    const [origin, ...others] = read ?? [];
-    if (origin !== undefined && others.length === 0 && this.visiting.includes(origin))
-      this.origins!.set(record, origin);
     return record;
   }
 
-  /** Note that the record being written reads an input row. */
-  private reading(owner: object): void {
-    const origin = this.rows === undefined ? undefined : this.origins?.get(owner);
-    if (origin !== undefined && /(?:^|\.)\d+$/.test(origin)) this.rows!.add(origin);
+  /** Account for a formatter, which reads its arguments and keeps one set of rules for each kind. */
+  private formatting(args: readonly unknown[]): void {
+    this.scan(FORMAT_COST);
+    for (const arg of args)
+      if (Array.isArray(arg)) {
+        this.scan(arg.length);
+      } else if (isRecord(arg)) {
+        for (const value of Object.values(arg)) this.key(value);
+      } else this.key(arg);
   }
 
   /** Text or a number, as text. Anything else would read "undefined" or "[object Object]". */
@@ -415,8 +589,8 @@ class Evaluation {
   }
 
   private compare(cmp: unknown, left: unknown, right: unknown): boolean {
-    if (cmp === "is") return left === right;
-    if (cmp === "isNot") return left !== right;
+    if (cmp === "is") return this.same(left, right);
+    if (cmp === "isNot") return !this.same(left, right);
     if (
       !(typeof left === "number" && typeof right === "number") &&
       !(typeof left === "string" && typeof right === "string")
@@ -424,6 +598,8 @@ class Evaluation {
       return this.refuse(
         `Ordering compares two numbers or two texts, and these are ${describe(left)} and ${describe(right)}.`,
       );
+    if (typeof left === "string" && typeof right === "string")
+      this.scan(Math.min(left.length, right.length));
     const a = left as number;
     const b = right as number;
     switch (cmp) {
@@ -448,8 +624,10 @@ class Evaluation {
     if (!Array.isArray(of))
       return this.refuse(`\`${String(node.each)}\` needs a list, and this is ${describe(of)}.`);
     const names = this.array(node.as).map(String);
-    // Like JavaScript's methods, each of these visits the items that were there when it started.
-    const items = [...(of as readonly unknown[])];
+    const items = of as readonly unknown[];
+    // Like JavaScript's methods, each of these visits the items that were there when it started. A
+    // list only ever grows, so its first `length` items are those.
+    const { length } = items;
     const run = (...args: readonly unknown[]): unknown => {
       for (const [index, name] of names.entries()) this.variables.set(name, args[index]);
       const flow = this.turn(args[node.each === "reduce" ? 1 : 0], () =>
@@ -457,28 +635,46 @@ class Evaluation {
       );
       return typeof flow === "object" ? flow.value : undefined;
     };
+    /** The first item whose turn comes to `wanted`, after which no turn runs. */
+    const first = (wanted: boolean): number => {
+      for (let index = 0; index < length; index += 1)
+        if (Boolean(run(items[index], index)) === wanted) return index;
+      return -1;
+    };
     switch (node.each) {
+      case "forEach":
+        for (let index = 0; index < length; index += 1) run(items[index], index);
+        return undefined;
       case "map":
-        return this.list(items.map((item, index) => run(item, index)));
       case "flatMap":
-        return this.list(
-          items.flatMap((item, index) => {
-            const value = run(item, index);
-            return Array.isArray(value) ? (value as readonly unknown[]) : [value];
-          }),
-        );
-      case "filter":
-        return this.list(items.filter((item, index) => Boolean(run(item, index))));
+      case "filter": {
+        const made: unknown[] = this.own([]);
+        for (let index = 0; index < length; index += 1) {
+          const value = run(items[index], index);
+          const added =
+            node.each === "filter"
+              ? value
+                ? [items[index]]
+                : []
+              : node.each === "flatMap" && Array.isArray(value)
+                ? (value as readonly unknown[])
+                : [value];
+          this.store(added.length);
+          for (const item of added) made.push(item);
+        }
+        return made;
+      }
       case "find":
-        return items.find((item, index) => Boolean(run(item, index)));
+        return items[first(true)];
       case "some":
-        return items.some((item, index) => Boolean(run(item, index)));
+        return first(true) >= 0;
       case "every":
-        return items.every((item, index) => Boolean(run(item, index)));
+        return first(false) < 0;
       case "group": {
         const groups = this.own(new Map<unknown, unknown[]>());
-        for (const [index, item] of items.entries()) {
-          const key = run(item, index);
+        for (let index = 0; index < length; index += 1) {
+          const item = items[index];
+          const key = this.key(run(item, index));
           const rows = groups.get(key);
           this.store();
           if (rows === undefined) groups.set(key, this.own([item]));
@@ -486,11 +682,12 @@ class Evaluation {
         }
         return groups;
       }
-      case "reduce":
-        return items.reduce(
-          (total, item, index) => run(total, item, index),
-          this.value(node.from, depth),
-        );
+      case "reduce": {
+        let total = this.value(node.from, depth);
+        for (let index = 0; index < length; index += 1) total = run(total, items[index], index);
+        this.unplace(total);
+        return total;
+      }
       case "sort":
         return this.own(
           this.sorted(items, (left, right) => {
@@ -507,7 +704,10 @@ class Evaluation {
     }
   }
 
-  /** A stable merge sort, so an inconsistent comparison gives one order in every engine. */
+  /**
+   * A stable merge sort, so an inconsistent comparison gives one order in every engine. As in
+   * JavaScript's, the later of two items comes first only when the comparison puts it there.
+   */
   private sorted(
     items: readonly unknown[],
     order: (left: unknown, right: unknown) => number,
@@ -521,8 +721,18 @@ class Evaluation {
     let at = 0;
     let other = 0;
     while (at < left.length && other < right.length)
-      merged.push(order(left[at], right[other]) <= 0 ? left[at++] : right[other++]);
+      merged.push(order(right[other], left[at]) < 0 ? right[other++] : left[at++]);
     return [...merged, ...left.slice(at), ...right.slice(other)];
+  }
+
+  /** Where a list holds a value, from a position on. */
+  private position(list: readonly unknown[], wanted: unknown, from = 0): number {
+    const start = Math.trunc(from) || 0;
+    for (let at = start < 0 ? Math.max(0, list.length + start) : start; at < list.length; at += 1) {
+      this.scan(ITEM_COST);
+      if (this.same(list[at], wanted)) return at;
+    }
+    return -1;
   }
 
   private call(node: Dictionary, depth: number): unknown {
@@ -546,7 +756,7 @@ class Evaluation {
         for (const pair of this.iterate(on)) {
           if (!Array.isArray(pair)) return unfit();
           this.store();
-          map.set(pair[0], pair[1]);
+          map.set(this.key(pair[0]), pair[1]);
         }
         return map;
       }
@@ -555,7 +765,7 @@ class Evaluation {
         if (on === undefined) return set;
         for (const item of this.iterate(on)) {
           this.store();
-          set.add(item);
+          set.add(this.key(item));
         }
         return set;
       }
@@ -578,21 +788,19 @@ class Evaluation {
         case "size":
           return on.size;
         case "get":
-          return on.get(rest[0]);
+          return on.get(this.key(rest[0]));
         case "has":
-          return on.has(rest[0]);
+          return on.has(this.key(rest[0]));
         case "set":
           this.store();
-          on.set(rest[0], rest[1]);
+          on.set(this.key(rest[0]), rest[1]);
+          // Other rows find it again by its key, so it is a group even while it has one row.
+          this.unplace(rest[1]);
+          this.unplace(on);
           return on;
         case "delete":
-          return on.delete(rest[0]);
-        case "keys":
-          return this.list([...on.keys()]);
-        case "values":
-          return this.list([...on.values()]);
-        case "entries":
-          return this.list([...this.pairs(on)]);
+          this.unplace(on);
+          return on.delete(this.key(rest[0]));
         default:
           return unfit();
       }
@@ -602,16 +810,15 @@ class Evaluation {
         case "size":
           return on.size;
         case "has":
-          return on.has(rest[0]);
+          return on.has(this.key(rest[0]));
         case "add":
           this.store();
-          on.add(rest[0]);
+          on.add(this.key(rest[0]));
+          this.unplace(on);
           return on;
         case "delete":
-          return on.delete(rest[0]);
-        case "keys":
-        case "values":
-          return this.list([...on]);
+          this.unplace(on);
+          return on.delete(this.key(rest[0]));
         default:
           return unfit();
       }
@@ -626,30 +833,26 @@ class Evaluation {
         case "at":
           return typeof rest[0] === "number" ? list.at(rest[0]) : unfit();
         case "includes":
-          return list.includes(rest[0]);
+          return this.position(list, rest[0], optionalNumber(rest[1])) >= 0;
         case "indexOf":
-          return list.indexOf(rest[0]);
+          return this.position(list, rest[0], optionalNumber(rest[1]));
         case "concat":
           return this.list(
             list.concat(...rest.map((item) => (Array.isArray(item) ? item : [item]))),
           );
         case "join":
+          this.scan(list.length);
           return this.join(
             list.map((item) => this.text(item, "a list of texts")),
             rest[0] === undefined ? "," : this.text(rest[0], "text"),
           );
         case "toReversed":
           return this.list(list.toReversed());
-        case "keys":
-          return this.list([...list.keys()]);
-        case "values":
-          return this.list(list);
-        case "entries":
-          return this.list([...list.entries()].map((pair) => this.list(pair)));
         case "push": {
           if (!this.owned.has(on))
             return this.refuse("The input cannot be changed, so nothing can be added to its list.");
           this.store(rest.length);
+          this.unplace(on);
           return on.push(...rest);
         }
         default:
@@ -662,6 +865,8 @@ class Evaluation {
       return value;
     };
     const words = rest.every((item) => typeof item === "string");
+    /** Looking for text reads this text once for each character of it, at worst. */
+    const search = (needle: string): void => this.scan(on.length * Math.max(1, needle.length));
     switch (name) {
       case "length":
         return on.length;
@@ -672,31 +877,35 @@ class Evaluation {
       case "toLowerCase":
         return created(on.toLowerCase());
       case "trim":
+        this.scan(on.length);
         return created(on.trim());
       case "at":
         return typeof rest[0] === "number" ? on.at(rest[0]) : unfit();
-      case "includes":
       case "startsWith":
       case "endsWith":
-        return words ? on[name](rest[0] as string) : unfit();
+        if (!words) return unfit();
+        this.key(rest[0]);
+        return on[name](rest[0] as string);
+      case "includes":
       case "indexOf":
-        return words ? on.indexOf(rest[0] as string) : unfit();
+        if (!words) return unfit();
+        search(rest[0] as string);
+        return on[name](rest[0] as string);
       case "split":
         if (!words) return unfit();
+        search(rest[0] as string);
         this.write(on.length);
         return this.list(on.split(rest[0] as string));
       case "replace":
       case "replaceAll": {
-        if (!words || rest[0] === "") return unfit();
-        if (/\$[$&`']/.test(rest[1] as string))
-          return this.refuse(
-            "`$` before `$`, `&` or a quote has a meaning of its own in a replacement.",
-          );
-        const parts = on.split(rest[0] as string);
-        // Joined rather than replaced, so the size is known first.
-        return name === "replace" && parts.length > 2
-          ? this.join([parts[0]!, parts.slice(1).join(rest[0] as string)], rest[1] as string)
-          : this.join(parts, rest[1] as string);
+        if (!words) return unfit();
+        const [needle, replacement] = rest as readonly string[] as readonly [string, string];
+        search(needle);
+        this.write(on.length);
+        // The length is known before the text is created.
+        for (const at of matches(on, needle, name === "replaceAll"))
+          this.write(replacedLength(on, needle, replacement, at));
+        return on[name](needle, replacement);
       }
       case "padStart":
       case "padEnd": {

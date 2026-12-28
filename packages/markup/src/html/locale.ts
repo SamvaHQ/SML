@@ -1,10 +1,10 @@
 import type { Channel } from "../compiled-template";
-import { buildLineMap, lineColumn } from "../diagnostic-model";
 import { isObject } from "../internal/guards";
+import type { StringRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
 import { readHtmlEntry, type HtmlEntry } from "./entry";
 import type { HtmlFindings } from "./findings";
-import { jsonSource, parseJson, type JsonFile } from "./json";
+import { jsonSource, parseJson, textOf, type JsonFile } from "./json";
 import {
   readParts,
   type HtmlAttribute,
@@ -71,8 +71,8 @@ export interface EntryLocale {
   readonly localize: (document: HtmlDocument) => HtmlDocument;
   /** The same for the parts of one text of a document. */
   readonly parts: (document: HtmlDocument, parts: readonly ValuePart[]) => readonly ValuePart[];
-  /** Report the strings of a fallback a source names, for code that reads them by name. */
-  readonly borrowed: (file: JsonFile) => void;
+  /** Report the strings of a fallback among those a preparation reads. */
+  readonly borrowed: (reads: readonly StringRead[]) => void;
 }
 
 const languageOf = (locale: string): string => locale.split("-")[0]!;
@@ -101,6 +101,15 @@ const isTimeZone = (zone: string): boolean => {
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- The platform reports an unknown time zone only by throwing.
   try {
     return new Intl.DateTimeFormat("en", { timeZone: zone }).resolvedOptions().timeZone !== "";
+  } catch {
+    return false;
+  }
+};
+
+const isLanguage = (locale: string): boolean => {
+  // oxlint-disable-next-line samva/no-try-catch-or-throw -- The platform reports a malformed language tag only by throwing.
+  try {
+    return Intl.getCanonicalLocales(locale).length === 1;
   } catch {
     return false;
   }
@@ -147,6 +156,14 @@ const readLocaleFile = (
   const refuse = (path: readonly string[], message: string, fix: string): undefined => {
     findings.add(jsonSource(file, path), "invalid-locale", message, fix);
   };
+  if (!isLanguage(locale))
+    return refuse(
+      [],
+      `${file.file} names no language: \`${locale}\` is not a language tag.`,
+      isLanguage(locale.replaceAll("_", "-"))
+        ? `Rename it locales/${locale.replaceAll("_", "-")}.json.`
+        : "Rename it for its language, such as locales/hi.json or locales/pt-BR.json.",
+    );
   const parsed = parseJson(file.source);
   if ("problem" in parsed || !isObject(parsed.value))
     return refuse(
@@ -279,6 +296,8 @@ export const readEntryLocale = (
   for (let next = own?.fallback; next !== undefined;) {
     const from = chain.at(-1)!;
     const file = load(next);
+    // A file that cannot be read has a finding of its own.
+    if (file === undefined && files.has(next)) break;
     if (file === undefined || chain.includes(file)) {
       findings.add(
         jsonSource(from, ["fallback"]),
@@ -414,6 +433,11 @@ export const readEntryLocale = (
     return { ...document, children: visit(document.children) };
   };
 
+  const strings = chain.reduceRight<Strings>((base, file) => {
+    const merged = over(base, file.strings);
+    return isObject(merged) ? merged : base;
+  }, {});
+
   return {
     locale: locale ?? "",
     direction: own?.direction ?? directionOf(locale ?? ""),
@@ -421,26 +445,14 @@ export const readEntryLocale = (
     dateStyle: own?.dateStyle,
     files: [...read.values()].flatMap((file) => (file === undefined ? [] : [file.file])),
     hasStrings,
-    strings: chain.reduceRight<Strings>((base, file) => {
-      const merged = over(base, file.strings);
-      return isObject(merged) ? merged : base;
-    }, {}),
+    strings,
     localize,
     parts: partsOf,
-    borrowed: ({ file: path, source }) => {
-      const lines = buildLineMap(source);
-      for (const file of chain.slice(1))
-        for (const name of leaves(file.strings)) {
-          if (at(own!.strings, name) !== undefined) continue;
-          const word = name.at(-1)!;
-          const start = [...source.matchAll(/[\w$]+/g)].find(([found]) => found === word)?.index;
-          if (start !== undefined)
-            borrow(name, file, {
-              file: path,
-              start,
-              end: start + word.length,
-              ...lineColumn(lines, start),
-            });
+    borrowed: (reads) => {
+      for (const { path, where } of reads)
+        for (const name of leaves(at(strings, path), path)) {
+          const holder = chain.find((file) => at(file.strings, name) !== undefined);
+          if (holder !== undefined && holder !== own) borrow(name, holder, where);
         }
     },
   };
@@ -473,7 +485,7 @@ export const selectHtmlEntry = (
   const settings = new Map(
     [...localeFiles(Object.keys(files))].map(([name, path]) => {
       const file = files[path]!;
-      const parsed = parseJson(typeof file === "string" ? file : new TextDecoder().decode(file));
+      const parsed = parseJson(textOf(file));
       const value = "value" in parsed && isObject(parsed.value) ? parsed.value : {};
       return [name, value] as const;
     }),

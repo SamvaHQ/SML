@@ -29,7 +29,7 @@ import { planEmailLayout } from "./email-layout";
 import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
 import { FamilySchema, SCHEMA_FILE } from "./family-schema";
 import { HtmlFindings } from "./findings";
-import { jsonSource, parseJson } from "./json";
+import { jsonSource, markLength, parseJson, textOf } from "./json";
 import { readEntryLocale, sameLanguage, type EntryLocale } from "./locale";
 import { entryScope, HtmlLowerer } from "./lower";
 import { elementsOf, literalOf, parseHtml, type HtmlAttribute, type HtmlDocument } from "./parse";
@@ -59,6 +59,8 @@ import { collapseWhitespace } from "./whitespace";
 // components it uses and the examples beside it. It needs no Tailwind and no asset digests, so it
 // is also the structural check an editor runs on every edit.
 
+export { textOf };
+
 export type ProjectFiles = Readonly<Record<string, string | Uint8Array>>;
 
 export interface HtmlCompileOptions extends TransformOptions {
@@ -79,9 +81,6 @@ const componentPaths = (files: ProjectFiles): ReadonlyMap<string, string> =>
     }),
   );
 
-const decoder = new TextDecoder();
-export const textOf = (file: string | Uint8Array): string =>
-  typeof file === "string" ? file : decoder.decode(file);
 /** The component files a document reaches, parsed, by tag. */
 const reachableComponents = (
   document: HtmlDocument,
@@ -315,7 +314,7 @@ export const lowerHtmlEntry = (
           }),
       kindOf: family?.kindOf ?? ((path) => exampleKind(examples.inputs, path)),
     });
-    locale?.borrowed({ file: preparationFile, source: textOf(written!) });
+    locale?.borrowed(preparation.strings);
     for (const { where, code, message, fix } of preparation.findings)
       findings.add(where, code, message, fix);
     return preparation.view;
@@ -583,14 +582,19 @@ export const parseHtmlEntry = (
   const localize = locale?.localize ?? ((document: HtmlDocument) => document);
   if (channel === "sms") {
     const lines = buildLineMap(source);
+    // An SMS is its file character for character, and a byte order mark is none of its characters.
+    const mark = markLength(raw);
     return {
       document: {
         file: path,
-        source,
+        source: source.slice(mark),
         children: [],
         findings: [],
         damage: [],
-        at: ({ start, end }) => ({ file: path, start, end, ...lineColumn(lines, start) }),
+        at: (range) => {
+          const start = range.start + mark;
+          return { file: path, start, end: range.end + mark, ...lineColumn(lines, start) };
+        },
       },
       components: new Map(),
       metadata: undefined,

@@ -501,7 +501,8 @@ ${table(
 )}
 
 One send stops with \`prepare-limit\` after ${contract.prepare.limits.steps.toLocaleString("en-US")} operations, ${contract.prepare.limits.entries.toLocaleString("en-US")} entries in what it builds,
-${contract.prepare.limits.characters.toLocaleString("en-US")} characters of text, or ${contract.prepare.limits.depth} operations inside one another.
+${contract.prepare.limits.characters.toLocaleString("en-US")} characters of text, or ${contract.prepare.limits.depth} operations inside one another. Searching, trimming and comparing long text or
+lists, and formatting, count as operations in proportion to what they read.
 
 ## WhatsApp entries
 

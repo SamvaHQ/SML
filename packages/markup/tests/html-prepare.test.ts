@@ -138,6 +138,66 @@ describe("an email that shows a preparation", () => {
     expect(plain(preview.html)).toBe(render(template, SPLIT, { target: "email" }).html);
   });
 
+  it("names an input row only for a row that is one", async () => {
+    const rows = async (prepare: string, body: string) => {
+      const items = [
+        { id: "a", tags: ["z", "x"], parts: [{ sku: "p" }, { sku: "q" }] },
+        { id: "b", tags: ["y"], parts: [{ sku: "r" }] },
+      ];
+      const input = { order: { number: "1", items } };
+      const { template, trace } = await usable(
+        {
+          [`${DIR}/email.html`]: `<title>x</title>${body}`,
+          [`${DIR}/prepare.js`]: `export const prepare = ({ order }) => (${prepare});`,
+        },
+        input,
+      );
+      return previewEmail(template, input, { trace })
+        .selections.filter((item) => item.authored && (item.tag === "b" || item.tag === "p"))
+        .map((item) => [item.tag, item.row?.input]);
+    };
+    const nested = (inner: string) =>
+      `<p data-each="row in view.rows" data-key="row.id">{{ row.id }}<b data-each="part in row.parts">${inner}</b></p>`;
+    // The parts of a row keep the place they have in the input, however few of them are left.
+    expect(
+      await rows(
+        '{ rows: order.items.map((i) => ({ id: i.id, parts: i.parts.filter((p) => p.sku !== "p") })) }',
+        nested("{{ part.sku }}"),
+      ),
+    ).toEqual([
+      ["p", "order.items.0"],
+      ["b", "order.items.0.parts.1"],
+      ["p", "order.items.1"],
+      ["b", "order.items.1.parts.0"],
+    ]);
+    // Text has no identity, so a sorted list of it says no more than its row does.
+    expect(
+      await rows(
+        "{ rows: order.items.map((i) => ({ id: i.id, parts: i.tags.toSorted((a, b) => (a < b ? -1 : 1)) })) }",
+        nested("{{ part }}"),
+      ),
+    ).toEqual([
+      ["p", "order.items.0"],
+      ["b", undefined],
+      ["b", undefined],
+      ["p", "order.items.1"],
+      ["b", undefined],
+    ]);
+    // A list handed on as it is has the places of the input.
+    expect(
+      await rows(
+        "{ rows: order.items.map((i) => ({ id: i.id, parts: i.tags })) }",
+        nested("{{ part }}"),
+      ),
+    ).toEqual([
+      ["p", "order.items.0"],
+      ["b", "order.items.0.tags.0"],
+      ["b", "order.items.0.tags.1"],
+      ["p", "order.items.1"],
+      ["b", "order.items.1.tags.0"],
+    ]);
+  });
+
   it("points at the preparation when a send lacks a field only it reads", async () => {
     const { template, trace } = await usable();
     const input = { order: { number: "1", items: [{ id: "x", title: "t" }] } };

@@ -13,8 +13,8 @@ their types against the input, and refuses what it cannot translate, such as `fe
 regular expression or `while`, with the place and a replacement. A send that would do too much work
 stops with an error that names the limit.
 
-A row that a preparation grouped or moved still knows which row of the input it came from, in the
-trace and in the editor's `selections`.
+A row made from one input row still knows which one it came from, in the trace and in the editor's
+`selections`; a group or a total names none.
 
 A template that needs a newer renderer now says so. It compiles to version 3 and lists what it
 `requires`, and an earlier `@samva/markup` refuses it with `unsupported-version` instead of showing

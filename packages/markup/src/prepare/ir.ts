@@ -17,9 +17,6 @@ export const PREPARE_CALLS = [
   "concat",
   "join",
   "toReversed",
-  "entries",
-  "keys",
-  "values",
   "push",
   "get",
   "set",
@@ -49,8 +46,13 @@ export const PREPARE_CALLS = [
 ] as const;
 export type PrepareCall = (typeof PREPARE_CALLS)[number];
 
+/** Methods whose result is visited while the collection may still change. */
+export const PREPARE_VISITS = ["keys", "values", "entries"] as const;
+export type PrepareVisit = (typeof PREPARE_VISITS)[number];
+
 /** Methods that run a block once per item. */
 export const PREPARE_EACH = [
+  "forEach",
   "map",
   "flatMap",
   "filter",
@@ -97,6 +99,11 @@ export type PrepareValue =
       readonly from?: PrepareValue;
       readonly optional?: true;
     }
+  /**
+   * The keys, values or entries of a collection, as they are when each is reached. It is no value of
+   * its own: only the list of a `for` and a `spread` hold one.
+   */
+  | { readonly visit: PrepareVisit; readonly of: PrepareValue }
   /** A helper function written in the same file, expanded where it is called. */
   | { readonly run: PrepareBlock }
   | { readonly if: PrepareValue; readonly then: PrepareValue; readonly else: PrepareValue }
@@ -104,6 +111,8 @@ export type PrepareValue =
   | { readonly or: readonly [PrepareValue, PrepareValue] }
   /** `??`. */
   | { readonly fallback: readonly [PrepareValue, PrepareValue] }
+  /** A default: the second value when the first is `undefined`. `null` stays. */
+  | { readonly default: readonly [PrepareValue, PrepareValue] }
   | { readonly not: PrepareValue }
   /** Whether the value is `null` or missing (`== null`). */
   | { readonly missing: PrepareValue }
@@ -158,6 +167,12 @@ export const VIEW_VARIABLE = "$view";
 export const PREPARE_LIMITS = {
   /** Operations evaluated. */
   steps: 250_000,
+  /**
+   * Characters or list items one operation reads. Searching, comparing and trimming write nothing, so
+   * they count as operations by how much they read; a search reads its text once for each character
+   * it looks for.
+   */
+  scan: 256,
   /** Entries written to lists, records, maps and sets, and entries of the result. */
   entries: 50_000,
   /** Characters of text created. */

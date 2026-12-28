@@ -199,7 +199,8 @@ const rowIdentity = (
   { input, view, origins }: RowSources,
 ): RowIdentity => {
   const rows = new Map<string, unknown>([[VIEW_VARIABLE, view]]);
-  const paths = new Map<string, string | undefined>();
+  /** The rows whose list the template reads from the input itself, by the path of each. */
+  const paths = new Map<string, string>();
   let keys: unknown[] | undefined = [];
   let path: string | undefined;
   for (const [depth, loop] of loops.entries()) {
@@ -209,10 +210,17 @@ const rowIdentity = (
     const item: unknown = list[index];
     const [first = "", ...rest] = loop.list.split(".");
     const base = first.startsWith("$") ? paths.get(first) : first;
-    path =
-      (isObject(item) ? origins.get(item) : undefined) ??
-      (base === undefined ? undefined : [base, ...rest, index].join("."));
-    paths.set(loop.variable, path);
+    if (base === undefined) {
+      // A prepared list has a path of its own only when it is a list of the input. A row a
+      // preparation moved or wrote is known by the row, whatever list it is now in.
+      paths.delete(loop.variable);
+      const from = origins.get(list);
+      path = isObject(item) ? origins.get(item) : undefined;
+      path ??= from === undefined ? undefined : `${from}.${index}`;
+    } else {
+      path = [base, ...rest, index].join(".");
+      paths.set(loop.variable, path);
+    }
     const keyOf = (other: unknown) =>
       loop.key === undefined
         ? undefined

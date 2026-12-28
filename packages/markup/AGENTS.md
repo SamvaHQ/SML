@@ -170,7 +170,9 @@ Read the contract before authoring. Import only subpaths declared in `package.js
   operations of `src/prepare/ir.ts`, and `src/prepare/evaluate.ts` carries those out in the renderer.
   A construct gets one operation with JavaScript's own meaning or a finding, never an approximation;
   `tests/prepare.test.ts` runs each program both ways. Raising `PREPARE_LIMITS` or adding an operation
-  changes what version 3 means to a deployed reader, so it needs a new capability.
+  changes what version 3 means to a deployed reader, so it needs a new capability. An operation that
+  reads text or a list charges `scan` for what it reads. A row's input path is true or absent, never
+  a guess.
 - **Adding to the compiled template without telling old readers.** A field an earlier renderer would
   ignore and so misrender belongs to a capability in `src/capabilities.ts`, which moves the template
   to version 3. A template that does not use it stays at version 2, byte for byte.

@@ -8,6 +8,21 @@ export interface JsonFile {
   readonly source: string;
 }
 
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
+const read = (file: string | Uint8Array): string =>
+  typeof file === "string" ? file : decoder.decode(file);
+
+/** The characters of a byte order mark at the start of a project file, which hold no content. */
+export const markLength = (file: string | Uint8Array): number =>
+  read(file).startsWith("\uFEFF") ? 1 : 0;
+
+/**
+ * The text of a project file. A byte order mark becomes a space, which HTML, JSON, CSS and
+ * JavaScript ignore at their start, so a range in the text is the same range in the file.
+ */
+export const textOf = (file: string | Uint8Array): string => read(file).replace(/^\uFEFF/, " ");
+
 export type JsonResult =
   | { readonly value: unknown }
   | { readonly problem: string; readonly start: number };

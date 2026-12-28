@@ -1544,7 +1544,7 @@
     "forms": [
       {
         "form": "const, let, =, +=, ++",
-        "note": "Destructuring takes defaults, and a list can take ...rest."
+        "note": "Destructuring takes defaults, which replace undefined and not null, and a list can take ...rest."
       },
       {
         "form": "if / else, ?:, &&, ||, !",
@@ -1552,7 +1552,7 @@
       },
       {
         "form": "for (const item of items)",
-        "note": "Over a list, a Map or a Set, with break and continue."
+        "note": "Over a list, a Map or a Set, or its keys(), values() or entries(), with break and continue."
       },
       {
         "form": "for (let i = 0; i < items.length; i++)",
@@ -1560,7 +1560,7 @@
       },
       {
         "form": "===, !==, <, >, <=, >=, == null",
-        "note": "Text is ordered by code units, as JavaScript orders it."
+        "note": "Text is ordered by code units, as JavaScript orders it. A field of the input is compared with == null, which covers null and left out."
       },
       {
         "form": "+, -, *, /, %, `${value}`",
@@ -1572,7 +1572,7 @@
       },
       {
         "form": "{ ...row, name }, [...items, item]",
-        "note": "An object names its fields literally."
+        "note": "An object names its fields literally. A list can spread a Map, a Set, or its keys(), values() or entries()."
       },
       {
         "form": "function name() {}, (item) => …",
@@ -1674,6 +1674,14 @@
       {
         "form": "Reading .find() or .get() without a check",
         "instead": "Use ?., ?? or if."
+      },
+      {
+        "form": ".keys(), .values() or .entries() as a list",
+        "instead": "Write [...map.values()]."
+      },
+      {
+        "form": "field === null, field === undefined on the input",
+        "instead": "Write == null, which covers both."
       },
       {
         "form": ".pop()",
@@ -1790,6 +1798,7 @@
     ],
     "limits": {
       "steps": 250000,
+      "scan": 256,
       "entries": 50000,
       "characters": 1000000,
       "depth": 128

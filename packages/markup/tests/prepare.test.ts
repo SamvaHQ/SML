@@ -88,10 +88,13 @@ const evaluate = <View = Readonly<Record<string, unknown>>>(
   return view as View;
 };
 
+/** The same file run as JavaScript, with the formatters its import names. */
 const native = async (source: string, input: unknown) => {
+  const written = source.replace(/^import .*$/m, "");
   const module = await import(
-    /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(source)}`
+    /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(`let fmt;\nexport const use = (given) => { fmt = given; };\n${written}`)}`
   );
+  module.use(createFmt({}));
   return module.prepare(input, {});
 };
 
@@ -183,6 +186,118 @@ const PROGRAMS: Readonly<Record<string, string>> = {
     const lists = order.items.map((item) => { const id = item.id; { const id = "inner"; } return id; });
     const again = (item) => [item].map((item) => item + "!");
     return { item, lists, again: again(item) };`),
+  "a comparison that never says two rows are equal": body(`
+    return {
+      up: order.items.toSorted((a, b) => (a.shipment < b.shipment ? -1 : 1)),
+      down: order.items.toSorted((a, b) => (a.shipment > b.shipment ? 1 : -1)),
+      dear: order.items.toSorted((a, b) => (a.price > b.price ? -1 : 1)),
+      kept: order.items.toSorted((a, b) => (a.price < b.price ? -1 : 0)),
+    };`),
+  "a Map, a Set and a list changed while they are visited": body(`
+    const m = new Map([["1", "a"], ["2", "b"], ["3", "c"]]);
+    const keys = [];
+    for (const id of m.keys()) { keys.push(id); if (id === "1") { m.delete("3"); m.set("4", "d"); } }
+    const values = [];
+    for (const value of m.values()) { values.push(value); if (value === "a") { m.delete("1"); m.set("1", "z"); } }
+    const s = new Set(["x"]);
+    const seen = [];
+    for (const value of s.values()) { seen.push(value); if (s.size < 4) s.add(value + "y"); }
+    const list = ["p"];
+    const places = [];
+    for (const [at, value] of list.entries()) { places.push(at + value); if (at < 3) list.push("q"); }
+    const positions = [];
+    for (const at of list.keys()) { positions.push(at); if (at < 1) list.push("r"); }
+    return { keys, values, seen, places, positions, left: [...m] };`),
+  "what a Map holds, taken all at once": body(`
+    const m = new Map(order.items.map((item) => [item.id, item.price]));
+    const [first = "-"] = m.keys();
+    return {
+      first,
+      spread: ["-", ...m.keys(), ...m.values()],
+      from: Array.from(m.values()),
+      pairs: Array.from(m.entries()),
+      copy: [...new Map(m.entries())],
+      prices: [...new Set(m.values())],
+      places: [...order.items.keys()],
+    };`),
+  "a search from a position": body(`
+    const ids = ["A", "B", "A", ...order.items.map((item) => item.shipment)];
+    const from = order.items.length;
+    return {
+      next: [ids.indexOf("A", 1), ids.indexOf("A", -1), ids.indexOf("A", 99), ids.indexOf("A", from)],
+      has: [ids.includes("B", 2), ids.includes("B", -99), ids.includes("A", from)],
+    };`),
+  "null apart from undefined": body(`
+    const m = new Map([["A", null], ["B", 0]]);
+    const none = null;
+    const empty = { a: null };
+    const { a = 1 } = empty;
+    const [x = 3, y = 4] = [null];
+    const show = (value = "default") => value;
+    return {
+      a, x, y, given: show(null), omitted: show(), passed: show(undefined),
+      stored: m.get("A") === null, missing: m.get("C") === null, absent: m.get("C") === undefined,
+      strict: none === undefined, loose: none == undefined, other: none !== undefined,
+      rows: order.items.map((item) => (m.get(item.shipment) === undefined ? "new" : "known")),
+    };`),
+  "an object spread into itself": body(`
+    let summary = { count: 0, label: order.number };
+    for (const item of order.items) summary = { ...summary, count: summary.count + item.qty };
+    const totals = order.items.reduce((all, item) => ({ ...all, sum: all.sum + item.price }), { sum: 0, label: order.number });
+    let list = [];
+    for (const item of order.items) list = [...list, item.id];
+    return { label: summary.label, count: summary.count, totals, name: totals.label, list };`),
+  "a group found or made": body(`
+    const groups = new Map();
+    const list = [];
+    for (const item of order.items) {
+      let group = groups.get(item.shipment);
+      if (!group) { group = { id: item.shipment, ids: [] }; groups.set(item.shipment, group); }
+      group.ids.push(item.id);
+      let other = list.find((known) => known.id === item.shipment);
+      if (other === undefined) { other = { id: item.shipment, ids: [] }; list.push(other); }
+      other.ids.push(item.id);
+    }
+    return { groups: [...groups.values()], list };`),
+  "a fallback given to a variable": body(`
+    return { notes: order.items.map((item) => {
+      let note = item.note;
+      if (!note) note = "none";
+      return note.trim();
+    }) };`),
+  "chains that stop at what is missing": body(`
+    const m = new Map(order.items.map((item) => [item.id, [item]]));
+    const calls = [];
+    const place = () => { calls.push("called"); return 0; };
+    return {
+      loud: order.items.map((item) => item.note?.trim().toUpperCase() ?? "-"),
+      size: order.items.map((item) => item.note?.trim().length ?? 0),
+      part: order.items.map((item) => item.note?.split("n").at(1) ?? "-"),
+      none: m.get("zz")?.[place()] ?? "-",
+      some: m.get("a1")?.[place()]?.id ?? "-",
+      calls,
+    };`),
+  "a stored value that may be missing": body(`
+    const notes = new Map(order.items.map((item) => [item.id, item.note ?? null]));
+    return { has: notes.has("a1"), note: (notes.has("a1") ? notes.get("a1") : null)?.trim() ?? "-" };`),
+  "negative zero": `import { fmt } from "@samva/markup/fmt";
+    export function prepare({ order }) {
+      const zero = order.items.length * 0;
+      return { text: fmt.number(-zero), value: -zero, literal: -0, rounded: Math.round(-0.2) };
+    }`,
+  "what forEach gives": body(`
+    let count = 0;
+    const result = order.items.forEach((item) => { count += 1; });
+    return { count, result: result ? "something" : "nothing" };`),
+  "replacement patterns": body(`
+    const text = "a{name}b{name}";
+    const marks = ["$&", "$$", "$\`", "$'", "$1", "$<x>", "$", "$$$&"];
+    return {
+      once: marks.map((mark) => text.replace("{name}", mark)),
+      all: marks.map((mark) => text.replaceAll("{name}", mark)),
+      empty: ["ab".replace("", "$&-"), "ab".replaceAll("", "-"), "".replaceAll("", "x")],
+      name: "Hi {name}".replace("{name}", order.number),
+    };`),
 };
 
 const INPUTS: Readonly<Record<string, unknown>> = {
@@ -212,7 +327,7 @@ describe("a preparation gives what its JavaScript gives", () => {
       if (name === "text methods" && example === "empty") continue;
       it(`${name}: ${example}`, async () => {
         const before = JSON.stringify(input);
-        expect(evaluate(source, input)).toEqual(await native(source, input));
+        expect(evaluate(source, input)).toStrictEqual(await native(source, input));
         expect(JSON.stringify(input)).toBe(before);
       });
     }
@@ -241,6 +356,91 @@ describe("the grouped shipment", () => {
     expect(traced.shipments.map(({ id, more }) => [id, more])).toEqual([
       ["A", 1],
       ["B", 0],
+    ]);
+  });
+});
+
+describe("the input row behind a row a preparation makes", () => {
+  const INPUT = {
+    order: {
+      number: "1",
+      items: [row("A", "a1"), row("B", "b1"), row("A", "a2")].map((item, at) => ({
+        ...item,
+        tags: [{ name: `t${at}` }, { name: "z" }],
+      })),
+    },
+  };
+  /** The path of each row of `view.rows`, and of the rows each holds under `inner`. */
+  const paths = (code: string) => {
+    const origins: PrepareOrigins = new WeakMap();
+    const { rows } = evaluate<{ rows: readonly { readonly inner?: readonly object[] }[] }>(
+      body(code),
+      INPUT,
+      origins,
+    );
+    return rows.map((item) =>
+      item.inner === undefined
+        ? origins.get(item)
+        : [origins.get(item), ...item.inner.map((inner) => origins.get(inner))],
+    );
+  };
+  const EACH = ["order.items.0", "order.items.1", "order.items.2"];
+
+  it.each([
+    ["a copy", "return { rows: order.items.map((i) => ({ ...i })) };"],
+    ["its fields", "return { rows: order.items.map((i) => ({ id: i.id, at: i.price * 2 })) };"],
+    [
+      "fields taken apart in the parameter",
+      "return { rows: order.items.map(({ id, title }) => ({ id, label: title })) };",
+    ],
+    [
+      "fields taken apart in a loop",
+      "const rows = []; for (const { id } of order.items) rows.push({ id }); return { rows };",
+    ],
+    [
+      "a constant of the turn",
+      "return { rows: order.items.map((i) => { const id = i.id; const upper = id.toUpperCase(); return { upper }; }) };",
+    ],
+    [
+      "text made of rows below it",
+      'return { rows: order.items.map((i) => ({ label: i.tags.map((t) => t.name).join("+") })) };',
+    ],
+  ])("is that row, for %s", (_name, code) => {
+    expect(paths(code)).toEqual(EACH);
+  });
+
+  it("is none for a group made from its first row", () => {
+    const group = `const m = new Map();
+      for (const i of order.items) {
+        if (!m.has(i.shipment)) m.set(i.shipment, { id: i.shipment, inner: [] });
+        m.get(i.shipment).inner.push(i);
+      }
+      return { rows: [...m.values()] };`;
+    expect(paths(group)).toEqual([
+      [undefined, "order.items.0", "order.items.2"],
+      [undefined, "order.items.1"],
+    ]);
+  });
+
+  it("is none for a row put together from two rows", () => {
+    expect(
+      paths(
+        'return { rows: order.items.map((i) => ({ id: i.id, last: order.items[2]?.id ?? "" })) };',
+      ).slice(0, 2),
+    ).toEqual([undefined, undefined]);
+    expect(
+      paths(`let last = { id: "", count: 0 };
+        for (const i of order.items) last = { ...last, id: i.id };
+        return { rows: [last] };`),
+    ).toEqual([undefined]);
+  });
+
+  it("is the row's own for a list filtered inside it", () => {
+    const code = `return { rows: order.items.map((i) => ({ id: i.id, inner: i.tags.filter((t) => t.name !== "t1") })) };`;
+    expect(paths(code)).toEqual([
+      ["order.items.0", "order.items.0.tags.0", "order.items.0.tags.1"],
+      ["order.items.1", "order.items.1.tags.1"],
+      ["order.items.2", "order.items.2.tags.0", "order.items.2.tags.1"],
     ]);
   });
 });
@@ -298,6 +498,38 @@ const refusals: readonly (readonly [name: string, code: string, slice: string, k
     "if (order.number) return {};",
     "function prepare({ order }) ",
     "invalid-binding-type",
+  ],
+  [
+    "an iterator read as a list",
+    "const m = new Map(); m.set(1, 2); return { a: m.values().length };",
+    "m.values()",
+  ],
+  [
+    "an iterator kept for later",
+    "const m = new Map(); m.set(1, 2); const all = m.keys(); return { a: [...all], b: [...all] };",
+    "m.keys()",
+  ],
+  [
+    "an iterator returned",
+    "const s = new Set(); s.add(1); return { a: s.values() };",
+    "s.values()",
+  ],
+  [
+    "an input field compared with null alone",
+    "return { a: order.gift === null };",
+    "order.gift === null",
+  ],
+  [
+    "an unread find behind a chain",
+    "const m = new Map(); m.set(1, order.items); return { a: m.get(1)?.find((i) => i.id).title };",
+    "m.get(1)?.find((i) => i.id)",
+    "unguarded-optional",
+  ],
+  [
+    "a misspelled field of an object spread into itself",
+    "let t = { count: 0 }; for (const i of order.items) t = { ...t, count: t.count + 1 }; return { a: t.cuont };",
+    "cuont",
+    "unknown-field",
   ],
   ["looping over a number", "for (const a of 3) {} return {};", "3", "invalid-binding-type"],
 ];
@@ -385,6 +617,17 @@ describe("what a preparation cannot hold is reported where it is written", () =>
     expect(finding!.fix).not.toBe("");
   });
 
+  it("says how to write what an iterator holds as a list", () => {
+    const code = "const m = new Map(); m.set(1, 2); return { a: m.values().length };";
+    expect(lower(body(code)).findings).toMatchObject([{ fix: "Write [...m.values()]." }]);
+  });
+
+  it("compiles objects spread into one another without growing with each step", () => {
+    const steps = Array.from({ length: 40 }, () => "o = { ...o, ...o };").join("\n");
+    const code = `let o = { a: 1 };\n${steps}\nreturn { a: o.a, b: o.missing };`;
+    expect(lower(body(code)).findings).toMatchObject([{ code: "unknown-field" }]);
+  });
+
   it("refuses to change what every message would share", () => {
     const source = `const seen = new Set();\n${body("seen.add(1); return { a: [...seen] };")}`;
     expect(lower(source).findings).toMatchObject([{ code: "prepare-syntax" }]);
@@ -432,6 +675,36 @@ describe("a preparation stops at its limits", () => {
     const source = body('let a = "ab"; for (const i of order.items) a = a + a; return { a };');
     expect(refusal(source, rows(80)).message).toContain("1000000 characters");
   });
+  it("of text and lists it reads again and again", () => {
+    const again = (code: string) =>
+      body(`let n = 0;
+        const text = "".padStart(490000, "a");
+        const spaces = "".padStart(300000, " ");
+        const list = "".padStart(45000, "a").split("");
+        for (const a of order.items) for (const b of order.items) ${code}
+        return { n };`);
+    // The loops alone are well within the limits.
+    expect(evaluate(again("n++;"), rows(100))).toEqual({ n: 10_000 });
+    for (const code of [
+      `if (text.includes("aaaaaaaab")) n++;`,
+      `if (text.indexOf(text.slice(0, 1) + "b") > 0) n++;`,
+      `if (text.startsWith(text)) n++;`,
+      `if (text === text) n++;`,
+      `n += spaces.trim().length;`,
+      `if (list.includes("zz")) n++;`,
+      `n += list.indexOf("zz", 1);`,
+      `if (new Set([text]).has(text)) n++;`,
+    ])
+      expect([code, refusal(again(code), rows(100)).code]).toEqual([code, "prepare-limit"]);
+  });
+  it("of formatting, and well above what a long message formats", () => {
+    const code = (times: number) => `import { fmt } from "@samva/markup/fmt";
+      export const prepare = ({ order }) => ({
+        rows: order.items.map((i) => ({ a: [${Array.from({ length: times }, (_, at) => `fmt.money(i.price + ${at}, "USD")`).join(", ")}] })),
+      });`;
+    expect(evaluate<{ rows: readonly unknown[] }>(code(4), rows(1000)).rows).toHaveLength(1000);
+    expect(refusal(code(40), rows(1000)).code).toBe("prepare-limit");
+  });
   it("of a list that grows while it is visited", () => {
     const source = body("const a = [1]; for (const i of a) a.push(i); return { a };");
     expect(refusal(source, rows(1)).code).toBe("prepare-limit");
@@ -458,6 +731,25 @@ describe("what a preparation needs from the input", () => {
     expect(needed("return { a: order.items.map((i) => i.note?.trim() ?? '') };")).not.toContain(
       "order.items.*.note",
     );
+  });
+  it("asks for no field a default or a fallback stands in for", () => {
+    for (const code of [
+      "return { a: order.items.map(({ note = 'none' }) => note.trim()) };",
+      "return { a: order.items.map((i) => { let n = i.note; if (!n) n = 'none'; return n.trim(); }) };",
+      "return { a: order.items.map((i) => { let n = i.note; if (n == null) n = 'none'; return n.trim(); }) };",
+      "return { a: order.items.map((i) => i.note?.trim().toUpperCase() ?? '-') };",
+      "return { a: order.items.map((i) => i.note?.split('n').length ?? 0) };",
+    ])
+      expect([code, needed(code)]).not.toEqual([
+        code,
+        expect.arrayContaining(["order.items.*.note"]),
+      ]);
+  });
+  it("asks for a field a Map holds and the message computes with", () => {
+    expect(
+      needed(`const notes = new Map(order.items.map((i) => [i.id, i.note]));
+        return { a: order.items.map((i) => (notes.has(i.id) ? notes.get(i.id).toUpperCase() : "-")) };`),
+    ).toContain("order.items.*.note");
   });
   it("asks for a field it computes with", () => {
     expect(needed("return { a: order.items.map((i) => i.note.trim()) };")).toContain(

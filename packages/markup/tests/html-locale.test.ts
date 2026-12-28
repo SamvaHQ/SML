@@ -345,6 +345,39 @@ describe("a string a language lacks", () => {
       ]
     `);
   });
+
+  const EN = {
+    default: true,
+    strings: { t: { b: "Bye", c: "Call" }, items: { one: "{n} item", other: "{n} items" } },
+  };
+  const prepared = (code: string) => ({
+    "locales/en.json": EN,
+    "locales/hi.json": { fallback: "en", strings: { t: { a: "अ", b: "ब" } } },
+    "templates/reset/prepare.js": code,
+    "templates/reset/email.hi.html": "<title>x</title><p>{{ view.text }}</p>",
+  });
+
+  it("is not reported for a field, a variable or a method of the same name", async () => {
+    const code = `export function prepare({ customer: c, reset }) {
+  const items = [reset.tries];
+  const t = { items: c.firstName + items.length };
+  return { text: t.items };
+}
+`;
+    expect(await findings("email.hi.html", prepared(code))).toEqual([]);
+  });
+
+  it("is reported for what a helper reads and not for what stands beside it", async () => {
+    const code = `const label = (words, count) => (count === 1 ? words.c : words.b);
+export function prepare({ reset }, { strings }) {
+  const { t } = strings;
+  return { text: label(t, reset.tries) };
+}
+`;
+    expect(await findings("email.hi.html", prepared(code))).toEqual([
+      ["warning", "missing-translation", "c", "locales/hi.json has no `t.c`, so this reads in en."],
+    ]);
+  });
 });
 
 describe("what a locale refuses", () => {
@@ -424,6 +457,19 @@ describe("what a locale refuses", () => {
       { "locales/hi.json": { ...LOCALES["locales/hi.json"], default: true } },
     ],
     ["a file that is not JSON", "sms.ar.txt", { "locales/ar.json": "{ strings }" }],
+    [
+      "a fallback that is not JSON",
+      "sms.ar.txt",
+      {
+        "locales/ar.json": { ...LOCALES["locales/ar.json"], fallback: "fr" },
+        "locales/fr.json": "{ strings }",
+      },
+    ],
+    [
+      "a file named after no language",
+      "sms.txt",
+      { "locales/en.json": undefined, "locales/en_US.json": '{ "default": true }' },
+    ],
   ];
 
   it("is said where it is written", async () => {
@@ -447,12 +493,28 @@ describe("what a locale refuses", () => {
             "This document says it is in \`en\`, and templates/reset/email.hi.html is the message in \`hi\`.",
           ],
         ],
+        "a fallback that is not JSON": [
+          [
+            "error",
+            "invalid-locale",
+            "{ strings }",
+            "locales/fr.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
+          ],
+        ],
         "a fallback the project lacks": [
           [
             "error",
             "invalid-locale",
             ""fr"",
             "The project has no locales/fr.json.",
+          ],
+        ],
+        "a file named after no language": [
+          [
+            "error",
+            "invalid-locale",
+            "{ "default": true }",
+            "locales/en_US.json names no language: \`en_US\` is not a language tag.",
           ],
         ],
         "a file that is not JSON": [
@@ -596,5 +658,64 @@ describe("choosing an entry", () => {
     expect(choose("email", "hi-IN")).toBeUndefined();
     expect(choose("email", "fr")).toBeUndefined();
     expect(choose("sms", "en", { "locales/en.json": { strings: {} } })).toBeUndefined();
+  });
+});
+
+describe("a project saved with byte order marks", () => {
+  const marked = (bytes: boolean) =>
+    Object.fromEntries(
+      Object.entries(project())
+        .filter(([, value]) => typeof value === "string")
+        .map(([path, value]) => {
+          const source = `\uFEFF${String(value)}`;
+          return [path, bytes ? new TextEncoder().encode(source) : source];
+        }),
+    );
+
+  it.each(["email.hi.html", "sms.txt", "whatsapp.html"])(
+    "compiles %s to the same message",
+    async (entry) => {
+      const plain = await compiled(entry);
+      const text = await compiled(entry, marked(false));
+      const bytes = await compiled(entry, marked(true));
+      expect(text.registration).toEqual(plain.registration);
+      const target = entry.startsWith("sms") ? "sms" : "email";
+      if (!entry.startsWith("whatsapp"))
+        expect(render(text.template, EXAMPLE, { target })).toEqual(
+          render(plain.template, EXAMPLE, { target }),
+        );
+      expect(bytes.template).toEqual(text.template);
+      expect(bytes.trace.revision).toBe(text.trace.revision);
+    },
+  );
+
+  it("places what a message shows and what is wrong in the file as it is saved", async () => {
+    const files = marked(false);
+    for (const [entry, shown] of [
+      ["email.hi.html", "{{ strings.reset.greeting }}"],
+      ["sms.txt", "{{ strings.reset.title }}"],
+    ] as const) {
+      const { trace } = await compiled(entry, files);
+      const found = trace.values.find((value) => value.translation === shown.slice(3, -3))!;
+      expect(files[found.source.file]!.slice(found.source.start, found.source.end)).toBe(shown);
+    }
+    const broken = {
+      "templates/reset/prepare.js": `\uFEFF${PREPARE.replace("replaceAll", "replaced")}`,
+      "locales/hi.json": '\uFEFF{ "fallback": "fr" }',
+    };
+    expect(await findings("email.html", broken)).toEqual([
+      expect.arrayContaining(["prepare-syntax", "replaced"]),
+    ]);
+    expect(
+      (
+        await findings("sms.txt", {
+          ...broken,
+          "templates/reset/sms.txt": "\uFEFF{{ strings.nope }}",
+        })
+      )[0],
+    ).toEqual(expect.arrayContaining(["missing-translation", "{{ strings.nope }}"]));
+    expect(
+      (await findings("email.hi.html", { "locales/hi.json": broken["locales/hi.json"] }))[0],
+    ).toEqual(expect.arrayContaining(["invalid-locale", '"fr"']));
   });
 });

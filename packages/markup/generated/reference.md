@@ -332,20 +332,20 @@ that family. It is synchronous JavaScript that is never run: the compiler turns 
 operations inside the compiled template, and reports what it cannot turn, where it is written. The
 second argument holds the strings of the message's language.
 
-| Supported                                                          | Notes                                                      |
-| ------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `const, let, =, +=, ++`                                            | Destructuring takes defaults, and a list can take ...rest. |
-| `if / else, ?:, &&, \|\|, !`                                       | A field that may be missing is checked before it is used.  |
-| `for (const item of items)`                                        | Over a list, a Map or a Set, with break and continue.      |
-| `for (let i = 0; i < items.length; i++)`                           | The counter moves by a fixed step to a fixed end.          |
-| `===, !==, <, >, <=, >=, == null`                                  | Text is ordered by code units, as JavaScript orders it.    |
-| `` +, -, *, /, %, `${value}` ``                                    | + joins text or adds numbers, never one of each.           |
-| `?., ??`                                                           | What is missing reads as undefined.                        |
-| `{ ...row, name }, [...items, item]`                               | An object names its fields literally.                      |
-| `function name() {}, (item) => …`                                  | A helper of the same file that does not call itself.       |
-| `new Map(), new Set(), Map.groupBy(items, key), Array.from(items)` | In insertion order.                                        |
-| `String(value), Boolean(value)`                                    |                                                            |
-| `import { fmt } from "@samva/markup/fmt"`                          | The one import.                                            |
+| Supported                                                          | Notes                                                                                                                                  |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `const, let, =, +=, ++`                                            | Destructuring takes defaults, which replace undefined and not null, and a list can take ...rest.                                       |
+| `if / else, ?:, &&, \|\|, !`                                       | A field that may be missing is checked before it is used.                                                                              |
+| `for (const item of items)`                                        | Over a list, a Map or a Set, or its keys(), values() or entries(), with break and continue.                                            |
+| `for (let i = 0; i < items.length; i++)`                           | The counter moves by a fixed step to a fixed end.                                                                                      |
+| `===, !==, <, >, <=, >=, == null`                                  | Text is ordered by code units, as JavaScript orders it. A field of the input is compared with == null, which covers null and left out. |
+| `` +, -, *, /, %, `${value}` ``                                    | + joins text or adds numbers, never one of each.                                                                                       |
+| `?., ??`                                                           | What is missing reads as undefined.                                                                                                    |
+| `{ ...row, name }, [...items, item]`                               | An object names its fields literally. A list can spread a Map, a Set, or its keys(), values() or entries().                            |
+| `function name() {}, (item) => …`                                  | A helper of the same file that does not call itself.                                                                                   |
+| `new Map(), new Set(), Map.groupBy(items, key), Array.from(items)` | In insertion order.                                                                                                                    |
+| `String(value), Boolean(value)`                                    |                                                                                                                                        |
+| `import { fmt } from "@samva/markup/fmt"`                          | The one import.                                                                                                                        |
 
 - list: `map`, `flatMap`, `filter`, `find`, `some`, `every`, `forEach`, `reduce`, `toSorted`, `slice`, `at`, `includes`, `indexOf`, `concat`, `join`, `push`, `keys`, `values`, `entries`, `toReversed`
 - Map: `get`, `set`, `has`, `delete`, `keys`, `values`, `entries`
@@ -356,49 +356,52 @@ second argument holds the strings of the message's language.
 `sort` and `reverse` work on a list the function made itself, such as `[...items].sort(…)`.
 `.replace()` and `.replaceAll()` take text for both arguments.
 
-| Not supported                                    | Instead                                                                                                                          |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `while, do, for…in`                              | Write for…of, or a loop that counts.                                                                                             |
-| `switch`                                         | Write if and else if.                                                                                                            |
-| `try, throw`                                     | Check for the value with if, or use ??.                                                                                          |
-| `async, await`                                   | Read what the message needs before the send, and put it in the input.                                                            |
-| `class, this, var, a function that calls itself` | Write const, let and a loop.                                                                                                     |
-| `/pattern/`                                      | Use .includes(), .startsWith(), .split() or .replace() with text.                                                                |
-| `== and != between two values`                   | Write === or !==.                                                                                                                |
-| `row[name] on an object`                         | Name the field, or make a Map.                                                                                                   |
-| `Changing the input`                             | Build a new list or object.                                                                                                      |
-| `Reading .find() or .get() without a check`      | Use ?., ?? or if.                                                                                                                |
-| `.pop()`                                         | Read the last item with .at(-1), and take the rest with .slice(0, -1).                                                           |
-| `.shift()`                                       | Read the first item with .at(0), and take the rest with .slice(1).                                                               |
-| `.unshift()`                                     | Write [item, ...items].                                                                                                          |
-| `.splice()`                                      | Build the list you need with .slice() or .filter().                                                                              |
-| `.fill()`                                        | Build the list with .map().                                                                                                      |
-| `.localeCompare()`                               | Order with a.name < b.name ? -1 : a.name > b.name ? 1 : 0.                                                                       |
-| `.toLocaleString()`                              | Use fmt from "@samva/markup/fmt", such as fmt.number(value).                                                                     |
-| `.toLocaleDateString()`                          | Use fmt from "@samva/markup/fmt", such as fmt.date(value).                                                                       |
-| `.toFixed()`                                     | Use fmt from "@samva/markup/fmt", such as fmt.number(value, { minimumFractionDigits: 2 }).                                       |
-| `.toString()`                                    | Write String(value).                                                                                                             |
-| `.match()`                                       | Send the parts as fields of the input.                                                                                           |
-| `.reduceRight()`                                 | Write items.toReversed().reduce(…).                                                                                              |
-| `.findLast()`                                    | Write items.toReversed().find(…).                                                                                                |
-| `.findIndex()`                                   | Write for (const [index, item] of items.entries()).                                                                              |
-| `Date`                                           | A message is the same each time it is rendered. Send the date in the input and format it with fmt.date from "@samva/markup/fmt". |
-| `Intl`                                           | Use fmt from "@samva/markup/fmt".                                                                                                |
-| `fetch`                                          | Read what the message needs before the send, and put it in the input.                                                            |
-| `console`                                        | Remove it, and look at the prepared values in the preview.                                                                       |
-| `Number`                                         | Send a number in the input.                                                                                                      |
-| `parseInt`                                       | Send a number in the input.                                                                                                      |
-| `parseFloat`                                     | Send a number in the input.                                                                                                      |
-| `JSON`                                           | Read the fields the message shows.                                                                                               |
-| `Promise`                                        | Read what the message needs before the send, and put it in the input.                                                            |
-| `Symbol`                                         | Use text or a number.                                                                                                            |
-| `RegExp`                                         | Use .includes(), .startsWith() or .split() with text.                                                                            |
-| `globalThis`                                     | Read only the input.                                                                                                             |
-| `process`                                        | Read only the input.                                                                                                             |
-| `window`                                         | Read only the input.                                                                                                             |
+| Not supported                                      | Instead                                                                                                                          |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `while, do, for…in`                                | Write for…of, or a loop that counts.                                                                                             |
+| `switch`                                           | Write if and else if.                                                                                                            |
+| `try, throw`                                       | Check for the value with if, or use ??.                                                                                          |
+| `async, await`                                     | Read what the message needs before the send, and put it in the input.                                                            |
+| `class, this, var, a function that calls itself`   | Write const, let and a loop.                                                                                                     |
+| `/pattern/`                                        | Use .includes(), .startsWith(), .split() or .replace() with text.                                                                |
+| `== and != between two values`                     | Write === or !==.                                                                                                                |
+| `row[name] on an object`                           | Name the field, or make a Map.                                                                                                   |
+| `Changing the input`                               | Build a new list or object.                                                                                                      |
+| `Reading .find() or .get() without a check`        | Use ?., ?? or if.                                                                                                                |
+| `.keys(), .values() or .entries() as a list`       | Write [...map.values()].                                                                                                         |
+| `field === null, field === undefined on the input` | Write == null, which covers both.                                                                                                |
+| `.pop()`                                           | Read the last item with .at(-1), and take the rest with .slice(0, -1).                                                           |
+| `.shift()`                                         | Read the first item with .at(0), and take the rest with .slice(1).                                                               |
+| `.unshift()`                                       | Write [item, ...items].                                                                                                          |
+| `.splice()`                                        | Build the list you need with .slice() or .filter().                                                                              |
+| `.fill()`                                          | Build the list with .map().                                                                                                      |
+| `.localeCompare()`                                 | Order with a.name < b.name ? -1 : a.name > b.name ? 1 : 0.                                                                       |
+| `.toLocaleString()`                                | Use fmt from "@samva/markup/fmt", such as fmt.number(value).                                                                     |
+| `.toLocaleDateString()`                            | Use fmt from "@samva/markup/fmt", such as fmt.date(value).                                                                       |
+| `.toFixed()`                                       | Use fmt from "@samva/markup/fmt", such as fmt.number(value, { minimumFractionDigits: 2 }).                                       |
+| `.toString()`                                      | Write String(value).                                                                                                             |
+| `.match()`                                         | Send the parts as fields of the input.                                                                                           |
+| `.reduceRight()`                                   | Write items.toReversed().reduce(…).                                                                                              |
+| `.findLast()`                                      | Write items.toReversed().find(…).                                                                                                |
+| `.findIndex()`                                     | Write for (const [index, item] of items.entries()).                                                                              |
+| `Date`                                             | A message is the same each time it is rendered. Send the date in the input and format it with fmt.date from "@samva/markup/fmt". |
+| `Intl`                                             | Use fmt from "@samva/markup/fmt".                                                                                                |
+| `fetch`                                            | Read what the message needs before the send, and put it in the input.                                                            |
+| `console`                                          | Remove it, and look at the prepared values in the preview.                                                                       |
+| `Number`                                           | Send a number in the input.                                                                                                      |
+| `parseInt`                                         | Send a number in the input.                                                                                                      |
+| `parseFloat`                                       | Send a number in the input.                                                                                                      |
+| `JSON`                                             | Read the fields the message shows.                                                                                               |
+| `Promise`                                          | Read what the message needs before the send, and put it in the input.                                                            |
+| `Symbol`                                           | Use text or a number.                                                                                                            |
+| `RegExp`                                           | Use .includes(), .startsWith() or .split() with text.                                                                            |
+| `globalThis`                                       | Read only the input.                                                                                                             |
+| `process`                                          | Read only the input.                                                                                                             |
+| `window`                                           | Read only the input.                                                                                                             |
 
 One send stops with `prepare-limit` after 250,000 operations, 50,000 entries in what it builds,
-1,000,000 characters of text, or 128 operations inside one another.
+1,000,000 characters of text, or 128 operations inside one another. Searching, trimming and comparing long text or
+lists, and formatting, count as operations in proportion to what they read.
 
 ## WhatsApp entries
 

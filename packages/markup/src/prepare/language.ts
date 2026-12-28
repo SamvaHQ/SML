@@ -75,9 +75,6 @@ export const FRESH: ReadonlySet<string> = new Set([
   "concat",
   "toSorted",
   "toReversed",
-  "values",
-  "keys",
-  "entries",
   "from",
   "sort",
   "reverse",
@@ -146,14 +143,26 @@ export const SET_METHODS: readonly string[] = ["add", "has", "delete", "values"]
 
 /** The statements and expressions, each with what holds for it here. */
 export const PREPARE_FORMS: readonly (readonly [form: string, note: string])[] = [
-  ["const, let, =, +=, ++", "Destructuring takes defaults, and a list can take ...rest."],
+  [
+    "const, let, =, +=, ++",
+    "Destructuring takes defaults, which replace undefined and not null, and a list can take ...rest.",
+  ],
   ["if / else, ?:, &&, ||, !", "A field that may be missing is checked before it is used."],
-  ["for (const item of items)", "Over a list, a Map or a Set, with break and continue."],
+  [
+    "for (const item of items)",
+    "Over a list, a Map or a Set, or its keys(), values() or entries(), with break and continue.",
+  ],
   ["for (let i = 0; i < items.length; i++)", "The counter moves by a fixed step to a fixed end."],
-  ["===, !==, <, >, <=, >=, == null", "Text is ordered by code units, as JavaScript orders it."],
+  [
+    "===, !==, <, >, <=, >=, == null",
+    "Text is ordered by code units, as JavaScript orders it. A field of the input is compared with == null, which covers null and left out.",
+  ],
   ["+, -, *, /, %, `${value}`", "+ joins text or adds numbers, never one of each."],
   ["?., ??", "What is missing reads as undefined."],
-  ["{ ...row, name }, [...items, item]", "An object names its fields literally."],
+  [
+    "{ ...row, name }, [...items, item]",
+    "An object names its fields literally. A list can spread a Map, a Set, or its keys(), values() or entries().",
+  ],
   ["function name() {}, (item) => …", "A helper of the same file that does not call itself."],
   ["new Map(), new Set(), Map.groupBy(items, key), Array.from(items)", "In insertion order."],
   ["String(value), Boolean(value)", ""],
@@ -170,4 +179,6 @@ export const PREPARE_REFUSED: readonly (readonly [form: string, instead: string]
   ["row[name] on an object", "Name the field, or make a Map."],
   ["Changing the input", "Build a new list or object."],
   ["Reading .find() or .get() without a check", "Use ?., ?? or if."],
+  [".keys(), .values() or .entries() as a list", "Write [...map.values()]."],
+  ["field === null, field === undefined on the input", "Write == null, which covers both."],
 ];

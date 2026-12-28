@@ -24,6 +24,7 @@ import {
   type PrepareSpread,
   type PrepareStep,
   type PrepareValue,
+  type PrepareVisit,
 } from "./ir";
 import {
   ARITHMETIC,
@@ -47,13 +48,17 @@ import {
   fieldNames,
   fieldOf,
   inputsOf,
+  isCertain,
+  isUnproven,
   itemOf,
   join,
   mayBeAbsent,
   membersOf,
   NONE,
+  NULL,
   present,
   signature,
+  without,
   type Cell,
   type RecordPart,
   type ScalarType,
@@ -64,8 +69,10 @@ import {
   describeState,
   forget,
   holds,
+  isNot,
   learn,
   meet,
+  narrowed,
   variableKey,
   type State,
 } from "./state";
@@ -99,17 +106,44 @@ export interface LowerPrepareOptions {
   readonly strings?: unknown;
 }
 
+/** One read of the input by a preparation. */
+export interface PrepareRead extends InputRead {
+  /** A default stands in for the field when it is left out, and nothing does when it is `null`. */
+  readonly defaulted?: true;
+}
+
+/** One string, or group of strings, of the locale that a preparation reads. */
+export interface StringRead {
+  /** Its name under `strings`: `["reset", "tries"]`. */
+  readonly path: readonly string[];
+  readonly where: TraceSource;
+}
+
 export interface LoweredPreparation {
   readonly compiled: CompiledPreparation;
   /** What the function returns, as a message reads it. */
   readonly view: Shape;
-  readonly reads: readonly InputRead[];
+  readonly reads: readonly PrepareRead[];
+  readonly strings: readonly StringRead[];
   readonly findings: readonly PrepareFinding[];
 }
 
 interface Lowered {
   readonly ir: PrepareValue;
   readonly shape: Shape;
+}
+
+/** What `?.` gives when it finds nothing, for as long as the chain after it lasts. */
+interface Skip {
+  /** What it applies to can be missing without the input leaving it out. */
+  readonly absent: boolean;
+  /** The input fields the rest of the chain takes to be there. */
+  readonly assumed: ReadonlySet<string>;
+}
+
+/** A link of a `?.` chain: its shape is what it gives when nothing before it was missing. */
+interface Linked extends Lowered {
+  readonly skip?: Skip | undefined;
 }
 
 type Binding =
@@ -168,28 +202,53 @@ const describe = (shape: Shape): string => {
 
 type Kind = "list" | "set" | "map" | "record" | "text" | "number" | "boolean" | "unknown";
 
-/** Leave out the constants no step reads. */
-const withoutUnread = (steps: PrepareBlock): PrepareStep[] => {
+/** Visit every operation of a program. The JSON inside a literal is not one. */
+const eachOperation = (value: unknown, visit: (operation: object) => void): void => {
+  if (Array.isArray(value)) for (const item of value) eachOperation(item, visit);
+  else if (value instanceof Object) {
+    visit(value);
+    if (!("lit" in value)) for (const item of Object.values(value)) eachOperation(item, visit);
+  }
+};
+
+/** Leave out the names nothing reads, where giving one its value does nothing else. */
+const withoutUnread = (steps: PrepareBlock): PrepareBlock => {
   const read = new Set<string>();
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) for (const item of value) visit(item);
-    else if (value instanceof Object)
-      for (const [key, item] of Object.entries(value)) {
-        if (key === "lit") continue;
-        if ((key === "get" || key === "put") && typeof item === "string") read.add(item);
-        else visit(item);
-      }
+  eachOperation(steps, (operation) => {
+    if ("get" in operation) read.add(String(operation.get));
+  });
+  let left = 0;
+  const isUnread = (item: unknown): boolean =>
+    item instanceof Object &&
+    "let" in item &&
+    "value" in item &&
+    item.value instanceof Object &&
+    ("lit" in item.value || "get" in item.value) &&
+    !read.has(String(item.let));
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value))
+      return value.flatMap((item: unknown) => {
+        if (!isUnread(item)) return [visit(item)];
+        left += 1;
+        return [];
+      });
+    return value instanceof Object && !("lit" in value)
+      ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]))
+      : value;
   };
-  visit(steps);
-  return steps.filter(
-    (step) =>
-      !("let" in step && step.value instanceof Object && "lit" in step.value) || read.has(step.let),
-  );
+  // oxlint-disable-next-line samva/no-unsafe-type-assertion -- Every operation is copied as it is; only whole steps are left out.
+  const kept = visit(steps) as PrepareBlock;
+  // A name read only to name something else is itself unread once that is left out.
+  return left === 0 ? kept : withoutUnread(kept);
 };
 
 class PrepareLowerer {
   private findings: PrepareFinding[] = [];
-  private reads: InputRead[] = [];
+  private reads: PrepareRead[] = [];
+  /** The literals taken from the locale's strings, with which string each is. */
+  private readonly strings = new Map<object, StringRead>();
+  /** What a loop or a spread is written over, the only place for the `values()` of a collection. */
+  private readonly visited = new WeakSet<Node>();
   private readonly cells = new Map<string, Cell>();
   private readonly added = new Map<string, Map<string, Cell>>();
   private readonly heads = new Map<string, State | undefined>();
@@ -239,6 +298,7 @@ class PrepareLowerer {
     use: InputRead["use"],
     node: Node,
     needs?: readonly InputKind[],
+    defaulted = false,
   ): void {
     for (const item of membersOf(shape)) {
       if (item.kind !== "input" || item.path.length === 0) continue;
@@ -252,6 +312,7 @@ class PrepareLowerer {
         proven,
         use,
         ...(needs === undefined ? {} : { needs }),
+        ...(defaulted && isUnproven(item) ? { defaulted: true as const } : {}),
         where: this.at(node),
         callers: [],
       });
@@ -496,8 +557,18 @@ class PrepareLowerer {
         const [left, right] = [unwrap(child(node, "left")!), unwrap(child(node, "right")!)];
         const operator = text(node, "operator") ?? "";
         const target = this.isNothing(right) ? left : this.isNothing(left) ? right : undefined;
-        if (target !== undefined)
-          return operator.startsWith(truth ? "!=" : "==") ? value(target) : [];
+        if (target !== undefined) {
+          if (!operator.startsWith(truth ? "!=" : "==")) return [];
+          if (operator.length === 2) return value(target);
+          // `===` tells `null` and `undefined` apart, so ruling out one leaves the other.
+          const nothing = (target === left ? right : left).type === "NullLiteral";
+          const key = this.keyOf(target, scope);
+          return [
+            ...(key === undefined ? [] : [isNot(key, nothing ? "null" : "undefined")]),
+            // `a?.b` is `undefined` when `a` is missing, so one that is not has an `a`.
+            ...(nothing ? [] : value(target).filter((fact) => fact !== key)),
+          ];
+        }
         // Something equal to a literal, or ordered against one, is there.
         const literal = (item: Node) => /^(?:String|Numeric|Boolean)Literal$/.test(item.type);
         if (operator === (truth ? "===" : "!=="))
@@ -520,7 +591,7 @@ class PrepareLowerer {
             owner !== undefined &&
             key !== undefined
           )
-            return [`${owner}.get(${key})`];
+            return [`${owner}.has(${key})`];
         }
         return value(node);
       }
@@ -539,27 +610,9 @@ class PrepareLowerer {
   /** What is known about a value once the facts around it are applied. */
   private known(node: Node, scope: Scope, shape: Shape): Shape {
     const key = this.keyOf(node, scope);
-    if (key === undefined || this.state === undefined) return shape;
-    const { facts } = this.state;
-    const known = facts.has(key) ? present(shape) : shape;
-    const fields = [...facts].flatMap((fact) => {
-      const rest = fact.startsWith(`${key}.`) ? fact.slice(key.length + 1) : "";
-      return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(rest) ? [rest] : [];
-    });
-    if (fields.length === 0) return known;
-    return join(
-      ...membersOf(known).map((item) =>
-        item.kind === "input"
-          ? {
-              ...item,
-              proven: new Set([
-                ...item.proven,
-                ...fields.map((field) => [...item.path, field].join(".")),
-              ]),
-            }
-          : item,
-      ),
-    );
+    return key === undefined || this.state === undefined
+      ? shape
+      : narrowed(shape, key, this.state.facts);
   }
 
   // ── Blocks ────────────────────────────────────────────────────────────────
@@ -719,7 +772,9 @@ class PrepareLowerer {
       const value =
         init === undefined
           ? { ir: { absent: true } as const, shape: ABSENT }
-          : this.value(init, scope);
+          : pattern.type === "ArrayPattern"
+            ? this.gathered(init, scope)
+            : this.value(init, scope);
       const src = this.src(declarator);
       return this.bind(pattern, value, scope, node.kind === "const", init ?? pattern).map(
         (step) => ({ ...step, src }),
@@ -743,14 +798,20 @@ class PrepareLowerer {
         ];
       }
       case "AssignmentPattern": {
-        // A default replaces only a missing value, and `null` stays; the input spells both the same.
+        // A default replaces only `undefined`. The input is then held to leaving the field out, so
+        // a field that has a default is never `null`.
+        this.read(value.shape, "condition", from, undefined, true);
+        const before = this.state;
         const otherwise = this.value(child(pattern, "right")!, scope);
-        this.read(value.shape, "condition", from);
+        this.state = meet(before, this.state);
+        const given = membersOf(without(value.shape, "undefined")).map((item) =>
+          item.kind === "input" ? present(item) : item,
+        );
         return this.bind(
           child(pattern, "left")!,
           {
-            ir: { fallback: [value.ir, otherwise.ir] },
-            shape: join(this.orElse(value.shape), otherwise.shape),
+            ir: { default: [value.ir, otherwise.ir] },
+            shape: join(...given, otherwise.shape),
           },
           scope,
           constant,
@@ -861,7 +922,7 @@ class PrepareLowerer {
       return [];
     }
     const right = child(node, "right")!;
-    const list = this.value(right, scope);
+    const list = this.iterable(right, scope);
     const item = this.items(list, right);
     if (item === undefined) return [];
     const left = child(node, "left")!;
@@ -955,6 +1016,28 @@ class PrepareLowerer {
       },
       (loop, head) => [head, ...loop.stop],
     );
+  }
+
+  /**
+   * The value a loop, a spread or a `new Map` goes over. Only here can it be the `keys()`,
+   * `values()` or `entries()` of a collection, which give each item as it is when it is reached.
+   */
+  private iterable(written: Node, scope: Scope): Lowered {
+    this.visited.add(unwrap(written));
+    return this.value(written, scope);
+  }
+
+  /** The same, as a list of what it goes over. */
+  private gathered(node: Node, scope: Scope): Lowered {
+    const value = this.iterable(node, scope);
+    const kind = this.kindOf(value.shape);
+    if (!(value.ir instanceof Object && "visit" in value.ir) && kind !== "map" && kind !== "set")
+      return value;
+    const item = this.items(value, node);
+    return {
+      ir: { list: [{ spread: value.ir }] },
+      shape: this.listOf(node, item ?? NONE, "gathered"),
+    };
   }
 
   /** What a loop or a spread visits, once for each turn. */
@@ -1111,7 +1194,7 @@ class PrepareLowerer {
       case "BooleanLiteral":
         return { ir: node.value === true, shape: this.scalar("boolean", node) };
       case "NullLiteral":
-        return { ir: null, shape: ABSENT };
+        return { ir: null, shape: NULL };
       case "Identifier":
         return this.identifier(node, scope);
       case "TemplateLiteral":
@@ -1122,10 +1205,9 @@ class PrepareLowerer {
         return this.object(node, scope);
       case "MemberExpression":
       case "OptionalMemberExpression":
-        return this.access(node, scope);
       case "CallExpression":
       case "OptionalCallExpression":
-        return this.call(node, scope);
+        return this.unlinked(this.link(node, scope));
       case "NewExpression":
         return this.construct(node, scope);
       case "ConditionalExpression": {
@@ -1271,7 +1353,7 @@ class PrepareLowerer {
 
   private spread(node: Node, scope: Scope): readonly [PrepareSpread, Shape] {
     const argument = child(node, "argument")!;
-    const list = this.value(argument, scope);
+    const list = this.iterable(argument, scope);
     return [{ spread: list.ir }, this.items(list, argument) ?? NONE];
   }
 
@@ -1306,7 +1388,7 @@ class PrepareLowerer {
         const from = this.value(argument, scope);
         // Spreading nothing adds nothing, so a missing object is allowed.
         this.read(from.shape, "condition", argument);
-        const shape = present(from.shape);
+        const { shape } = from;
         const kind = this.kindOf(shape);
         if (kind !== "record" && kind !== "unknown" && kind !== "none")
           this.report(
@@ -1355,14 +1437,66 @@ class PrepareLowerer {
     this.read(value.shape, "value", node, ["object"]);
   }
 
-  private access(node: Node, scope: Scope): Lowered {
+  /** Read a field, an item or a call as a link of the chain it is in. */
+  private link(written: Node, scope: Scope): Linked {
+    const node = unwrap(written);
+    return /MemberExpression$/.test(node.type) ? this.access(node, scope) : this.call(node, scope);
+  }
+
+  /** What a whole chain gives. When a `?.` in it finds nothing, everything after it is skipped. */
+  private unlinked({ ir, shape, skip }: Linked): Lowered {
+    if (skip === undefined) return { ir, shape };
+    const members = membersOf(shape).map((item) =>
+      item.kind === "input"
+        ? {
+            ...item,
+            proven: new Set([...item.proven].filter((path) => !skip.assumed.has(path))),
+          }
+        : item,
+    );
+    // A field of the input says by its path that it can be left out.
+    const missing = skip.absent || members.some((item) => item.kind !== "input");
+    return { ir, shape: join(...members, ...(missing ? [ABSENT] : [])) };
+  }
+
+  /** The value a field or a method is read from, with what a `?.` before or at this point skips. */
+  private ownerOf(object: Node, at: Node, scope: Scope): Linked {
+    if (at.optional !== true)
+      return at.type.startsWith("Optional") &&
+        /(?:Member|Call)Expression$/.test(unwrap(object).type)
+        ? this.link(object, scope)
+        : this.value(object, scope);
+    const owner = this.value(object, scope);
+    this.read(owner.shape, "condition", object);
+    if (isCertain(owner.shape)) return owner;
+    const shape = present(owner.shape);
+    const proven = (of: Shape) =>
+      membersOf(of).flatMap((item) => (item.kind === "input" ? [...item.proven] : []));
+    const before = new Set(proven(owner.shape));
+    return {
+      ir: owner.ir,
+      shape,
+      skip: {
+        absent: mayBeAbsent(owner.shape),
+        assumed: new Set(proven(shape).filter((path) => !before.has(path))),
+      },
+    };
+  }
+
+  /** What is read from an owner, as a link of the same chain. */
+  private linked(node: Node, scope: Scope, { ir, shape }: Lowered, skip: Skip | undefined): Linked {
+    const known = this.known(node, scope, shape);
+    if (skip === undefined) return { ir, shape: known };
+    const key = this.keyOf(node, scope);
+    // A link proved present was not skipped.
+    const proved = key !== undefined && this.state?.facts.has(key) === true;
+    return { ir: skipping(ir), shape: known, skip: proved ? undefined : skip };
+  }
+
+  private access(node: Node, scope: Scope): Linked {
     const object = child(node, "object")!;
     const property = child(node, "property")!;
-    const owner = this.value(object, scope);
-    const optional = node.optional === true;
-    // Everything after `?.` is skipped with it.
-    const chained = !optional && this.inChain(object) && mayBeAbsent(owner.shape);
-    const held = { ...owner, shape: this.optionalOwner(owner, object, optional || chained) };
+    const held = this.ownerOf(object, node, scope);
     let result: Lowered;
     if (node.computed === true) {
       const literal = property.type === "StringLiteral" ? text(property, "value") : undefined;
@@ -1384,40 +1518,11 @@ class PrepareLowerer {
           ? this.measure(held, name, node, object)
           : this.member(held, name, node, true);
     }
-    const missing = (optional || chained) && mayBeAbsent(owner.shape);
-    const input = optional && this.isInput(owner.shape);
-    return {
-      ir: optional || chained ? skipping(result.ir) : result.ir,
-      shape: this.known(
-        node,
-        scope,
-        missing || (input && !this.isInput(result.shape))
-          ? join(result.shape, ABSENT)
-          : result.shape,
-      ),
-    };
-  }
-
-  private inChain(node: Node): boolean {
-    const at = unwrap(node);
-    return (
-      (at.type === "OptionalMemberExpression" || at.type === "OptionalCallExpression") &&
-      (at.optional === true ||
-        this.inChain(
-          child(at, "object") ?? child(child(at, "callee")!, "object") ?? (at.argument as Node),
-        ))
-    );
+    return this.linked(node, scope, result, held.skip);
   }
 
   private isInput(shape: Shape): boolean {
     return membersOf(shape).some((item) => item.kind === "input");
-  }
-
-  /** The owner of a field or a method, once `?.` or the check before it is accounted for. */
-  private optionalOwner(owner: Lowered, node: Node, optional: boolean): Shape {
-    if (!optional) return owner.shape;
-    this.read(owner.shape, "condition", node);
-    return present(owner.shape);
   }
 
   /** Read `value.name`. `owned` says the owner still has to be checked. */
@@ -1431,8 +1536,13 @@ class PrepareLowerer {
       return this.refuse(node, `\`${name}\` is not a field of data.`, "Read another field.");
     const found = fieldOf(shape, name);
     // A field of a value known now is written out, so only the strings a message uses travel with it.
-    if (found?.kind === "constant" && owner.shape.kind === "constant")
-      return { ir: { lit: found.value }, shape: found };
+    if (found?.kind === "constant" && owner.shape.kind === "constant") {
+      const literal = { lit: found.value };
+      const [table, ...path] = found.path;
+      const where = this.at(child(node, "property") ?? child(node, "key") ?? node);
+      if (table === "strings") this.strings.set(literal, { path, where });
+      return { ir: literal, shape: found };
+    }
     if (found !== undefined) return { ir, shape: found };
     const near = didYouMean(name, fieldNames(shape));
     const kind = this.kindOf(shape);
@@ -1537,7 +1647,11 @@ class PrepareLowerer {
       const value = this.value(argument, scope);
       this.need(value, argument, ["number"], "a number");
       return {
-        ir: typeof value.ir === "number" ? -value.ir : { op: "-", args: [0, value.ir] },
+        // JSON has no -0, and 0 - x is 0 where -x is -0.
+        ir:
+          typeof value.ir === "number" && value.ir !== 0
+            ? -value.ir
+            : { op: "*", args: [-1, value.ir] },
         shape: this.scalar("number", node, value.shape),
       };
     }
@@ -1585,17 +1699,25 @@ class PrepareLowerer {
       };
     }
     const nothing = [left, right].map((item) => this.isNothing(unwrap(item)));
+    const [isLeft] = nothing;
     const equal = operator.startsWith("=");
     if (["==", "!=", "===", "!=="].includes(operator) && nothing.includes(true)) {
-      const target = nothing[0] === true ? right : left;
+      const target = isLeft === true ? right : left;
       const value = this.value(target, scope);
       this.read(value.shape, "condition", target);
-      if (operator.length === 3 && this.isInput(value.shape))
-        return this.refuse(
-          node,
-          "A field of the input can be null or left out, and this tells them apart.",
-          `Write ${equal ? "==" : "!="} null, which covers both.`,
-        );
+      if (operator.length === 3) {
+        if (membersOf(value.shape).some(isUnproven))
+          return this.refuse(
+            node,
+            "A field of the input can be null or left out, and this tells them apart.",
+            `Write ${equal ? "==" : "!="} null, which covers both.`,
+          );
+        const other = this.value(isLeft === true ? left : right, scope);
+        return {
+          ir: { cmp: equal ? "is" : "isNot", args: [value.ir, other.ir] },
+          shape: this.scalar("boolean", node, value.shape),
+        };
+      }
       const missing: PrepareValue = { missing: value.ir };
       return {
         ir: equal ? missing : { not: missing },
@@ -1642,7 +1764,7 @@ class PrepareLowerer {
     return nodes.map((node) => ({ ...this.value(node, scope), node }));
   }
 
-  private call(node: Node, scope: Scope): Lowered {
+  private call(node: Node, scope: Scope): Linked {
     const callee = unwrap(child(node, "callee")!);
     const written = children(node, "arguments");
     if (callee.type === "Identifier") {
@@ -1755,7 +1877,7 @@ class PrepareLowerer {
       };
     }
     if (owner === "Array" && method === "from" && written.length === 1) {
-      const list = this.value(written[0]!, scope);
+      const list = this.iterable(written[0]!, scope);
       const item = this.items(list, written[0]!);
       return { ir: { list: [{ spread: list.ir }] }, shape: this.listOf(node, item ?? NONE) };
     }
@@ -1781,7 +1903,7 @@ class PrepareLowerer {
         `\`new ${name}\` is not supported.`,
         GLOBALS[name] ?? "Use a list, an object, a Map or a Set.",
       );
-    const from = argument === undefined ? undefined : this.value(argument, scope);
+    const from = argument === undefined ? undefined : this.gathered(argument, scope);
     const item = from === undefined ? undefined : this.items(from, argument!);
     const call = name === "Map" ? "map" : "unique";
     const ir: PrepareValue = { call, args: from === undefined ? [] : [from.ir] };
@@ -1969,21 +2091,28 @@ class PrepareLowerer {
     name: string,
     written: readonly Node[],
     scope: Scope,
-  ): Lowered {
+  ): Linked {
     const object = child(callee, "object")!;
-    const source = this.value(object, scope);
-    const optional = callee.optional === true || node.optional === true;
-    const chained = !optional && this.inChain(object) && mayBeAbsent(source.shape);
-    const skips = optional || chained;
-    if (!skips && this.absent(source.shape, object, `a value with \`${name}\``))
+    const owner = this.ownerOf(object, callee, scope);
+    if (this.absent(owner.shape, object, `a value with \`${name}\``))
       return { ir: { absent: true }, shape: NONE };
-    const owner = { ...source, shape: this.optionalOwner(source, object, skips) };
     const result = this.apply(node, object, owner, name, written, scope);
-    const missing = skips && (mayBeAbsent(source.shape) || this.isInput(source.shape));
-    return {
-      ir: skips ? skipping(result.ir) : result.ir,
-      shape: this.known(node, scope, missing ? join(result.shape, ABSENT) : result.shape),
-    };
+    return this.linked(node, scope, result, owner.skip);
+  }
+
+  /** `keys()`, `values()` or `entries()`, which go over a collection and are no list of it. */
+  private visit(node: Node, owner: Lowered, name: PrepareVisit, item: Shape): Lowered {
+    if (!this.visited.has(node)) {
+      const written = this.spelled(node);
+      return this.refuse(
+        node,
+        `\`.${name}()\` is what a loop goes over, and it is no list.`,
+        written.endsWith("…")
+          ? `Spread it into a list, such as [...map.${name}()].`
+          : `Write [...${written}].`,
+      );
+    }
+    return { ir: { visit: name, of: owner.ir }, shape: this.listOf(node, item) };
   }
 
   private apply(
@@ -2058,15 +2187,22 @@ class PrepareLowerer {
     if (key !== undefined && ["get", "has", "set", "delete"].includes(name))
       this.read(key.shape, "value", key.node);
     switch (name) {
-      case "get":
-        return key === undefined
-          ? this.refuse(node, "`.get()` needs a key.", "Write groups.get(key).")
-          : call(join(values, ABSENT));
+      case "get": {
+        if (key === undefined)
+          return this.refuse(node, "`.get()` needs a key.", "Write groups.get(key).");
+        const target = this.keyOf(child(unwrap(child(node, "callee")!), "object")!, scope);
+        const at = this.keyOf(key.node, scope);
+        const has =
+          target !== undefined &&
+          at !== undefined &&
+          this.state?.facts.has(`${target}.has(${at})`) === true;
+        return call(has ? values : join(values, ABSENT));
+      }
       case "has":
         return call(this.scalar("boolean", node));
       case "delete":
         if (maps.some((item) => this.isShared(item.key.id, node))) return call(NONE);
-        if (this.state !== undefined) this.state = forget(this.state, ".get(");
+        if (this.state !== undefined) this.state = forget(forget(this.state, ".get("), ".has(");
         return call(this.scalar("boolean", node));
       case "set": {
         if (key === undefined || value === undefined)
@@ -2082,19 +2218,21 @@ class PrepareLowerer {
         }
         const target = this.keyOf(child(unwrap(child(node, "callee")!), "object")!, scope);
         const at = this.keyOf(key.node, scope);
-        if (this.state !== undefined) {
-          if (mayBeAbsent(value.shape)) this.state = forget(this.state, ".get(");
-          else if (target !== undefined && at !== undefined)
-            this.state = learn(this.state, [`${target}.get(${at})`]);
-        }
+        const certain = isCertain(value.shape);
+        if (this.state !== undefined && !certain) this.state = forget(this.state, ".get(");
+        if (target !== undefined && at !== undefined)
+          this.state = learn(this.state, [
+            `${target}.has(${at})`,
+            ...(certain ? [`${target}.get(${at})`] : []),
+          ]);
         return call(owner.shape);
       }
       case "keys":
-        return call(this.listOf(node, keys));
+        return this.visit(node, owner, name, keys);
       case "values":
-        return call(this.listOf(node, values));
+        return this.visit(node, owner, name, values);
       case "entries":
-        return call(this.listOf(node, join(...maps.map((item) => item.entry))));
+        return this.visit(node, owner, name, join(...maps.map((item) => item.entry)));
       default:
         return this.unsupported(
           node,
@@ -2122,7 +2260,7 @@ class PrepareLowerer {
       shape: result,
     });
     if (name === "values" || name === "keys")
-      return call(this.listOf(node, join(...sets.map((item) => item.cell.shape))));
+      return this.visit(node, owner, name, join(...sets.map((item) => item.cell.shape)));
     if (value === undefined || !["add", "has", "delete"].includes(name))
       return this.unsupported(node, name, "a Set", SET_METHODS);
     this.read(value.shape, "value", value.node);
@@ -2243,18 +2381,19 @@ class PrepareLowerer {
       case "includes":
       case "indexOf":
         this.read(item, "value", object);
-        for (const arg of args) this.read(arg.shape, "value", arg.node);
+        if (args[0] !== undefined) this.read(args[0].shape, "value", args[0].node);
+        for (const arg of args.slice(1)) this.need(arg, arg.node, ["number"], "a position");
         return call(number(name === "includes" ? "boolean" : "number"), irs);
       case "join":
         this.need({ ir: null, shape: item }, object, ["string", "number"], "a list of text");
         for (const arg of args) this.need(arg, arg.node, ["string"], "text");
         return call(this.scalar("text", node, item), irs);
       case "entries":
-        return call(this.listOf(node, this.tuple(node, [this.scalar("number", node), item])), []);
+        return this.visit(node, owner, name, this.tuple(node, [this.scalar("number", node), item]));
       case "values":
-        return call(this.listOf(node, item), []);
+        return this.visit(node, owner, name, item);
       case "keys":
-        return call(this.listOf(node, this.scalar("number", node)), []);
+        return this.visit(node, owner, name, this.scalar("number", node));
       default:
         return this.unsupported(node, name, "a list", LIST_METHODS);
     }
@@ -2326,7 +2465,7 @@ class PrepareLowerer {
         return { ir, shape: this.scalar("boolean", node, this.contents(owner.shape)) };
       }
       case "forEach":
-        return { ir: each("map", [item, position]).ir, shape: ABSENT };
+        return { ir: each("forEach", [item, position]).ir, shape: ABSENT };
       case "toSorted": {
         const { ir, lambda } = each("sort", [item, item]);
         const result = { ir: null, shape: lambda.shape };
@@ -2357,31 +2496,15 @@ class PrepareLowerer {
   ): Shape {
     const row = lambda.as[0];
     if (row === undefined) return item;
-    const key = variableKey(row);
-    const known = lambda.keeps.includes(key) ? present(item) : item;
-    const fields = lambda.keeps.flatMap((fact) =>
-      fact.startsWith(`${key}.`) && !/[([]/.test(fact) ? [fact.slice(key.length + 1)] : [],
-    );
-    return join(
-      ...membersOf(known).map((shape) =>
-        shape.kind === "input"
-          ? {
-              ...shape,
-              proven: new Set([
-                ...shape.proven,
-                ...fields.map((field) => [...shape.path, field].join(".")),
-              ]),
-            }
-          : shape,
-      ),
-    );
+    return narrowed(item, variableKey(row), new Set(lambda.keeps));
   }
 
   // ── The file ──────────────────────────────────────────────────────────────
 
-  private pass(): { readonly steps: PrepareStep[]; readonly view: Shape } {
+  private pass(): { readonly steps: PrepareBlock; readonly view: Shape } {
     this.findings = [];
     this.reads = [];
+    this.strings.clear();
     this.changed = false;
     this.expanded = 0;
     this.calls = [];
@@ -2480,7 +2603,21 @@ class PrepareLowerer {
       ...(this.options.locale === undefined ? {} : { locale: this.options.locale }),
       ...(this.options.strings === undefined ? {} : { strings: this.options.strings }),
     };
-    return { ir: { lit: value }, shape: { kind: "constant", value } };
+    const literal = { lit: value };
+    // Read whole, the settings read every string.
+    if (this.options.strings !== undefined)
+      this.strings.set(literal, { path: [], where: this.at(this.program.program) });
+    return { ir: literal, shape: { kind: "constant", value, path: [] } };
+  }
+
+  /** The strings that travel with the program, which are the ones it reads. */
+  private stringsIn(steps: PrepareBlock): readonly StringRead[] {
+    const found = new Map<string, StringRead>();
+    eachOperation(steps, (operation) => {
+      const read = this.strings.get(operation);
+      if (read !== undefined) found.set(`${read.where.start}:${read.path.join(".")}`, read);
+    });
+    return [...found.values()];
   }
 
   private import(node: Node, file: Scope): void {
@@ -2526,7 +2663,13 @@ class PrepareLowerer {
           "A loop reaches a deeper field of the input on every turn, so its fields cannot be listed.",
           "Read a fixed number of levels.",
         );
-      return { compiled: { steps }, view, reads: this.reads, findings: this.findings };
+      return {
+        compiled: { steps },
+        view,
+        reads: this.reads,
+        strings: this.stringsIn(steps),
+        findings: this.findings,
+      };
     }
   }
 }
@@ -2534,7 +2677,7 @@ class PrepareLowerer {
 /** The same operation, which gives nothing when the value it applies to is missing. */
 const skipping = (ir: PrepareValue): PrepareValue =>
   // oxlint-disable-next-line samva/no-unsafe-type-assertion -- Only a field, an item or a call is reached through `?.`.
-  ir instanceof Object ? ({ ...ir, optional: true } as PrepareValue) : ir;
+  ir instanceof Object && !("lit" in ir) ? ({ ...ir, optional: true } as PrepareValue) : ir;
 
 /** Compile a `prepare.js`. Every reason it cannot be compiled is a finding in its own file. */
 export const lowerPreparation = (options: LowerPrepareOptions): LoweredPreparation => {
@@ -2552,6 +2695,7 @@ export const lowerPreparation = (options: LowerPrepareOptions): LoweredPreparati
       compiled: { steps: [] },
       view: NONE,
       reads: [],
+      strings: [],
       findings: [
         {
           where: {

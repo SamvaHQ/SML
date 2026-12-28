@@ -377,19 +377,27 @@ export function prepare({ order }) {
 }
 ```
 
-A message reads the result as `view`: `data-each="group in view.shipments"`. The function is ordinary
-synchronous JavaScript, and it is never run. The compiler reads it and writes the same work as data
-operations into the compiled template, which `render` carries out within fixed limits. What it cannot
-translate is an error at that place. `reference.md`, under "prepare.js", lists every supported form
-and what to write instead of the others. A row keeps its identity: `row.input` of a selection in
-`previewEmail` names the input row it came from, wherever the preparation moved it.
+A message reads the result as `view`: `data-each="group in view.shipments"`. The function is
+ordinary synchronous JavaScript, and it is never run. The compiler reads it and writes the same work
+as data operations into the compiled template, which `render` carries out within fixed limits. What
+it cannot translate is an error at that place. `reference.md`, under "prepare.js", lists every
+supported form and what to write instead of the others. A row made from one input row keeps its
+identity: `row.input` of a selection in `previewEmail` names that row, wherever the preparation
+moved it. A group, a total or a row made from several has none.
+
+`.keys()`, `.values()` and `.entries()` are for a loop or a spread; write `[...map.values()]` for a
+list. A default such as `{ note = "none" }` stands in for a field left out, not for null; `??`
+covers both.
 
 ### schema.json
 
 `schema.json` beside the entries states the input instead of the examples. It is JSON Schema 2020-12
-in the keywords listed under "Explicit template inputs", with `$ref` to its own `$defs` or to another
-JSON file of the project. A message that reads an undeclared field is an error. Each channel's schema
-is the part that channel reads, so a field only the email shows is not asked of an SMS.
+in the keywords listed under "Explicit template inputs", with `$ref` to its own `$defs` or to
+another JSON file of the project. A message that reads an undeclared field is an error. Each
+channel's schema is the part that channel reads, so a field only the email shows is not asked of an
+SMS. A union or condition keeps what it says of the fields that channel reads, so a channel never
+refuses an input the whole schema allows because of a field it does not read. A `$ref` may recurse
+through a field or `items`, not to itself for the same value.
 
 `inputTypes` prints TypeScript types for the inputs. `entryContract` records what a send must hold, what
 fills each WhatsApp placeholder and what Meta reviews; `compareContracts` reports what changed between
@@ -414,12 +422,13 @@ language is in the one whose file says `"default": true`. Strings that entries s
 }
 ```
 
-`{{ strings.reset.title }}` reads one in an entry or a component. `prepare` gets them as
-`(input, { strings })`, and picks a plural with `fmt.plural(count, strings.items)`. Without a
-`fallback`, a missing string is an error; with one, it reads in that language and warns. In WhatsApp a
-missing string is always an error, because Meta approves each language on its own. `mark.ar.png` takes
-the place of `mark.png` in Arabic. `selectHtmlEntry` finds the entry to send for a language by these
-rules, and gives none rather than guess: `hi-IN` does not find `hi`.
+`{{ strings.reset.title }}` reads one in an entry or a component. `prepare` gets them as `(input, {
+strings })`, and picks a plural with `fmt.plural(count, strings.items)`. Without a `fallback`, a
+missing string is an error; with one, it reads in that language and warns. In WhatsApp a missing
+string is always an error, because Meta approves each language on its own. `mark.ar.png` takes the
+place of `mark.png` in Arabic. `selectHtmlEntry` finds the entry to send for a language by these
+rules, and gives none rather than guess: `hi-IN` does not find `hi`. The file is named by its
+language tag, with a hyphen: `en-US.json`.
 
 ### WhatsApp
 
