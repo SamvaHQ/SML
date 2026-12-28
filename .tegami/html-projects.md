@@ -24,6 +24,7 @@ across processes, so two edits read from the same revision cannot both be writte
 exports `readHtmlEntry` and `checkInput`.
 
 Editor hosts: `contractVersion` is `2026-12-28.1`. An email, SMS or WhatsApp document can carry
-`origin.kind: "html"`, and `selections` of a repeated element can carry `row.key`, which the editor
+`origin.kind: "html"`, an email one can carry the `components` it uses so visual edits are checked
+against them, and `selections` of a repeated element can carry `row.key`, which the editor
 follows when the input is reordered. Clicking a message selects an element in Safari as it does
 elsewhere, and a link in it is not followed.

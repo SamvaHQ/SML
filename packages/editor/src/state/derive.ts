@@ -1,6 +1,6 @@
 import type { DocumentChange, EditorDocument, EmailRender } from "@samva/editor/host";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
-import type { EmailElementSelection } from "@samva/markup/edit";
+import type { EmailElementSelection, ProfileGuard } from "@samva/markup/edit";
 
 import { emailOutline, type EmailOutline } from "../chrome/email-outline";
 import { DOCUMENT_SELECTION, type CheckItem, type EditorSelection } from "./types";
@@ -140,6 +140,12 @@ export const withAuthoredSource = (
     ? { ...document, origin: { ...document.origin, authoredSource } }
     : { ...document, origin: { ...document.origin, authoredSource } };
 
+/** What an edit of the open entry is checked against. */
+export const entryGuard = (document: EditorDocument): ProfileGuard => ({
+  entry: document.origin.file,
+  files: document.channel === "email" ? document.components : undefined,
+});
+
 /** Apply the host's build, preserving any newer unsaved source over an earlier acknowledgment. */
 export const withDocumentChange = (
   document: EditorDocument,
@@ -165,7 +171,9 @@ export const withDocumentChange = (
     preview: change.preview,
     render: change.render,
     diagnostics: change.diagnostics,
-    ...(change.channel === "email" ? { incompatibilities: change.incompatibilities } : {}),
+    ...(change.channel === "email"
+      ? { incompatibilities: change.incompatibilities, components: change.components }
+      : {}),
   } as EditorDocument;
 };
 

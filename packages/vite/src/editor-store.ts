@@ -18,7 +18,7 @@ import { isObject } from "./internal/guards";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import { isWithin, projectPath, templateDirectories } from "./layout";
 import { compileBase, restoreBase } from "./local-assets";
-import { loadProject, type LoadedProject, type ProjectOptions } from "./project";
+import { loadProject, type LoadedProject, type ProjectFiles, type ProjectOptions } from "./project";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
 // or HTML file compiled to IR without running it; the store exposes canonical authored
@@ -97,6 +97,8 @@ interface EditorEmailContent {
   readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
   /** Target-client findings across the declared fixtures. */
   readonly incompatibilities: ReadonlyArray<EmailDiagnostic>;
+  /** The component files an HTML message reads, which an edit of a call is checked against. */
+  readonly components?: Readonly<Record<string, string>> | undefined;
 }
 
 /** One render of an SMS or WhatsApp channel for the viewed fixture. */
@@ -263,11 +265,28 @@ interface Built {
   readonly identity: string;
 }
 
+const COMPONENT_FILE = /^components\/[^/]+\.html$/;
+
+/** The sources of the components an HTML message reads, and of no other file. */
+const componentsOf = (
+  entry: CompiledEntry,
+  files: ProjectFiles,
+): Readonly<Record<string, string>> | undefined =>
+  entry.trace === undefined
+    ? undefined
+    : Object.fromEntries(
+        entry.trace.files.flatMap((path) => {
+          const source = files[path];
+          return COMPONENT_FILE.test(path) && typeof source === "string" ? [[path, source]] : [];
+        }),
+      );
+
 /** Everything one channel of one entry shows, computed once per compile. */
 const buildChannel = (
   entry: CompiledEntry,
   channel: TemplateChannel,
   assetBase: string | undefined,
+  files: ProjectFiles,
 ): Built => {
   const fixtures = Object.keys(entry.fixtures);
   if (channel === "email") {
@@ -279,6 +298,7 @@ const buildChannel = (
       ...delivered.flatMap((result) => result.diagnostics),
     ];
     const incompatibilities = emailCompatibility(entry, delivered);
+    const components = componentsOf(entry, files);
     return {
       identity: JSON.stringify({
         diagnostics,
@@ -301,6 +321,7 @@ const buildChannel = (
           render: fixture === null ? null : previewRender(entry, fixture, revision, assetBase),
           diagnostics,
           incompatibilities,
+          ...(components === undefined ? {} : { components }),
         };
       },
     };
@@ -414,8 +435,9 @@ export class EditorFileStore {
     authoredSource: string,
     id: string,
     fixture: string | undefined,
+    files: ProjectFiles,
   ): CachedDocument {
-    const built = buildChannel(entry, channel, this.options.assetBase);
+    const built = buildChannel(entry, channel, this.options.assetBase, files);
     // An HTML compile already names the exact files behind it, and a check or a build of the same
     // files names them the same way.
     const rev = entry.trace?.revision ?? hashSource(authoredSource + built.identity);
@@ -472,7 +494,7 @@ export class EditorFileStore {
         const id = documentId(compiled.entryPath, channel);
         this.entries.set(
           id,
-          this.build(compiled, channel, authoredSource, id, this.fixtures.get(id)),
+          this.build(compiled, channel, authoredSource, id, this.fixtures.get(id), project.files),
         );
       }
     }
@@ -682,6 +704,7 @@ export class EditorFileStore {
         entry.authoredSource,
         id,
         fixture,
+        this.project?.files ?? {},
       );
       this.fixtures.set(id, fixture);
       this.entries.set(id, next);

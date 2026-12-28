@@ -56,6 +56,7 @@ type ServerContent =
       | "render"
       | "diagnostics"
       | "incompatibilities"
+      | "components"
     >
   | Pick<
       SmsDocumentChange,

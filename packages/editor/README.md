@@ -321,7 +321,10 @@ replacement, undo/redo, and prose span edits use the same revision-fenced writer
 file. A Markdown host needs no `lifecycle` capability for prose edits; foreign Markdown spans in
 a TSX document still use `lifecycle.inspect` and `updateFile`, and so do the component files of an
 HTML document. An element an HTML component renders opens for editing where the open file uses the
-component, when that place has something to change. Fixture data is edited only for TSX, and a
+component, when that place has something to change. `components` on an email document and its
+changes holds the sources of the component files the message uses, by project-relative path. They
+say which props and content each call takes, so a visual edit is checked against them; without a
+component's file, an edit that depends on it is refused and left to Source. Fixture data is edited only for TSX, and a
 Markdown document has no structural, expression or class-name transforms. Layout spans in a Markdown document are
 read-only here. `render(entry, fixture, target)` receives the open issue path, and the host renders
 it against the declared layout.

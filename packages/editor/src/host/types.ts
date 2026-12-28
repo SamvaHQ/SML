@@ -175,6 +175,12 @@ interface EmailContent extends ChannelContent<EmailRender> {
   readonly channel: "email";
   /** Target-client findings across the declared fixtures. */
   readonly incompatibilities: ReadonlyArray<EmailDiagnostic>;
+  /**
+   * The component files an HTML message uses at this build, by project-relative path. They say what
+   * each component accepts, so an edit of a call is checked against them; without them, an edit
+   * that depends on one is refused and left to Source.
+   */
+  readonly components?: Readonly<Record<string, string>> | undefined;
 }
 
 /**

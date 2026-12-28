@@ -13,7 +13,7 @@ import { WHATSAPP_CATEGORIES } from "../channel-specs";
 import { buildLineMap } from "../diagnostic-model";
 import type { SourceElement, SourceProperty, SourceRange, SourceReplacement } from "../source-edit";
 import type { JsxSourceLocation } from "../source-locations";
-import { METADATA_TAGS } from "./lower";
+import { METADATA_TAGS, STRUCTURAL } from "./lower";
 import {
   literalOf,
   parseHtml,
@@ -106,6 +106,48 @@ const attributeProperty = (attribute: HtmlAttribute): SourceProperty | undefined
 const blankText = (node: HtmlNode): boolean =>
   node.kind === "text" &&
   node.parts.every((part) => part.kind === "text" && part.text.trim() === "");
+
+/** The component calls in a file, each as its tag, the props it passes and whether it holds content. */
+const callsIn = (
+  nodes: readonly HtmlNode[],
+): readonly { tag: string; props: string; filled: boolean }[] =>
+  nodes.flatMap((node) => {
+    if (node.kind !== "element") return [];
+    const inside = callsIn(node.children);
+    if (!node.tag.includes("-") || node.tag.startsWith("wa-")) return inside;
+    const props = node.attributes
+      .map(({ name }) => name.replace(/^data-bind-/, ""))
+      .filter((name) => !STRUCTURAL.has(name))
+      .toSorted()
+      .join(" ");
+    return [{ tag: node.tag, props, filled: !node.children.every(blankText) }, ...inside];
+  });
+
+/**
+ * Why an edit cannot be judged without a component's file: it passes a prop, or puts content, that
+ * no call of the component in this file does yet. The file decides which props and whether content
+ * a component takes, so an edit that only it could vouch for is refused.
+ */
+export const unseenUse = (
+  before: string,
+  after: string,
+  file: string,
+  files: Readonly<Record<string, string>>,
+): string | undefined => {
+  if (!file.endsWith(".html")) return undefined;
+  const known = callsIn(parseHtml(file, before).children);
+  const path = (tag: string) => `components/${tag}.html`;
+  const found = callsIn(parseHtml(file, after).children).find(({ tag, props, filled }) => {
+    if (Object.hasOwn(files, path(tag))) return false;
+    const same = known.filter((call) => call.tag === tag);
+    return (
+      !same.some((call) => call.props === props) || (filled && !same.some((call) => call.filled))
+    );
+  });
+  return found === undefined
+    ? undefined
+    : `What <${found.tag}> accepts is written in ${path(found.tag)}, which is not at hand here, so this change to it cannot be checked. Make it in Source.`;
+};
 
 /**
  * The text an element holds itself: `children` when that is all it holds, and otherwise one

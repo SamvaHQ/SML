@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
+import { entryGuard } from "../state/derive";
 import { pendingDesignEdit } from "../state/store";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
@@ -295,7 +296,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
         file: origin.fileName,
         files: { ...(project.status === "ready" ? project.files : {}), [entryFile]: entrySource },
       }
-    : { entry: entryFile };
+    : entryGuard(doc);
   // The render on screen shows the source the editor holds, so its origins point into it.
   const current = pending === null && revision === doc.rev;
   // This element's own last edit is still on its way: its start has not moved, so further edits
@@ -654,9 +655,11 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                             edits === null ? null : check(edits, "Move block", false),
                           );
                           setStructureError(
-                            edits === null
-                              ? "This destination cannot accept the selected block. Choose another source container or use Source."
-                              : null,
+                            edits !== null
+                              ? null
+                              : location !== undefined && location.fileName !== entryFile
+                                ? `This destination is written in ${location.fileName}, not in this message. Choose a container the message writes itself, or use Source.`
+                                : "This destination cannot accept the selected block. Choose another source container or use Source.",
                           );
                         }}
                       >

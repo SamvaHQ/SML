@@ -411,6 +411,67 @@ describe("applySourceReplacements on HTML", () => {
   });
 });
 
+describe("an edit inside a component's call", () => {
+  const HEADING = "components/shop-heading.html";
+  const PANEL = "components/shop-panel.html";
+  const source = [
+    "<title>Welcome</title>",
+    '<shop-heading copy="Welcome"></shop-heading>',
+    "<shop-panel><p>Inside</p></shop-panel>",
+    "<div><p>Outside</p></div>",
+    "",
+  ].join("\n");
+  const COMPONENTS = {
+    [HEADING]: "<h1>{{ props.copy }}</h1>\n",
+    [PANEL]: "<section><slot></slot></section>\n",
+  };
+  const guards = {
+    "with the components at hand": COMPONENTS,
+    "without them": undefined,
+  };
+  const insertInto = (markup: string, tsx = "<p>New</p>") =>
+    structuralReplacements(source, elementAt(source, markup), { kind: "insert", tsx })!;
+  const moveInto = (markup: string) =>
+    structuralReplacements(source, elementAt(source, "<p>Outside</p>"), {
+      kind: "move",
+      destination: elementAt(source, markup),
+    })!;
+  const apply = (edits: readonly SourceReplacement[], files?: Readonly<Record<string, string>>) =>
+    applySourceReplacements(source, edits, { profile: { entry: ENTRY, files } });
+
+  for (const [name, files] of Object.entries(guards)) {
+    it(`${name}, puts no content where the component takes none`, () => {
+      for (const edits of [insertInto("<shop-heading"), moveInto("<shop-heading")]) {
+        const result = apply(edits, files);
+        expect(result).toMatchObject({ ok: false });
+        expect(!result.ok && result.reason).toContain("shop-heading");
+      }
+    });
+
+    it(`${name}, still fills a slot and an ordinary element, and changes a label`, () => {
+      const label = fieldOf(elementAt(source, "<shop-heading"), "copy");
+      for (const [edits, expected] of [
+        [insertInto("<shop-panel>"), "<p>Inside</p><p>New</p></shop-panel>"],
+        [moveInto("<shop-panel>"), "<p>Inside</p><p>Outside</p></shop-panel>"],
+        [insertInto("<div>"), "<p>Outside</p><p>New</p></div>"],
+        [[literalReplacement(source, label, "Hello")!], '<shop-heading copy="Hello">'],
+      ] as const) {
+        const result = apply(edits, files);
+        expect(result.ok && result.source).toContain(expected);
+      }
+    });
+  }
+
+  it("names the file that would settle a call it cannot check", () => {
+    const missing = insertInto("<div>", "<shop-badge></shop-badge>");
+    const result = apply(missing, COMPONENTS);
+    expect(!result.ok && result.reason).toContain("components/shop-badge.html");
+    const badge = { "components/shop-badge.html": "<b>New</b>\n" };
+    expect(apply(missing, { ...COMPONENTS, ...badge }).ok).toBe(true);
+    expect(apply(insertInto("<div>", "<shop-heading></shop-heading>")).ok).toBe(false);
+  });
+});
+
 describe("a file whose markup is damaged", () => {
   const DAMAGED = [
     '<title>T</title>\n<p>x</p>\n<p class="a>Lost</p>\n',

@@ -8,6 +8,7 @@ import {
   damageIn,
   inspectHtmlElement,
   isMarkupFile,
+  unseenUse,
 } from "./html/edit";
 import { isObject } from "./internal/guards";
 import { parseIssue } from "./markdown/index";
@@ -462,7 +463,10 @@ export interface ProfileGuard {
   readonly entry: string;
   /** The file the edit changes; the entry when omitted. A partial names itself here. */
   readonly file?: string | undefined;
-  /** The project's other files, when the edited file is not the entry. */
+  /**
+   * The project's other files, as many as the caller holds. An HTML edit that depends on a
+   * component missing here is refused, since only its file says what it accepts.
+   */
   readonly files?: Readonly<Record<string, string>> | undefined;
 }
 export interface ApplyOptions {
@@ -473,8 +477,8 @@ export interface ApplyOptions {
 
 const profileRefusal = (source: string, result: string, guard: ProfileGuard): string | null => {
   const file = guard.file ?? guard.entry;
-  // An HTML file is checked as itself: its entry's other files can be absent here, and the
-  // project compile that follows a save checks them together.
+  // An HTML file is checked as itself, with the components at hand; the project compile that
+  // follows a save checks everything together.
   const entry = isMarkupFile(file) ? file : guard.entry;
   const project = (content: string) => ({ ...guard.files, [file]: content });
   const introduced = introducedErrors(
@@ -482,7 +486,8 @@ const profileRefusal = (source: string, result: string, guard: ProfileGuard): st
     checkTemplate(project(result), { entry }),
   );
   const first = introduced[0];
-  if (first === undefined) return null;
+  if (first === undefined)
+    return isMarkupFile(file) ? (unseenUse(source, result, file, guard.files ?? {}) ?? null) : null;
   const more = introduced.length > 1 ? ` (and ${introduced.length - 1} more)` : "";
   return `${isMarkupFile(file) ? "This change does not compile" : "This change leaves the static profile"}: ${first.message}${first.fix === undefined ? "" : ` ${first.fix}`}${more}`;
 };

@@ -16,6 +16,7 @@ import {
   describeChecks,
   documentChecks,
   documentSizeKb,
+  entryGuard,
   projectDiagnosticCheck,
   relativeAgo,
   resolveSelection,
@@ -391,6 +392,21 @@ describe("withDocumentChange", () => {
       null,
     );
     expect(next.origin.authoredSource).toBe("export default () => <Email v2 />");
+  });
+
+  it("checks an edit against the components of the latest build", () => {
+    const heading = { "components/shop-heading.html": "<h1>{{ props.copy }}</h1>" };
+    const document = emailDocument({ components: heading });
+    expect(entryGuard(document)).toEqual({ entry: "src/Welcome.tsx", files: heading });
+    const slotted = { "components/shop-heading.html": "<h1><slot></slot></h1>" };
+    const next = withDocumentChange(
+      document,
+      emailChangeAt("rev_2", { components: slotted }),
+      null,
+    );
+    expect(entryGuard(next).files).toBe(slotted);
+    const without = withDocumentChange(next, emailChangeAt("rev_3"), null);
+    expect(entryGuard(without).files).toBeUndefined();
   });
 
   it("keeps a newer local edit rather than rewinding to the render's authored entry", () => {

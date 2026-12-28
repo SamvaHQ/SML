@@ -145,6 +145,65 @@ test("a button's call takes no classes, and its label still does change", async 
   expect(await read(BUTTON)).toBe(before.button);
 });
 
+test("content goes only into a component that shows it, and the source view takes any draft", async ({
+  page,
+}) => {
+  await writeFile(
+    join(root, "components/plain-heading.html"),
+    '<h2 class="plain-heading">{{ props.copy }}</h2>\n',
+  );
+  const call = '<plain-heading copy="Packed with care"></plain-heading>';
+  const start = (await read(EMAIL)).replace("<primary-button", `${call}\n  <primary-button`);
+  await writeFile(join(root, EMAIL), start);
+  const frame = await openMessage(page, EMAIL);
+  const message = frame.locator(".sheet");
+  const heading = frame.getByRole("heading", { name: "Packed with care" });
+  await heading.click();
+  await showInspector(page);
+  const shown = await message.innerText();
+  const reviewInsert = async (html: string) => {
+    await page.getByTestId("source.advanced-toggle").click();
+    await page.getByTestId("source.structure-toggle").click();
+    await page.getByTestId("source.insert").fill(html);
+    await page.getByTestId("source.review-insert").click();
+  };
+  await reviewInsert("<p>Lost</p>");
+  await expect(page.getByTestId("source.structure-refusal")).toContainText("plain-heading");
+  await expect(page.getByTestId("source.apply-structure")).toBeDisabled();
+
+  // A move has nowhere to go inside the component either: this message does not write its content.
+  await frame.getByText("Your gear is on its way").click();
+  await page.getByTestId("source.advanced-toggle").click();
+  await page.getByTestId("source.structure-toggle").click();
+  const target = await heading.getAttribute("data-samva-instance");
+  await page.getByTestId("source.destination").selectOption(target);
+  await page.getByTestId("source.review-move").click();
+  await expect(page.getByRole("alert")).toContainText("components/plain-heading.html");
+  await expect(page.getByTestId("source.apply-structure")).toHaveCount(0);
+  expect(await read(EMAIL)).toBe(start);
+  expect(await message.innerText()).toBe(shown);
+
+  // The button's component has a slot, so its call takes more content.
+  await frame.getByText("Track order").click();
+  await reviewInsert("<b> today</b>");
+  await expect(page.getByTestId("source.structure-refusal")).toHaveCount(0);
+  await page.getByTestId("source.apply-structure").click();
+  await expect(frame.getByRole("link", { name: "Track order today" })).toBeVisible();
+  const slotted = start.replace("Track order</", "Track order<b> today</b></");
+  await expect.poll(() => read(EMAIL)).toBe(slotted);
+
+  // Source is where a draft may be wrong for a while.
+  await page.getByTestId("workspace.tab.source").click();
+  const editor = page.getByTestId("source-workspace.authored-html");
+  const draft = slotted.replace(call, call.replace("></", "><p>Draft</p></"));
+  await editor.fill(draft);
+  await expect.poll(() => read(EMAIL)).toBe(draft);
+  await editor.fill(slotted);
+  await expect.poll(() => read(EMAIL)).toBe(slotted);
+  await page.getByTestId("workspace.tab.visual").click();
+  await expect(heading).toBeVisible();
+});
+
 test("the editor and a check name the same revision, before and after an outside edit", async ({
   page,
 }) => {

@@ -144,7 +144,8 @@ const PRIVATE_USE = /[\uE000-\uE003]/;
 /** Metadata an entry writes once, outside its content. */
 export const METADATA_TAGS: ReadonlySet<string> = new Set(["title", "meta", "link"]);
 const SHELL_TAGS: ReadonlySet<string> = new Set(["html", "head", "body", "base"]);
-const STRUCTURAL = new Set(["data-if", "data-each", "data-key"]);
+/** Attributes that place an element rather than belong to it. */
+export const STRUCTURAL: ReadonlySet<string> = new Set(["data-if", "data-each", "data-key"]);
 const EACH = /^([A-Za-z_][\w]*)\s+in\s+(\S+)$/;
 /** An address whose site is settled: its host has ended, and no `@` or `\` moves it elsewhere. */
 const URL_WITH_HOST = /^(?:https:\/\/[^/?#\s@\\]+[/?#]|mailto:|tel:)/i;
