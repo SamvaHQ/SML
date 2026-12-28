@@ -44,7 +44,7 @@ import { validateEmailIr } from "./ir/validate";
 import { lowerEmailNodes } from "./lower/email";
 import { lowerWebNodes, webBaseStyles, webElement, type WebHeadValues } from "./lower/web";
 import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "./prepare/evaluate";
-import { VIEW_VARIABLE, type CompiledPreparation } from "./prepare/ir";
+import { VIEW_VARIABLE, type CompiledPreparation, type PrepareNeed } from "./prepare/ir";
 import { smsSegmentInfo } from "./sms-segments";
 import { renderWhatsAppMessage } from "./whatsapp/render";
 import { URL_LITERAL } from "./whatsapp/rules";
@@ -107,6 +107,8 @@ export interface PositionedEmail extends RenderedEmail {
 
 const MAX_ITERATIONS = 10_000;
 const MAX_DEPTH = 64;
+/** How many missing fields one refusal names. */
+const MAX_UNMET = 20;
 
 /** Classic Outlook lays a document out correctly only under a transitional doctype. */
 const EMAIL_DOCTYPE =
@@ -290,32 +292,101 @@ const inputPath = (scope: Scope, path: string): string | undefined => {
   return base === undefined ? undefined : [base, ...rest].join(".");
 };
 
+/** A schema, or what it names in the `$defs` beside it. */
+const referred = (ctx: Ctx, schema: unknown): unknown => {
+  let next = schema;
+  for (let count = 0; count < MAX_DEPTH && isRecord(next); count += 1) {
+    const { $ref: reference } = next;
+    if (typeof reference !== "string" || !reference.startsWith("#/$defs/")) return next;
+    next = step(step(ctx.schema, "$defs"), reference.slice("#/$defs/".length));
+  }
+  return next;
+};
+
+/** Whether a schema says something of a value, by itself or in each way a union leaves open. */
+const states = (
+  ctx: Ctx,
+  schema: unknown,
+  says: (schema: Readonly<Record<string, unknown>>) => boolean,
+  depth = 0,
+): boolean => {
+  const found = referred(ctx, schema);
+  if (depth > MAX_DEPTH || !isRecord(found)) return false;
+  const inner = (item: unknown): boolean => states(ctx, item, says, depth + 1);
+  const { allOf, anyOf, oneOf } = found;
+  return (
+    says(found) ||
+    (Array.isArray(allOf) && allOf.some(inner)) ||
+    [anyOf, oneOf].some((ways) => Array.isArray(ways) && ways.length > 0 && ways.every(inner))
+  );
+};
+
+const refusesNull = (ctx: Ctx, schema: unknown): boolean =>
+  states(ctx, schema, (found) => {
+    const types = [found.type].flat();
+    return (
+      (found.type !== undefined && !types.includes("null")) ||
+      (Array.isArray(found.enum) && !found.enum.includes(null)) ||
+      (found.const !== undefined && found.const !== null)
+    );
+  });
+
+/** Whether the schema says something of the field at the end of a path in the input. */
+const statesOf = (
+  ctx: Ctx,
+  owner: readonly string[],
+  says: (schema: Readonly<Record<string, unknown>>) => boolean,
+): boolean => {
+  const visit = (schema: unknown, value: unknown, [segment, ...rest]: readonly string[]): boolean =>
+    states(ctx, schema, (found) =>
+      segment === undefined
+        ? says(found)
+        : visit(
+            Array.isArray(value) ? found.items : step(found.properties, segment),
+            step(value, segment),
+            rest,
+          ),
+    );
+  return visit(ctx.schema, ctx.input, owner);
+};
+
+/**
+ * Whether the schema promises a field that the input leaves out or sends as null. A row is promised
+ * by being in its list, so only a null one is refused.
+ */
+const breaksPromise = (
+  ctx: Ctx,
+  path: readonly string[],
+  absent: boolean,
+  required: boolean,
+): boolean => {
+  const owner = path.slice(0, -1);
+  const name = path.at(-1)!;
+  const isRow = Array.isArray(owner.reduce(step, ctx.input));
+  const listed = (): boolean =>
+    statesOf(ctx, owner, (found) => Array.isArray(found.required) && found.required.includes(name));
+  if (absent) return !isRow && listed();
+  return (
+    (isRow || !required || listed()) &&
+    statesOf(ctx, owner, (found) =>
+      refusesNull(ctx, isRow ? found.items : step(found.properties, name)),
+    )
+  );
+};
+
 /**
  * The part of a path the schema promises and the input leaves out. A sender validates its input
  * against that schema, so this only finds an input that skipped the validation: without it, the
  * message would go out with a blank where the field belongs.
  */
 const missingField = (ctx: Ctx, path: string): string | undefined => {
-  let schema: unknown = ctx.schema;
+  const segments = path.split(".");
   let value: unknown = ctx.input;
-  const seen: string[] = [];
-  for (const segment of path.split(".")) {
-    if (!isRecord(schema)) return undefined;
-    seen.push(segment);
-    let required: boolean;
-    if (Array.isArray(value)) {
-      required = false;
-      schema = schema.items;
-    } else {
-      required = Array.isArray(schema.required) && schema.required.includes(segment);
-      schema = isRecord(schema.properties) ? step(schema.properties, segment) : undefined;
-    }
+  for (const [index, segment] of segments.entries()) {
     value = step(value, segment);
-    const types = isRecord(schema) ? schema.type : undefined;
-    const nullable =
-      types === undefined || types === "null" || (Array.isArray(types) && types.includes("null"));
-    if (value === undefined || value === null)
-      return required && (value === undefined || !nullable) ? seen.join(".") : undefined;
+    if (value !== undefined && value !== null) continue;
+    const at = segments.slice(0, index + 1);
+    return breaksPromise(ctx, at, value === undefined, true) ? at.join(".") : undefined;
   }
   return undefined;
 };
@@ -1421,36 +1492,37 @@ const checkVersion = (template: CompiledTemplate): void => {
     fail("invalid-ir", `The template uses ${undeclared} and does not require it.`);
 };
 
-/** The fields the schema requires and the input leaves out, wherever the schema says so plainly. */
-const missingFields = (
-  schema: unknown,
-  value: unknown,
-  path: string,
-  out: string[],
-  depth: number,
-): void => {
-  if (depth > MAX_DEPTH || out.length >= 20 || !isRecord(schema)) return;
-  if (Array.isArray(value)) {
-    for (const [index, item] of value.entries())
-      missingFields(schema.items, item, `${path}.${index}`, out, depth + 1);
-    return;
-  }
-  if (!isRecord(value)) return;
-  const required = Array.isArray(schema.required) ? (schema.required as readonly unknown[]) : [];
-  for (const [name, field] of Object.entries(
-    isRecord(schema.properties) ? schema.properties : {},
-  )) {
-    const at = path === "" ? name : `${path}.${name}`;
-    const item = step(value, name);
-    if (item === undefined) {
-      if (required.includes(name)) out.push(at);
-    } else missingFields(field, item, at, out, depth + 1);
-  }
+/** The fields a preparation needs, the schema promises and the input leaves out or sends as null. */
+const unmetNeeds = (ctx: Ctx, needs: readonly PrepareNeed[]): readonly string[] => {
+  const unmet = new Set<string>();
+  const visit = (
+    value: unknown,
+    path: readonly string[],
+    [segment, ...rest]: readonly string[],
+    defaulted: boolean,
+  ): void => {
+    if (segment === undefined || unmet.size >= MAX_UNMET) return;
+    const rows = segment === "*" && Array.isArray(value) ? [...value.keys()] : undefined;
+    for (const name of rows ?? [segment]) {
+      const at = [...path, String(name)];
+      const item = step(value, String(name));
+      if (item !== undefined && item !== null) visit(item, at, rest, defaulted);
+      // A field on the way to this one is a need of its own, unless a condition covers it.
+      else if (
+        (rest.length === 0 || rows !== undefined) &&
+        !(defaulted && item === undefined) &&
+        breaksPromise(ctx, at, item === undefined, false)
+      )
+        unmet.add(at.join("."));
+    }
+  };
+  for (const { path, defaulted } of needs) visit(ctx.input, [], path, defaulted === true);
+  return [...unmet];
 };
 
 /**
- * Compute the prepared view. A preparation reads any field its schema promises, so an input that
- * leaves one out is refused by name first, rather than by whichever operation met the gap.
+ * Compute the prepared view. An input without a field the preparation needs is refused by the name
+ * of the field first, rather than by whichever operation met the gap, or by none.
  */
 const prepareView = (
   ctx: Ctx,
@@ -1458,8 +1530,9 @@ const prepareView = (
   template: CompiledTemplate,
   origins?: PrepareOrigins,
 ): Readonly<Record<string, unknown>> => {
-  const missing: string[] = [];
-  missingFields(ctx.schema, ctx.input, "", missing, 0);
+  if (!Array.isArray(preparation.needs))
+    return fail("invalid-ir", "A preparation names the fields of the input it needs.");
+  const missing = unmetNeeds(ctx, preparation.needs);
   if (missing.length > 0)
     throw new RenderError({
       diagnostics: missing.map((path) => ({

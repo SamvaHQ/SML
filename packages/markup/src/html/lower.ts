@@ -63,6 +63,8 @@ export interface InputRead {
   readonly use: "text" | "attribute" | "list" | "condition" | "key" | "value";
   /** The types a `value` read works with; any when absent. */
   readonly needs?: readonly InputKind[];
+  /** The message shows the field through a value of its preparation. */
+  readonly prepared?: true;
   readonly where: TraceSource;
   readonly callers: readonly TraceSource[];
 }
@@ -539,7 +541,7 @@ export class HtmlLowerer {
             )
           );
         });
-        this.reads.push({ input: item.path, proven, use, ...site });
+        this.reads.push({ input: item.path, proven, use, prepared: true, ...site });
       }
       return;
     }

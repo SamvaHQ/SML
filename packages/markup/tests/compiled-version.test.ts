@@ -25,6 +25,7 @@ const prepared: CompiledTemplate = {
         src: [4, 3, 1],
       },
     ],
+    needs: [{ path: ["rows"] }],
   },
   sms: { body: [{ bind: "$view.total" }, " rows"] },
 };

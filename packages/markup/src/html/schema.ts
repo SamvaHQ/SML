@@ -3,6 +3,7 @@ import type { OutputUnit } from "@cfworker/json-schema";
 import type { Channel } from "../compiled-template";
 import { jsonValidator } from "../input-schema";
 import { isObject } from "../internal/guards";
+import type { PrepareNeed } from "../prepare/ir";
 import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
 import type { HtmlFindings } from "./findings";
@@ -117,6 +118,20 @@ export const planReads = (reads: readonly PrepareRead[]): Slot => {
     if (read.use === "list") node.row ??= slot([...node.path, "*"]);
   }
   return root;
+};
+
+/** The fields these reads need, with nothing standing in for them. */
+export const needsOf = (reads: readonly PrepareRead[]): readonly PrepareNeed[] => {
+  const needs = (node: Slot): readonly PrepareNeed[] => [
+    ...(node.needed.length > 0
+      ? [{ path: node.path }]
+      : node.reads.some((read) => read.defaulted === true)
+        ? [{ path: node.path, defaulted: true as const }]
+        : []),
+    ...[...node.children.values()].flatMap(needs),
+    ...(node.row === undefined ? [] : needs(node.row)),
+  ];
+  return needs(planReads(reads));
 };
 
 export interface InferSchemaOptions {

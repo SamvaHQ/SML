@@ -151,8 +151,26 @@ export type PrepareStep = Placed &
 
 export type PrepareBlock = readonly PrepareStep[];
 
-export interface CompiledPreparation {
+/** The operations that compute a prepared view. */
+export interface PreparationProgram {
   readonly steps: PrepareBlock;
+}
+
+/** What one message takes of a preparation. */
+export interface CompiledPreparation extends PreparationProgram {
+  /** The fields of the input it computes with or shows, with nothing standing in for them. */
+  readonly needs: readonly PrepareNeed[];
+}
+
+/**
+ * A field a prepared message cannot do without. An input that lacks one the schema promises is
+ * refused by the name of the field, before any operation reads it.
+ */
+export interface PrepareNeed {
+  /** Its path, with `*` for every row: `["order", "items", "*", "name"]`. */
+  readonly path: readonly string[];
+  /** A default stands in when it is left out, and nothing does when it is null. */
+  readonly defaulted?: true;
 }
 
 /** The variable that holds the validated input. */

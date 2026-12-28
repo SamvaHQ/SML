@@ -40,6 +40,7 @@ import {
   exampleKind,
   inferSchema,
   inputProblems,
+  needsOf,
   problemSite,
 } from "./schema";
 import { documentStylesheet } from "./shell-css";
@@ -277,7 +278,12 @@ const reviewView = (
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- The evaluator refuses an input with a typed error; each value it leaves unreviewed is reported where it is read.
   try {
     return preparedView(
-      versioned({ template: "review", ...language, prepare: preparation.compiled, schema: {} }),
+      versioned({
+        template: "review",
+        ...language,
+        prepare: { ...preparation.compiled, needs: [] },
+        schema: {},
+      }),
       input,
       {},
       new WeakMap(),
@@ -566,7 +572,17 @@ export const lowerHtmlEntry = (
           template: id,
           ...languageOf(locale, metadata, whatsapp?.channel.language, preparation !== undefined),
           sources,
-          ...(preparation === undefined ? {} : { prepare: preparation.compiled }),
+          ...(preparation === undefined
+            ? {}
+            : {
+                prepare: {
+                  ...preparation.compiled,
+                  needs: needsOf([
+                    ...lowerer.reads.filter((read) => read.prepared === true),
+                    ...preparation.reads,
+                  ]),
+                },
+              }),
           ...(email === undefined ? {} : { email }),
           ...(sms === undefined ? {} : { sms }),
           ...(whatsapp === undefined ? {} : { whatsapp: whatsapp.channel }),

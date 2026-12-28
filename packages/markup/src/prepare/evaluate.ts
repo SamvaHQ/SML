@@ -1,7 +1,7 @@
 /* oxlint-disable samva/no-hand-rolled-object-guard, samva/no-unsafe-type-assertion -- The evaluator walks untrusted compiled JSON and input; the guards here are the validation, and the narrowing casts follow a key-presence check. */
 /* oxlint-disable samva/no-try-catch-or-throw, samva/no-error-constructor -- A refused operation unwinds one synchronous evaluation; the renderer turns it into its RenderError. */
 import type { CompiledSource } from "../compiled-template";
-import { PREPARE_INPUT, PREPARE_LIMITS, type CompiledPreparation, type PrepareCall } from "./ir";
+import { PREPARE_INPUT, PREPARE_LIMITS, type PreparationProgram, type PrepareCall } from "./ir";
 
 // Runs the operations a `prepare.js` compiled to. Values keep their JavaScript meaning, and an
 // operation whose JavaScript result would be `NaN`, "undefined" or a coercion is refused instead.
@@ -949,7 +949,7 @@ class Evaluation {
 
 /** Run a preparation over one validated input. Throws only `PrepareRefusal`. */
 export const evaluatePreparation = (
-  preparation: CompiledPreparation,
+  preparation: PreparationProgram,
   input: unknown,
   options: PrepareOptions,
 ): Readonly<Record<string, unknown>> => {

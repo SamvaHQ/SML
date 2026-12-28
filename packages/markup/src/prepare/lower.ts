@@ -18,7 +18,7 @@ import { didYouMean } from "../sml/suggest";
 import { collectionsOf, Demand, noUses, readsField, readsWhole, type Uses } from "./demand";
 import {
   PREPARE_INPUT,
-  type CompiledPreparation,
+  type PreparationProgram,
   type PrepareBlock,
   type PrepareCall,
   type PrepareEach,
@@ -128,7 +128,7 @@ export interface StringRead {
 
 /** What one message takes of a preparation. */
 export interface LoweredPreparation {
-  readonly compiled: CompiledPreparation;
+  readonly compiled: PreparationProgram;
   /** What the function returns, as a message reads it. */
   readonly view: Shape;
   readonly reads: readonly PrepareRead[];
