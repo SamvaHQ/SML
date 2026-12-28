@@ -27,10 +27,20 @@ import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
 import { componentStyles, readEmailDocument, type EmailMetadata, type ReportAt } from "./document";
 import { planEmailLayout } from "./email-layout";
 import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
+import { FamilySchema, SCHEMA_FILE } from "./family-schema";
 import { HtmlFindings } from "./findings";
+import { jsonSource, parseJson } from "./json";
 import { entryScope, HtmlLowerer } from "./lower";
 import { elementsOf, literalOf, parseHtml, type HtmlAttribute, type HtmlDocument } from "./parse";
-import { describeProblem, exampleKind, inferSchema, inputProblems, problemSite } from "./schema";
+import { projectSchema } from "./project-schema";
+import {
+  constraintProblems,
+  describeProblem,
+  exampleKind,
+  inferSchema,
+  inputProblems,
+  problemSite,
+} from "./schema";
 import { documentStylesheet } from "./shell-css";
 import { readInlineStyle } from "./style";
 import { joinPieces, oneLine } from "./text";
@@ -96,11 +106,6 @@ interface Examples {
   readonly inputs: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
 }
 
-const jsonErrorAt = (source: string, message: string): number => {
-  const position = /position (\d+)/.exec(message)?.[1];
-  return position === undefined ? 0 : Math.min(Number(position), source.length);
-};
-
 const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings): Examples => {
   const { examples: paths, misnamed } = examplePaths(entry, Object.keys(files));
   const whole = (file: string, start = 0): TraceSource => {
@@ -118,17 +123,13 @@ const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings
   const inputs = new Map<string, Readonly<Record<string, unknown>>>();
   for (const [name, path] of paths) {
     const source = textOf(files[path]!);
-    let value: unknown;
-    let start = 0;
-    let problem = "holds something other than one JSON object";
-    // oxlint-disable-next-line samva/no-try-catch-or-throw -- JSON.parse is the platform's only synchronous JSON reader; its refusal becomes a located finding.
-    try {
-      value = JSON.parse(source);
-    } catch (error) {
-      const message = String(error).replace(/^SyntaxError: /, "");
-      start = jsonErrorAt(source, message);
-      problem = `is not JSON: ${message}`;
-    }
+    const parsed = parseJson(source);
+    const value = "value" in parsed ? parsed.value : undefined;
+    const start = "problem" in parsed ? parsed.start : 0;
+    const problem =
+      "problem" in parsed
+        ? `is not JSON: ${parsed.problem}`
+        : "holds something other than one JSON object";
     if (isObject(value)) inputs.set(name, value);
     else
       findings.add(
@@ -142,6 +143,23 @@ const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings
   return { paths, inputs };
 };
 
+/** `schema.json` beside an entry, when its family has one. */
+const readFamilySchema = (
+  files: ProjectFiles,
+  entry: string,
+  findings: HtmlFindings,
+): FamilySchema | undefined => {
+  const directory = projectDirectory(entry);
+  const path = directory === "" ? SCHEMA_FILE : `${directory}/${SCHEMA_FILE}`;
+  return Object.hasOwn(files, path)
+    ? new FamilySchema(
+        path,
+        (file) => (Object.hasOwn(files, file) ? textOf(files[file]!) : undefined),
+        findings,
+      )
+    : undefined;
+};
+
 interface LoweredEntry {
   readonly template: CompiledTemplate | undefined;
   readonly lowerer: HtmlLowerer;
@@ -152,6 +170,8 @@ interface LoweredEntry {
   readonly adaptations: readonly Adaptation[];
   /** The review file and the samples a registration was read from. */
   readonly reviewed: readonly string[];
+  /** The family's input contract, and the files it is written in. */
+  readonly contract: FamilySchema | undefined;
 }
 
 /** What the project's stylesheets and assets came to; a structural check has neither. */
@@ -235,6 +255,7 @@ export const lowerHtmlEntry = (
   const sources: string[] = [options.entry];
   const preparationFile = preparationPath(options.entry);
   const written = options.files[preparationFile];
+  const family = readFamilySchema(options.files, options.entry, findings);
   let preparation: LoweredPreparation | undefined;
   /** Compile the family's preparation once, when the message first reads it. */
   const view = (): Shape => {
@@ -243,7 +264,7 @@ export const lowerHtmlEntry = (
       file: preparationFile,
       source: textOf(written!),
       index: sources.push(preparationFile) - 1,
-      kindOf: (path) => exampleKind(examples.inputs, path),
+      kindOf: family?.kindOf ?? ((path) => exampleKind(examples.inputs, path)),
     });
     for (const { where, code, message, fix } of preparation.findings)
       findings.add(where, code, message, fix);
@@ -366,13 +387,33 @@ export const lowerHtmlEntry = (
             source: read.where,
           })),
         };
-  const schema = inferSchema({
+  const contract = {
     channel,
     reads: [...lowerer.reads, ...(preparation?.reads ?? [])],
     strings: whatsapp?.strings ?? [],
-    examples: examples.inputs,
     findings,
-  });
+  };
+  const schema =
+    family === undefined
+      ? inferSchema({ ...contract, examples: examples.inputs })
+      : family.input === undefined
+        ? {}
+        : projectSchema(family, contract);
+  // The family's contract covers what another channel reads, and an example is an input for all.
+  const refused = new Set<string>();
+  if (family?.input !== undefined)
+    for (const [name, input] of examples.inputs)
+      for (const problem of constraintProblems(family.input.schema, input)) {
+        const path = examples.paths.get(name)!;
+        refused.add(name);
+        findings.add(
+          jsonSource({ file: path, source: textOf(options.files[path]!) }, problem.path),
+          "fixture-invalid",
+          `In example "${name}", ${describeProblem(problem, family.path)}.`,
+          `Change it, or change ${family.path}.`,
+          { fixtures: [name] },
+        );
+      }
   if (examples.paths.size === 0 && lowerer.reads.length > 0)
     findings.add(
       document.at({ start: 0, end: 0 }),
@@ -383,7 +424,7 @@ export const lowerHtmlEntry = (
     );
   if (!findings.blocking)
     for (const [name, input] of examples.inputs)
-      for (const problem of inputProblems(schema, input)) {
+      for (const problem of refused.has(name) ? [] : inputProblems(schema, input, channel)) {
         const site = problemSite(problem, lowerer.values, prepared);
         findings.add(
           site?.where ?? document.at({ start: 0, end: 0 }),
@@ -466,6 +507,7 @@ export const lowerHtmlEntry = (
     registration: whatsapp?.registration,
     adaptations,
     reviewed: whatsapp?.files ?? [],
+    contract: family,
   };
 };
 
@@ -552,17 +594,19 @@ export const checkInput = (
   input: unknown,
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
-  for (const problem of inputProblems(template.schema, input)) {
+  for (const problem of inputProblems(template.schema, input, trace.channel)) {
     const site = problemSite(problem, trace.values, trace.preparation);
     findings.add(
       site?.where ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
       problem.kind === "missing" ? "missing-input" : "invalid-input",
-      `${describeProblem(problem)}.`,
+      `${describeProblem(problem)}.`.replace(/^the /, "The "),
       problem.kind === "missing"
         ? "Send it, or guard this content with data-if."
         : problem.kind === "blank"
           ? "Send the text to show."
-          : "Send the type the examples use.",
+          : problem.kind === "constraint"
+            ? "Send a value the schema allows."
+            : "Send the type the message reads.",
       { callers: site?.callers },
     );
   }

@@ -14,6 +14,14 @@ export {
   readHtmlEntry,
   type HtmlEntry,
 } from "./html/entry";
+export {
+  compareContracts,
+  entryContract,
+  readContracts,
+  type ContractChange,
+  type EntryContract,
+} from "./html/contract";
+export { inputTypes } from "./html/input-types";
 export type {
   Adaptation,
   TemplateTrace,
