@@ -182,14 +182,36 @@ describe("editProject", () => {
     const after = await loadProject({ root });
     expect(result).toEqual({
       ok: true,
+      written: true,
+      file: EMAIL,
       templates: [
         {
           id: "parcel-email",
           entryPath: EMAIL,
+          family: "parcel",
+          channel: "email",
           before: revision,
           after: after.catalog.templates.find((item) => item.entryPath === EMAIL)!.trace!.revision,
+          examples: [
+            {
+              name: "usual",
+              changes: [
+                {
+                  part: "text",
+                  before: "Open parcel (https://example.com/p/1)",
+                  after: "See parcel (https://example.com/p/1)",
+                },
+                {
+                  part: "link",
+                  before: "Open parcel → https://example.com/p/1",
+                  after: "See parcel → https://example.com/p/1",
+                },
+              ],
+            },
+          ],
         },
       ],
+      unaffected: ["notice-email", "parcel-sms", "parcel-whatsapp"],
     });
     const others = (loaded: LoadedProject) =>
       loaded.catalog.templates.filter((item) => item.entryPath !== EMAIL);

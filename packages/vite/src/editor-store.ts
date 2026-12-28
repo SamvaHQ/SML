@@ -14,11 +14,13 @@ import {
   type CompiledEntry,
   type TemplateChannel,
 } from "./compile";
+import { noteEdit } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import { isWithin, projectPath, templateDirectories } from "./layout";
+import type { ProjectFiles } from "./layout";
+import { loadProject, type LoadedProject, type ProjectOptions } from "./load";
 import { compileBase, restoreBase } from "./local-assets";
-import { loadProject, type LoadedProject, type ProjectFiles, type ProjectOptions } from "./project";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
 // or HTML file compiled to IR without running it; the store exposes canonical authored
@@ -672,6 +674,7 @@ export class EditorFileStore {
         actualRev: this.entries.get(id)?.rev ?? entry.rev,
       };
     }
+    await noteEdit(this.root, { file: entry.file, before: disk, after: authoredSource });
     const previous = new Map(this.entries);
     await this.rebuild(false);
     for (const [changedId, changed] of this.entries) {

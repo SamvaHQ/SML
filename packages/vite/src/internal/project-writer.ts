@@ -31,7 +31,11 @@ const TIMING: Timing = { heartbeat: 2_000, abandoned: 15_000, giveUp: 30_000 };
 
 export interface ProjectWriter {
   /** `replaceFile`, refused as well when this writer no longer holds the project. */
-  readonly replace: (path: string, expected: string, next: string) => Promise<boolean>;
+  readonly replace: (
+    path: string,
+    expected: string | Uint8Array,
+    next: string | Uint8Array,
+  ) => Promise<boolean>;
 }
 
 const processIsGone = (pid: number): boolean => {

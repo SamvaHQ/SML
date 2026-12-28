@@ -42,7 +42,9 @@ const started = async () => {
   return { root, source: files[EMAIL] as string, revision: trace!.revision, replace };
 };
 const read = (root: string, path = EMAIL) => readFile(join(root, path), "utf8");
-const left = (root: string) => readdir(join(root, ".samva"));
+/** What the writers left beside the journal of their edits. */
+const left = async (root: string) =>
+  (await readdir(join(root, ".samva"))).filter((name) => name !== "edits");
 
 describe("writers of one project", () => {
   it("lets one of two edits of the same text win and refuses the other as stale", async () => {

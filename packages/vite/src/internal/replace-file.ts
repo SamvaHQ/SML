@@ -8,8 +8,8 @@ import { open, readFile, rename, rm, stat } from "node:fs/promises";
  */
 export const replaceFile = async (
   path: string,
-  expected: string,
-  next: string,
+  expected: string | Uint8Array,
+  next: string | Uint8Array,
   mayWrite: () => Promise<boolean>,
 ): Promise<boolean> => {
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -17,11 +17,11 @@ export const replaceFile = async (
   const file = await open(temporary, "wx", mode);
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- filesystem resource cleanup boundary
   try {
-    await file.writeFile(next, "utf8");
+    await file.writeFile(next);
     await file.chmod(mode);
     await file.sync();
     await file.close();
-    if (!(await mayWrite()) || (await readFile(path, "utf8")) !== expected) return false;
+    if (!(await mayWrite()) || !Buffer.from(expected).equals(await readFile(path))) return false;
     await rename(temporary, path);
     return true;
   } finally {
