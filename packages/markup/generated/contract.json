@@ -2709,8 +2709,8 @@
     },
     {
       "code": "invalid-locale",
-      "summary": "The template's default locale is not a string literal.",
-      "fix": "Write locale: \"en-US\"."
+      "summary": "A template's language, or a file in locales/, is not written as one.",
+      "fix": "Write locale: \"en-US\" in a TSX template, and { \"strings\": { … } } in locales/en.json."
     },
     {
       "code": "invalid-number-prop",
@@ -2852,6 +2852,11 @@
       "code": "missing-subject",
       "summary": "The email channel has no subject.",
       "fix": "Add subject: (input) => ...."
+    },
+    {
+      "code": "missing-translation",
+      "summary": "A message reads a string its locale file does not have.",
+      "fix": "Add the string to locales/<locale>.json. Another language stands in only where that file names a fallback, and never in a WhatsApp template."
     },
     {
       "code": "moved-import",

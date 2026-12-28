@@ -164,6 +164,8 @@ export interface LowerHtmlOptions {
   readonly brandPlugin: BrandPlugin;
   /** The served URL of a project asset, or `undefined` when the project has no such asset. */
   readonly assetUrl: (path: string) => string | undefined;
+  /** The file that stands for an asset in the message's language, `mark.hi.png` for `mark.png`. */
+  readonly localAsset?: ((path: string) => string) | undefined;
   /** What `prepare.js` returns, when the family has one. Compiled when the message first reads it. */
   readonly view?: (() => Shape) | undefined;
   /** The caller holds only part of the project: trust a component it cannot see. */
@@ -638,6 +640,7 @@ export class HtmlLowerer {
           source: scope.document.at(part),
           ...around(scope),
           text,
+          ...(part.translation === undefined ? {} : { translation: part.translation }),
         });
       return [text];
     });
@@ -1020,10 +1023,11 @@ export class HtmlLowerer {
       return undefined;
     }
     if (url && !HAS_SCHEME.test(value) && !value.startsWith("#")) {
-      const path = resolveFromDirectory(
+      const named = resolveFromDirectory(
         projectDirectory(author.file),
         value.replace(/[?#].*$/, ""),
       );
+      const path = named === undefined ? undefined : (this.options.localAsset?.(named) ?? named);
       const served = path === undefined ? undefined : this.options.assetUrl(path);
       if (path === undefined || served === undefined) {
         this.error(

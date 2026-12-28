@@ -76,6 +76,8 @@ export interface LowerPrepareOptions {
   /** What the examples or the schema say an input field holds, when they say. */
   readonly kindOf: (path: readonly string[]) => InputKind | undefined;
   readonly locale?: string | undefined;
+  /** The style of a date whose call names none. */
+  readonly dateStyle?: string | undefined;
   /** The locale's shared strings, when the project has any. */
   readonly strings?: unknown;
 }
@@ -193,6 +195,25 @@ const describe = (shape: Shape): string => {
 };
 
 type Kind = "list" | "set" | "map" | "record" | "text" | "number" | "boolean" | "unknown";
+
+/** Leave out the constants no step reads. */
+const withoutUnread = (steps: PrepareBlock): PrepareStep[] => {
+  const read = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) for (const item of value) visit(item);
+    else if (value instanceof Object)
+      for (const [key, item] of Object.entries(value)) {
+        if (key === "lit") continue;
+        if ((key === "get" || key === "put") && typeof item === "string") read.add(item);
+        else visit(item);
+      }
+  };
+  visit(steps);
+  return steps.filter(
+    (step) =>
+      !("let" in step && step.value instanceof Object && "lit" in step.value) || read.has(step.let),
+  );
+};
 
 class PrepareLowerer {
   private findings: PrepareFinding[] = [];
@@ -1437,6 +1458,9 @@ class PrepareLowerer {
     if (FORBIDDEN.has(name))
       return this.refuse(node, `\`${name}\` is not a field of data.`, "Read another field.");
     const found = fieldOf(shape, name);
+    // A field of a value known now is written out, so only the strings a message uses travel with it.
+    if (found?.kind === "constant" && owner.shape.kind === "constant")
+      return { ir: { lit: found.value }, shape: found };
     if (found !== undefined) return { ir, shape: found };
     const near = didYouMean(name, fieldNames(shape));
     const kind = this.kindOf(shape);
@@ -1704,8 +1728,13 @@ class PrepareLowerer {
     else this.need(first, first.node, ["number"], "a number");
     if (name === "money" && second !== undefined)
       this.need(second, second.node, ["string"], "a currency code");
+    const { dateStyle } = this.options;
+    const style: readonly PrepareValue[] =
+      name === "date" && second === undefined && dateStyle !== undefined
+        ? [{ lit: dateStyle }]
+        : [];
     return {
-      ir: { format: formatter, args: args.map((arg) => arg.ir) },
+      ir: { format: formatter, args: [...args.map((arg) => arg.ir), ...style] },
       shape: this.scalar("text", node, ...args.map((arg) => arg.shape)),
     };
   }
@@ -2484,7 +2513,7 @@ class PrepareLowerer {
       .flatMap((param, index) => this.bind(param, given[index]!, inside, false, param));
     const [steps, view] = this.functionBody(prepare, inside);
     if (this.findings.length === 0) this.checkView(prepare, view);
-    return { steps: [...constants, ...bound, ...steps], view };
+    return { steps: withoutUnread([...constants, ...bound, ...steps]), view };
   }
 
   private settings(): Lowered {

@@ -61,6 +61,8 @@ export interface TraceValue {
   readonly slots?: readonly TraceSource[] | undefined;
   /** The literal text, when the value is literal. */
   readonly text?: string | undefined;
+  /** The string of the locale file the text comes from: `strings.reset.title`. */
+  readonly translation?: string | undefined;
   /** The input path the value reads, with `*` for any row: `order.items.*.price`. */
   readonly input?: string | undefined;
   /** The prepared value it reads, with `*` for any row: `view.shipments.*.more`. */
@@ -115,6 +117,8 @@ export interface TemplateTrace {
   readonly template: string;
   readonly channel: Channel;
   readonly entry: string;
+  /** The language of the message, when the project names one. */
+  readonly locale?: string | undefined;
   /** The project files the revision covers, sorted. */
   readonly files: readonly string[];
   /** The nodes of the compiled email body that carry a source, in document (preorder) order. */

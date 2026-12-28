@@ -10,7 +10,14 @@ import type { TraceSource } from "./trace";
 
 /** A run of literal characters, or a `{{ path }}` placeholder. */
 export type ValuePart =
-  | { readonly kind: "text"; readonly text: string; readonly start: number; readonly end: number }
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      readonly start: number;
+      readonly end: number;
+      /** The string of the locale file the text comes from: `strings.reset.title`. */
+      readonly translation?: string | undefined;
+    }
   | { readonly kind: "path"; readonly path: string; readonly start: number; readonly end: number };
 
 export interface HtmlAttribute {

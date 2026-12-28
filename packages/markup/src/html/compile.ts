@@ -156,6 +156,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     adaptations,
     reviewed,
     contract,
+    locale,
   } = lowered;
   const serialized = template === undefined ? "" : JSON.stringify(template);
   const named = [...addressed.values()].filter((asset) => lowerer.assets.has(asset.path));
@@ -189,6 +190,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
       ...examples.paths.values(),
       ...reviewed,
       ...(contract?.files ?? []),
+      ...(locale?.files ?? []),
       ...(preparation === undefined ? [] : [preparation.file]),
     ]),
   ]
@@ -199,6 +201,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     template: options.id ?? readHtmlEntry(options.entry)?.id ?? "",
     channel: readHtmlEntry(options.entry)?.channel ?? "email",
     entry: options.entry,
+    ...(locale === undefined || locale.locale === "" ? {} : { locale: locale.locale }),
     files: covered,
     nodes,
     values: lowerer.values,

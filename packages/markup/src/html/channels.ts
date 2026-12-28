@@ -1,5 +1,6 @@
 import type { CompiledSms } from "../compiled-template";
 import type { HtmlFindings } from "./findings";
+import type { EntryLocale } from "./locale";
 import type { HtmlLowerer, Scope } from "./lower";
 import { plainText, readParts, type HtmlDocument } from "./parse";
 
@@ -12,11 +13,12 @@ interface ChannelInput {
   readonly lowerer: HtmlLowerer;
   readonly findings: HtmlFindings;
   readonly scope: Scope;
+  readonly locale: EntryLocale | undefined;
 }
 
 /** `sms.txt`: the message, character for character, with placeholders. */
 export const lowerSms = (
-  { lowerer, findings, scope }: ChannelInput,
+  { lowerer, findings, scope, locale }: ChannelInput,
   document: HtmlDocument,
 ): CompiledSms | undefined => {
   const { source } = document;
@@ -34,5 +36,6 @@ export const lowerSms = (
     );
     return undefined;
   }
-  return { body: lowerer.parts(scope, parts, { field: "body" }) };
+  const own = locale === undefined ? parts : locale.parts(document, parts);
+  return { body: lowerer.parts(scope, own, { field: "body" }) };
 };

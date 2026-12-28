@@ -22,6 +22,7 @@ export {
   type EntryContract,
 } from "./html/contract";
 export { inputTypes } from "./html/input-types";
+export { selectHtmlEntry, type EntryRequest, type EntrySelection } from "./html/locale";
 export type {
   Adaptation,
   TemplateTrace,

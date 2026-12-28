@@ -2,6 +2,7 @@ import { WHATSAPP_CATEGORIES, WHATSAPP_LIMITS as LIMITS } from "../../channel-sp
 import type { CompiledValue, CompiledWhatsApp } from "../../compiled-template";
 import { projectDirectory, resolveFromDirectory } from "../../email/theme-imports";
 import type { HtmlFindings } from "../../html/findings";
+import { sameLanguage } from "../../html/locale";
 import type { HtmlLowerer, Scope } from "../../html/lower";
 import {
   literalOf,
@@ -86,6 +87,8 @@ export interface WhatsAppInput {
   readonly lowerer: HtmlLowerer;
   readonly findings: HtmlFindings;
   readonly scope: Scope;
+  /** The language the project says the message is in. */
+  readonly locale?: string | undefined;
 }
 
 /** What a compile knows of the project beyond the entry. A structural check has none of it. */
@@ -190,6 +193,14 @@ class WhatsAppLowering {
       (value) => LANGUAGE.test(value),
       'Write language="en_US", as Meta spells it.',
     );
+    const { locale } = this.input;
+    if (language !== undefined && locale !== undefined && !sameLanguage(language, locale))
+      this.read.error(
+        attribute!,
+        "invalid-locale",
+        `This template registers \`${language}\`, and ${this.document.file} is the message in \`${locale}\`.`,
+        `Write language="${locale.replaceAll("-", "_")}".`,
+      );
     if (language !== undefined && !WHATSAPP_LANGUAGES.has(language))
       this.read.warn(
         attribute!,
@@ -333,12 +344,18 @@ class WhatsAppLowering {
       for (const part of node.parts) {
         const found =
           part.kind === "text"
-            ? MARKDOWN.exec(document.source.slice(part.start, part.end))
+            ? MARKDOWN.exec(
+                part.translation === undefined
+                  ? document.source.slice(part.start, part.end)
+                  : part.text,
+              )
             : undefined;
         if (!found) continue;
         const start = part.start + found.index;
         read.error(
-          { start, end: start + found[0].length },
+          part.kind === "text" && part.translation !== undefined
+            ? part
+            : { start, end: start + found[0].length },
           "whatsapp-header-markdown",
           "Meta accepts no formatting characters in a text header.",
           "Remove them, or move the words to <wa-body>.",

@@ -100,9 +100,13 @@ export const DIAGNOSTIC_CODES = codes({
     summary: "A fixture does not match the schema.",
     fix: "Change the fixture, or the schema, so every fixture is a payload a send could carry.",
   },
+  "missing-translation": {
+    summary: "A message reads a string its locale file does not have.",
+    fix: "Add the string to locales/<locale>.json. Another language stands in only where that file names a fallback, and never in a WhatsApp template.",
+  },
   "invalid-locale": {
-    summary: "The template's default locale is not a string literal.",
-    fix: 'Write locale: "en-US".',
+    summary: "A template's language, or a file in locales/, is not written as one.",
+    fix: 'Write locale: "en-US" in a TSX template, and { "strings": { … } } in locales/en.json.',
   },
   "no-channel": {
     summary: "The template declares no channel body.",

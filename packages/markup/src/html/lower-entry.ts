@@ -30,6 +30,7 @@ import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
 import { FamilySchema, SCHEMA_FILE } from "./family-schema";
 import { HtmlFindings } from "./findings";
 import { jsonSource, parseJson } from "./json";
+import { readEntryLocale, sameLanguage, type EntryLocale } from "./locale";
 import { entryScope, HtmlLowerer } from "./lower";
 import { elementsOf, literalOf, parseHtml, type HtmlAttribute, type HtmlDocument } from "./parse";
 import { projectSchema } from "./project-schema";
@@ -172,6 +173,7 @@ interface LoweredEntry {
   readonly reviewed: readonly string[];
   /** The family's input contract, and the files it is written in. */
   readonly contract: FamilySchema | undefined;
+  readonly locale: EntryLocale | undefined;
 }
 
 /** What the project's stylesheets and assets came to; a structural check has neither. */
@@ -183,23 +185,54 @@ interface EntryInputs {
 }
 
 interface ParsedEntry {
+  readonly locale: EntryLocale | undefined;
   readonly document: HtmlDocument;
   readonly components: ReadonlyMap<string, HtmlDocument>;
   readonly metadata: EmailMetadata | undefined;
 }
+
+/** `mark.hi.png` beside `mark.png`, when the project has one for the language. */
+const localAsset = (files: ProjectFiles, path: string, locale: string | undefined): string => {
+  const own = path.replace(/(\.[^./]+)$/, `.${locale}$1`);
+  return locale !== undefined && Object.hasOwn(files, own) ? own : path;
+};
+
+/**
+ * How a template formats dates, numbers and plurals. Without a locale file, the language the
+ * message says it is in decides, for a preparation that formats something.
+ */
+const languageOf = (
+  locale: EntryLocale | undefined,
+  metadata: EmailMetadata | undefined,
+  whatsapp: string | undefined,
+  formats: boolean,
+): Pick<CompiledTemplate, "locale" | "timeZone"> => {
+  if (locale !== undefined && locale.locale !== "")
+    return {
+      locale: locale.locale,
+      ...(locale.timeZone === undefined ? {} : { timeZone: locale.timeZone }),
+    };
+  const written =
+    whatsapp?.replaceAll("_", "-") ??
+    (metadata?.lang === undefined ? undefined : literalOf(metadata.lang)?.trim());
+  return formats && written !== undefined && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(written)
+    ? { locale: written }
+    : {};
+};
 
 /** What the author set on the document itself, as the props of the element that stands for it. */
 const documentProps = (
   { lang, dir, body }: EmailMetadata,
   document: HtmlDocument,
   findings: HtmlFindings,
+  locale: EntryLocale | undefined,
 ): Readonly<Record<string, SemanticProp>> => {
   const literal = (attribute: HtmlAttribute | undefined): string | undefined => {
     const value = attribute === undefined ? undefined : literalOf(attribute)?.trim();
     return value === "" ? undefined : value;
   };
-  const own = (name: string) => body?.attributes.find((attribute) => attribute.name === name);
-  const styled = own("style");
+  const set = (name: string) => body?.attributes.find((attribute) => attribute.name === name);
+  const styled = set("style");
   const style =
     styled === undefined
       ? undefined
@@ -211,11 +244,20 @@ const documentProps = (
             "Write property: value pairs.",
           ),
         );
+  const written = literal(lang);
+  const own = locale?.locale === "" ? undefined : locale;
+  if (own !== undefined && written !== undefined && !sameLanguage(written, own.locale))
+    findings.add(
+      document.at(lang!),
+      "invalid-locale",
+      `This document says it is in \`${written}\`, and ${document.file} is the message in \`${own.locale}\`.`,
+      `Write lang="${own.locale}", or leave it out.`,
+    );
   const props = {
-    lang: literal(lang),
-    dir: literal(dir)?.toLowerCase(),
-    className: literal(own("class"))?.replace(/\s+/g, " "),
-    backgroundColor: literal(own("bgcolor")),
+    lang: written ?? own?.locale,
+    dir: literal(dir)?.toLowerCase() ?? (own?.direction === "rtl" ? "rtl" : undefined),
+    className: literal(set("class"))?.replace(/\s+/g, " "),
+    backgroundColor: literal(set("bgcolor")),
   };
   return {
     ...Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined)),
@@ -247,7 +289,7 @@ export const lowerHtmlEntry = (
   findings: HtmlFindings,
   inputs: EntryInputs,
 ): LoweredEntry => {
-  const { document, components, metadata } = parsed;
+  const { document, components, metadata, locale } = parsed;
   const entry = readHtmlEntry(options.entry);
   const channel = entry?.channel ?? "email";
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
@@ -264,8 +306,16 @@ export const lowerHtmlEntry = (
       file: preparationFile,
       source: textOf(written!),
       index: sources.push(preparationFile) - 1,
+      ...(locale === undefined
+        ? {}
+        : {
+            locale: locale.locale,
+            dateStyle: locale.dateStyle,
+            ...(locale.hasStrings ? { strings: locale.strings } : {}),
+          }),
       kindOf: family?.kindOf ?? ((path) => exampleKind(examples.inputs, path)),
     });
+    locale?.borrowed({ file: preparationFile, source: textOf(written!) });
     for (const { where, code, message, fix } of preparation.findings)
       findings.add(where, code, message, fix);
     return preparation.view;
@@ -277,6 +327,7 @@ export const lowerHtmlEntry = (
     findings,
     brandPlugin,
     assetUrl: inputs.assetUrl,
+    localAsset: (path) => localAsset(options.files, path, locale?.locale),
     lenient: inputs.lenient,
   });
   const scope = entryScope(document);
@@ -352,17 +403,17 @@ export const lowerHtmlEntry = (
       name: "Email",
       props: {
         ...(subject === undefined ? {} : { title: subject }),
-        ...documentProps(metadata, document, findings),
+        ...documentProps(metadata, document, findings, locale),
       },
       children: content,
       src,
     });
-  } else if (channel === "sms") sms = lowerSms({ lowerer, findings, scope }, document);
+  } else if (channel === "sms") sms = lowerSms({ lowerer, findings, scope, locale }, document);
   else {
     const reviewPath = `${projectDirectory(options.entry)}/${REVIEW_FILE}`;
     const review = options.files[reviewPath];
     whatsapp = lowerWhatsApp(
-      { lowerer, findings, scope },
+      { lowerer, findings, scope, locale: locale?.locale === "" ? undefined : locale?.locale },
       document,
       inputs.lenient
         ? undefined
@@ -491,6 +542,7 @@ export const lowerHtmlEntry = (
       ? undefined
       : versioned({
           template: id,
+          ...languageOf(locale, metadata, whatsapp?.channel.language, preparation !== undefined),
           sources,
           ...(preparation === undefined ? {} : { prepare: preparation.compiled }),
           ...(email === undefined ? {} : { email }),
@@ -508,6 +560,7 @@ export const lowerHtmlEntry = (
     adaptations,
     reviewed: whatsapp?.files ?? [],
     contract: family,
+    locale,
   };
 };
 
@@ -519,8 +572,14 @@ export const parseHtmlEntry = (
 ): ParsedEntry | undefined => {
   const raw = files[path];
   if (raw === undefined) return undefined;
-  const channel = readHtmlEntry(path)?.channel;
+  const entry = readHtmlEntry(path);
+  const channel = entry?.channel;
   const source = textOf(raw);
+  const locale =
+    entry === undefined
+      ? undefined
+      : readEntryLocale(entry, (file) => textOf(files[file]!), Object.keys(files), findings);
+  const localize = locale?.localize ?? ((document: HtmlDocument) => document);
   if (channel === "sms") {
     const lines = buildLineMap(source);
     return {
@@ -534,13 +593,17 @@ export const parseHtmlEntry = (
       },
       components: new Map(),
       metadata: undefined,
+      locale,
     };
   }
-  const document = parseHtml(path, source);
-  findings.document(document, { whole: channel === "email" });
-  if (channel === "whatsapp") return { document, components: new Map(), metadata: undefined };
-  const components = reachableComponents(document, files);
-  for (const component of components.values()) findings.document(component);
+  const parsed = parseHtml(path, source);
+  findings.document(parsed, { whole: channel === "email" });
+  const document = localize(parsed);
+  if (channel === "whatsapp")
+    return { document, components: new Map(), metadata: undefined, locale };
+  const written = reachableComponents(document, files);
+  for (const component of written.values()) findings.document(component);
+  const components = new Map([...written].map(([tag, component]) => [tag, localize(component)]));
   const report: ReportAt = (where, range, code, message, fix, severity) =>
     findings.add(where.at(range), code, message, fix, { severity });
   const shared = [...components.values()].flatMap((component) =>
@@ -554,6 +617,7 @@ export const parseHtmlEntry = (
   return {
     document,
     components,
+    locale,
     metadata: {
       ...metadata,
       blocks: [...shared, ...metadata.blocks],
