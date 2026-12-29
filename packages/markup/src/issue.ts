@@ -1,5 +1,6 @@
 import { samvaBrandPlugin } from "./email/samva-brand-plugin";
 import { compileHtmlEntry } from "./html/compile";
+import { readHtmlEntry } from "./html/entry";
 import { isLegacyPath, legacyTemplateFinding } from "./legacy-template";
 import { parseIssue, type IssueFrontmatter } from "./markdown/index";
 import type { CompileTemplateOptions } from "./sml/compile";
@@ -62,6 +63,12 @@ export const compileIssue = async (options: CompileIssueOptions): Promise<IssueC
       frontmatter,
     };
   }
+  const channel = readHtmlEntry(layout)?.channel;
+  if (channel !== undefined && channel !== "email")
+    return {
+      ...missing("issue-layout", layout, `Issue layout ${layout} must be an HTML email.`),
+      frontmatter,
+    };
   const compiled = await compileHtmlEntry({
     ...project,
     brandPlugin: options.brandPlugin ?? samvaBrandPlugin,

@@ -16,6 +16,37 @@ afterEach(cleanupProjects);
 const FOOTER = "<brand-footer></brand-footer>";
 
 describe("host brand resolution", () => {
+  const issue = (body: string) => ({
+    "issues/samples.md": `---\ntitle: Samples\nslug: samples\ntopic: product\n---\n\n${body}\n`,
+    "layout.html": "<issue-content></issue-content>",
+  });
+
+  it.each([
+    ["inline code", "Try `<brand-logo>` or `<BrandLogo />`."],
+    ["a fence", "```html\n<BrandLogo />\n<brand-footer>\n```"],
+    ["an indented block", "Try:\n\n    <BrandLogo />"],
+  ])("renders a brand tag in %s of an issue without a resolver", async (_, body) => {
+    const result = await buildTemplates({ root: await tempProject(issue(body)) });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.ok).toBe(true);
+    expect(result.files[0]?.template?.fixtures[0]?.email?.html).toContain("BrandLogo");
+  });
+
+  it.each([
+    ["alone", "<BrandLogo />"],
+    ["in a list", "- One\n\n    <BrandFooter />"],
+    ["after an example", "    <BrandLogo />\n\n<BrandLogo />"],
+  ])("fails loudly on a brand an issue shows %s without a resolver", async (_, body) => {
+    const result = await buildTemplates({ root: await tempProject(issue(body)) });
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "brand-unavailable",
+        message: expect.stringMatching(/^The project uses a brand, .*brandResolver/),
+      }),
+    );
+  });
+
   it("fails loudly on a brand import without a resolver", async () => {
     const root = await tempProject({
       "theme.css": '@import "samva:brand";',

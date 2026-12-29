@@ -41,6 +41,34 @@ const errors = (result: { readonly diagnostics: readonly { readonly severity: st
   result.diagnostics.filter((item) => item.severity === "error");
 
 describe("issue layout compilation", () => {
+  it.each(["sms.txt", "sms.hi.txt", "whatsapp.html", "whatsapp.hi.html"])(
+    "refuses %s as a newsletter layout before compiling the other channel",
+    async (file) => {
+      const path = `templates/news/${file}`;
+      const entry = "issues/october.md";
+      const result = await compileIssue({
+        entry,
+        files: {
+          [entry]: issue("Do not lose this paragraph."),
+          [path]: file.endsWith(".txt")
+            ? "Shipment sent"
+            : '<wa-template language="en_US" category="utility"><wa-body>Shipment sent</wa-body></wa-template>',
+        },
+        layout: path,
+        assetBase: "",
+      });
+      expect(result.template).toBeUndefined();
+      expect(result.frontmatter?.slug).toBe("october");
+      expect(result.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "issue-layout",
+          severity: "error",
+          origins: [expect.objectContaining({ fileName: path })],
+        }),
+      ]);
+    },
+  );
+
   it("inserts semantic nodes before styling and retains both source files", async () => {
     const result = await compile(
       '# Hello\n\nMarkdown prose\n\n<Button href="https://example.com" className="text-red-500">Read more</Button>',

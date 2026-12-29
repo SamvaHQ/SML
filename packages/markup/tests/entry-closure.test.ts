@@ -8,11 +8,13 @@ import { describe, expect, it } from "@effect/vitest";
 // `./brand` is imported by the send path and the dashboard as well. It parses `theme.css` with
 // css-tree, but compiling (Tailwind, Babel, caniemail) stays behind `./compiler`.
 // `./edit` runs in the editor's browser bundle: Babel's parser and parse5's tokenizer read the source
-// it edits, and the profile guard it applies (`sml/profile`) reads theme imports with css-tree. Tailwind and
+// it edits, and its theme guard reads theme imports with css-tree. Tailwind and
 // caniemail never load.
 // `./compiler` runs in the browser too (the dashboard's brand preview). caniemail's glob dependency
 // reads Node's `process` when it loads, so caniemail lives behind `./compatibility` alone
-// (`browser-entries.test.ts` evaluates `./compiler` without `process`).
+// (`browser-entries.test.ts` evaluates `./compiler` without `process`). The Markdown libraries stay
+// behind `./markdown` and `./edit`: their browser build reads `document` when it loads, which a
+// worker does not have.
 
 const MARKDOWN_LIBRARIES = [
   "mdast-util-from-markdown",

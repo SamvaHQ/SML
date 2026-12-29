@@ -1,6 +1,7 @@
 import type { BrandPlugin, EmailBrand } from "@samva/markup/brand";
 import { projectBrandSpecifier } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import { parseIssue } from "@samva/markup/markdown";
 
 import type { ProjectFiles } from "./layout";
 
@@ -33,6 +34,13 @@ export interface BrandResolver {
   ) => Promise<BrandResolution>;
 }
 
+/** Only an issue that mentions a brand tag is parsed; its code can mention one without showing it. */
+const issueShowsBrand = (source: string, path: string): boolean =>
+  /<Brand(?:Logo|Footer)\b/.test(source) &&
+  parseIssue(source, path).sourceNodes.some(
+    ({ kind, tag }) => kind === "component" && (tag === "BrandLogo" || tag === "BrandFooter"),
+  );
+
 /** Resolve only when a host supplies a resolver; brand imports otherwise fail loudly. */
 export const resolveBrand = async (
   files: ProjectFiles,
@@ -44,6 +52,7 @@ export const resolveBrand = async (
   const specifier = projectBrandSpecifier(files, {
     themePath: themePath ?? "",
     brandPlugin: plugin,
+    issueShowsBrand,
   });
   return specifier === undefined
     ? { ok: true, brand: undefined, source: "none", warnings: [] }

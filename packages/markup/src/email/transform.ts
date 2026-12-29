@@ -1,4 +1,5 @@
 import { buildLineMap, lineColumn } from "../diagnostic-model";
+import { showsBrand } from "../markdown/shown-brand";
 import { parseBrandCss, printBrandCss } from "../theme-css";
 import { assetEntry, assetUrl, checkAssetBase, isAssetPath, type AssetEntry } from "./assets";
 import type { EmailBrand } from "./brand";
@@ -109,39 +110,48 @@ interface ResolvedTheme {
   readonly brandPlugin: BrandPlugin;
 }
 
-const BRAND_MARKUP = /<(brand-logo|brand-footer|BrandLogo|BrandFooter)(?=[\s/>])/g;
+const BRAND_ELEMENT = /<(brand-logo|brand-footer)(?=[\s/>])/g;
 const HTML_COMMENT = /<!--[\s\S]*?-->/g;
 
 /**
  * The brand specifier a project asks for, so a host can fetch that brand before it compiles: the
  * one its theme imports, or the plugin's own when a file only shows the brand with
- * `<brand-logo>` or `<brand-footer>`. `undefined` when the project uses no brand, which includes
- * one that has its own component of that name or only mentions the tag in a comment. A project that
- * names two brands gets the first here and a refusal from the compile.
+ * `<brand-logo>` or `<brand-footer>`, or an issue with `<BrandLogo>` or `<BrandFooter>`.
+ * `undefined` when the project uses no brand, which includes one that has its own component of that
+ * name or only mentions the tag in a comment or in an issue's code. A project that names two brands
+ * gets the first here and a refusal from the compile.
  */
 export const projectBrandSpecifier = (
   files: Readonly<Record<string, string | Uint8Array>>,
   options: {
     readonly themePath?: string | undefined;
     readonly brandPlugin?: BrandPlugin | undefined;
+    /**
+     * Whether an issue shows the brand. A host that has `@samva/markup/markdown` can answer from
+     * `parseIssue`; a scan that skips fences and code spans answers when this is omitted.
+     */
+    readonly issueShowsBrand?: ((source: string, path: string) => boolean) | undefined;
   } = {},
 ): string | undefined => {
   const themePath = options.themePath ?? "theme.css";
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
+  const issueShowsBrand = options.issueShowsBrand ?? showsBrand;
   const theme = files[themePath];
   const [imported] =
     typeof theme === "string"
       ? resolveThemeImports(themePath, theme, files, brandPlugin).brandSpecifiers
       : [];
   if (imported !== undefined) return imported;
-  const shown = Object.entries(files).some(
-    ([path, source]) =>
-      /\.(?:html|md)$/.test(path) &&
-      typeof source === "string" &&
-      [...source.replaceAll(HTML_COMMENT, "").matchAll(BRAND_MARKUP)].some(
+  const shown = Object.entries(files).some(([path, source]) => {
+    if (typeof source !== "string") return false;
+    if (path.endsWith(".md")) return issueShowsBrand(source, path);
+    return (
+      path.endsWith(".html") &&
+      [...source.replaceAll(HTML_COMMENT, "").matchAll(BRAND_ELEMENT)].some(
         ([, tag]) => files[`components/${tag}.html`] === undefined,
-      ),
-  );
+      )
+    );
+  });
   return shown ? brandPlugin.specifier : undefined;
 };
 
