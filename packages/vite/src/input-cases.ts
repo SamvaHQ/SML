@@ -394,7 +394,8 @@ const candidatesOf = (
   const others: Candidate[] = [];
   const texts: Candidate[] = [];
   const numbers: Candidate[] = [];
-  const refused: Candidate[] = [];
+  const refusedOmits: Candidate[] = [];
+  const refusedNulls: Candidate[] = [];
 
   const conditions = new Set(
     trace.values.flatMap(({ field, input, computed }) =>
@@ -458,8 +459,8 @@ const candidatesOf = (
       edit: { do: how, at: from.at },
     });
     const row = path.at(-1) === "*";
-    if (!row) (fact.presence === "optional" ? optional : refused).push(change("omit"));
-    if (!row) (fact.nullable ? nulls : refused).push(change("null"));
+    if (!row) (fact.presence === "optional" ? optional : refusedOmits).push(change("omit"));
+    if (!row) (fact.nullable ? nulls : refusedNulls).push(change("null"));
     const values = fact.limits["enum"];
     if (Array.isArray(values)) {
       const used = new Set(held.map(({ value }) => JSON.stringify(value)));
@@ -540,7 +541,8 @@ const candidatesOf = (
       others,
       spread,
       numbers,
-      refused.map((item) => ({ ...item, refused: true as const })),
+      // Each field left out says more than one field left out and null.
+      [...refusedOmits, ...refusedNulls].map((item) => ({ ...item, refused: true as const })),
     ]),
     gaps,
   };
