@@ -17,11 +17,7 @@ import { CaseNotice, CaseRefusal } from "../chrome/generated-case";
 import { fieldClass } from "../chrome/ui-classes";
 import { useEditorPortalContainer } from "../chrome/use-editor-portal";
 import { useEditorStore } from "../state/context";
-import {
-  WHATSAPP_BUTTON_TYPE_OPTIONS,
-  WHATSAPP_CATEGORY_OPTIONS,
-  WHATSAPP_HEADER_TYPE_OPTIONS,
-} from "./options";
+import { WHATSAPP_BUTTON_TYPE_OPTIONS, WHATSAPP_CATEGORY_OPTIONS } from "./options";
 import { SourceWorkspace } from "./source-workspace";
 import { useChannelEdit } from "./use-channel-edit";
 import { WhatsAppMessage } from "./whatsapp-message";
@@ -263,18 +259,14 @@ function ButtonFields({
 
 function WhatsAppForm({
   form,
-  mediaHeader,
   editable,
   onEdit,
 }: {
   readonly form: WhatsAppChannelForm;
-  /** Whether the source can hold a header other than text. */
-  readonly mediaHeader: boolean;
   readonly editable: boolean;
   readonly onEdit: OnEdit;
 }) {
   const category = literalOf(form.category);
-  const headerType = form.headerType.kind === "literal" ? form.headerType.value : "text";
   return (
     <div className="grid gap-4">
       <Field label="Language">
@@ -295,18 +287,6 @@ function WhatsAppForm({
           onChange={(value) => onEdit({ kind: "attribute", name: "category", value })}
         />
       </Field>
-      {mediaHeader && (
-        <Field label="Header type">
-          <OptionSelect
-            value={headerType as (typeof WHATSAPP_HEADER_TYPE_OPTIONS)[number]["value"]}
-            options={WHATSAPP_HEADER_TYPE_OPTIONS}
-            disabled={
-              !editable || form.header === undefined || form.headerType.kind === "expression"
-            }
-            onChange={(value) => onEdit({ kind: "headerType", value })}
-          />
-        </Field>
-      )}
       <SlotField
         label="Header"
         part="header"
@@ -414,7 +394,6 @@ function WhatsAppPreview({
   readonly render: WhatsAppRender | null;
   readonly onEdit: OnEdit;
 }) {
-  const headerType = form.headerType.kind === "literal" ? form.headerType.value : "text";
   return (
     <div className="border-border mx-auto max-w-[420px] rounded-[28px] border bg-[#e9e2d8] p-5 shadow-[var(--shadow-lg)] dark:bg-[#0b141a]">
       <div
@@ -428,8 +407,8 @@ function WhatsAppPreview({
           label="Header"
           part="header"
           segments={form.header}
-          editable={editable && headerType === "text"}
-          placeholder={headerType === "text" ? "Add header" : `${headerType} header`}
+          editable={editable}
+          placeholder="Add header"
           className="mb-1 font-semibold"
           onEdit={onEdit}
         />
@@ -490,12 +469,11 @@ export function WhatsAppWorkspace() {
   const view = useEditorStore((state) => state.workspaceView);
   const edit = useChannelEdit(editWhatsAppChannel);
   const authoredSource = doc?.origin.authoredSource ?? "";
-  const file = doc?.origin.file;
+  const file = doc?.origin.file ?? "";
   const form = useMemo(() => readWhatsAppChannel(authoredSource, file), [authoredSource, file]);
   const render = doc?.channel === "whatsapp" ? doc.render : null;
 
-  const malformed =
-    doc?.origin.kind === "html" && doc.diagnostics.some((item) => item.code === "html-structure");
+  const malformed = doc?.diagnostics.some((item) => item.code === "html-structure") ?? false;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -510,28 +488,14 @@ export function WhatsAppWorkspace() {
                 <div className="grid gap-4">
                   <Diagnostics diagnostics={doc?.diagnostics ?? []} />
                   <EditRefusal reason={refusal} />
-                  {form === undefined && malformed ? (
+                  {form === undefined ? (
                     <p className="text-muted-foreground text-[12.5px]">
-                      This file is edited in Source until the problem above is fixed.
-                    </p>
-                  ) : form === undefined ? (
-                    <p className="text-muted-foreground text-[12.5px]">
-                      {doc?.origin.kind === "html" ? (
-                        "This message has parts the form does not hold, so it is edited in Source."
-                      ) : (
-                        <>
-                          The WhatsApp body is not a <code>{"<WhatsApp>"}</code> written in place
-                          with a body, so it is edited in Source.
-                        </>
-                      )}
+                      {malformed
+                        ? "This file is edited in Source until the problem above is fixed."
+                        : "This message has parts the form does not hold, so it is edited in Source."}
                     </p>
                   ) : (
-                    <WhatsAppForm
-                      form={form}
-                      mediaHeader={doc?.origin.kind !== "html"}
-                      editable={editable}
-                      onEdit={edit}
-                    />
+                    <WhatsAppForm form={form} editable={editable} onEdit={edit} />
                   )}
                 </div>
               </aside>

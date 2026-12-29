@@ -1,15 +1,72 @@
 # SML
 
-SML is the toolkit for Samva templates. A template is one TSX file, or one HTML or text file per
-channel; the compiler reads it without running it, checks it against a static profile, and compiles it to SML IR, which the renderer
-turns into the message for each fixture. Ask questions about the code on
-[DeepWiki](https://deepwiki.com/SamvaHQ/SML).
+Write an email in HTML, add an example order and see what a customer will receive. SML compiles
+the message for email, web and plain text. Add WhatsApp and SMS beside the email to use the same
+order across channels. You can author, preview and check the whole project locally without an
+account.
+
+## Start with an email
+
+These examples require SML 0.25 or later. For an unreleased build, use the
+[local package instructions](#try-a-change-in-another-project). In a new project, install the
+compiler and local Studio.
+
+```sh
+bun add -d @samva/markup@^0.25.0 @samva/vite@^0.25.0 vite@8
+mkdir -p templates/shipped/examples
+```
+
+Write `templates/shipped/email.html`. The title becomes the subject.
+
+```html
+<title>Order {{ order.number }} has shipped</title>
+<h1>On the way</h1>
+<a data-bind-href="order.trackingUrl">Track order</a>
+```
+
+Save an example as `templates/shipped/examples/standard.json`.
+
+```json
+{
+  "order": {
+    "number": "FW-2841",
+    "trackingUrl": "https://example.com/orders/FW-2841"
+  }
+}
+```
+
+```sh
+bunx --no-install sml check shipped --examples
+bunx --no-install sml dev
+```
+
+Open the local URL. Change the button label and check that it still links to order FW-2841.
+Change the order number in the example and check the subject. Your application supplies the
+real order at render time.
+
+## Work with an agent
+
+Point your agent at [the SML skill](packages/markup/skills/sml/SKILL.md) and give it a brief.
+Try this one in [Fieldwork](examples/fieldwork).
+
+> Add a pickup email using the shop’s header, footer and button. Show the order number in the
+> subject and link to the right store. Show me two examples, then check that the other emails
+> stayed the same.
+
+[Walk through the edit](examples/fieldwork/first-message.md) to see where the words, layout and
+example data live. Use [Fieldwork in full](examples/fieldwork-full) for grouped items, translations
+and WhatsApp registration examples.
+
+## Upgrading from TSX
+
+SML no longer compiles TSX templates. [Move each channel to its own file](packages/markup/README.md#move-from-tsx)
+and check the sender input and rendered output before switching your application.
 
 ## Packages
 
 | Package                                              | What it is                                                                                   |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [`@samva/markup`](packages/markup)                   | Authoring components, the compiler, diagnostics and the renderer                             |
+| [`@samva/markup`](packages/markup)                   | The compiler, diagnostics, input contracts and renderer                                      |
 | [`@samva/vite`](packages/vite)                       | The local visual editor, dev server, build, render and export, as a Vite plugin              |
 | [`@samva/editor`](packages/editor)                   | The embeddable editor the Vite plugin serves, for hosts that mount their own                 |
 | [`examples/email-starter`](examples/email-starter)   | A standalone template project pinned to the published packages                               |
@@ -19,18 +76,6 @@ turns into the message for each fixture. Ask questions about the code on
 
 `packages/vite/editor` is the reference composition of `@samva/editor`; its build ships inside
 `@samva/vite`.
-
-## Start a template project
-
-```sh
-cp -r examples/email-starter my-templates
-cd my-templates
-bun install --frozen-lockfile
-bun run dev
-```
-
-Each package README covers its API. `@samva/markup` also ships an agent skill and a contract
-(`@samva/markup/contract.json`, `@samva/markup/reference.md`) for coding agents.
 
 ## Develop
 
@@ -84,7 +129,7 @@ It does not publish them.
 
 `bun run starter:check` installs `examples/email-starter` from its committed lockfile and runs
 `tests/starter-manifest.test.js`. Before publishing, that test can install the exact packed
-`@samva/markup` and `@samva/vite` tarballs instead of the registry pins. Run it from
+`@samva/markup` and `@samva/vite` tarballs instead of the registry pins when the starter matches the candidate language. Run it from
 `examples/email-starter`:
 
 ```bash

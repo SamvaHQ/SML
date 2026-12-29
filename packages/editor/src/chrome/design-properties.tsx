@@ -5,8 +5,7 @@ import {
   type SourceProperty,
   type SourceReplacement,
 } from "@samva/markup/edit";
-import { inspectSourceFixtures } from "@samva/markup/edit";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useRenderedStyle } from "../canvas/rendered-style";
@@ -15,14 +14,7 @@ import { useHeldText } from "../state/use-leaving";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { NativeSelect, NativeSelectOption } from "../ui/native-select";
-import {
-  bindingName,
-  bindingPath,
-  fixtureSample,
-  inputSchemaOf,
-  renderedSamples,
-  schemaTitle,
-} from "./binding-label";
+import { bindingName, bindingPath, renderedSamples } from "./binding-label";
 import { ColorField, Spinner } from "./color-field";
 import { AlignCenter, AlignLeft, AlignRight, DataField } from "./editor-icons";
 import { FontField } from "./font-field";
@@ -32,7 +24,7 @@ import { GroupLabel, Segmented, Tip } from "./ui";
 import { cn } from "./ui-classes";
 
 // Friendly controls for one selected element. Each reads the element's authored props and class
-// list, and each change is a source edit the caller stages (or saves, for a shared partial):
+// list, and each change is a source edit the caller stages (or saves, for a shared part):
 // a literal prop through `literalReplacement`, a style through a whole-list `classNameEdit`.
 
 /** Elements whose own text and type are what an author edits. */
@@ -49,23 +41,9 @@ const TEXT_TAGS = new Set([
   "li",
   "strong",
   "em",
-  "Link",
-  "Button",
-  "Text",
-  "Heading",
 ]);
 /** Elements that hold other elements, styled by their background and padding. */
-const BLOCK_TAGS = new Set([
-  "Section",
-  "Container",
-  "Column",
-  "Row",
-  "div",
-  "td",
-  "table",
-  "Box",
-  "Card",
-]);
+const BLOCK_TAGS = new Set(["div", "td", "table"]);
 
 const SPACING_STEPS = ["0", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16"];
 const WEIGHTS = [
@@ -217,11 +195,10 @@ type Segment =
       readonly code: string;
     };
 
-/** `{input.product.shortName}` → a "Product short name" binding, `<Link …>…</Link>` → "Link". */
+/** `{ product.shortName }` → a "Product short name" binding, `<strong>…</strong>` → "strong". */
 const chipOf = (code: string): Extract<Segment, { kind: "chip" }> | null => {
   const trimmed = code.trim();
   if (trimmed === "") return null;
-  if (/^\{\s*(["'`])\s*\1\s*\}$/.test(trimmed) || /^\{\s*" "\s*\}$/.test(trimmed)) return null;
   const element = /^<([A-Za-z][\w.]*)/.exec(trimmed)?.[1];
   if (element !== undefined) return { kind: "chip", label: element, path: null, code: trimmed };
   const expression = trimmed.replace(/^\{|\}$/g, "").trim();
@@ -235,8 +212,7 @@ const chipOf = (code: string): Extract<Segment, { kind: "chip" }> | null => {
 };
 
 /** Whether a field is text between an element's tags rather than one of its attributes. */
-const isContent = (field: SourceProperty): boolean =>
-  field.syntax === "child" || field.syntax === "html-text";
+const isContent = (field: SourceProperty): boolean => field.syntax === "html-text";
 
 /** The element's content in order: typed text between bindings and nested elements. */
 const contentSegments = (
@@ -295,7 +271,7 @@ export interface DesignPropertiesProps {
    * `"text.<prop>"`, `"prop.<name>"`); it shows a spinner while every control stays usable.
    */
   readonly pendingField: string | null;
-  /** Stage (or, for a partial, save) the edits under a label, naming the control that made them. */
+  /** Stage (or, for a shared part, save) the edits under a label, naming the control that made them. */
   readonly commit: (edits: readonly SourceReplacement[], label: string, field: string) => void;
   readonly onRefused: (reason: string) => void;
 }
@@ -304,14 +280,6 @@ const EMPTY_VARIABLES: ReadonlyArray<{
   readonly name: string;
   readonly sample?: string | undefined;
 }> = [];
-
-/** The active fixture's object source, for reading binding samples. */
-function useFixtureSource(entrySource: string): string | null {
-  const fixture = useEditorStore((state) => state.doc?.fixture ?? null);
-  // A Babel parse of the whole entry: once per entry, not per render.
-  const fixtures = useMemo(() => inspectSourceFixtures(entrySource), [entrySource]);
-  return (fixtures.find((item) => item.name === fixture) ?? fixtures[0])?.source ?? null;
-}
 
 /**
  * The controls an author edits a selected element with: its text, its image description and
@@ -332,20 +300,13 @@ export function DesignProperties({
   const anchor = useRef<HTMLDivElement>(null);
   const rendered = useRenderedStyle(anchor, instancePath);
   const variables = useEditorStore(useShallow((state) => state.doc?.variables ?? EMPTY_VARIABLES));
-  const fixtureSource = useFixtureSource(entrySource);
-  // A Babel parse of the whole entry: once per entry, not per render.
-  const schema = useMemo(() => inputSchemaOf(entrySource), [entrySource]);
-  /** The schema's title for a binding when it gives one, else the name its path says. */
-  const named = <Chip extends Extract<Segment, { kind: "chip" }>>(chip: Chip): Chip =>
-    chip.path === null ? chip : { ...chip, label: schemaTitle(schema, chip.path) ?? chip.label };
   const colors = palette.colors;
   const tag = target.tag;
   const textLike = TEXT_TAGS.has(tag);
   const block = BLOCK_TAGS.has(tag);
-  const isImage = tag === "img" || tag === "Image";
+  const isImage = tag === "img";
   const className = target.properties.find((field) => field.name === "className");
-  const classesEditable =
-    !target.hasSpread && classNameEdit(source, target, { kind: "add", tokens: "x" }).ok;
+  const classesEditable = classNameEdit(source, target, { kind: "add", tokens: "x" }).ok;
   const tokens = plain(classTokens(className?.kind === "literal" ? className.value : ""));
   const allTokens = classTokens(className?.kind === "literal" ? className.value : "");
   const colorNames = new Set(colors.map((color) => color.name));
@@ -375,9 +336,7 @@ export function DesignProperties({
     else commit([edit], label, control);
   };
 
-  const segments = contentSegments(source, target, textLike).map((segment) =>
-    segment.kind === "chip" ? named(segment) : segment,
-  );
+  const segments = contentSegments(source, target, textLike);
   const prop = (name: string) => target.properties.find((field) => field.name === name);
   const literalProps = target.properties.filter(
     (field) =>
@@ -386,8 +345,8 @@ export function DesignProperties({
       !(isImage && ["alt", "width", "height", "src"].includes(field.name)),
   );
 
-  // Samples: the fixture's literal where it has one, else the template's declared sample, else
-  // what the element rendered with its typed text taken away.
+  // Samples: the variable's declared sample where it has one, else what the element rendered with
+  // its typed text taken away.
   const fromRender =
     rendered === null ||
     segments.some((segment) => segment.kind === "chip" && segment.path === null)
@@ -404,7 +363,6 @@ export function DesignProperties({
         ? segment.path.slice(1)
         : segment.path;
     return (
-      (fixtureSource === null ? null : fixtureSample(fixtureSource, segment.path)) ??
       (inputPath.length === 1
         ? variables.find((variable) => variable.name === inputPath[0])?.sample
         : undefined) ??
@@ -712,9 +670,7 @@ export function DesignProperties({
                     variant="secondary"
                     className="w-fit rounded-md font-mono text-[11px] font-normal"
                   >
-                    {((chip) => (chip === null ? field.value : named(chip).label))(
-                      chipOf(`{${field.value}}`),
-                    )}
+                    {chipOf(`{${field.value}}`)?.label ?? field.value}
                   </Badge>
                 </Field>
               ),

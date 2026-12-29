@@ -24,7 +24,7 @@ export interface SemanticComponent {
   readonly children?: readonly CompiledNode[];
   /** Resolved brand data, without its stylesheet, for brand components only. */
   readonly brand?: Omit<EmailBrand, "css">;
-  /** Resolved at the authoring call site: partials intentionally clear inherited cell layout. */
+  /** Resolved where the component is written: a component file clears inherited cell layout. */
   readonly emailColumn?: {
     readonly width?: CompiledValue;
     readonly stack: boolean;

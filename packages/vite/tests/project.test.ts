@@ -13,33 +13,35 @@ import {
 } from "../src/project";
 import {
   cleanupProjects,
-  emailTemplate,
+  emailMessage,
   LOGO,
-  multiChannelTemplate,
-  SIGNATURE_PARTIAL,
+  multiChannelMessage,
   tempProject,
   THEME,
 } from "./support/project";
 
-// A project is a folder of templates: several definitions, partials shared
-// between them, ordinary modules that are not templates, and imported files that
-// become content-addressed assets. Nothing is evaluated, and nothing here needs a
-// Samva credential or the network.
+// A project is a folder of messages: HTML and text files, the components they
+// share, an app's own code beside them, and the images they read, which become
+// content-addressed assets. Nothing is evaluated, and nothing here needs a Samva
+// credential or the network.
 
 afterEach(cleanupProjects);
 
-const withPartial = (id: string, copy: string) =>
-  emailTemplate(id, copy, {
-    imports: 'import { Signature } from "../components/signature";',
-    body: `<Email><p className="text-brand">${copy}, {input.name}</p><Signature /></Email>`,
+const withSignature = (id: string, copy: string) =>
+  emailMessage(`templates/${id}`, copy, {
+    body: `<p class="text-brand">${copy}, {{ name }}</p>\n<team-signature></team-signature>`,
   });
+
+const withLogo = emailMessage("templates/logo", "Hello", {
+  body: '<img src="../../assets/logo.png" alt="Samva" width="12" height="12">',
+});
 
 describe("template directories", () => {
   it("scans templates/ and emails/ when both exist, and only the configured dir when set", async () => {
     const root = await tempProject({
-      "templates/a.tsx": emailTemplate("a"),
-      "emails/b.tsx": emailTemplate("b"),
-      "other/c.tsx": emailTemplate("c"),
+      ...emailMessage("templates/a"),
+      ...emailMessage("emails/b"),
+      ...emailMessage("other/c"),
     });
     expect((await templateDirectories(root)).map((dir) => dir.slice(root.length))).toEqual([
       "/templates",
@@ -47,18 +49,18 @@ describe("template directories", () => {
     ]);
     const both = await loadProject({ root });
     expect(both.catalog.templates.map((entry) => entry.entryPath)).toEqual([
-      "templates/a.tsx",
-      "emails/b.tsx",
+      "templates/a/email.html",
+      "emails/b/email.html",
     ]);
     const only = await loadProject({ root, dir: "other" });
-    expect(only.catalog.templates.map((entry) => entry.entryPath)).toEqual(["other/c.tsx"]);
+    expect(only.catalog.templates.map((entry) => entry.entryPath)).toEqual(["other/c/email.html"]);
   });
 
   it("recognizes emails/ on its own and finds nothing in a project with neither", async () => {
-    const emails = await tempProject({ "emails/b.tsx": emailTemplate("b") });
+    const emails = await tempProject(emailMessage("emails/b"));
     expect(
       (await loadProject({ root: emails })).catalog.templates.map((entry) => entry.id),
-    ).toEqual(["b"]);
+    ).toEqual(["b-email"]);
     const empty = await tempProject({});
     expect((await loadProject({ root: empty })).catalog.templates).toEqual([]);
   });
@@ -72,22 +74,22 @@ describe("template directories", () => {
 });
 
 describe("project catalog", () => {
-  it("discovers templates by declared id and leaves partials out", async () => {
+  it("discovers messages and leaves components and an app's code out", async () => {
     const root = await tempProject({
-      "templates/welcome.tsx": withPartial("welcome", "Welcome"),
-      "templates/receipt.tsx": withPartial("receipt", "Receipt"),
-      "components/signature.tsx": SIGNATURE_PARTIAL,
+      ...withSignature("welcome", "Welcome"),
+      ...withSignature("receipt", "Receipt"),
+      "components/team-signature.html": "<p>The Samva team</p>\n",
       "templates/helpers.tsx": "export const noteOf = 'text';\n",
+      "sml.json": '{ "ids": { "templates/receipt/email.html": "order-receipt" } }\n',
       "theme.css": THEME,
     });
     const { catalog, diagnostics } = await loadProject({ root });
 
-    // Identity is declared, not derived from the path.
-    expect(catalog.templates.map((entry) => entry.id)).toEqual(["receipt", "welcome"]);
-    expect(catalog.helpers).toEqual(["templates/helpers.tsx"]);
+    // An id comes from the path unless sml.json pins one.
+    expect(catalog.templates.map((entry) => entry.id)).toEqual(["order-receipt", "welcome-email"]);
     expect(catalog.failures).toEqual([]);
     expect(diagnostics.filter((item) => item.severity === "error")).toEqual([]);
-    const welcome = catalog.templates.find((entry) => entry.id === "welcome")!;
+    const welcome = catalog.templates.find((entry) => entry.id === "welcome-email")!;
     expect(welcome.channels).toEqual(["email"]);
     expect(Object.keys(welcome.fixtures)).toEqual(["first", "second"]);
     const [first] = renderEmailFixtures(welcome);
@@ -96,62 +98,66 @@ describe("project catalog", () => {
     expect(first?.rendered?.html).toContain("#123456");
   });
 
-  it("reports two definitions declaring one id, keeping the first by path", async () => {
+  it("reports two entries with one id, keeping the first by path", async () => {
     const root = await tempProject({
-      "templates/one.tsx": emailTemplate("same"),
-      "templates/two.tsx": emailTemplate("same", "Other"),
+      ...emailMessage("templates/one"),
+      ...emailMessage("templates/two", "Other"),
+      "sml.json": '{ "ids": { "templates/two/email.html": "one-email" } }\n',
     });
     const { catalog } = await loadProject({ root });
-    expect(catalog.templates.map((entry) => entry.entryPath)).toEqual(["templates/one.tsx"]);
+    expect(catalog.templates.map((entry) => entry.entryPath)).toEqual(["templates/one/email.html"]);
     expect(catalog.diagnostics.map((item) => item.code)).toEqual(["duplicate-template-id"]);
   });
 
   it("keeps a failing template in the catalog with its findings and compiles the rest", async () => {
     const root = await tempProject({
-      "templates/good.tsx": emailTemplate("good"),
-      "templates/bad.tsx": emailTemplate("bad", "Hello", {
-        body: "<Email><p>{input.nmae}</p></Email>",
+      ...emailMessage("templates/good"),
+      ...emailMessage("templates/bad", "Hello", { body: "<p>{{ nmae }}</p>" }),
+      "templates/bad/schema.json": JSON.stringify({
+        type: "object",
+        required: ["name"],
+        properties: { name: { type: "string" } },
       }),
     });
     const { catalog } = await loadProject({ root });
-    expect(catalog.templates.map((entry) => entry.id)).toEqual(["good"]);
-    expect(catalog.failures.map((entry) => entry.entryPath)).toEqual(["templates/bad.tsx"]);
+    expect(catalog.templates.map((entry) => entry.id)).toEqual(["good-email"]);
+    expect(catalog.failures.map((entry) => entry.entryPath)).toEqual(["templates/bad/email.html"]);
     expect(catalog.failures[0]?.diagnostics.map((item) => item.code)).toContain("unknown-field");
   });
 
-  it("does not run template modules, so top-level code has no effect", async () => {
+  it("does not run a project's code, so top-level code has no effect", async () => {
+    const effect = "globalThis.samvaViteEvaluated = true;\n";
     const root = await tempProject({
-      "templates/side-effect.tsx": `${emailTemplate("side-effect")}\nthrow new Error("evaluated");\n`,
+      ...emailMessage("templates/side-effect"),
+      "templates/side-effect/prepare.js": `${effect}export function prepare() {\n  return {};\n}\n`,
+      "templates/old.tsx": `import { defineTemplate } from "@samva/markup";\n${effect}export default defineTemplate({});\n`,
     });
-    const { catalog } = await loadProject({ root });
-    expect(catalog.templates.map((entry) => entry.id)).toEqual(["side-effect"]);
+    await loadProject({ root });
+    expect("samvaViteEvaluated" in globalThis).toBe(false);
   });
 
-  it("reports a defineEmail entry as an error, not as a helper", async () => {
+  it("reports a defineEmail entry as an error, not as an app's code", async () => {
     const root = await tempProject({
-      "templates/legacy.tsx": `import { defineEmail } from "@samva/markup/template";\nexport default defineEmail({});\n`,
+      "templates/legacy.tsx": `import { defineEmail } from "@samva/markup";\nexport default defineEmail({});\n`,
     });
-    const { catalog } = await loadProject({ root });
-    expect(catalog.helpers).toEqual([]);
-    expect(catalog.failures[0]?.diagnostics.map((item) => item.code)).toEqual([
-      "legacy-definition",
+    const { diagnostics } = await loadProject({ root });
+    expect(diagnostics.map((item) => [item.code, item.severity])).toEqual([
+      ["legacy-tsx-template", "error"],
     ]);
   });
 
-  it("declares each channel a template has", async () => {
-    const root = await tempProject({ "templates/order.tsx": multiChannelTemplate("order") });
+  it("reads each channel of a message as an entry of its own", async () => {
+    const root = await tempProject(multiChannelMessage("templates/order"));
     const { catalog } = await loadProject({ root });
-    expect(catalog.templates[0]?.channels).toEqual(["email", "sms", "whatsapp"]);
+    expect(catalog.templates.map((entry) => [entry.id, entry.family, entry.channels])).toEqual([
+      ["order-email", "order", ["email"]],
+      ["order-sms", "order", ["sms"]],
+      ["order-whatsapp", "order", ["whatsapp"]],
+    ]);
   });
 
   it("resolves imported assets to content-addressed files under the asset base", async () => {
-    const root = await tempProject({
-      "assets/logo.png": LOGO,
-      "templates/logo.tsx": emailTemplate("logo", "Hello", {
-        imports: 'import logo from "../assets/logo.png";',
-        body: '<Email><img src={logo} alt="Samva" width="12" height="12" /></Email>',
-      }),
-    });
+    const root = await tempProject({ "assets/logo.png": LOGO, ...withLogo });
     const project = await loadProject({ root, assetBase: "https://assets.samva.test/p" });
     expect(project.catalog.assets).toHaveLength(1);
     const asset = project.catalog.assets[0]!;
@@ -159,9 +165,12 @@ describe("project catalog", () => {
     expect(first?.rendered?.html).toContain(`https://assets.samva.test/p/${asset.fileName}`);
   });
 
-  it("reads scripts, stylesheets and assets but not hidden folders or node_modules", async () => {
+  it("reads messages, stylesheets and assets but not hidden folders or node_modules", async () => {
     const root = await tempProject({
-      "templates/a.tsx": emailTemplate("a"),
+      ...emailMessage("templates/a"),
+      "templates/a/prepare.js": "export function prepare() {\n  return {};\n}\n",
+      "templates/old.tsx": "export const Old = () => <p />;\n",
+      "src/server.ts": "export {};\n",
       "theme.css": THEME,
       "assets/logo.png": LOGO,
       "README.md": "# readme\n",
@@ -172,16 +181,20 @@ describe("project catalog", () => {
     expect(Object.keys(files).sort()).toEqual([
       "assets/logo.png",
       "package.json",
-      "templates/a.tsx",
+      "templates/a/email.html",
+      "templates/a/examples/first.json",
+      "templates/a/examples/second.json",
+      "templates/a/prepare.js",
+      "templates/old.tsx",
       "theme.css",
     ]);
     expect(files["assets/logo.png"]).toBeInstanceOf(Uint8Array);
   });
 
   it("compiles the same files to the same catalog", async () => {
-    const root = await tempProject({ "templates/a.tsx": emailTemplate("a") });
+    const root = await tempProject(emailMessage("templates/a"));
     const files = await readProjectFiles(root);
-    const input = { files, entries: ["templates/a.tsx"], assetBase: "" };
+    const input = { files, entries: ["templates/a/email.html"], assetBase: "" };
     expect(await compileProject(input)).toEqual(await compileProject(input));
   });
 });
@@ -190,26 +203,28 @@ describe("exportProject", () => {
   it("writes browsable pages, channel files and the asset manifest", async () => {
     const root = await tempProject({
       "assets/logo.png": LOGO,
-      "templates/logo.tsx": emailTemplate("logo", "Hello", {
-        imports: 'import logo from "../assets/logo.png";',
-        body: '<Email><img src={logo} alt="Samva" width="12" height="12" /></Email>',
-      }),
-      "templates/order.tsx": multiChannelTemplate("order"),
+      ...withLogo,
+      ...multiChannelMessage("templates/order"),
     });
     const out = join(root, "out");
     const receipt = await exportProject({ root, out });
 
     expect(receipt.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
-    expect(receipt.templates.map((entry) => entry.id)).toEqual(["logo", "order"]);
-    const page = await readFile(join(out, "templates/logo/first.html"), "utf8");
+    expect(receipt.templates.map((entry) => entry.id)).toEqual([
+      "logo-email",
+      "order-email",
+      "order-sms",
+      "order-whatsapp",
+    ]);
+    const page = await readFile(join(out, "templates/logo-email/first.html"), "utf8");
     const asset = receipt.assets.assets[0]!;
     expect(page).toContain(`../../assets/${asset.fileName}`);
     expect(await readdir(join(out, "assets"))).toEqual([asset.fileName]);
-    expect(await readFile(join(out, "templates/order/first.sms.txt"), "utf8")).toContain(
+    expect(await readFile(join(out, "templates/order-sms/first.sms.txt"), "utf8")).toContain(
       "Hi Ada, your order shipped.",
     );
     expect(
-      JSON.parse(await readFile(join(out, "templates/order/first.whatsapp.json"), "utf8")),
+      JSON.parse(await readFile(join(out, "templates/order-whatsapp/first.whatsapp.json"), "utf8")),
     ).toMatchObject({ body: "Hi Ada, your order shipped.", language: "en_US" });
     const manifest = JSON.parse(await readFile(join(out, "catalog.json"), "utf8"));
     expect(manifest.assets.assets[0].url).toBe(`../../assets/${asset.fileName}`);

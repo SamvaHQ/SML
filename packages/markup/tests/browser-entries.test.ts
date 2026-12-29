@@ -21,25 +21,14 @@ const BRAND: EmailBrand = {
   footer: { companyName: "Acme Inc." },
 };
 
-const TEMPLATE = `import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { BrandFooter } from "samva:brand";
-
-export default defineTemplate({
-  id: "browser",
-  schema: jsonSchema({ type: "object", properties: {} }),
-  fixtures: { default: {} },
-  email: {
-    subject: () => "Hello",
-    body: () => (
-      <Email>
-        <p className="bg-primary">Hello</p>
-        <BrandFooter />
-      </Email>
-    ),
-  },
-});
+const TEMPLATE = `<!doctype html>
+<html lang="en">
+  <head><title>Hello</title></head>
+  <body>
+    <p class="bg-primary">Hello</p>
+    <brand-footer></brand-footer>
+  </body>
+</html>
 `;
 
 const withoutProcess = async <A>(load: () => Promise<A>): Promise<A> => {
@@ -58,8 +47,8 @@ describe("browser entries without process", () => {
         import("../src/render"),
       ]);
       const compiled = await compileTemplate({
-        files: { "browser.tsx": TEMPLATE },
-        entry: "browser.tsx",
+        files: { "templates/browser/email.html": TEMPLATE },
+        entry: "templates/browser/email.html",
         assetBase: "https://assets.example/",
         tailwind: { css: '@import "samva:brand";' },
         brand: BRAND,

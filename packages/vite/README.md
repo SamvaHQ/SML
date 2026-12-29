@@ -1,27 +1,25 @@
 # @samva/vite
 
-The local editor, dev server and build for Samva templates. A template is one TSX file, or one HTML
-or text file per channel, that `@samva/markup` compiles without running it; this package serves the
-visual editor over the compiled templates, and checks, builds, renders and exports them, so what you
-preview is what a publication renders.
+Run a local Studio, check examples and export email, WhatsApp and SMS messages. Each command
+uses the compiler installed in the project. No Samva account or Vite config is required.
 
 ## Start
 
-`samva templates dev` bundles the dev server with sensible defaults, so most projects configure
-nothing and need no `vite.config.ts`:
-
 ```sh
-samva templates dev
+bun add -d @samva/markup @samva/vite vite@8
+mkdir -p templates/hello/examples
+echo '<title>Hello, {{ name }}</title><h1>Welcome, {{ name }}</h1>' > templates/hello/email.html
+echo '{"name":"Mina"}' > templates/hello/examples/standard.json
+bunx --no-install sml check hello --examples
+bunx --no-install sml dev
 ```
 
-`samva templates init` creates a project from the canonical starter. Templates live in `templates/`,
-and `emails/` is also recognized. `@samva/vite` stays a public, configurable plugin for setups
-those defaults cannot cover: templates in another folder, a monorepo, or a Vite server that also
-runs your other plugins.
+Open the address the server prints. Change Mina in the example and check the subject and
+heading together. To change only the heading, edit its words in `email.html`.
 
-```sh
-npm install --save-dev @samva/markup @samva/vite vite
-```
+### Use an existing Vite server
+
+In `vite.config.ts`, register the editor plugin.
 
 ```ts
 import { samvaEditor } from "@samva/vite";
@@ -61,7 +59,7 @@ the editor shows messages and refuses to save them.
 
 | Option              | Type                | Default                    | Description                                                                                                       |
 | ------------------- | ------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `templatesDir`      | `string`            | `templates/` and `emails/` | The one directory to scan for `.tsx` templates, relative to the project root. Unset scans whichever exist.        |
+| `templatesDir`      | `string`            | `templates/` and `emails/` | The one directory to scan for message directories, relative to the project root. Unset scans whichever exist.     |
 | `projectRoot`       | `string`            | the Vite root              | The folder holding `theme.css`, shared imports and `.samva/`, relative to the Vite root. Contains `templatesDir`. |
 | `route`             | `string`            | `"/"`                      | Absolute editor UI route; API and assets are mounted beneath it.                                                  |
 | `theme`             | `string \| false`   | `"theme.css"`              | Project theme file relative to the project root, or `false` to compile without one.                               |
@@ -71,62 +69,14 @@ the editor shows messages and refuses to save them.
 | `editorAffordances` | `EditorAffordances` | unset                      | Host-owned publishing instructions and authentication text.                                                       |
 
 For templates in another folder of a monorepo, set `projectRoot` to a folder that contains both the
-templates and the files they import; a templates directory outside the project root is an error.
-
-## Authoring files
-
-A template default-exports `defineTemplate` from `@samva/markup` and is written in the static
-profile: ordinary JSX, HTML and Tailwind that the compiler reads and never executes. The editor
-previews every declared fixture, offers source-aware edits where the source intent is unambiguous,
-and saves them to the file.
-
-```tsx
-import { defineTemplate } from "@samva/markup";
-import { Email, Section } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-
-export default defineTemplate({
-  id: "welcome",
-  schema: jsonSchema<{ firstName: string }>({
-    type: "object",
-    required: ["firstName"],
-    properties: { firstName: { type: "string" } },
-    additionalProperties: false,
-  }),
-  fixtures: { basic: { firstName: "Ada" } },
-  email: {
-    subject: (input) => `Welcome, ${input.firstName}`,
-    preheader: () => "Your account is ready",
-    body: (input) => (
-      <Email>
-        <Section>
-          <h1>Welcome, {input.firstName}</h1>
-        </Section>
-      </Email>
-    ),
-  },
-});
-```
-
-Any other `.tsx` module in the templates directory (a partial, a component) is an ordinary module
-that templates import; a module is a template only if its default export is `defineTemplate`.
-Identity is the `id` the definition declares, unique within the project. A template that declares
-`sms` or `whatsapp` beside `email` shows one editor document per channel over the same file.
-
-The browser canvas is a structural preview of Samva's modern and Outlook-safe compiler output. It
-does not emulate the exact Gmail, Outlook, Apple Mail, or Yahoo rendering engines. Use
-compatibility findings and inbox tests for client-specific proof.
+templates and their shared files. A templates directory outside the project root is an error.
 
 ## HTML projects
 
-A project whose root holds `sml.json` is written in HTML instead of TSX:
-
-```json
-{ "profile": "html" }
-```
+Only a channel and an example are required. Add the other files as you need them.
 
 ```text
-sml.json
+sml.json                                 optional template ID pins
 theme.css
 assets/mark.png
 components/primary-button.html
@@ -142,10 +92,10 @@ templates/shipped/whatsapp.review.json   the samples Meta reviews
 locales/hi.json                          strings the Hindi messages share
 ```
 
-Each directory under `templates/` is one message, and each file in it is one channel of that
-message, in one language. Only one channel and one example are needed. The examples beside them supply the fixtures and the type of every field.
+Each message directory groups its channels and languages. The compiler uses the examples
+together with the fields the message reads to infer the sender's input.
 [`@samva/markup`](https://www.npmjs.com/package/@samva/markup) documents what the files hold.
-Without `sml.json` a project is read as TSX whatever its folders hold.
+Use `sml.json` when you need a stable ID across renames.
 
 A template's id is its message, channel and language: `shipped-email`, `shipped-sms`,
 `shipped-email-hi`. Renaming a directory
@@ -179,7 +129,7 @@ sml undo                                         # take back the last edit
 sml compare before                               # what every example says differently since an export
 ```
 
-A template is named by its message (`shipped`), one channel (`shipped/email`), one language of that
+Select a template by its message (`shipped`), one channel (`shipped/email`), one language of that
 (`shipped/email.hi`), its id or its file.
 
 `check` prints where an email leaves something out or depends on the client, and what a WhatsApp
@@ -193,7 +143,7 @@ command is misused or names nothing: an unknown command or flag, text `sml edit`
 once, and for `check` and `inspect` a
 `--root` that is no directory, a project with no templates, or any template name or `--target` that
 matches nothing. One unknown name makes the exit code 2 even when the others match, and `check`
-still reports the ones that do. `inspect` also exits with 2 for a TSX or Markdown template, which it
+still reports the ones that do. `inspect` also exits with 2 for a Markdown issue, which it
 does not trace.
 
 A missing value blocks the example that lacks it, on the channels that need it. Until `--asset-base`
@@ -272,7 +222,7 @@ ids. The same seed reproduces a stress run while the message and examples stay u
 
 If the sender can supply the input, fix the message and keep the case as a regression example.
 If the sender guarantees a constraint, declare it in `inputs.json`. For instance,
-`"minLength": 1` rejects an empty address. In TSX projects `check` renders declared fixtures only.
+`"minLength": 1` rejects an empty address.
 
 ### The local editor
 
@@ -329,7 +279,12 @@ sml check shipped --examples --json                 # the message on every chann
   "revision": "fecc35b0…",
   "file": "templates/shipped/email.html",
   "replacements": [
-    { "start": 674, "end": 685, "before": "Track order", "after": "Follow shipment" }
+    {
+      "start": 674,
+      "end": 685,
+      "before": "Track order",
+      "after": "Follow shipment"
+    }
   ]
 }
 ```
@@ -435,7 +390,10 @@ offsets, and the revision of the files behind it. `editProject` replaces such ra
 ```ts
 import { editProject, loadProject } from "@samva/vite/project";
 
-const { catalog } = await loadProject({ root: ".", assetBase: "https://assets.example.com" });
+const { catalog } = await loadProject({
+  root: ".",
+  assetBase: "https://assets.example.com",
+});
 const { trace } = catalog.templates.find((entry) => entry.id === "shipped-email")!;
 const label = trace!.values.find((value) => value.text === "Track order")!.source;
 
@@ -446,7 +404,12 @@ const result = await editProject(
     revision: trace!.revision,
     file: label.file,
     replacements: [
-      { start: label.start, end: label.end, before: "Track order", after: "Follow shipment" },
+      {
+        start: label.start,
+        end: label.end,
+        before: "Track order",
+        after: "Follow shipment",
+      },
     ],
   },
 );
@@ -470,24 +433,26 @@ removed after each write and recovered when its process has ended. An edit that 
 in it: a change they make while an edit is checked is noticed and kept, but one made in the instant
 the file is replaced is not.
 
-## Theme, check, and publish
+## Theme and build
 
 A root `theme.css` uses Tailwind v4 `@theme` syntax and may `@import` other project `.css` files
 and a brand import recognized by the configured brand plugin; any other import is a compile error.
 It layers over the default theme in `@samva/markup`'s vocabulary (`reference.md`, under Theme),
 and its `@media (prefers-color-scheme: dark) { @theme { … } }` block sets the dark-mode colors.
-A change to the theme, a partial, or an imported stylesheet recompiles every template that reads it.
+A change to the theme, a component, or an imported stylesheet recompiles every template that reads it.
 
-`samva templates check` and `buildTemplates()` compile every template, render every declared
+`sml check` and `buildTemplates()` compile every template, render every declared
 fixture through each channel the template declares, and check the email output against the client
-matrix. `buildTemplates()` returns `files`, one per template entry, with `ok`, the compiled template,
-input schema, each fixture's rendered output, and structured diagnostics; helper modules have no
-entry. A template requires at least one fixture.
+matrix. `buildTemplates()` returns `files`, one per channel entry, with `ok`, the compiled template,
+input schema, each fixture's rendered output, and structured diagnostics. A template requires at least one fixture.
 
 ```ts
 import { buildTemplates } from "@samva/vite/build";
 
-const result = await buildTemplates({ root: ".", assetBase: "https://assets.example.com/p" });
+const result = await buildTemplates({
+  root: ".",
+  assetBase: "https://assets.example.com/p",
+});
 ```
 
 `buildTemplates(options)` and `createTemplateBuildSession(options)` take `root`, `dir`, `theme`,
@@ -495,21 +460,27 @@ const result = await buildTemplates({ root: ".", assetBase: "https://assets.exam
 which names where their bytes are served in delivered messages. `createTemplateBuildSession` also reports file
 changes for `check --watch`.
 
-`samva templates build --out dist/templates.json` writes the CLI's local artifact. Check writes no
-files. A successful fixture check does not prove every possible input branch.
+## Render one example
 
-## Render one fixture
-
-`samva templates render` runs this package's `render` entry from your project, so it uses the
-compiler version your lockfile pins. The results are plain JSON.
+Call the render API with an entry ID or its project-relative path and an example name.
 
 ```ts
 import { renderChannel, renderTemplate } from "@samva/vite/render";
 
-const email = await renderTemplate({ root: ".", template: "welcome", fixture: "basic" });
+const email = await renderTemplate({
+  root: ".",
+  template: "hello-email",
+  fixture: "standard",
+});
 // { ok: true, subject, preheader?, html, text, diagnostics } or { ok: false, diagnostics }
 
-const sms = await renderChannel({ root: ".", template: "order", fixture: "first", channel: "sms" });
+// In a project with templates/shipped/sms.txt and examples/standard.json
+const sms = await renderChannel({
+  root: ".",
+  template: "shipped-sms",
+  fixture: "standard",
+  channel: "sms",
+});
 ```
 
 `template` is a template id or the project-relative path of its entry. `locale` and `timeZone`
@@ -524,9 +495,6 @@ const server = await startDevServer({ root: ".", port: 5173, open: true });
 console.log(server.url);
 await server.close();
 ```
-
-`startDevServer` creates a Vite server with `configFile: false` and `samvaEditor()`, which is what
-`samva templates dev` does.
 
 ## Brand resolution
 
@@ -554,36 +522,10 @@ samvaEditor({
 });
 ```
 
-`samva templates dev/check/build/render/export` supplies the Samva resolver and brand plugin. These
-commands resolve `samva:brand` from the organization's live brand or a cached
-`.samva/brands/<slug>.json` snapshot. Configure Samva credentials and snapshot behavior through the
-CLI; the standalone Vite plugin does not read them.
-
 ## The `.samva/` folder
 
-`.samva/` holds files the Samva CLI generates in your project, such as the brand snapshot
-`samva brands pull` writes, the way `.next/` and `.tanstack/` hold generated output. Keep it in
-`.gitignore`. It is not part of the project's source: this package's watcher ignores it, so changes
-inside it never recompile templates.
-
-## Publish
-
-For a hosted project, commit and push the checked TSX tree with ordinary Git, then publish one exact
-commit:
-
-```sh
-git add .
-git commit -m "feat: update welcome email"
-git push origin main
-samva templates publish --commit HEAD
-```
-
-The CLI's repository-local credential helper obtains a short-lived Artifact credential through
-Samva's credential protocol when Git needs one. It validates the repository host/path and does not
-store the token in Git config or the remote URL. `templates publish` requires a clean worktree and
-an exact commit reachable from the fetched `origin` default branch; it creates an immutable
-publication receipt and does not push or rewrite history. Sending selects an exact immutable
-publication by default; later source edits do not change that publication.
+Keep `.samva/` in `.gitignore`. It contains local state such as the lock used by editor and CLI
+writes. The watcher ignores it.
 
 ## Local export
 
@@ -605,38 +547,18 @@ export. External HTTPS images stay external references.
 
 ## Markdown issues
 
-Place newsletter issues in `issues/*.md` (nested directories are supported) beside an email-only
-`layout.tsx`. Issues are discovered by path independently of registered TSX template entries.
-A layout uses one static content slot:
+Put newsletter issues in `issues/*.md`. Nested directories work too. Write `layout.html` in
+the project root with one unconditional slot for the issue.
 
-```tsx
-import { defineTemplate } from "@samva/markup";
-import { Email, Section, IssueContent } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-
-export default defineTemplate({
-  id: "newsletter-layout",
-  schema: jsonSchema({ type: "object", properties: {}, additionalProperties: false }),
-  fixtures: { default: {} },
-  email: {
-    subject: () => "Layout",
-    body: () => (
-      <Email>
-        <Section>
-          <IssueContent />
-        </Section>
-      </Email>
-    ),
-  },
-});
+```html
+<h1><issue-title></issue-title></h1>
+<issue-content></issue-content>
 ```
 
-Issue frontmatter requires `title`, `slug` and `topic`; optional fields are `date`, `preheader`,
-`seo` and `gate`. See [markup's Markdown contract](../markup/README.md#markdown-newsletter-issues)
-for the closed grammar. The issue title and preheader set its email subject and inbox preview, and
-a layout can place the title and the formatted `date` with the static `IssueTitle` and `IssueDate`
-directives. Its slug must be unique among issues in the project. A broken issue is retained in
-`catalog.failures` while other issues continue compiling; a missing layout is an error.
+Each issue needs a `title`, `slug` and `topic` in its frontmatter. The title and optional
+preheader supply the email subject and inbox preview. An optional `<issue-date></issue-date>`
+renders the issue date. Each slug must be unique among issues. A broken issue remains in
+`catalog.failures` while other issues continue compiling.
 
 Programmatic project, build, render, and export options accept `issueLayout` to select a different
 root-relative layout. `loadProject` returns issues under `catalog.issues`, with their frontmatter

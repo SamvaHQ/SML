@@ -59,7 +59,7 @@ const mountInspector = async () => {
       <Inspector />
     </EditorProvider>,
   );
-  await waitFor(() => expect(view.container.textContent).toContain("src/Welcome.tsx"));
+  await waitFor(() => expect(view.container.textContent).toContain("templates/welcome/email.html"));
   return { editor, view, store };
 };
 
@@ -72,9 +72,7 @@ describe("Inspector document scope", () => {
     const order = [
       "Click any part of the email to change it.",
       "Page",
-      "Background",
       "Preview with",
-      "Edit sample data",
       "Where it's written",
       "Variables",
     ].map((heading) => text.indexOf(heading));
@@ -95,25 +93,21 @@ describe("Inspector document scope", () => {
     expect([...picker.options].map((option) => option.value)).toEqual(["welcome", "returning"]);
   });
 
-  it("keeps sample data and the file it is written in collapsed until opened", async () => {
+  it("keeps the file it is written in collapsed until opened", async () => {
     const { view } = await mountInspector();
 
-    for (const id of ["inspector.document.sample-data", "inspector.document.written"]) {
-      expect(view.getByTestId(`${id}-toggle`).getAttribute("aria-expanded")).toBe("false");
-      expect(view.getByTestId(id).hasAttribute("hidden")).toBe(true);
-    }
-    // The sample data stays mounted while it is folded, so a host or test can still reach it.
-    expect(view.getByTestId("inspector.document.sample-data").textContent).toContain(
-      "Fixture data",
+    const toggle = view.getByTestId("inspector.document.written-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(view.getByTestId("inspector.document.written").hasAttribute("hidden")).toBe(true);
+    expect(view.getByTestId("inspector.document.entry").textContent).toBe(
+      "templates/welcome/email.html",
     );
-    expect(view.getByTestId("inspector.document.entry").textContent).toBe("src/Welcome.tsx");
     expect(view.getByTestId("inspector.document.width").textContent).toContain("600");
 
-    fireEvent.click(view.getByTestId("inspector.document.sample-data-toggle"));
+    fireEvent.click(toggle);
     await waitFor(() =>
-      expect(view.getByTestId("inspector.document.sample-data").hasAttribute("hidden")).toBe(false),
+      expect(view.getByTestId("inspector.document.written").hasAttribute("hidden")).toBe(false),
     );
-    expect(view.getByTestId("inspector.document.written").hasAttribute("hidden")).toBe(true);
   });
 
   it("says why the preview cannot build, and undoes the last change", async () => {
@@ -137,7 +131,7 @@ describe("Inspector document scope", () => {
     const undo = vi.fn();
     act(() =>
       store.current?.setState((state) => ({
-        undoHistory: [{ before: "<Email />", after: "<Email broken" }],
+        undoHistory: [{ before: "<p>Welcome</p>", after: "<p broken" }],
         actions: { ...state.actions, undo },
       })),
     );
@@ -146,29 +140,25 @@ describe("Inspector document scope", () => {
   });
 });
 
-describe("Inspector page background", () => {
-  it("sets the Email's background to a theme colour as an ordinary Design edit", async () => {
+describe("Inspector page fonts", () => {
+  it("names the theme's faces, heading first, with the brand they come from", async () => {
     const editor = await mockEditor();
-    const store: { current: EditorStore | null } = { current: null };
     const host = {
       ...editor.host,
       theme: {
         status: "ready" as const,
         api: {
           tokens: async () => ({
-            colors: [
-              { name: "background", value: "#f6f8fb", source: { kind: "project" as const } },
-              { name: "card", value: "#ffffff", source: { kind: "project" as const } },
-            ],
+            colors: [],
             fonts: [
-              {
-                name: "heading",
-                family: '"Barlow Semi Condensed", sans-serif',
-                source: { kind: "brand" as const, name: "Pruuvo" },
-              },
               {
                 name: "sans",
                 family: "Inter, sans-serif",
+                source: { kind: "brand" as const, name: "Pruuvo" },
+              },
+              {
+                name: "heading",
+                family: '"Barlow Semi Condensed", sans-serif',
                 source: { kind: "brand" as const, name: "Pruuvo" },
               },
             ],
@@ -178,7 +168,6 @@ describe("Inspector page background", () => {
     };
     const view = render(
       <EditorProvider host={host}>
-        <StoreHandle into={store} />
         <Inspector />
       </EditorProvider>,
     );
@@ -186,20 +175,6 @@ describe("Inspector page background", () => {
     expect(view.getByTestId("inspector.document.fonts").textContent).toBe(
       "Barlow Semi Condensed · Interfrom Pruuvo",
     );
-
-    const field = await waitFor(() => {
-      const trigger = view.getByTestId("inspector.document.background") as HTMLButtonElement;
-      expect(trigger.disabled).toBe(false);
-      return trigger;
-    });
-    expect(field.textContent).toContain("Background");
-    fireEvent.click(field);
-    fireEvent.click(await view.findByTestId("inspector.document.background.card"));
-
-    const state = store.current?.getState();
-    expect(state?.lastDesignEdit?.field).toBe("color.bg");
-    const written = state?.pendingAuthoredSource ?? state?.doc?.origin.authoredSource ?? "";
-    expect(written).toContain('backgroundColor="var(--color-card)"');
   });
 });
 
@@ -224,7 +199,7 @@ describe("Inspector element scope", () => {
     fireEvent.click(view.getByTestId(`scope.${HEADING}`));
     expect(view.getByTestId("inspector.element-name").textContent).toBe("Heading");
     expect(view.container.textContent).toContain("Authored");
-    expect(view.container.textContent).toContain("src/Welcome.tsx:20:9");
+    expect(view.container.textContent).toContain("templates/welcome/email.html:6:3");
     expect(view.container.textContent).toContain("This authoring renders one element here.");
     // The instance path is an attribute for tests and hosts, never text an author reads.
     expect(view.getByTestId("inspector").textContent).not.toContain(HEADING);
@@ -238,7 +213,7 @@ describe("Inspector element scope", () => {
     fireEvent.click(view.getByTestId(`scope.${WRAPPER}`));
     expect(view.container.textContent).toContain("Generated");
     // origins[0] is the authored Button, not the table the compiler emitted.
-    expect(view.container.textContent).toContain("src/Welcome.tsx:24:9");
+    expect(view.container.textContent).toContain("templates/welcome/email.html:8:3");
     expect(view.getByTestId("inspector.selection-badge").textContent).toBe("Generated");
   });
 
@@ -249,8 +224,8 @@ describe("Inspector element scope", () => {
     // The one ordered list in the element panel is the call-site chain.
     const callSites = view.container.querySelector("ol");
     expect([...(callSites?.querySelectorAll("li") ?? [])].map((item) => item.textContent)).toEqual([
-      "src/Welcome.tsx:18:7",
-      "src/Welcome.tsx:17:5",
+      "templates/welcome/email.html:4:1",
+      "templates/welcome/email.html:1:1",
     ]);
   });
 

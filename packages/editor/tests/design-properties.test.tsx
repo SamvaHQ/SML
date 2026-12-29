@@ -21,7 +21,7 @@ import { mockEditor } from "./mock-host";
 
 afterEach(cleanup);
 
-const FILE = "templates/entry.tsx";
+const FILE = "templates/entry/email.html";
 const INSTANCE = "0.1";
 
 const PALETTE: ThemeTokens = {
@@ -108,15 +108,14 @@ const mount = async (
   options: {
     readonly host?: (host: AsyncEditorHost) => AsyncEditorHost;
     readonly rendered?: string;
-    readonly after?: string;
     readonly pendingField?: string;
   } = {},
 ) => {
-  const source = `const tree = (\n  ${element}\n);\n${options.after ?? ""}`;
+  const source = `${element}\n`;
   const target = inspectSourceElement(source, FILE, {
     fileName: FILE,
-    lineNumber: 2,
-    columnNumber: 3,
+    lineNumber: 1,
+    columnNumber: 1,
   });
   if (target === null) throw new Error("the element did not parse");
   const staged: Array<{ readonly label: string; readonly field: string; readonly after: string }> =
@@ -160,46 +159,29 @@ const rendered = (style: string, text = "Hi") =>
 describe("Design properties", () => {
   it("edits text around a data field, which stays a named pill", async () => {
     const { view, staged } = await mount(
-      '<h1 className="text-[34px] mt-3">{input.firstName}, your bag is on us</h1>',
+      '<h1 class="text-[34px] mt-3">{{ firstName }}, your bag is on us</h1>',
     );
     const pill = view.getByTestId("design-properties.binding");
     expect(pill.textContent).toBe("First name");
-    expect(pill.getAttribute("data-path")).toBe("input.firstName");
+    expect(pill.getAttribute("data-path")).toBe("firstName");
     const text = view.getByTestId("design-properties.text.text.1");
     fireEvent.change(text, { target: { value: ", welcome" } });
     fireEvent.keyDown(text, { key: "Enter" });
     expect(staged.at(-1)).toEqual({
       label: "Edit text",
       field: "text.text.1",
-      after: expect.stringContaining("{input.firstName}, welcome</h1>"),
+      after: expect.stringContaining("{{ firstName }}, welcome</h1>"),
     });
   });
 
-  it("names a data field and shows its sample from the active fixture", async () => {
-    const { view } = await mount("<h1>Your {input.product.shortName} passed inspection</h1>", {
-      after: `export default defineTemplate({
-  fixtures: { order: { product: { shortName: "Apple Watch" } } },
-});\n`,
-    });
-    expect(view.getByTestId("design-properties.binding").textContent).toBe("Product short name");
-    expect(view.getByTestId("design-properties.binding-hint").textContent).toBe(
-      "Product short name is filled in from each send. Sample: “Apple Watch”.",
+  it("names a data field and shows the sample its variable declares", async () => {
+    const { view } = await mount("<h1>Your {{ firstName }} passed inspection</h1>");
+    await waitFor(() =>
+      expect(view.getByTestId("design-properties.binding-hint").textContent).toBe(
+        "First name is filled in from each send. Sample: “Ada”.",
+      ),
     );
-  });
-
-  it("names a data field by the title the input schema gives it", async () => {
-    const { view } = await mount("<h1>Your {input.shortName} passed inspection</h1>", {
-      after: `export default defineTemplate({
-  schema: jsonSchema<{ shortName: string }>({
-    type: "object",
-    properties: { shortName: { type: "string", title: "Product short name" } },
-  }),
-});\n`,
-    });
-    expect(view.getByTestId("design-properties.binding").textContent).toBe("Product short name");
-    expect(view.getByTestId("design-properties.binding-hint").textContent).toContain(
-      "Product short name is filled in from each send.",
-    );
+    expect(view.getByTestId("design-properties.binding").textContent).toBe("First name");
   });
 
   it("shows the dark value where the canvas renders the email dark", async () => {
@@ -215,7 +197,7 @@ describe("Design properties", () => {
       ],
       fonts: [],
     };
-    const { view } = await mount('<p className="text-card-foreground">Hi</p>', {
+    const { view } = await mount('<p class="text-card-foreground">Hi</p>', {
       host: (host) => withTheme(host, tokens),
       rendered: rendered("color: #f5f5f4"),
     });
@@ -230,8 +212,8 @@ describe("Design properties", () => {
     expect(accent.textContent).not.toContain("#FF7347");
   });
 
-  it("reads a data field's sample from the canvas when the fixture does not say", async () => {
-    const { view } = await mount("<p>Hello {input.nickname}, welcome</p>", {
+  it("reads a data field's sample from the canvas when no variable declares one", async () => {
+    const { view } = await mount("<p>Hello {{ nickname }}, welcome</p>", {
       rendered: rendered("", "Hello Maya, welcome"),
     });
     await waitFor(() =>
@@ -243,7 +225,7 @@ describe("Design properties", () => {
 
   it("paints every color from the host's theme, grouped by where it comes from", async () => {
     const { view, staged } = await mount(
-      '<p className="text-foreground m-0 text-[13px] dark:text-card">Hi</p>',
+      '<p class="text-foreground m-0 text-[13px] dark:text-card">Hi</p>',
       { host: (host) => withTheme(host) },
     );
     const field = view.getByTestId("design-properties.color.text");
@@ -268,12 +250,12 @@ describe("Design properties", () => {
     expect(staged.at(-1)).toEqual({
       label: "Change text color",
       field: "color.text",
-      after: expect.stringContaining('className="m-0 text-[13px] dark:text-card text-accent"'),
+      after: expect.stringContaining('class="m-0 text-[13px] dark:text-card text-accent"'),
     });
   });
 
   it("resolves the project's own stylesheets when the host has no theme", async () => {
-    const { view } = await mount('<p className="text-primary">Hi</p>', {
+    const { view } = await mount('<p class="text-primary">Hi</p>', {
       host: (host) =>
         withProjectFiles(host, {
           "theme.css": '@import "./starter.css";\n@theme {}\n',
@@ -287,7 +269,7 @@ describe("Design properties", () => {
   });
 
   it("shows an inherited color by its palette name and clears or sets a custom one", async () => {
-    const { view, staged, refused } = await mount('<p className="m-0">Hi</p>', {
+    const { view, staged, refused } = await mount('<p class="m-0">Hi</p>', {
       host: (host) => withTheme(host),
       rendered: rendered("color: #5c6270"),
     });
@@ -301,22 +283,22 @@ describe("Design properties", () => {
     expect(refused).toEqual(["A custom color is a hex value such as #b4532a."]);
     fireEvent.change(hex, { target: { value: "#b4532a" } });
     fireEvent.keyDown(hex, { key: "Enter" });
-    expect(staged.at(-1)?.after).toContain('className="m-0 text-[#b4532a]"');
+    expect(staged.at(-1)?.after).toContain('class="m-0 text-[#b4532a]"');
   });
 
   it("clears a color class through Inherited", async () => {
-    const { view, staged } = await mount('<p className="text-accent m-0">Hi</p>', {
+    const { view, staged } = await mount('<p class="text-accent m-0">Hi</p>', {
       host: (host) => withTheme(host),
     });
     const field = view.getByTestId("design-properties.color.text");
     await waitFor(() => expect(field.textContent).toContain("Accent"));
     fireEvent.click(field);
     fireEvent.click(await view.findByTestId("design-properties.color.text.none"));
-    expect(staged.at(-1)?.after).toContain('className="m-0"');
+    expect(staged.at(-1)?.after).toContain('class="m-0"');
   });
 
   it("sets a font role, swapping the other role and keeping the weight", async () => {
-    const { view, staged } = await mount('<h1 className="font-sans font-bold">Hi</h1>', {
+    const { view, staged } = await mount('<h1 class="font-sans font-bold">Hi</h1>', {
       host: (host) => withTheme(host),
     });
     const field = view.getByTestId("design-properties.font");
@@ -330,7 +312,7 @@ describe("Design properties", () => {
     expect(staged.at(-1)).toEqual({
       label: "Change font",
       field: "font",
-      after: expect.stringContaining('className="font-bold font-heading"'),
+      after: expect.stringContaining('class="font-bold font-heading"'),
     });
   });
 
@@ -355,34 +337,34 @@ describe("Design properties", () => {
     fireEvent.change(size, { target: { value: "text-[34px]" } });
     expect(staged.at(-1)).toMatchObject({
       field: "size",
-      after: expect.stringContaining('className="text-[34px]"'),
+      after: expect.stringContaining('class="text-[34px]"'),
     });
   });
 
   it("offers a type scale, and sets weight and alignment", async () => {
-    const { view, staged } = await mount('<p className="text-[13px]">Hi</p>');
+    const { view, staged } = await mount('<p class="text-[13px]">Hi</p>');
     const size = view.getByTestId("design-properties.size") as HTMLSelectElement;
     const labels = [...size.options].map((option) => option.textContent);
     expect(labels[0]).toBe("Inherited");
     expect(labels).toEqual(expect.arrayContaining(["13 px", "16 px", "34 px"]));
     fireEvent.change(size, { target: { value: "text-[34px]" } });
-    expect(staged.at(-1)?.after).toContain('className="text-[34px]"');
+    expect(staged.at(-1)?.after).toContain('class="text-[34px]"');
     fireEvent.change(view.getByTestId("design-properties.weight"), {
       target: { value: "font-semibold" },
     });
     expect(staged.at(-1)).toMatchObject({
       field: "weight",
-      after: expect.stringContaining('className="text-[13px] font-semibold"'),
+      after: expect.stringContaining('class="text-[13px] font-semibold"'),
     });
     fireEvent.click(view.getByTestId("design-properties.align.center"));
     expect(staged.at(-1)).toMatchObject({
       field: "align",
-      after: expect.stringContaining('className="text-[13px] text-center"'),
+      after: expect.stringContaining('class="text-[13px] text-center"'),
     });
   });
 
   it("offers clearing an explicit size and weight as Inherited, not as the current value", async () => {
-    const { view, staged } = await mount('<h1 className="text-[34px] font-bold">Hi</h1>', {
+    const { view, staged } = await mount('<h1 class="text-[34px] font-bold">Hi</h1>', {
       rendered: rendered("font-size: 34px; font-weight: 700"),
     });
     const size = view.getByTestId("design-properties.size") as HTMLSelectElement;
@@ -392,7 +374,7 @@ describe("Design properties", () => {
     expect(weight.selectedOptions[0]?.textContent).toBe("Bold");
     expect(weight.options[0]?.textContent).toBe("Inherited");
     fireEvent.change(size, { target: { value: "" } });
-    expect(staged.at(-1)?.after).toContain('className="font-bold"');
+    expect(staged.at(-1)?.after).toContain('class="font-bold"');
   });
 
   it("names the color a dark variant paints over the base class", async () => {
@@ -403,7 +385,7 @@ describe("Design properties", () => {
       ],
       fonts: [],
     };
-    const { view } = await mount('<p className="text-foreground dark:text-card">Hi</p>', {
+    const { view } = await mount('<p class="text-foreground dark:text-card">Hi</p>', {
       host: (host) => withTheme(host, tokens),
       rendered: rendered("color: #171717"),
     });
@@ -425,7 +407,7 @@ describe("Design properties", () => {
   });
 
   it("marks the control whose edit is still rendering and keeps the rest usable", async () => {
-    const { view } = await mount('<p className="mt-2">Hi</p>', { pendingField: "margin-top" });
+    const { view } = await mount('<p class="mt-2">Hi</p>', { pendingField: "margin-top" });
     const above = view.getByTestId("design-properties.margin-top");
     const field = above.closest('[data-slot="editor-design-field"]');
     expect(field?.hasAttribute("data-pending")).toBe(true);
@@ -435,34 +417,34 @@ describe("Design properties", () => {
   });
 
   it("writes left alignment explicitly, so an aligned parent does not win", async () => {
-    const { view, staged } = await mount('<p className="text-center">Hi</p>');
+    const { view, staged } = await mount('<p class="text-center">Hi</p>');
     fireEvent.click(view.getByTestId("design-properties.align.left"));
-    expect(staged.at(-1)?.after).toContain('className="text-left"');
+    expect(staged.at(-1)?.after).toContain('class="text-left"');
   });
 
   it("keeps a side the author set when it splits a shorthand", async () => {
-    const { view, staged } = await mount('<p className="my-6 mb-2">Hi</p>');
+    const { view, staged } = await mount('<p class="my-6 mb-2">Hi</p>');
     fireEvent.change(view.getByTestId("design-properties.margin-top"), {
       target: { value: "4" },
     });
     expect(staged.at(-1)).toMatchObject({
       field: "margin-top",
-      after: expect.stringContaining('className="mb-2 mt-4"'),
+      after: expect.stringContaining('class="mb-2 mt-4"'),
     });
   });
 
   it("splits a padding shorthand so the other axis keeps its value", async () => {
-    const { view, staged } = await mount('<div className="bg-card p-4">Box</div>');
+    const { view, staged } = await mount('<div class="bg-card p-4">Box</div>');
     fireEvent.change(view.getByTestId("design-properties.padding-x"), {
       target: { value: "8" },
     });
-    expect(staged.at(-1)?.after).toContain('className="bg-card py-4 px-8"');
+    expect(staged.at(-1)?.after).toContain('class="bg-card py-4 px-8"');
     expect(staged.at(-1)?.label).toBe("Change padding sides");
   });
 
   it("gives an image its description and size, and no type controls", async () => {
     const { view, staged } = await mount(
-      '<Image src="logo.png" alt="Logo" width={132} height={32} />',
+      '<img src="logo.png" alt="Logo" width="132" height="32" />',
     );
     expect(view.queryByTestId("design-properties.size")).toBeNull();
     const alt = view.getByTestId("design-properties.alt");
@@ -477,12 +459,12 @@ describe("Design properties", () => {
     fireEvent.blur(width);
     expect(staged.at(-1)).toMatchObject({
       field: "width",
-      after: expect.stringContaining("width={160}"),
+      after: expect.stringContaining('width="160"'),
     });
   });
 
   it("sends computed classes to Source instead of overwriting them", async () => {
-    const { view } = await mount('<p className={input.vip ? "text-primary" : ""}>Hi</p>');
+    const { view } = await mount('<p class="{{ tone }}">Hi</p>');
     expect(view.getByTestId("design-properties.computed").textContent).toContain("Source");
     expect(view.queryByTestId("design-properties.color.text")).toBeNull();
   });

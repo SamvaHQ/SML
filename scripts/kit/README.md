@@ -31,6 +31,9 @@ On Linux, `sha256sum -c SHA256SUMS` does the same.
 
 ## 1. One email
 
+Start with `templates/hello/email.html` and its example. Check that changing the customer’s
+name updates the subject and heading. Then change only the heading and compare the subject again.
+
 ```sh
 cd minimal
 bun install

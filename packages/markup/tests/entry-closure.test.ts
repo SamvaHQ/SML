@@ -60,6 +60,7 @@ const closure = (entry: string) => {
 describe("entry import closure", () => {
   it.each([
     { entry: "render.ts", allowed: [] },
+    { entry: "fmt.ts", allowed: [] },
     { entry: "edit.ts", allowed: ["@babel/parser", "css-tree", "parse5", ...MARKDOWN_LIBRARIES] },
     {
       entry: "markdown.ts",

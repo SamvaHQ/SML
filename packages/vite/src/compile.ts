@@ -17,14 +17,14 @@ import type {
 import { render } from "@samva/markup/render";
 
 import type { ResolvedBrand } from "./brand";
-import type { IdentifiedEntry } from "./html-profile";
 import { PROJECT_CONFIG, type ProjectFiles } from "./layout";
+import type { IdentifiedEntry } from "./project-config";
 
-// The local build. A template is one TSX file in a static profile, so compiling
-// it reads the project's files and never runs them: `compileTemplate` is the
-// same call the hosted build makes, and rendering is `render` over the template
-// it returns. Nothing local is evaluated, so a local render cannot drift from a
-// published one.
+// The local build. A message is HTML and text files, so compiling one reads the
+// project's files and never runs them: `compileTemplate` is the same call the
+// hosted build makes, and rendering is `render` over the template it returns.
+// Nothing local is evaluated, so a local render cannot drift from a published
+// one.
 
 export type TemplateChannel = "email" | "sms" | "whatsapp";
 
@@ -41,9 +41,9 @@ export const finding = (
   extra: Partial<EmailDiagnostic> = {},
 ): EmailDiagnostic => ({ code, severity, message, origins: [], ...extra });
 
-/** One entry that declares a template and compiled. */
+/** One entry that compiled. */
 export interface CompiledEntry {
-  /** The identity it is published under: declared by a TSX definition, or named by the project for HTML. */
+  /** The identity it is published under: its path, or its pin in `sml.json`. */
   readonly id: string;
   /** Project-relative path of the authored entry. */
   readonly entryPath: string;
@@ -55,27 +55,27 @@ export interface CompiledEntry {
   /** Findings about one fixture. An error stops that fixture's renders and nothing else. */
   readonly fixtureDiagnostics?: Readonly<Record<string, readonly EmailDiagnostic[]>> | undefined;
   readonly channels: readonly TemplateChannel[];
-  /** The message an HTML entry is one channel of: `shipped` for `templates/shipped/email.html`. */
+  /** The message an entry is one channel of: `shipped` for `templates/shipped/email.html`. */
   readonly family?: string | undefined;
-  /** The language an HTML entry's file names: `hi` for `email.hi.html`. */
+  /** The language an entry's file names: `hi` for `email.hi.html`. */
   readonly locale?: string | undefined;
-  /** Where each part of an HTML entry came from, and the revision of the files it was read from. */
+  /** Where each part of an entry came from, and the revision of the files it was read from. */
   readonly trace?: TemplateTrace | undefined;
-  /** What email draws another way, or without, in an HTML entry. */
+  /** What email draws another way, or without. */
   readonly adaptations?: readonly Adaptation[] | undefined;
-  /** What Meta reviews before an HTML WhatsApp entry can be sent. */
+  /** What Meta reviews before a WhatsApp entry can be sent. */
   readonly registration?: WhatsAppRegistration | undefined;
   readonly brandPlugin?: BrandPlugin | undefined;
 }
 
-/** A path-discovered newsletter issue, compiled inside its TSX layout. */
+/** A path-discovered newsletter issue, compiled inside its HTML layout. */
 export interface CompiledIssue extends CompiledEntry {
   readonly frontmatter: IssueFrontmatter;
 }
 
-/** An entry that is a template but did not compile. */
+/** An entry that did not compile. */
 export interface FailedEntry {
-  /** Known for an HTML entry, whose path names it whether or not it compiles. */
+  /** Known for a template entry, whose path names it whether or not it compiles. */
   readonly id?: string | undefined;
   readonly family?: string | undefined;
   readonly locale?: string | undefined;
@@ -88,11 +88,9 @@ export interface CompiledProject {
   readonly templates: readonly CompiledEntry[];
   /** Path-discovered issues; they are not registered template entries. */
   readonly issues: readonly CompiledIssue[];
-  /** Entries that declare a template and did not compile, sorted by path. */
+  /** Entries that did not compile, sorted by path. */
   readonly failures: readonly FailedEntry[];
-  /** Candidate entries that declare no template: ordinary modules, partials and components. */
-  readonly helpers: readonly string[];
-  /** Project-level findings: a duplicate id, an `inputs.json` field no message reads. */
+  /** Project-level findings: a TSX template, a duplicate id, an `inputs.json` field no message reads. */
   readonly diagnostics: readonly EmailDiagnostic[];
   /** Every asset the templates import, deduplicated by content. */
   readonly assets: readonly AssetEntry[];
@@ -100,10 +98,12 @@ export interface CompiledProject {
 
 export interface CompileProjectInput {
   readonly files: ProjectFiles;
-  /** Candidate entries, project-relative. */
+  /** Template entries, project-relative. */
   readonly entries: readonly string[];
-  /** The family and id of each HTML entry, by path. */
+  /** The family and id of each entry, by path. */
   readonly identities?: ReadonlyMap<string, IdentifiedEntry> | undefined;
+  /** The TSX templates and issue layouts the project still holds, as `legacyTemplates` found them. */
+  readonly legacy?: readonly EmailDiagnostic[] | undefined;
   readonly issues?: readonly string[] | undefined;
   readonly issueLayout?: string | undefined;
   /**
@@ -116,16 +116,12 @@ export interface CompileProjectInput {
   readonly brandPlugin?: BrandPlugin | undefined;
 }
 
-const isHelper = (diagnostics: readonly EmailDiagnostic[]): boolean =>
-  diagnostics.length > 0 && diagnostics.every((item) => item.code === "no-template");
-
 const failure = (cause: unknown): EmailDiagnostic =>
   finding("compile-failed", "error", cause instanceof Error ? cause.message : String(cause));
 
 type Compiled =
   | { readonly kind: "template"; readonly entry: CompiledEntry }
-  | { readonly kind: "failed"; readonly entry: FailedEntry }
-  | { readonly kind: "helper"; readonly entryPath: string };
+  | { readonly kind: "failed"; readonly entry: FailedEntry };
 
 const isError = (item: EmailDiagnostic): boolean => item.severity === "error";
 
@@ -175,11 +171,8 @@ const compileEntry = async (input: CompileProjectInput, entryPath: string): Prom
     };
   const { compiled } = attempt;
   const template = compiled.template;
-  if (template === undefined) {
-    return isHelper(compiled.diagnostics)
-      ? { kind: "helper", entryPath }
-      : { kind: "failed", entry: { ...named, entryPath, diagnostics: compiled.diagnostics } };
-  }
+  if (template === undefined)
+    return { kind: "failed", entry: { ...named, entryPath, diagnostics: compiled.diagnostics } };
   return {
     kind: "template",
     entry: {
@@ -223,26 +216,19 @@ const unreadInputs = (
   return [...families.values()].flatMap(unreadDeclarations);
 };
 
-/**
- * Compile every candidate entry. An entry the compiler reports `no-template`
- * for is a helper module, not a template; that is how a partial is told apart
- * from a template without evaluating either. One failure stays with its entry.
- */
+/** Compile every entry and issue. One failure stays with its entry. */
 export const compileProject = async (input: CompileProjectInput): Promise<CompiledProject> => {
   const entries = [...input.entries].sort();
   const results = await Promise.all(entries.map((entryPath) => compileEntry(input, entryPath)));
   const templates: CompiledEntry[] = [];
   const failures: FailedEntry[] = [];
-  const helpers: string[] = [];
-  const diagnostics: EmailDiagnostic[] = [];
+  const legacy = input.legacy ?? [];
+  const diagnostics: EmailDiagnostic[] = [...legacy];
+  const reportedFiles = new Set(legacy.map(({ origins }) => origins[0]?.fileName));
   const issues: CompiledIssue[] = [];
   const assets = new Map<string, AssetEntry>();
   const declaredBy = new Map<string, string>();
   for (const result of results) {
-    if (result.kind === "helper") {
-      helpers.push(result.entryPath);
-      continue;
-    }
     if (result.kind === "failed") {
       failures.push(result.entry);
       continue;
@@ -254,7 +240,7 @@ export const compileProject = async (input: CompileProjectInput): Promise<Compil
         finding(
           "duplicate-template-id",
           "error",
-          `Template id ${JSON.stringify(entry.id)} is declared by both ${previous} and ${entry.entryPath}. An id is a publication's identity, so it must name exactly one template.${entry.family === undefined ? "" : ` Rename a directory, or give one of them another id under "ids" in ${PROJECT_CONFIG}.`}`,
+          `Template id ${JSON.stringify(entry.id)} is declared by both ${previous} and ${entry.entryPath}. An id is a publication's identity, so it must name exactly one template. Rename a directory, or give one of them another id under "ids" in ${PROJECT_CONFIG}.`,
         ),
       );
       continue;
@@ -281,7 +267,12 @@ export const compileProject = async (input: CompileProjectInput): Promise<Compil
   );
   for (const { entryPath, compiled } of issueResults) {
     if (compiled.template === undefined || compiled.frontmatter === undefined) {
-      failures.push({ entryPath, diagnostics: compiled.diagnostics });
+      // A TSX layout is one finding about the project, not one for every issue it lays out.
+      const own = compiled.diagnostics.filter(
+        ({ code, origins }) =>
+          code !== "legacy-tsx-template" || !reportedFiles.has(origins[0]?.fileName),
+      );
+      failures.push({ entryPath, diagnostics: own });
       continue;
     }
     const previous = slugs.get(compiled.frontmatter.slug);
@@ -304,7 +295,7 @@ export const compileProject = async (input: CompileProjectInput): Promise<Compil
       fixtures: compiled.fixtures,
       frontmatter: compiled.frontmatter,
       assets: compiled.assets,
-      diagnostics: compiled.diagnostics,
+      ...byFixture(compiled.diagnostics, compiled.fixtures),
       channels: channelsOf(compiled.template),
       brandPlugin: input.brandPlugin,
     });
@@ -314,7 +305,6 @@ export const compileProject = async (input: CompileProjectInput): Promise<Compil
     templates: templates.sort((left, right) => (left.id < right.id ? -1 : 1)),
     issues,
     failures: failures.toSorted((a, b) => a.entryPath.localeCompare(b.entryPath)),
-    helpers,
     diagnostics,
     assets: [...assets.values()].sort((left, right) => (left.fileName < right.fileName ? -1 : 1)),
   };

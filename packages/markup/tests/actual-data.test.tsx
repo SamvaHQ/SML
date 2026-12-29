@@ -3,11 +3,11 @@
 import { expect, it } from "@effect/vitest";
 import { Schema } from "effect";
 
-import { jsxDEV } from "../src/email/jsx-dev-runtime";
 import { EmailNode } from "../src/email/jsx-runtime";
 import { compileEmail } from "../src/email/render";
 import { Card } from "./fixtures/email-card";
 import { defineEmail, renderEmail } from "./support/email-fixture";
+import { jsxDEV } from "./support/jsx-dev-runtime";
 
 const receipt = defineEmail({
   id: "receipt",

@@ -22,7 +22,7 @@ type Json = Readonly<Record<string, unknown>>;
 /** The render error of a message no registered template could carry. */
 const REFUSED = "invalid-value";
 
-/** What a formatter in a TSX template reads besides the input, as `render` takes it. */
+/** What a formatter of a compiled template reads besides the input, as `render` takes it. */
 export interface WhatsAppSendOptions {
   readonly locale?: string | undefined;
   readonly timeZone?: string | undefined;

@@ -4,12 +4,12 @@
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,
     "noEmit": true,
     "paths": {
       "@samva/markup/*": ["../../dist/*.d.ts"]
-    },
-    "jsx": "react-jsx"
+    }
   },
-  "include": ["./*.ts", "./*.tsx", "../../samva-brand.d.ts"]
+  "include": ["./*.ts"]
 }

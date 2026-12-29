@@ -3,12 +3,7 @@ import { createServer } from "node:net";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { startDevServer } from "../src/dev";
-import {
-  cleanupProjects,
-  emailTemplate,
-  multiChannelTemplate,
-  tempProject,
-} from "./support/project";
+import { cleanupProjects, emailMessage, multiChannelMessage, tempProject } from "./support/project";
 
 afterEach(cleanupProjects);
 
@@ -27,8 +22,8 @@ describe("startDevServer", () => {
     const root = await tempProject({
       // A config the server must not load.
       "vite.config.ts": 'throw new Error("vite.config.ts was loaded");\n',
-      "templates/order.tsx": multiChannelTemplate("order"),
-      "emails/welcome.tsx": emailTemplate("welcome"),
+      ...multiChannelMessage("templates/order"),
+      ...emailMessage("emails/welcome"),
     });
     const port = await freePort();
     const server = await startDevServer({ root, port, host: "127.0.0.1" });
@@ -41,10 +36,10 @@ describe("startDevServer", () => {
         templates: ReadonlyArray<{ id: string }>;
       };
       expect(catalog.templates.map((template) => template.id)).toEqual([
-        "emails/welcome.tsx",
-        "templates/order.tsx",
-        "templates/order.tsx#sms",
-        "templates/order.tsx#whatsapp",
+        "emails/welcome/email.html",
+        "templates/order/email.html",
+        "templates/order/sms.txt",
+        "templates/order/whatsapp.html",
       ]);
     } finally {
       await server.close();
@@ -54,15 +49,15 @@ describe("startDevServer", () => {
 
   it("scans only the configured directory", async () => {
     const root = await tempProject({
-      "templates/a.tsx": emailTemplate("a"),
-      "custom/b.tsx": emailTemplate("b"),
+      ...emailMessage("templates/a"),
+      ...emailMessage("custom/b"),
     });
     const server = await startDevServer({ root, dir: "custom", port: await freePort() });
     try {
       const catalog = (await (await fetch(`${server.url}api/templates`)).json()) as {
         templates: ReadonlyArray<{ id: string }>;
       };
-      expect(catalog.templates.map((template) => template.id)).toEqual(["custom/b.tsx"]);
+      expect(catalog.templates.map((template) => template.id)).toEqual(["custom/b/email.html"]);
     } finally {
       await server.close();
     }

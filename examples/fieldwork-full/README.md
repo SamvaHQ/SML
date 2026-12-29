@@ -23,15 +23,15 @@ Every name, order, code and address is made up, and the links go to `example.com
 in `examples/` are never submitted for review. The Flow id and the media are placeholders that a real
 WhatsApp account replaces.
 
-Install it as [`examples/fieldwork`](../fieldwork) describes, then:
+Follow the [Fieldwork installation steps](../fieldwork#install) with `fieldwork-full` in place of `fieldwork`. In your copy, run
 
 ```sh
-bunx sml check split-shipment --examples   # what each example says on each channel
-bunx sml inspect walk --inputs             # what a sender supplies, and the places that need it
-bunx sml inspect split-shipment/email      # what prepare.js computes, and how email draws the layout
-bunx sml types                             # TypeScript types for what each message takes
-bunx sml contract --json > before.json     # what a sender and Meta rely on
-bunx sml contract --against before.json    # what an edit changed about it, by channel
+bunx --no-install sml check split-shipment --examples   # what each example says on each channel
+bunx --no-install sml inspect walk --inputs             # what a sender supplies, and the places that need it
+bunx --no-install sml inspect split-shipment/email      # what prepare.js computes, and how email draws the layout
+bunx --no-install sml types                             # TypeScript types for what each message takes
+bunx --no-install sml contract --json > before.json     # what a sender and Meta rely on
+bunx --no-install sml contract --against before.json    # what an edit changed about it, by channel
 bun run build
 ```
 

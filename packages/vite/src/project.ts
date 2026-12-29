@@ -13,19 +13,13 @@ import { exportFolder, SAMVA_DIR, toPosix } from "./layout";
 import { loadProject, projectRoot, type LoadedProject, type ProjectOptions } from "./load";
 import { compileBase, restoreBase } from "./local-assets";
 
-// A project is a folder of templates, in one of two profiles. In a TSX project
-// every `.tsx` under the templates directory is a candidate entry, and the
-// compiler decides which are templates: an entry it reports `no-template` for is
-// an ordinary module that other templates import. Identity is what the
-// definition declares, never its path. In an HTML project (`sml.json` says so)
-// each directory is a message and each `email.html`, `whatsapp.html` or
-// `sms.txt` in it is one channel, identified by its path or by a pin in
-// `sml.json`. In both, nothing is evaluated and one id naming two templates is a
-// reported error.
+// A project is a folder of messages. Each directory under the templates
+// directory is a message and each `email.html`, `whatsapp.html` or `sms.txt` in
+// it is one channel, identified by its path or by a pin in `sml.json`. Nothing
+// is evaluated, and one id naming two templates is a reported error.
 
 export * from "./compile";
 export type { BrandResolution, BrandResolver, BrandWarning, ResolvedBrand } from "./brand";
-export type { IdentifiedEntry } from "./html-profile";
 export { loadProject, projectRoot, type LoadedProject, type ProjectOptions } from "./load";
 export {
   editHistory,
@@ -45,6 +39,7 @@ export {
   type StepOptions,
   type UncomparedEntry,
 } from "./project-edit";
+export type { IdentifiedEntry } from "./project-config";
 export type { InputRegression, SenderChange, SenderImpact, SenderWarning } from "./sender-impact";
 export type { SenderRepair } from "./sender-repair";
 export type { CaseEdit, InputCase } from "./input-cases";
@@ -66,7 +61,6 @@ export {
 } from "./message-diff";
 export {
   DEFAULT_TEMPLATE_DIRS,
-  discoverEntries,
   discoverHtmlEntries,
   discoverIssues,
   PROJECT_CONFIG,
@@ -91,7 +85,7 @@ export interface ProjectSession {
 /**
  * The authoring loop: one watcher, one brand resolver, a catalog reloaded on
  * demand. Each `load` re-reads the project and recompiles every template, so a
- * partial that changed reaches every template that imports it.
+ * component that changed reaches every template that uses it.
  */
 export const createProjectSession = (options: ProjectOptions = {}): ProjectSession => {
   const root = projectRoot(options);
@@ -142,7 +136,7 @@ export interface ProjectExportReceipt {
   readonly templates: readonly {
     readonly id: string;
     readonly entryPath: string;
-    /** The revision of the files an HTML template was read from. */
+    /** The revision of the files a template was read from. */
     readonly revision?: string | undefined;
     readonly fixtures: readonly ExportedFixture[];
   }[];

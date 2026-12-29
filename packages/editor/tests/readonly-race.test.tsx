@@ -22,43 +22,28 @@ import { pendingDesignEdit, type EditorStore } from "../src/state/store";
 
 afterEach(cleanup);
 
-const ENTRY = "templates/order.tsx";
+const ENTRY = "templates/order/email.html";
 
-const SOURCE = `import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
+const SOURCE = `<title>Hi {{ name }}</title>
 
-export default defineTemplate({
-  id: "order-shipped",
-  schema: jsonSchema<{ name: string }>({
-    type: "object",
-    properties: { name: { type: "string" } },
-    required: ["name"],
-    additionalProperties: false,
-  }),
-  fixtures: { welcome: { name: "Ada" } },
-  email: {
-    subject: (input) => \`Hi \${input.name}\`,
-    body: (input) => (
-      <Email>
-        <h1 className="text-lg">Hello</h1>
-        <p>Thanks, {input.name}</p>
-      </Email>
-    ),
-  },
-});
+<div>
+  <h1 class="text-lg">Hello</h1>
+  <p>Thanks, {{ name }}</p>
+</div>
 `;
 
 /** The render a real host makes from the authored entry, with the origins the compiler records. */
 const buildRender = async (source: string, revision: string): Promise<EmailRender> => {
   const compiled = await compileTemplate({
-    files: { [ENTRY]: source },
+    files: { [ENTRY]: source, "templates/order/examples/welcome.json": `{ "name": "Ada" }` },
     entry: ENTRY,
     assetBase: "https://assets.invalid",
     tailwind: false,
   });
   if (compiled.template === undefined) throw new Error(JSON.stringify(compiled.diagnostics));
-  const preview = previewEmail(compiled.template, compiled.fixtures.welcome);
+  const preview = previewEmail(compiled.template, compiled.fixtures.welcome, {
+    trace: compiled.trace,
+  });
   return {
     revision,
     subject: preview.subject,
@@ -99,7 +84,7 @@ const controlledHost = () => {
           id: "tpl_order",
           name: "Order shipped",
           rev: "rev_1",
-          origin: { kind: "tsx", file: ENTRY, authoredSource: SOURCE },
+          origin: { kind: "html", file: ENTRY, authoredSource: SOURCE },
           access: { kind: "editable" },
           variables: [],
           metadata: {},
@@ -350,7 +335,7 @@ describe("an edit on its way to the preview", () => {
       state.actions.applySourceEdit({
         revision: state.render!.revision,
         source: state.doc!.origin.authoredSource,
-        edits: [{ start: 0, end: 0, before: "", after: "// x\n" }],
+        edits: [{ start: 0, end: 0, before: "", after: "<!-- x -->\n" }],
         design: { label: "Edit text" },
         target: { instancePath: paragraph!.instancePath, originIndex: 0 },
       }),
@@ -419,7 +404,7 @@ describe("the store's own guard on edits", () => {
       after.actions.applySourceEdit({
         revision: after.render!.revision,
         source: restored,
-        edits: [{ start: 0, end: 0, before: "", after: "// x\n" }],
+        edits: [{ start: 0, end: 0, before: "", after: "<!-- x -->\n" }],
         design: { label: "Edit text" },
         target: { instancePath: heading.instancePath, originIndex: 0 },
       }),
@@ -444,7 +429,7 @@ describe("the store's own guard on edits", () => {
       state.actions.applySourceEdit({
         revision: state.render!.revision,
         source: state.doc!.origin.authoredSource,
-        edits: [{ start: 0, end: 0, before: "", after: "// x\n" }],
+        edits: [{ start: 0, end: 0, before: "", after: "<!-- x -->\n" }],
         design: { label: "Edit text", field: "text.children" },
         target: { instancePath: heading.instancePath, originIndex: 0 },
       }),

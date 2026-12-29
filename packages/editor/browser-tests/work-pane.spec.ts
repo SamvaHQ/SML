@@ -65,8 +65,8 @@ test("tabs added from + open in menu order and closing returns to the tab on the
   await addTab(page, "source");
   expect(await tabOrder(page)).toEqual(["preview", "source", "design"]);
 
-  await expect(page.getByTestId("source-workspace.authored-tsx")).toBeVisible();
-  await expect(page.getByTestId("source-workspace.authored-tsx")).toContainText("export default");
+  await expect(page.getByTestId("source-workspace.authored-html")).toBeVisible();
+  await expect(page.getByTestId("source-workspace.authored-html")).toContainText("<title>");
 
   await page.getByTestId("work-pane.tab.design").click();
   await expect(page.getByTestId("design-panel")).toBeVisible();

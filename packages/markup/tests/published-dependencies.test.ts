@@ -9,28 +9,21 @@ import manifest from "../package.json" with { type: "json" };
 
 const COMPILER_LIBRARIES = ["@babel/parser", "caniemail", "css-tree", "parse5", "tailwindcss"];
 
-// The public surface. Authoring entries are what a template file imports; tooling entries are what
-// a host (Vite, the CLI, the editor, the API) imports; data entries are generated references.
+// The public surface: what a host (Vite, the CLI, the editor, the API) imports, and the generated
+// references an author or an agent reads. A project imports one of them, `./fmt` in `prepare.js`.
 const PUBLIC_ENTRIES = [
-  ".",
   "./brand",
   "./compatibility",
   "./compiler",
   "./contract.json",
   "./diagnostics",
   "./edit",
-  "./email",
-  "./email/jsx-dev-runtime",
-  "./email/jsx-runtime",
   "./fmt",
   "./input-schema",
   "./markdown",
   "./package.json",
   "./reference.md",
   "./render",
-  "./samva-brand",
-  "./sms",
-  "./whatsapp",
 ];
 
 describe("published package surface", () => {

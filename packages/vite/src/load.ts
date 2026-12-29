@@ -1,13 +1,13 @@
 import { resolve } from "node:path";
 
 import type { BrandPlugin } from "@samva/markup/brand";
+import { legacyTemplates } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import { DEFAULT_ISSUE_LAYOUT } from "@samva/markup/markdown";
 
 import { brandDiagnostics, resolveBrand, type BrandResolution, type BrandResolver } from "./brand";
 import { compileProject, type CompiledProject, type CompileProjectInput } from "./compile";
-import { identifyEntries, readProjectProfile, strayPins } from "./html-profile";
 import {
-  discoverEntries,
   discoverHtmlEntries,
   discoverIssues,
   projectPath,
@@ -15,7 +15,13 @@ import {
   templateDirectories,
   type ProjectFiles,
 } from "./layout";
-import { projectThemePath, readProjectThemeCss, resolveThemePath } from "./theme";
+import { identifyEntries, readProjectConfig, strayPins } from "./project-config";
+import {
+  PROJECT_THEME_FILE,
+  projectThemePath,
+  readProjectThemeCss,
+  resolveThemePath,
+} from "./theme";
 
 // Reading a project from disk and compiling it, once per call. Nothing here is remembered.
 
@@ -27,7 +33,7 @@ export interface ProjectOptions {
    * scanned; otherwise `templates/` and `emails/` are, whichever exist.
    */
   readonly dir?: string | undefined;
-  /** TSX layout for issues/*.md; default layout.tsx at the project root. */
+  /** The HTML email that lays out issues/*.md; default `layout.html` at the project root. */
   readonly issueLayout?: string | undefined;
   /** Host-owned brand resolution. Brand imports fail when no resolver is supplied. */
   readonly brandResolver?: BrandResolver | undefined;
@@ -45,14 +51,12 @@ export interface ProjectOptions {
 /** A project compiled: its catalog, and the findings about the project as a whole. */
 export interface LoadedProject {
   readonly root: string;
-  /** How the project's templates are written. */
-  readonly profile: "tsx" | "html";
   readonly files: ProjectFiles;
   readonly catalog: CompiledProject;
   /** The theme path, project-relative; `undefined` when theming is off or the file is absent. */
   readonly themePath: string | undefined;
   readonly brand: BrandResolution;
-  /** Brand findings and project-level findings (a duplicate id). */
+  /** Brand findings and project-level findings (a duplicate id, a TSX template). */
   readonly diagnostics: readonly EmailDiagnostic[];
 }
 
@@ -70,33 +74,30 @@ export const readProject = async (
   only: readonly string[] | undefined,
 ): Promise<ReadProject> => {
   const root = projectRoot(options);
-  const [dirs, profile] = await Promise.all([
+  const [dirs, config, files, issuePaths] = await Promise.all([
     templateDirectories(root, options.dir),
-    readProjectProfile(root),
-  ]);
-  const html = profile.kind !== "tsx";
-  const [discovered, issuePaths, files] = await Promise.all([
-    profile.kind === "invalid"
-      ? []
-      : html
-        ? discoverHtmlEntries(root, dirs)
-        : discoverEntries(root, dirs),
+    readProjectConfig(root),
+    readProjectFiles(root),
     discoverIssues(root),
-    readProjectFiles(root, { html }),
   ]);
-  const identified =
-    profile.kind === "html"
-      ? identifyEntries(
-          discovered,
-          dirs.map((path) => projectPath(root, path)),
-          profile.profile,
-        )
-      : [];
-  const issueLayout = projectPath(root, resolve(root, options.issueLayout ?? "layout.tsx"));
-  const hasIssueLayout = options.issueLayout !== undefined || issuePaths.length > 0;
+  // Without its settings a project has no ids to publish under, so nothing is compiled.
+  const discovered = config.ok ? await discoverHtmlEntries(root, dirs) : [];
+  const directories = dirs.map((path) => projectPath(root, path));
+  const identified = config.ok ? identifyEntries(discovered, directories, config.ids) : [];
+  const issueLayout = projectPath(root, resolve(root, options.issueLayout ?? DEFAULT_ISSUE_LAYOUT));
   const entries = discovered.filter(
-    (path) =>
-      (!hasIssueLayout || path !== issueLayout) && (only === undefined || only.includes(path)),
+    (path) => path !== issueLayout && (only === undefined || only.includes(path)),
+  );
+  // A TSX template is read only to be reported: one in a templates directory, or an issue layout.
+  const layouts = ["layout.tsx", issueLayout, issueLayout.replace(/\.html$/, ".tsx")];
+  const legacy = legacyTemplates(
+    Object.fromEntries(
+      Object.entries(files).filter(
+        ([path]) =>
+          layouts.includes(path) ||
+          directories.some((directory) => directory === "" || path.startsWith(`${directory}/`)),
+      ),
+    ),
   );
   const themeFile = resolveThemePath(root, options.theme);
   const themeCss = await readProjectThemeCss(themeFile);
@@ -109,25 +110,27 @@ export const readProject = async (
     files,
     entries,
     identities: new Map(identified.map((entry) => [entry.path, entry])),
+    legacy,
     issues: only === undefined ? issuePaths : issuePaths.filter((path) => only.includes(path)),
     issueLayout,
     assetBase: options.assetBase ?? "",
     brandPlugin: options.brandPlugin,
-    ...(themeCss === undefined || themePath === undefined
-      ? {}
-      : { theme: { css: themeCss, path: themePath } }),
+    // The compiler reads theme.css among the files unless it is given the theme, so none is empty.
+    ...(options.theme === false
+      ? { theme: { css: "", path: PROJECT_THEME_FILE } }
+      : themeCss === undefined || themePath === undefined
+        ? {}
+        : { theme: { css: themeCss, path: themePath } }),
     ...(brand.ok && brand.brand !== undefined ? { brand: brand.brand } : {}),
   };
   return {
     root,
-    profile: html ? "html" : "tsx",
     files,
     input,
     themePath,
     brand,
     diagnostics: [
-      ...(profile.kind === "invalid" ? profile.diagnostics : []),
-      ...(profile.kind === "html" ? strayPins(identified, profile.profile, files) : []),
+      ...(config.ok ? strayPins(identified, config.ids, files) : config.diagnostics),
       ...brandDiagnostics(brand),
     ],
   };

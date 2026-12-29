@@ -1,5 +1,5 @@
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
-import type { CompiledElement, CompiledNode } from "../compiled-template";
+import type { CompiledElement, CompiledNode, CompiledSource } from "../compiled-template";
 import { PRIMITIVE_CLASSES } from "../email/primitive-css";
 import { mapEmailPresentation } from "../ir/email-presentation";
 import {
@@ -377,6 +377,7 @@ class Planner {
   }
 
   private element(element: CompiledElement, flow: Flow): void {
+    if (this.input.generated.has(element)) return;
     const views = this.view(element);
     const { base, desktop, phone } = views;
     checkOverlap(this.edits, element, [base, desktop, phone]);
@@ -2008,8 +2009,44 @@ class Planner {
   }
 }
 
+const placeOf = (tag: string, src: CompiledSource | undefined): string =>
+  `${tag} ${src?.join(":") ?? ""}`;
+
+/**
+ * The elements a component drew: the brand's, and those a Markdown issue writes. Each carries the
+ * source of its component, where the author wrote no element of that tag.
+ */
+const generatedElements = (
+  body: CompiledNode,
+  styled: CompiledNode,
+): ReadonlySet<CompiledElement> => {
+  const authored = new Set<string>();
+  const note = (nodes: readonly CompiledNode[]): void => {
+    for (const node of nodes) {
+      if (isValueNode(node)) continue;
+      if ("if" in node) {
+        note(node.then);
+        note(node.else ?? []);
+        continue;
+      }
+      if ("type" in node && node.type !== "component") authored.add(placeOf(node.tag, node.src));
+      if ("children" in node) note(node.children ?? []);
+    }
+  };
+  note([body]);
+  const generated = new Set<CompiledElement>();
+  mapEmailPresentation([styled], (node) => {
+    const element = node as CompiledElement;
+    if ("el" in element && !authored.has(placeOf(element.el, element.src))) generated.add(element);
+    return node;
+  });
+  return generated;
+};
+
 /** Plan every layout of a message, and write the plan into its body and its email elements. */
-export const planEmailLayout = (input: LayoutPlanning): PlannedLayout => {
+export const planEmailLayout = (message: Omit<LayoutPlanning, "generated">): PlannedLayout => {
+  const generated = generatedElements(message.body, message.styled);
+  const input = { ...message, generated };
   const cell = contentCell([input.styled]);
   if (cell === undefined) return { body: input.body, styled: input.styled, adaptations: [] };
   const planner = new Planner(input);
@@ -2029,11 +2066,11 @@ export const planEmailLayout = (input: LayoutPlanning): PlannedLayout => {
     text: sideOf(readDeclarations(cell.style).get("text-align"), direction) ?? "start",
     font: 16,
   });
-  // The content cell holds the message and nothing the compiler generated, so the semantic
-  // elements and the email elements follow each other one to one.
+  // Without what a component drew, the email elements follow the authored ones one to one.
   const order: CompiledElement[] = [];
   mapEmailPresentation(cell.children ?? [], (node) => {
-    order.push(node as CompiledElement);
+    const element = node as CompiledElement;
+    if ("el" in element && !generated.has(element)) order.push(element);
     return node;
   });
   let at = 0;

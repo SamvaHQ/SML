@@ -22,7 +22,7 @@ const document: EditableEditorDocument = {
   id: "tmpl_test",
   name: "Welcome",
   rev: "rev_1",
-  origin: { kind: "tsx", file: "emails/welcome.tsx", authoredSource: "export default null" },
+  origin: { kind: "html", file: "templates/welcome/email.html", authoredSource: "<p>Welcome</p>" },
   access: { kind: "editable" },
   variables: [],
   metadata: {},
@@ -61,7 +61,7 @@ const state = (overrides: Partial<ProjectLifecycleState> = {}): ProjectLifecycle
   baseCommit: HEAD,
   remoteHead: HEAD,
   dirty: false,
-  files: [{ path: "emails/welcome.tsx", status: "clean", content: "welcome source" }],
+  files: [{ path: "templates/welcome/email.html", status: "clean", content: "welcome source" }],
   conflicts: [],
   commits: [
     commit(HEAD, "Update welcome", 3, { isHead: true }),
@@ -75,7 +75,7 @@ const unarranged = (name: keyof AsyncLifecycleApi) => (): never => {
   throw new Error(`Unarranged AsyncLifecycleApi.${name}`);
 };
 
-const restoredSnapshot = { rev: "rev_2", authoredSource: "export default function Older() {}" };
+const restoredSnapshot = { rev: "rev_2", authoredSource: "<p>Older</p>" };
 
 const mount = (
   overrides: Partial<AsyncLifecycleApi> = {},

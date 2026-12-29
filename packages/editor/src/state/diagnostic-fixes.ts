@@ -20,8 +20,8 @@ export const newWindowTargetFix = (
       const origin = origins[0];
       if (origin === undefined) continue;
       const element = inspectSourceElement(source, file, origin);
-      // A custom component may interpret target differently. Never rewrite its props by guesswork.
-      if (element === null || element.tag !== "a" || element.hasSpread) continue;
+      // A component may read target differently. Never rewrite its attributes by guesswork.
+      if (element === null || element.tag !== "a") continue;
       const targets = element.properties.filter((property) => property.name === "target");
       const target = targets[0];
       if (

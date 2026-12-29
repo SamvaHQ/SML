@@ -161,6 +161,8 @@ describe("sml edit of a project that has to be fixed first", () => {
 });
 
 describe("sml compare and sml capture", () => {
+  const parcelEmail = <A extends { readonly template: string }>(messages: readonly A[]) =>
+    messages.find((message) => message.template === "parcel-email")!;
   const exported = async () => {
     const project = await started();
     await run(project.root, "build", "--out", "before");
@@ -186,14 +188,19 @@ describe("sml compare and sml capture", () => {
     const text = await run(root, "compare", "before");
     expect(text).toMatchObject({ code: 0, err: "" });
     expect(text.out).toContain("changed parcel-email  usual  email");
-    expect(text.out).toContain("1 of 3 rendered examples differ.");
+    expect(text.out).toContain("1 of 4 rendered examples differ.");
     const { messages } = await answered(root, "compare", "before");
     expect(messages.map((item: { status: string }) => item.status)).toEqual([
+      "same",
       "changed",
       "same",
       "same",
     ]);
-    expect(messages[0].changes.map((item: { part: string }) => item.part)).toEqual(["link"]);
+    expect(
+      parcelEmail<{ template: string; changes: { part: string }[] }>(messages).changes.map(
+        (item) => item.part,
+      ),
+    ).toEqual(["link"]);
   });
 
   it("pairs captures taken the same way and says what kind each is", async () => {
@@ -209,7 +216,10 @@ describe("sml compare and sml capture", () => {
     await picture(root, "after", "--kind", "synthetic", "--theme", "dark");
     const { code, messages } = await answered(root, "compare", "before", "after");
     expect(code).toBe(0);
-    const [client, synthetic] = messages[0].captures;
+    const [client, synthetic] = parcelEmail<{
+      template: string;
+      captures: [{ before?: unknown }, { before?: unknown }];
+    }>(messages).captures;
     expect(client).toMatchObject({ before: { kind: "client" }, after: { kind: "client" } });
     expect(synthetic).toMatchObject({ after: { kind: "synthetic", theme: "dark" } });
     expect(synthetic.before).toBeUndefined();
@@ -237,7 +247,7 @@ describe("sml compare and sml capture", () => {
     const { code, findings, messages } = await answered(root, "compare", "before");
     expect(code).toBe(1);
     expect(codes(findings)).toEqual(["altered-capture", "stale-capture", "unrelated-capture"]);
-    expect(messages[0].captures).toEqual([]);
+    expect(parcelEmail<{ template: string; captures: unknown[] }>(messages).captures).toEqual([]);
   });
 
   it("keeps the captures of two clients apart, and only pictures", async () => {
@@ -331,6 +341,7 @@ describe("sml compare and sml capture", () => {
         [item.template, item.example, item.status].join(" "),
       ),
     ).toEqual([
+      "notice-email standard same",
       "parcel-email usual failed",
       "parcel-email whole same",
       "parcel-sms usual same",
@@ -344,7 +355,7 @@ describe("sml compare and sml capture", () => {
     expect(terminal.err).toContain(`In ${side}:`);
     expect(terminal.err).toContain(findings[0].message);
     expect(terminal.out).toContain(`Not in the ${which} export because of an error there`);
-    expect(terminal.out).toContain("0 of 6 rendered examples differ.\n1 could not be compared.");
+    expect(terminal.out).toContain("0 of 7 rendered examples differ.\n1 could not be compared.");
     expect(terminal.out).not.toMatch(/removed|added/);
     const page = await text("report.html");
     expect(page).toContain(`Errors in ${side}`);
@@ -387,7 +398,7 @@ describe("sml compare and sml capture", () => {
     const { parcel, reader } = example;
     // The same data written in another order is the same data.
     await write({ parcel, reader });
-    expect((await answered(root, "compare", "before")).messages[0]).toMatchObject({
+    expect(parcelEmail((await answered(root, "compare", "before")).messages)).toMatchObject({
       status: "same",
       input: "same",
     });
@@ -404,11 +415,12 @@ describe("sml compare and sml capture", () => {
         item.input,
       ]),
     ).toEqual([
+      ["notice-email", "same", "same"],
       ["parcel-email", "changed", "changed"],
       ["parcel-sms", "same", "changed"],
       ["parcel-whatsapp", "changed", "changed"],
     ]);
-    expect(messages[0].changes).toEqual([
+    expect(parcelEmail<{ template: string; changes: unknown[] }>(messages).changes).toEqual([
       { part: "text", before: "Hello, Ada.", after: "Hello, Zoe." },
     ]);
     const { out } = await run(root, "compare", "before", "after", "--out", "report.html");
@@ -423,7 +435,7 @@ describe("sml compare and sml capture", () => {
       (await text("before/catalog.json")).replaceAll(/,\s*"input": "[\da-f]{64}"/g, ""),
     );
     const older = await answered(root, "compare", "before", "after");
-    expect(older.messages[0]).toMatchObject({ status: "changed", input: "unknown" });
+    expect(parcelEmail(older.messages)).toMatchObject({ status: "changed", input: "unknown" });
     expect((await run(root, "compare", "before", "after")).out).toContain(
       "An older version wrote one of these exports",
     );
@@ -433,7 +445,7 @@ describe("sml compare and sml capture", () => {
     const { root } = await started();
     await run(root, "build", "--out", "before", "--asset-base", "https://cdn.example.com/mail");
     const { out } = await run(root, "compare", "before");
-    expect(out).toContain("0 of 3 rendered examples differ.");
+    expect(out).toContain("0 of 4 rendered examples differ.");
   });
 
   it("links a report to exports whose folders have marks an address reads", async () => {

@@ -321,10 +321,10 @@ describe("stale preview notice", () => {
   it("gives the reason without a checks button when the shell has no checks to show", async () => {
     const view = await mount();
     await act(() =>
-      emitChange(view.editor, { origin: "agent", staleReason: "Unexpected token in welcome.tsx" }),
+      emitChange(view.editor, { origin: "agent", staleReason: "Unexpected token in welcome.html" }),
     );
     const notice = await view.findByTestId("canvas.preview-stale");
-    expect(notice.textContent).toContain("Unexpected token in welcome.tsx");
+    expect(notice.textContent).toContain("Unexpected token in welcome.html");
     expect(view.queryByTestId("canvas.preview-stale.checks")).toBeNull();
   });
 
@@ -332,10 +332,10 @@ describe("stale preview notice", () => {
     const showChecks = vi.fn();
     const view = await mount({ chrome: { showChecks } });
     await act(() =>
-      emitChange(view.editor, { origin: "agent", staleReason: "Unexpected token in welcome.tsx" }),
+      emitChange(view.editor, { origin: "agent", staleReason: "Unexpected token in welcome.html" }),
     );
     const notice = await view.findByTestId("canvas.preview-stale");
-    expect(notice.textContent).toContain("Unexpected token in welcome.tsx");
+    expect(notice.textContent).toContain("Unexpected token in welcome.html");
     fireEvent.click(view.getByTestId("canvas.preview-stale.checks"));
     expect(showChecks).toHaveBeenCalledTimes(1);
   });

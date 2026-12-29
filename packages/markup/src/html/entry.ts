@@ -2,8 +2,7 @@ import type { Channel } from "../compiled-template";
 import { TEMPLATE_NAME_PATTERN } from "../template";
 
 // A message family is a directory, and each file in it is one channel of the message. The file
-// names carry the meaning a TSX template declares in code, so every host reads a project the same
-// way from its paths alone.
+// names say which, so every host reads a project the same way from its paths alone.
 
 const ENTRY_FILE = /^(?:(email|whatsapp)(?:\.([^.]+))?\.html|(sms)(?:\.([^.]+))?\.txt)$/;
 const CHANNELS: Readonly<Record<string, Channel>> = {
@@ -44,7 +43,7 @@ const channelFile = (
     : { channel, locale };
 };
 
-/** Whether a compile reads this path as an HTML or text entry rather than as a TSX one. */
+/** Whether a path is one a message is compiled from. */
 export const isHtmlEntryPath = (path: string): boolean => channelFile(parts(path)[1]) !== undefined;
 
 /** What an entry's path says about it, or `undefined` for any other file. */
@@ -65,7 +64,7 @@ export const readHtmlEntry = (
 };
 
 /** The example an editor opens first and a new project starts with. */
-const FIRST_EXAMPLE = "standard";
+export const FIRST_EXAMPLE = "standard";
 
 /** The example files beside an entry, by name: `standard` first, then the rest in order. */
 export const examplePaths = (

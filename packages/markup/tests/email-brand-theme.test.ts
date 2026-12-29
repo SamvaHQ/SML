@@ -7,9 +7,6 @@ import { projectBrandSpecifier, transformProject } from "../src/email/transform"
 
 const options = { assetBase: "https://assets.samva.test/brand" } as const;
 
-const entry = (className: string) =>
-  `/** @jsxImportSource @samva/markup/email */\nexport const view = () => <p className="${className}">hi</p>;`;
-
 const STARTER = `@theme {
   --color-primary: #4f46e5;
   --color-surface: #f4f4f5;
@@ -56,9 +53,15 @@ describe("theme imports", () => {
       {
         "theme.css": theme,
         "starter.css": STARTER,
-        "emails/welcome.tsx": entry("bg-primary text-accent bg-surface font-sans"),
       },
-      { ...options, tailwind: { css: theme }, brand: BRAND },
+      {
+        ...options,
+        tailwind: {
+          css: theme,
+          safelist: ["bg-primary", "text-accent", "bg-surface", "font-sans"],
+        },
+        brand: BRAND,
+      },
     );
     expect(project.diagnostics).toEqual([]);
     const sheet = registered(project.tailwindSheet);
@@ -81,11 +84,12 @@ describe("theme imports", () => {
   it("gives a template the contrast foreground when the brand leaves it out", async () => {
     const theme = `@import "samva:brand";`;
     const project = await transformProject(
+      { "theme.css": theme },
       {
-        "theme.css": theme,
-        "emails/welcome.tsx": entry("bg-primary text-primary-foreground"),
+        ...options,
+        tailwind: { css: theme, safelist: ["bg-primary", "text-primary-foreground"] },
+        brand: BRAND,
       },
-      { ...options, tailwind: { css: theme }, brand: BRAND },
     );
     expect(project.diagnostics).toEqual([]);
     const sheet = registered(project.tailwindSheet);
@@ -97,7 +101,7 @@ describe("theme imports", () => {
   it("compiles a theme's fonts when no utility class is in use", async () => {
     const theme = `@import "samva:brand";`;
     const project = await transformProject(
-      { "theme.css": theme, "emails/plain.tsx": entry("") },
+      { "theme.css": theme },
       { ...options, tailwind: { css: theme }, brand: BRAND },
     );
     const sheet = registered(project.tailwindSheet);
@@ -111,9 +115,8 @@ describe("theme imports", () => {
         "theme.css": theme,
         "styles/starter.css": `@import "./tokens.css";`,
         "styles/tokens.css": STARTER,
-        "emails/welcome.tsx": entry("bg-surface"),
       },
-      { ...options, tailwind: { css: theme }, brand: BRAND },
+      { ...options, tailwind: { css: theme, safelist: ["bg-surface"] }, brand: BRAND },
     );
     expect(registered(project.tailwindSheet).variables["--color-surface"]).toBe("#f4f4f5");
   });
@@ -121,10 +124,7 @@ describe("theme imports", () => {
   it("refuses any other import with the file and line that asked for it", async () => {
     const theme = `@theme { --color-a: #000; }\n@import "tailwindcss";`;
     const diagnostics = await refusal(() =>
-      transformProject(
-        { "theme.css": theme, "emails/a.tsx": entry("p-4") },
-        { ...options, tailwind: { css: theme } },
-      ),
+      transformProject({ "theme.css": theme }, { ...options, tailwind: { css: theme } }),
     );
     expect(diagnostics.map((finding) => [finding.code, finding.origins[0]])).toEqual([
       ["css-import-unresolved", { fileName: "theme.css", lineNumber: 2, columnNumber: 1 }],
@@ -134,10 +134,7 @@ describe("theme imports", () => {
   it("refuses an import that names no project stylesheet", async () => {
     const theme = `@import "./missing.css";`;
     const diagnostics = await refusal(() =>
-      transformProject(
-        { "theme.css": theme, "emails/a.tsx": entry("p-4") },
-        { ...options, tailwind: { css: theme } },
-      ),
+      transformProject({ "theme.css": theme }, { ...options, tailwind: { css: theme } }),
     );
     expect(diagnostics[0]?.message).toContain("names no stylesheet in the project");
   });
@@ -145,10 +142,7 @@ describe("theme imports", () => {
   it("refuses a brand import the build has no brand for", async () => {
     const theme = `@import "samva:brand";`;
     const diagnostics = await refusal(() =>
-      transformProject(
-        { "theme.css": theme, "emails/a.tsx": entry("p-4") },
-        { ...options, tailwind: { css: theme } },
-      ),
+      transformProject({ "theme.css": theme }, { ...options, tailwind: { css: theme } }),
     );
     expect(diagnostics.map((finding) => finding.code)).toEqual(["brand-unavailable"]);
   });
@@ -157,7 +151,7 @@ describe("theme imports", () => {
     const theme = `@import "samva:brand/other";`;
     const diagnostics = await refusal(() =>
       transformProject(
-        { "theme.css": theme, "emails/a.tsx": entry("p-4") },
+        { "theme.css": theme },
         { ...options, tailwind: { css: theme }, brand: BRAND },
       ),
     );
@@ -168,7 +162,7 @@ describe("theme imports", () => {
     const theme = `@import "samva:brand";`;
     const diagnostics = await refusal(() =>
       transformProject(
-        { "theme.css": theme, "emails/a.tsx": entry("p-4") },
+        { "theme.css": theme },
         {
           ...options,
           tailwind: { css: theme },
@@ -188,7 +182,6 @@ describe("theme imports", () => {
         {
           "theme.css": theme,
           "more.css": `@import "samva:brand/acme";`,
-          "emails/a.tsx": entry("p-4"),
         },
         { ...options, tailwind: { css: theme }, brand: BRAND },
       ),
@@ -198,7 +191,7 @@ describe("theme imports", () => {
 });
 
 describe("the brand a project imports", () => {
-  it("names the brand from the theme or the TSX, for the host to fetch", () => {
+  it("names the brand from the theme or a tag that shows it, for the host to fetch", () => {
     expect(projectBrandSpecifier({ "theme.css": "@theme { --color-a: #000; }" })).toBeUndefined();
     expect(
       projectBrandSpecifier({
@@ -206,10 +199,11 @@ describe("the brand a project imports", () => {
         "starter.css": "",
       }),
     ).toBe("samva:brand/acme");
-    expect(
-      projectBrandSpecifier({
-        "emails/a.tsx": 'import { BrandFooter } from "samva:brand";\nexport const x = BrandFooter;',
-      }),
-    ).toBe("samva:brand");
+    for (const files of [
+      { "templates/a/email.html": "<brand-footer></brand-footer>" },
+      { "components/sign-off.html": '<brand-logo width="96"></brand-logo>' },
+      { "issues/news.md": "<BrandFooter />" },
+    ])
+      expect(projectBrandSpecifier(files)).toBe("samva:brand");
   });
 });

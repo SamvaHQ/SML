@@ -36,6 +36,8 @@ this.
 examples/email-starter is not a workspace member. It pins the published @samva/markup and
 @samva/vite releases and installs from its own bun.lock. Do not add it to the root workspaces array
 or point it at workspace packages. scripts/refresh-starter.ts moves its pins after a release.
+Test new starter content against the packed candidate in isolation. Switch files, published pins,
+lock and manifest together. Preserve author changes on later refreshes.
 
 ## sml-generated-not-edited
 
@@ -90,9 +92,10 @@ and say so in the Tegami changeset.
 - Severity: high
 - Applies to: `packages/markup/**`
 
-A template body is read, not run. The compiler produces versioned JSON IR, and rendering is a pure
-function of that IR and the input. Do not add an execution path, a raw-HTML escape hatch, or a body
-that computes over its input. New findings go in DIAGNOSTIC_CODES with a fix.
+Compile message files to versioned JSON. Rendering must remain a pure function of that JSON and
+the input. Compile prepare.js into bounded operations. Never execute a project module or interpret
+an input string as markup. Keep old TSX entries visible as errors, including in mixed projects.
+Register each new finding in DIAGNOSTIC_CODES with a fix.
 
 ## sml-editor-session
 
@@ -102,8 +105,9 @@ that computes over its input. New findings go in DIAGNOSTIC_CODES with a fix.
 The editor never compiles. The host owns render truth and the editor mounts the render produced from
 the template IR. Each EditorProvider owns one vanilla zustand store; do not add a module-level store
 or zustand middleware. Effect Atom owns host application and server state; zustand owns
-editor-internal state. A visual edit stays inside the static profile: applySourceReplacements runs
-with a ProfileGuard, and a conditional className is refused rather than overwritten.
+editor-internal state. Bind visual edits to the revision and source range that produced the
+selection. Keep project edits behind the host's plan and apply checks, including edits to shared
+components, examples, assets and styles. Refuse changes that would overwrite a binding.
 
 ## sml-vite-compile-then-render
 

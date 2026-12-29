@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { callFormatter, createFmt, fmt, FORMATTER_NAMES, withFormatContext } from "../src/fmt";
+import { callFormatter, createFmt, FORMATTER_NAMES } from "../src/fmt";
 
 describe("fmt", () => {
   const f = createFmt();
@@ -63,24 +63,6 @@ describe("fmt", () => {
     expect(() => f.money(Number.NaN, "USD")).toThrow(TypeError);
     expect(() => f.number(Infinity)).toThrow(TypeError);
     expect(() => f.plural(Number.NaN, { other: "x" })).toThrow(TypeError);
-  });
-
-  it("uses the ambient context, nests, and restores after a throw", () => {
-    expect(fmt.date("2026-09-29T23:30:00Z")).toBe("Sep 29, 2026");
-    withFormatContext({ timeZone: "Asia/Tokyo" }, () => {
-      expect(fmt.date("2026-09-29T23:30:00Z")).toBe("Sep 30, 2026");
-      withFormatContext({ locale: "de" }, () => {
-        expect(fmt.money(1, "EUR")).toBe("1,00 €");
-        expect(fmt.date("2026-09-29T23:30:00Z")).toBe("29.09.2026");
-      });
-      expect(fmt.money(1, "EUR")).toBe("€1.00");
-    });
-    expect(() =>
-      withFormatContext({ locale: "de" }, () => {
-        throw new Error("boom");
-      }),
-    ).toThrow("boom");
-    expect(fmt.money(1, "EUR")).toBe("€1.00");
   });
 
   it("dispatches and validates through callFormatter", () => {

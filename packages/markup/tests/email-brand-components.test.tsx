@@ -9,10 +9,10 @@ import {
   type EmailBrand,
 } from "../src/email/brand";
 import { samvaBrandPlugin } from "../src/email/brand-plugin";
-import { EmailCompileError } from "../src/email/diagnostics";
 import { compileFooter } from "../src/email/footer";
 import { compileEmail } from "../src/email/render";
-import { transformProject } from "../src/email/transform";
+import { render } from "../src/render";
+import { compileTemplate } from "../src/sml/compile";
 import { diagnosticCodes } from "./fixtures/email-compile";
 
 const {
@@ -122,33 +122,45 @@ describe("BrandLogo", () => {
   });
 });
 
-const ENTRY = `/** @jsxImportSource @samva/markup/email */
-import { BrandFooter, BrandLogo } from "samva:brand";
-export const view = () => <div><BrandLogo /><BrandFooter /></div>;
+const ENTRY = "templates/welcome/email.html";
+const TAGS = `<title>Welcome</title>
+<brand-logo></brand-logo>
+<brand-footer></brand-footer>
 `;
 
-describe("samva:brand in TSX", () => {
-  it("compiles the components' own classes even though no project source names them", async () => {
-    const compiled = await transformProject(
-      { "emails/welcome.tsx": ENTRY, "emails/nested/part.tsx": ENTRY },
-      { assetBase: "https://assets.samva.test/b", brand: BRAND },
+const compile = (source: string, brand?: EmailBrand) =>
+  compileTemplate({
+    files: { [ENTRY]: source },
+    entry: ENTRY,
+    assetBase: "https://assets.samva.test/b",
+    brand,
+  });
+
+describe("the brand tags of an HTML email", () => {
+  it("compiles the components' own classes even though no project file names them", async () => {
+    const compiled = await compile(TAGS, BRAND);
+    expect(compiled.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+    const { html } = render(compiled.template!, {}, { target: "email" });
+    expect(html).toMatch(
+      /<td[^>]*class="text-xs text-muted-foreground text-center[^"]*"[^>]*style="[^"]*font-size:0\.75rem;[^"]*color:#737373/,
     );
-    const tailwind = JSON.stringify(compiled.tailwindSheet ?? "");
-    for (const name of ["text-muted-foreground", "underline"]) expect(tailwind).toContain(name);
+    expect(html).toMatch(/<a [^>]*class="text-muted-foreground underline[^"]*"[^>]*style="/);
     expect(BRAND_COMPONENT_CLASSES).toContain("text-muted-foreground");
   });
 
-  it("refuses a brand import the build has no brand for, where it is written", async () => {
-    const error = await transformProject(
-      { "emails/welcome.tsx": ENTRY },
-      { assetBase: "https://assets.samva.test/b" },
-    ).then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
-    expect(error).toBeInstanceOf(EmailCompileError);
-    const [origin] = (error as EmailCompileError).diagnostics[0]?.origins ?? [];
-    expect([origin?.fileName, origin?.lineNumber]).toEqual(["emails/welcome.tsx", 2]);
+  it("refuses a brand tag the build has no brand for, where it is written", async () => {
+    const compiled = await compile(TAGS);
+    expect(compiled.template).toBeUndefined();
+    expect(
+      compiled.diagnostics.map(({ code, origins }) => [
+        code,
+        origins[0]?.fileName,
+        origins[0]?.lineNumber,
+      ]),
+    ).toEqual([
+      ["brand-unavailable", ENTRY, 2],
+      ["brand-unavailable", ENTRY, 3],
+    ]);
   });
 });
 

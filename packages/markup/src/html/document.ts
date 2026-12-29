@@ -286,6 +286,8 @@ export const readEmailDocument = (
   document: HtmlDocument,
   isStylesheet: ((path: string) => boolean) | undefined,
   reportAt: ReportAt,
+  /** `named` when the message has its subject from elsewhere, as an issue has. */
+  { named = false }: { readonly named?: boolean } = {},
 ): EmailMetadata => {
   let title: HtmlElement | undefined;
   let preheader: HtmlAttribute | undefined;
@@ -426,7 +428,7 @@ export const readEmailDocument = (
   };
   for (const element of shell.metadata.toSorted((left, right) => left.start - right.start))
     take(element);
-  if (title === undefined)
+  if (title === undefined && !named)
     report(
       { start: 0, end: 0 },
       "missing-subject",

@@ -17,25 +17,24 @@ import { useEditorProbe, type EditorProbe } from "./store-probe";
 
 afterEach(cleanup);
 
-const LAYOUT = "layout.tsx";
+const LAYOUT = "layout.html";
 const ISSUE = "issues/news.md";
 const issue = "---\ntitle: News\nslug: news\ntopic: product\n---\nHello";
-const layout = `import {defineTemplate} from "@samva/markup";
-import {jsonSchema} from "@samva/markup/input-schema";
-import {Email,IssueContent} from "@samva/markup/email";
-export default defineTemplate({id:"layout",schema:jsonSchema({type:"object",properties:{}}),fixtures:{welcome:{}},email:{subject:()=>"News",body:()=> <Email><IssueContent /></Email>}});`;
+const layout = "<title>News</title>\n\n<issue-content></issue-content>\n";
 
 /** A host whose email document is a Markdown issue inside a static layout. */
 const markdownDocument = async () => {
   const base = await mockEditor();
   const compiled = await compileIssue({
-    files: { [LAYOUT]: layout, [ISSUE]: issue },
+    files: { [LAYOUT]: layout, [ISSUE]: issue, "examples/welcome.json": "{}" },
     entry: ISSUE,
     assetBase: "",
     tailwind: false,
   });
   if (compiled.template === undefined) throw new Error(JSON.stringify(compiled.diagnostics));
-  const preview = previewEmail(compiled.template, compiled.fixtures.welcome);
+  const preview = previewEmail(compiled.template, compiled.fixtures.welcome, {
+    trace: compiled.trace,
+  });
   const host = {
     ...base.host,
     document: {
@@ -85,13 +84,13 @@ describe("Markdown source documents", () => {
       "source-workspace.authored-markdown",
     )) as HTMLTextAreaElement;
     expect(field.value).toBe(issue);
-    expect(view.queryByTestId("source-workspace.authored-tsx")).toBeNull();
+    expect(view.queryByTestId("source-workspace.authored-html")).toBeNull();
     expect(field.getAttribute("aria-label")).toBe(`Authored Markdown · ${ISSUE}`);
     fireEvent.change(field, { target: { value: issue.replace("Hello", "Welcome") } });
     await waitFor(() => expect(probe.doc?.origin.authoredSource).toContain("Welcome"));
   });
 
-  it("offers text controls for the issue's own spans and nothing TSX for the layout's", async () => {
+  it("offers text controls for the issue's own spans and nothing for the layout's", async () => {
     const { host, selections } = await markdownDocument();
     const own = selections.find((item) => item.tag === "p" && item.origins[0]?.fileName === ISSUE)!;
     const layoutSpan = selections.find((item) => item.origins[0]?.fileName === LAYOUT)!;

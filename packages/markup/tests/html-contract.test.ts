@@ -51,38 +51,25 @@ const whatsapp = async ({
   return entryContract({ template: result.template!, registration: result.registration });
 };
 
-/** A TSX template, which states its schema itself. */
-const tsx = async (schema: unknown, subject = "Hello") => {
-  const result = await compileTemplate({
-    files: {
-      "templates/entry.tsx": `
-import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { Sms } from "@samva/markup/sms";
-import { WhatsApp } from "@samva/markup/whatsapp";
-import { jsonSchema } from "@samva/markup/input-schema";
-
-export default defineTemplate({
-  id: "note",
-  schema: jsonSchema<{ name: string }>(${JSON.stringify(schema)}),
-  fixtures: { default: { name: "Ada", code: "abc" } },
-  email: { subject: () => ${JSON.stringify(subject)}, body: (input) => <Email><p>{input.name}</p></Email> },
-  sms: (input) => <Sms>Hi {input.name}</Sms>,
-  whatsapp: (input) => (
-    <WhatsApp language="en_US" category="utility">
-      <WhatsApp.Body>Hi {input.name}, welcome.</WhatsApp.Body>
-    </WhatsApp>
-  ),
-});
-`,
-    },
-    entry: "templates/entry.tsx",
-    assetBase: "https://assets.example",
-  });
-  expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
-  const template = result.template!;
+/**
+ * The contracts of one note sent by email, SMS and WhatsApp, each with `schema` as its compiled
+ * input contract.
+ */
+const note = async (schema: Readonly<Record<string, unknown>>, subject = "Hello") => {
+  const files = {
+    "templates/note/email.html": `<title>${subject}</title>\n<p>{{ name }}</p>\n`,
+    "templates/note/sms.txt": "Hi {{ name }}",
+    "templates/note/whatsapp.html":
+      '<wa-template language="en_US" category="utility"><wa-body>Hi {{ name }}, welcome.</wa-body></wa-template>',
+    "templates/note/examples/standard.json": JSON.stringify({ name: "Ada" }),
+  };
   return Promise.all(
-    (["email", "sms", "whatsapp"] as const).map((channel) => entryContract({ template, channel })),
+    (["email", "sms", "whatsapp"] as const).map(async (channel) => {
+      const entry = `templates/note/${channel}.${channel === "sms" ? "txt" : "html"}`;
+      const result = await compileTemplate({ files, entry, assetBase: "https://assets.example" });
+      expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+      return entryContract({ template: { ...result.template!, schema }, channel });
+    }),
   );
 };
 
@@ -98,7 +85,7 @@ const summary = (changes: readonly ContractChange[]) =>
 
 /** Two contracts that differ in their schema alone. */
 const schemas = async (before: unknown, after: unknown) => {
-  const [email] = await tsx(BASE);
+  const [email] = await note(BASE);
   return summary(
     compareContracts([{ ...email!, validation: before }], [{ ...email!, validation: after }]),
   );
@@ -155,13 +142,13 @@ describe("a contract", () => {
     expect(after).toEqual(before);
     expect(compareContracts([before], [after])).toEqual([]);
 
-    const [described] = await tsx({
+    const [described] = await note({
       required: ["name"],
       description: "Who to greet.",
       properties: { name: { description: "Their name.", type: "string" } },
       type: "object",
     });
-    const [plain] = await tsx(BASE);
+    const [plain] = await note(BASE);
     expect(described!.digests).toEqual(plain!.digests);
     expect(compareContracts([plain!], [described!])).toEqual([]);
   });
@@ -169,8 +156,8 @@ describe("a contract", () => {
 
 describe("comparing contracts", () => {
   it("reports a new required input as a breaking validation change alone", async () => {
-    const before = await tsx(BASE);
-    const after = await tsx(
+    const before = await note(BASE);
+    const after = await note(
       object({ name: { type: "string" }, code: { type: "string" } }, ["name", "code"]),
     );
     expect(summary(compareContracts(before, after))).toEqual([
@@ -263,10 +250,10 @@ describe("comparing contracts", () => {
   });
 
   it("keeps an email change out of the other channels", async () => {
-    expect(compareContracts(await tsx(BASE), await tsx(BASE, "Welcome"))).toEqual([]);
+    expect(compareContracts(await note(BASE), await note(BASE, "Welcome"))).toEqual([]);
 
-    const [email, ...others] = await tsx(BASE);
-    const [wider] = await tsx(
+    const [email, ...others] = await note(BASE);
+    const [wider] = await note(
       object({ name: { type: "string" }, vip: { type: "boolean" } }, ["name"]),
     );
     expect(
@@ -346,7 +333,7 @@ describe("comparing schemas", () => {
     ["type", { type: "string" }, { type: "number" }],
     ["unknown keyword", { contentEncoding: "base64" }, { contentEncoding: "base32" }],
   ])("calls a changed %s breaking, and says it could not be compared", async (_, before, after) => {
-    const [email] = await tsx(BASE);
+    const [email] = await note(BASE);
     const changes = compareContracts(
       [{ ...email!, validation: name(before) }],
       [{ ...email!, validation: name(after) }],

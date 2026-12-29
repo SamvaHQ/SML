@@ -30,6 +30,7 @@ import { planEmailLayout } from "./email-layout";
 import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
 import { FamilySchema, SCHEMA_FILE } from "./family-schema";
 import { HtmlFindings } from "./findings";
+import { isIssueTag, SAMPLE_ISSUE, type IssueInput } from "./issue";
 import { jsonSource, markLength, parseJson, textOf } from "./json";
 import { readEntryLocale, sameLanguage, type EntryLocale } from "./locale";
 import { entryScope, HtmlLowerer } from "./lower";
@@ -63,8 +64,8 @@ import type {
 } from "./trace";
 import { collapseWhitespace } from "./whitespace";
 
-// Lowers one channel file of a message family: `email.html`, `whatsapp.html` or `sms.txt`, with the
-// components it uses and the examples beside it. It needs no Tailwind and no asset digests, so it
+// Lowers one channel file of a message family (`email.html`, `whatsapp.html` or `sms.txt`) or the
+// layout of a Markdown issue, with the components it uses and the examples beside it. It needs no Tailwind and no asset digests, so it
 // is also the structural check an editor runs on every edit.
 
 export { textOf };
@@ -76,9 +77,13 @@ export interface HtmlCompileOptions extends TransformOptions {
   readonly entry: string;
   /** Overrides the id the entry's path implies. */
   readonly id?: string | undefined;
+  /** The issue the entry is the layout of. */
+  readonly issue?: IssueInput | undefined;
 }
 
 const COMPONENT_PATH = /^components\/([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\.html$/;
+
+const COMPONENTS_DIRECTORY = "components/";
 
 /** Every component file of the project, by the tag that uses it. */
 const componentPaths = (files: ProjectFiles): ReadonlyMap<string, string> =>
@@ -151,6 +156,11 @@ const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings
   return { paths, inputs };
 };
 
+const beside = (entry: string, name: string): string => {
+  const directory = projectDirectory(entry);
+  return directory === "" ? name : `${directory}/${name}`;
+};
+
 /** What stands beside an entry about its input: a whole `schema.json`, some facts, or neither. */
 interface InputContract {
   readonly family?: FamilySchema | undefined;
@@ -162,9 +172,7 @@ const readInputContract = (
   entry: string,
   findings: HtmlFindings,
 ): InputContract => {
-  const directory = projectDirectory(entry);
-  const beside = (name: string): string => (directory === "" ? name : `${directory}/${name}`);
-  const [whole, facts] = [beside(SCHEMA_FILE), beside(INPUTS_FILE)];
+  const [whole, facts] = [beside(entry, SCHEMA_FILE), beside(entry, INPUTS_FILE)];
   const declared = Object.hasOwn(files, facts)
     ? new DeclaredInputs(facts, textOf(files[facts]!), findings)
     : undefined;
@@ -373,12 +381,14 @@ export const lowerHtmlEntry = (
     componentTags: [...componentPaths(options.files).keys()],
     findings,
     brandPlugin,
+    brand: options.brand,
+    issue: options.issue,
     assetUrl: inputs.assetUrl,
     localAsset: (path) => localAsset(options.files, path, locale?.locale),
     lenient: inputs.lenient,
   });
   const scope = entryScope(document);
-  const id = options.id ?? entry?.id ?? "";
+  const id = options.id ?? options.issue?.frontmatter.slug ?? entry?.id ?? "";
   if (!TEMPLATE_ID_PATTERN.test(id))
     findings.add(
       document.at({ start: 0, end: 0 }),
@@ -411,7 +421,18 @@ export const lowerHtmlEntry = (
   let sms: CompiledTemplate["sms"];
   let whatsapp: LoweredWhatsApp | undefined;
   if (metadata !== undefined) {
-    if (metadata.title !== undefined) {
+    const { issue } = options;
+    if (issue !== undefined) {
+      // An issue names itself, so what its layout writes there is the layout's alone.
+      const { title, preheader: preview } = issue.frontmatter;
+      const envelope = (field: "subject" | "preheader", text: string): string => {
+        const source = lowerer.fieldSource(field === "subject" ? "title" : field, issue);
+        if (source !== undefined) lowerer.values.push({ field, source, callers: [], text });
+        return text;
+      };
+      subject = envelope("subject", title);
+      if (preview !== undefined && preview !== "") preheader = envelope("preheader", preview);
+    } else if (metadata.title !== undefined) {
       const parts = metadata.title.children.flatMap((node) =>
         node.kind === "text" ? node.parts : [],
       );
@@ -424,7 +445,7 @@ export const lowerHtmlEntry = (
           "Write the subject inside <title>.",
         );
     }
-    if (metadata.preheader !== undefined) {
+    if (issue === undefined && metadata.preheader !== undefined) {
       const value = joinPieces(
         oneLine(lowerer.parts(scope, metadata.preheader.parts, { field: "preheader" })),
       );
@@ -436,6 +457,15 @@ export const lowerHtmlEntry = (
       scope,
     );
     const content = collapseWhitespace(lowerer.content(metadata.content, scope));
+    if (issue !== undefined && lowerer.issueSites.length !== 1)
+      findings.add(
+        lowerer.issueSites[1] ?? document.at({ start: 0, end: 0 }),
+        "issue-slot",
+        lowerer.issueSites.length === 0
+          ? `${options.entry} never places the issue.`
+          : `${options.entry} places the issue ${lowerer.issueSites.length} times.`,
+        "Write <issue-content></issue-content> once, where the issue goes.",
+      );
     if (content.length === 0 && !findings.blocking)
       findings.add(
         document.at({ start: 0, end: document.source.length }),
@@ -457,7 +487,7 @@ export const lowerHtmlEntry = (
     });
   } else if (channel === "sms") sms = lowerSms({ lowerer, findings, scope, locale }, document);
   else {
-    const reviewPath = `${projectDirectory(options.entry)}/${REVIEW_FILE}`;
+    const reviewPath = beside(options.entry, REVIEW_FILE);
     const review = options.files[reviewPath];
     whatsapp = lowerWhatsApp(
       { lowerer, findings, scope, locale: locale?.locale === "" ? undefined : locale?.locale },
@@ -543,7 +573,7 @@ export const lowerHtmlEntry = (
       document.at({ start: 0, end: 0 }),
       "missing-fixtures",
       "This message reads the input and has no example of it, so nothing has been rendered.",
-      `Add ${projectDirectory(options.entry)}/examples/standard.json with the input a send would carry.`,
+      `Add ${beside(options.entry, "examples/standard.json")} with the input a send would carry.`,
       { severity: "warning" },
     );
   if (!findings.blocking)
@@ -588,7 +618,6 @@ export const lowerHtmlEntry = (
         const sheet = stylesheets.get(path);
         return sheet === undefined ? [] : [documentStylesheet(sheet)];
       }),
-      settle: true,
       arrange: (resolved) => {
         const planned = planEmailLayout({
           ...resolved,
@@ -604,14 +633,10 @@ export const lowerHtmlEntry = (
       },
       tailwindSheet,
       sources,
-      schema: undefined,
       assetBase: options.assetBase,
       brandPlugin,
       findings: findings.shared,
       checks,
-      preheaderWithoutShell: () => {},
-      externalImageFix:
-        "Add the image to the project and name it by its path from this file, such as ./assets/logo.png.",
     });
     reportChecks(findings.shared, checks, sources);
   }
@@ -691,7 +716,8 @@ export const parseHtmlEntry = (
     };
   }
   const parsed = parseHtml(path, source);
-  findings.document(parsed, { whole: channel === "email" });
+  // What is no channel's file is the layout of an issue, a whole email document itself.
+  findings.document(parsed, { whole: channel !== "whatsapp" });
   const document = localize(parsed);
   if (channel === "whatsapp")
     return { document, components: new Map(), metadata: undefined, locale };
@@ -707,6 +733,7 @@ export const parseHtmlEntry = (
     document,
     lenient ? undefined : (name) => Object.hasOwn(files, name),
     report,
+    { named: entry === undefined },
   );
   return {
     document,
@@ -730,21 +757,30 @@ const declaredPromise = (
   return declared?.fields.find((field) => field.path === name && field.optional === false);
 };
 
-/** The structural findings of an entry or a component, without its stylesheets or assets. */
+/** The structural findings of an entry, an issue layout or a component, without its stylesheets or assets. */
 export const checkHtmlSource = (
   files: ProjectFiles,
   path: string,
   options: { readonly brandPlugin?: HtmlCompileOptions["brandPlugin"] } = {},
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
+  let issue: IssueInput | undefined;
   if (readHtmlEntry(path) === undefined) {
     const raw = files[path];
-    if (raw !== undefined) findings.document(parseHtml(path, textOf(raw)));
-    return findings.items;
+    if (raw === undefined) return [];
+    const document = parseHtml(path, textOf(raw));
+    const isLayout =
+      !path.startsWith(COMPONENTS_DIRECTORY) &&
+      elementsOf(document.children).some(({ tag }) => isIssueTag(tag));
+    if (!isLayout) {
+      findings.document(document);
+      return findings.items;
+    }
+    issue = SAMPLE_ISSUE;
   }
   const parsed = parseHtmlEntry(files, path, findings, true);
   if (parsed !== undefined)
-    lowerHtmlEntry({ files, entry: path, ...options }, parsed, findings, {
+    lowerHtmlEntry({ files, entry: path, issue, ...options }, parsed, findings, {
       assetUrl: (asset) => `https://assets.invalid/${asset}`,
       transformed: undefined,
       lenient: true,

@@ -4,19 +4,13 @@ import { fileURLToPath } from "node:url";
 
 import { parse } from "@babel/parser";
 
-import {
-  SMS_ATTRIBUTES,
-  SMS_CATEGORIES,
-  WHATSAPP_ATTRIBUTES,
-  WHATSAPP_CATEGORIES,
-  WHATSAPP_HEADER_TYPES,
-} from "../src/channel-specs";
+import { WHATSAPP_CATEGORIES } from "../src/channel-specs";
 import { COMPILED_TEMPLATE_VERSION } from "../src/compiled-template";
 import { DIAGNOSTIC_CODE_FAMILIES, DIAGNOSTIC_CODES } from "../src/diagnostic-codes";
 import { CONTRAST_THRESHOLDS } from "../src/email/contrast";
 import { EMAIL_ELEMENTS, EMAIL_GLOBAL_ATTRIBUTES } from "../src/email/elements";
 import { PRIMITIVE_CLASSES, STACK_BREAKPOINT_PX } from "../src/email/primitive-css";
-import { FORMATTER_NAMES } from "../src/fmt";
+import { HTML_FORMS, HTML_REFUSED, ISSUE_FORMS, PROJECT_FILES } from "../src/html/forms";
 import { PREPARE_LIMITS } from "../src/prepare/ir";
 import {
   GLOBALS,
@@ -29,7 +23,6 @@ import {
   SET_METHODS,
   TEXT_METHODS,
 } from "../src/prepare/language";
-import { PROFILE_FORMS, PROFILE_REJECTED } from "../src/sml/profile";
 import { TEMPLATE_ID_PATTERN } from "../src/template";
 import {
   DEFAULT_THEME,
@@ -101,10 +94,6 @@ const interfacesOf = (source: string): Map<string, Prop[]> => {
 
 const emailInterfaces = interfacesOf(await read("src/email/components.ts"));
 const brandInterfaces = interfacesOf(await read("src/email/brand.ts"));
-const smsInterfaces = interfacesOf(await read("src/sms.ts"));
-const whatsappInterfaces = interfacesOf(await read("src/whatsapp.ts"));
-const fmtSource = await read("src/fmt.ts");
-const issueInterfaces = interfacesOf(await read("src/issue-content.ts"));
 const frontmatterInterfaces = interfacesOf(await read("src/markdown/types.ts"));
 
 const propsOf = (interfaces: Map<string, Prop[]>, name: string): Prop[] => {
@@ -113,77 +102,24 @@ const propsOf = (interfaces: Map<string, Prop[]>, name: string): Prop[] => {
   return props;
 };
 
-const component = (
-  name: string,
-  importFrom: string,
-  interfaces: Map<string, Prop[]>,
-  propsName: string,
-) => ({ name, import: importFrom, props: propsOf(interfaces, propsName) });
+/** Markdown writes literal attributes, so a prop no literal can spell is not one of its props. */
+const isLiteral = ({ name, type }: Prop): boolean =>
+  name === "children" ||
+  type.split(/\s*\|\s*/).some((part) => /^(?:string|number|boolean|".*")$/.test(part));
 
+const component = (name: string, interfaces: Map<string, Prop[]>) => ({
+  name,
+  props: propsOf(interfaces, `${name}Props`).filter(isLiteral),
+});
+
+/** The components a Markdown issue can write. */
 const components = [
   ...["Email", "Section", "Columns", "Column", "Button", "Spacer", "Divider", "Image", "Link"].map(
-    (name) => component(name, "@samva/markup/email", emailInterfaces, `${name}Props`),
+    (name) => component(name, emailInterfaces),
   ),
-  component("BrandLogo", "samva:brand", brandInterfaces, "BrandLogoProps"),
-  component("BrandFooter", "samva:brand", brandInterfaces, "BrandFooterProps"),
+  component("BrandLogo", brandInterfaces),
+  component("BrandFooter", brandInterfaces),
 ];
-
-const channelComponents = [
-  component("Sms", "@samva/markup/sms", smsInterfaces, "SmsProps"),
-  component("WhatsApp", "@samva/markup/whatsapp", whatsappInterfaces, "WhatsAppProps"),
-  component("WhatsApp.Header", "@samva/markup/whatsapp", whatsappInterfaces, "WhatsAppHeaderProps"),
-  component("WhatsApp.Body", "@samva/markup/whatsapp", whatsappInterfaces, "WhatsAppTextProps"),
-  component("WhatsApp.Footer", "@samva/markup/whatsapp", whatsappInterfaces, "WhatsAppTextProps"),
-  component(
-    "WhatsApp.Buttons",
-    "@samva/markup/whatsapp",
-    whatsappInterfaces,
-    "WhatsAppButtonsProps",
-  ),
-  component(
-    "WhatsApp.UrlButton",
-    "@samva/markup/whatsapp",
-    whatsappInterfaces,
-    "WhatsAppUrlButtonProps",
-  ),
-  component(
-    "WhatsApp.PhoneButton",
-    "@samva/markup/whatsapp",
-    whatsappInterfaces,
-    "WhatsAppPhoneButtonProps",
-  ),
-  component(
-    "WhatsApp.QuickReplyButton",
-    "@samva/markup/whatsapp",
-    whatsappInterfaces,
-    "WhatsAppQuickReplyButtonProps",
-  ),
-  component(
-    "WhatsApp.CopyCodeButton",
-    "@samva/markup/whatsapp",
-    whatsappInterfaces,
-    "WhatsAppCopyCodeButtonProps",
-  ),
-  component(
-    "WhatsApp.FlowButton",
-    "@samva/markup/whatsapp",
-    whatsappInterfaces,
-    "WhatsAppFlowButtonProps",
-  ),
-];
-
-/** `money(amount: number, currency: string, locale?: string): string;` lines of the Fmt interface. */
-const formatters = (() => {
-  const body = /export interface Fmt \{([\s\S]*?)\n\}/.exec(fmtSource)?.[1] ?? "";
-  const signatures = body
-    .split("\n")
-    .map((line) => line.trim().replace(/;$/, ""))
-    .filter((line) => line !== "");
-  const names = signatures.map((line) => /^(\w+)\(/.exec(line)?.[1]);
-  if (JSON.stringify(names) !== JSON.stringify([...FORMATTER_NAMES]))
-    throw new Error("The Fmt interface and FORMATTER_NAMES list different formatters.");
-  return signatures.map((signature) => ({ name: `fmt.${signature.split("(")[0]}`, signature }));
-})();
 
 const diagnostics = Object.entries(DIAGNOSTIC_CODES)
   .map(([code, spec]) => ({ code, ...spec }))
@@ -194,51 +130,23 @@ const diagnosticFamilies = Object.entries(DIAGNOSTIC_CODE_FAMILIES).map(([prefix
 }));
 
 const contract = {
-  contract: 1,
+  contract: 2,
   compiledTemplateVersion: COMPILED_TEMPLATE_VERSION,
-  template: {
-    extension: ".tsx",
-    directories: ["templates", "emails"],
-    jsxImportSource: "@samva/markup/email",
-    definition: { import: "@samva/markup", name: "defineTemplate" },
-    fields: ["id", "schema", "fixtures", "locale?", "email?", "sms?", "whatsapp?"],
+  project: {
+    files: PROJECT_FILES.map(([path, note]) => ({ path, note })),
     idPattern: TEMPLATE_ID_PATTERN.source,
-    emailBody: "{ subject, preheader?, body }, each a function of the validated input",
-    schema:
-      "Any Standard JSON Schema converter, or a literal jsonSchema<Input>({ ... }); portable JSON Schema 2020-12. It validates every send and drives the binding checker. No coercion and no inserted defaults.",
-    fixtures:
-      "Named payloads that must validate. At least one. Each is a preview and a publish check.",
+    ids: "An entry's id is its directory and channel: templates/shipped/email.html is shipped-email.",
     execution:
-      "Nothing runs at send time. A template compiles to a compiled template and the send path renders it against the input. Locale and time zone are send options.",
+      "Nothing runs at send time. An entry compiles to a compiled template, and the send path renders it against the input. Locale and time zone are send options.",
   },
-  profile: { forms: PROFILE_FORMS, rejected: PROFILE_REJECTED },
-  formatters,
-  components,
+  html: { forms: HTML_FORMS, refused: HTML_REFUSED },
   issue: {
     frontmatter: propsOf(frontmatterInterfaces, "IssueFrontmatter"),
     layout:
-      "compileIssue inserts static Markdown and metadata into an email-only TSX layout before styling. Directives render as escaped text or content in both email and web; they are invalid in ordinary templates or Markdown prose. Exactly one unconditional IssueContent is required. IssueTitle and IssueDate are optional and may repeat, outside loops and conditions, including after partial expansion. Directives take no children.",
-    date: "Optional valid ISO calendar date (YYYY-MM-DD). IssueDate uses fmt.date conventions: medium style, en-US locale, UTC. Literal style (short, medium, long or full) and locale props override the format at compile time; layout and render locale/time zone options do not change it. Without date, the directive renders nothing.",
-    directives: [
-      {
-        name: "IssueContent",
-        import: "@samva/markup/email",
-        props: [],
-        renders: "The parsed issue body.",
-      },
-      {
-        name: "IssueTitle",
-        import: "@samva/markup/email",
-        props: [],
-        renders: "The frontmatter title as escaped text.",
-      },
-      {
-        ...component("IssueDate", "@samva/markup/email", issueInterfaces, "IssueDateProps"),
-        renders: "The formatted frontmatter date as escaped text, or nothing when absent.",
-      },
-    ],
+      "A Markdown issue is laid out in layout.html, a whole HTML email. The issue's title is the subject and its preheader the preview, whatever the layout writes. The tags below stand outside every data-if and data-each, may sit in a component of the layout, and need a closing tag.",
+    tags: ISSUE_FORMS,
+    components,
   },
-  channelComponents,
   elements: EMAIL_ELEMENTS,
   globalAttributes: EMAIL_GLOBAL_ATTRIBUTES,
   styles: {
@@ -272,7 +180,7 @@ const contract = {
       classes: PRIMITIVE_CLASSES,
       stackBelowPx: STACK_BREAKPOINT_PX,
       defaults:
-        "Primitive defaults sit beneath utilities: a class on a primitive overrides its default; a prop is an inline style and overrides both.",
+        "Their defaults sit beneath utilities: a class overrides a default; an attribute is an inline style and overrides both.",
     },
     fonts: "WOFF2 files in the project through @font-face; a stack must end in a generic family.",
   },
@@ -294,11 +202,9 @@ const contract = {
     limits: PREPARE_LIMITS,
   },
   channels: {
-    sms: { categories: SMS_CATEGORIES, attributes: SMS_ATTRIBUTES },
+    sms: { entry: "sms.txt" },
     whatsapp: {
       categories: WHATSAPP_CATEGORIES,
-      attributes: WHATSAPP_ATTRIBUTES,
-      headerTypes: WHATSAPP_HEADER_TYPES,
       html: {
         entry: "whatsapp.html",
         reviewFile: REVIEW_FILE,
@@ -312,10 +218,10 @@ const contract = {
   diagnostics,
   diagnosticFamilies,
   qualityBar: [
-    "Run the check until it reports no errors, then render every fixture.",
-    "Cover every branch with a fixture: default, missing optional fields, many items.",
+    "Run the check until it reports no errors, then render every example.",
+    "Cover every branch with an example: the usual input, missing optional fields, many items.",
     "Look at the render at desktop and mobile widths before finishing.",
-    "Compute anything the profile cannot express where the message is sent and add it to the schema.",
+    "Compute what a placeholder cannot say in prepare.js, or where the message is sent.",
   ],
 };
 
@@ -326,60 +232,57 @@ const table = (headers: string[], rows: string[][]) =>
     ...rows.map((row) => `| ${row.map((cell) => cell.replaceAll("|", "\\|")).join(" | ")} |`),
   ].join("\n");
 
-/** Prose with the WhatsApp elements it names set as code. */
-const tagged = (text: string): string => text.replace(/<wa-[a-z-]+>/g, "`$&`");
+/** Prose with the tags it names set as code. */
+const tagged = (text: string): string =>
+  text.replace(/<(?:wa|brand|issue)-[a-z-]+>|<slot><\/slot>|data-bind-<attribute>/g, "`$&`");
 const code = (value: string) => (value.includes("`") ? `\`\` ${value} \`\`` : `\`${value}\``);
 
 const reference = `# Template authoring reference
 
-A template is one TSX file that default-exports \`defineTemplate({ id, schema, fixtures, email })\`
-from \`@samva/markup\`, in \`templates/\` (\`emails/\` is also recognized). Set
-\`jsxImportSource: "@samva/markup/email"\`. \`email\` is \`{ subject, preheader?, body }\`; each is a
-function of the validated input that the compiler reads without running. The compiled template it
-produces is what every preview and send renders (compiled template version ${COMPILED_TEMPLATE_VERSION}).
+A message is a directory of HTML and text files, one per channel. The compiler reads them and
+runs nothing: the compiled template it produces is what every preview and send renders (compiled
+template version ${COMPILED_TEMPLATE_VERSION}).
 
-## Static profile
+## Files
 
 ${table(
-  ["Form", "Example", "Compiles to"],
-  PROFILE_FORMS.map((form) => [form.form, code(form.example), form.compilesTo]),
+  ["File", "Holds"],
+  contract.project.files.map((file) => [code(file.path), file.note]),
 )}
+
+${contract.project.ids}
+
+## HTML entries
+
+\`email.html\` is a whole document: \`<title>\` is the subject, and
+\`<meta name="preheader" content="…">\` the preview text. Lay it out with ordinary HTML and CSS,
+flex and grid included; the compiler draws the tables and the Outlook markup.
+
+${table(
+  ["Form", "Example", "Notes"],
+  HTML_FORMS.map((form) => [form.form, code(form.example), tagged(form.note)]),
+)}
+
+A component file of the same name replaces \`<brand-logo>\` or \`<brand-footer>\`. Without one, a build
+that has no brand refuses the message.
 
 Refused, each with a diagnostic that names the fix:
 
 ${table(
   ["Form", "Example", "Code"],
-  PROFILE_REJECTED.map((form) => [form.form, code(form.example), code(form.code)]),
+  HTML_REFUSED.map((form) => [form.form, code(form.example), code(form.code)]),
 )}
 
-There is no escape hatch: compute the value where the message is sent and add it to the schema.
+Compute any other value in \`prepare.js\`, or where the message is sent.
 
-## Formatters
+## Markdown issues
+
+${tagged(contract.issue.layout)}
 
 ${table(
-  ["Formatter", "Signature"],
-  formatters.map((formatter) => [code(formatter.name), code(formatter.signature)]),
+  ["Tag", "Example", "Notes"],
+  ISSUE_FORMS.map((form) => [form.form, code(form.example), form.note]),
 )}
-
-## Components
-
-${components
-  .map(
-    (entry) =>
-      `### ${entry.name}\n\nImport from \`${entry.import}\`.\n\n${table(
-        ["Prop", "Type", "Notes"],
-        entry.props.map((prop) => [
-          code(`${prop.name}${prop.optional ? "?" : ""}`),
-          code(prop.type),
-          prop.description ?? "",
-        ]),
-      )}`,
-  )
-  .join("\n\n")}
-
-## Markdown issues and layout directives
-
-${contract.issue.layout}
 
 Frontmatter fields:
 
@@ -392,23 +295,19 @@ ${table(
   ]),
 )}
 
-${contract.issue.date}
+An issue is Markdown with these components, whose attributes are literal:
 
-${contract.issue.directives
+${components
   .map(
     (entry) =>
-      `### ${entry.name}\n\nImport from \`${entry.import}\`. ${entry.renders}\n\n${
-        entry.props.length === 0
-          ? "Takes no props."
-          : table(
-              ["Prop", "Type", "Notes"],
-              entry.props.map((prop) => [
-                code(`${prop.name}${prop.optional ? "?" : ""}`),
-                code(prop.type),
-                prop.description ?? "",
-              ]),
-            )
-      }`,
+      `### ${entry.name}\n\n${table(
+        ["Attribute", "Type", "Notes"],
+        entry.props.map((prop) => [
+          code(`${prop.name}${prop.optional ? "?" : ""}`),
+          code(prop.type),
+          prop.description ?? "",
+        ]),
+      )}`,
   )
   .join("\n\n")}
 
@@ -451,10 +350,9 @@ ${table(
 - Dark mode: ${contract.styles.theme.darkMode}
 - Layers: ${contract.styles.theme.layering}
 - Fills: ${contract.styles.theme.fillForegrounds}
-- Primitives: ${contract.styles.primitives.defaults} \`Email\` paints \`--color-background\` and pads
-  its content 16px each side (\`gutter\`); \`Columns\` stacks its cells below ${STACK_BREAKPOINT_PX}px unless
-  \`stack={false}\`.
-- Contrast: \`email-contrast\` checks every fixture in light and dark mode. Text below
+- Issue components: ${contract.styles.primitives.defaults} \`Columns\` stacks its cells below
+  ${STACK_BREAKPOINT_PX}px unless \`stack="false"\`.
+- Contrast: \`email-contrast\` checks every example in light and dark mode. Text below
   ${CONTRAST_THRESHOLDS.textError}:1 and a filled button below ${CONTRAST_THRESHOLDS.shapeError}:1 against its surroundings are errors;
   text under ${CONTRAST_THRESHOLDS.largePx}px (${CONTRAST_THRESHOLDS.largeBoldPx}px bold) below ${CONTRAST_THRESHOLDS.textWarning}:1 and a button below ${CONTRAST_THRESHOLDS.shapeWarning}:1 are warnings.
 
@@ -477,7 +375,7 @@ Global attributes: ${Object.keys(EMAIL_GLOBAL_ATTRIBUTES)
 
 ## prepare.js
 
-A message family of an HTML project can hold a \`prepare.js\` with one
+A message family can hold a \`prepare.js\` with one
 \`export function prepare(input, { strings })\`. The object it returns is \`view\` in every channel of
 that family. It is synchronous JavaScript that is never run: the compiler turns it into
 operations inside the compiled template, and reports what it cannot turn, where it is written. The

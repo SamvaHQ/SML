@@ -1,31 +1,20 @@
-import { inspectSourceElement, literalReplacement } from "@samva/markup/edit";
-import type { SourceReplacement } from "@samva/markup/edit";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { useRenderedStyle } from "../canvas/rendered-style";
 import type { ThemeFontToken } from "../host/types";
 import { useEditorStore } from "../state/context";
 import { undoAvailable } from "../state/project";
 import { DEVICE_WIDTH } from "../state/store";
-import { pendingDesignEdit } from "../state/store";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
-import { ColorField } from "./color-field";
 import { ChevronRight } from "./editor-icons";
 import { MessageFiles } from "./message-files";
 import { FixtureSelect, useGeneratedCases } from "./preview-bar";
-import { FixtureSourceControls } from "./source-controls";
-import { fontFamilyName, renderedScheme, useThemePalette } from "./theme-tokens";
+import { fontFamilyName, useThemePalette } from "./theme-tokens";
 import { GroupLabel, Value } from "./ui";
 
-// What the inspector shows when nothing is selected: the email as a reader sees it (its page and
-// fonts), the sample data it previews with, and, one step away, where it is written.
-
-/** The page background a template gets when it sets none. */
-const DEFAULT_PAGE_BACKGROUND = "var(--color-background)";
-const COLOR_VARIABLE = /^var\(--color-([a-z0-9-]+)\)$/i;
-const PAGE_BACKGROUND = "color.bg";
+// What the inspector shows when nothing is selected: the email as a reader sees it (its fonts), the
+// sample data it previews with, and, one step away, where it is written.
 
 /** A stable empty list, so a selector that falls back never mints a fresh snapshot. */
 const NO_FIXTURES: ReadonlyArray<string> = [];
@@ -131,139 +120,6 @@ function BuildFailure() {
   );
 }
 
-/**
- * The email's page background, written as the `backgroundColor` of the authored `Email`. It is
- * edited like any other Design colour (a theme colour as `var(--color-…)`, or a hex), and shown
- * read-only where the source does not hold it as a literal in this template.
- */
-function PageBackground() {
-  const { doc, outline, revision, editable, hostBusy, pending, pendingEdit } = useEditorStore(
-    useShallow((state) => ({
-      doc: state.doc,
-      outline: state.outline,
-      revision: state.render?.revision,
-      editable: state.sourceEditable,
-      hostBusy: state.hostBusy,
-      pending: state.pendingAuthoredSource,
-      pendingEdit: pendingDesignEdit(state),
-    })),
-  );
-  const { applySourceEdit } = useEditorStore((state) => state.actions);
-  const source = doc?.origin.authoredSource ?? "";
-  const palette = useThemePalette(source);
-  const anchor = useRef<HTMLDivElement>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const root = outline?.roots[0];
-  const body = useMemo(
-    () =>
-      outline === null
-        ? undefined
-        : [...outline.index.values()].find((selection) => selection.tag === "body"),
-    [outline],
-  );
-  const rendered = useRenderedStyle(anchor, body?.instancePath ?? root?.instancePath ?? null);
-  const origin = root?.selection.origins[0];
-  const file = doc?.origin.file;
-  const target = useMemo(
-    () =>
-      origin === undefined || origin.fileName !== file
-        ? null
-        : inspectSourceElement(source, origin.fileName, origin),
-    [source, origin, file],
-  );
-  if (doc === null || doc.origin.kind !== "tsx" || root === undefined) return null;
-
-  const field =
-    target?.tag === "Email"
-      ? target.properties.find((p) => p.name === "backgroundColor")
-      : undefined;
-  const writable =
-    target?.tag === "Email" &&
-    !target.hasSpread &&
-    (field === undefined || (field.kind === "literal" && field.literalType === "string"));
-  const value = field?.kind === "literal" ? field.value : DEFAULT_PAGE_BACKGROUND;
-  const tokenName = COLOR_VARIABLE.exec(value)?.[1];
-  const token =
-    tokenName === undefined
-      ? undefined
-      : palette.colors.find((color) => color.name === tokenName.toLowerCase());
-  const custom = tokenName === undefined && field !== undefined ? value : undefined;
-
-  const current = pending === null && revision === doc.rev;
-  const pendingHere =
-    pendingEdit !== null &&
-    pendingEdit.instancePath === root.instancePath &&
-    pendingEdit.originIndex === 0;
-  const available = writable && editable && !hostBusy && (current || pendingHere);
-
-  const choose = (choice: { readonly token: string } | { readonly hex: string } | null) => {
-    if (target === null) return;
-    const next =
-      choice === null
-        ? DEFAULT_PAGE_BACKGROUND
-        : "token" in choice
-          ? `var(--color-${choice.token})`
-          : choice.hex;
-    const edit: SourceReplacement | null =
-      field !== undefined
-        ? literalReplacement(source, field, next)
-        : {
-            start: target.attributeInsertion,
-            end: target.attributeInsertion,
-            before: "",
-            after: ` backgroundColor="${next}"`,
-          };
-    if (edit === null) {
-      setRefusal("That colour doesn't fit the page background.");
-      return;
-    }
-    setRefusal(null);
-    applySourceEdit({
-      revision: revision ?? "",
-      source,
-      edits: [edit],
-      design: { label: "Change page background", field: PAGE_BACKGROUND },
-      target: { instancePath: root.instancePath, originIndex: 0 },
-    });
-  };
-
-  return (
-    <div ref={anchor} className="flex flex-col gap-1.5">
-      <span className="text-muted-foreground text-xs">Background</span>
-      <ColorField
-        label="Background"
-        testId="inspector.document.background"
-        colors={palette.colors}
-        token={token}
-        custom={custom}
-        rendered={rendered?.backgroundColor ?? null}
-        scheme={
-          rendered === null
-            ? "light"
-            : renderedScheme(
-                palette.colors,
-                [rendered.backgroundColor],
-                rendered.prefersDark ? "dark" : "light",
-              )
-        }
-        disabled={!available}
-        pending={pendingHere && pendingEdit?.field === PAGE_BACKGROUND}
-        onChoose={choose}
-        onRefused={setRefusal}
-      />
-      {refusal !== null && (
-        <p
-          role="alert"
-          data-testid="inspector.document.background-error"
-          className="text-status-error text-xs"
-        >
-          {refusal}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** Font roles worth naming in one line: the heading and body faces first, each family once. */
 const fontLine = (fonts: ReadonlyArray<ThemeFontToken>): string => {
   const rank = (font: ThemeFontToken) =>
@@ -347,16 +203,6 @@ export function DocumentPanel() {
   const message = useEditorStore((state) =>
     state.projectHistory === null ? undefined : state.doc?.message,
   );
-  const { sampleData, fixture, entryFile } = useEditorStore(
-    useShallow((state) => ({
-      sampleData:
-        state.doc?.channel === "email" &&
-        state.doc.origin.kind === "tsx" &&
-        state.doc.fixture !== null,
-      fixture: state.doc?.channel === "email" ? state.doc.fixture : null,
-      entryFile: state.doc?.origin.file ?? null,
-    })),
-  );
   if (message !== undefined)
     return (
       <div data-slot="editor-document-panel" data-testid="inspector.document-panel">
@@ -373,15 +219,9 @@ export function DocumentPanel() {
         </p>
       </div>
       <Group title="Page" testId="inspector.document.page">
-        <PageBackground />
         <PageFonts />
       </Group>
       <PreviewWith />
-      {sampleData && (
-        <Disclosure title="Edit sample data" testId="inspector.document.sample-data">
-          <FixtureSourceControls key={`${fixture}:${entryFile}`} />
-        </Disclosure>
-      )}
       <WhereItIsWritten />
     </div>
   );

@@ -12,7 +12,7 @@ import { Data } from "effect";
  * carry it on the {@link EditorHost} they construct; the editor reads it to fail
  * loudly on a contract mismatch instead of silently mis-rendering.
  */
-export const contractVersion = "2026-12-28.2" as const;
+export const contractVersion = "2026-12-29.1" as const;
 
 export type TemplateChannel = "email" | "sms" | "whatsapp";
 
@@ -66,7 +66,7 @@ export type FixtureName = string;
  * rendered element.
  *
  * `html` carries `data-samva-instance` on each element, which is how a click in the canvas
- * resolves to exactly one entry in `selections`; each selection's origin is the span of the TSX
+ * resolves to exactly one entry in `selections`; each selection's origin is the span of the source
  * that produced the element, taken from the compiler's parse. It is preview-only; a delivered
  * message never has it. `revision` is the workspace revision this render was taken at, so a
  * selection taken here can be told apart from one taken against a later build.
@@ -96,7 +96,7 @@ export type RenderTarget = "email" | "web";
 /**
  * One render of the web page for an issue or email, with the same selection contract as
  * {@link EmailRender}: `html` carries `data-samva-instance` on each element and each selection's
- * origin is the authored span (TSX or Markdown) that produced it. It has no subject, preheader or
+ * origin is the authored span (HTML or Markdown) that produced it. It has no subject, preheader or
  * sent size, which exist only for email.
  */
 export interface PageRender {
@@ -116,13 +116,6 @@ export type EmailPreviewState =
   | { readonly status: "current" }
   | { readonly status: "stale"; readonly reason: string };
 
-/** The TSX entry the editor edits. It is the canonical value for every channel. */
-export interface TsxOrigin {
-  readonly kind: "tsx";
-  readonly file: string;
-  readonly authoredSource: string;
-}
-
 /**
  * One channel of a message in an HTML project: `email.html`, `whatsapp.html` or `sms.txt`. It is the
  * canonical value for that channel alone.
@@ -133,7 +126,7 @@ export interface HtmlOrigin {
   readonly authoredSource: string;
 }
 
-/** A complete Markdown issue, including frontmatter, rendered by the host against a TSX layout. */
+/** A complete Markdown issue, including frontmatter, rendered by the host against an HTML layout. */
 export interface MarkdownOrigin {
   readonly kind: "markdown";
   readonly file: string;
@@ -164,7 +157,7 @@ export interface ShownCase extends GeneratedCase {
   readonly findings: ReadonlyArray<TemplateDiagnostic>;
 }
 
-interface DocumentIdentity<TOrigin = TsxOrigin | HtmlOrigin> {
+interface DocumentIdentity<TOrigin = HtmlOrigin> {
   readonly id: string | null;
   readonly name: string;
   readonly rev: RevisionToken;
@@ -175,7 +168,7 @@ interface DocumentIdentity<TOrigin = TsxOrigin | HtmlOrigin> {
 
 /**
  * One build of the workspace entry, viewed through one of the fixtures the template declares.
- * The SMS and WhatsApp lanes read the same way: the editor reads the form from the authored TSX
+ * The SMS and WhatsApp lanes read the same way: the editor reads the form from the authored source
  * and previews the render; it never compiles.
  */
 interface ChannelContent<TRender> {
@@ -294,12 +287,12 @@ interface ReadonlyAccess {
 }
 
 export interface EditableEmailDocument
-  extends DocumentIdentity<TsxOrigin | HtmlOrigin | MarkdownOrigin>, EmailContent, EditableAccess {}
+  extends DocumentIdentity<HtmlOrigin | MarkdownOrigin>, EmailContent, EditableAccess {}
 export interface EditableSmsDocument extends DocumentIdentity, SmsContent, EditableAccess {}
 export interface EditableWhatsAppDocument
   extends DocumentIdentity, WhatsAppContent, EditableAccess {}
 export interface ReadonlyEmailDocument
-  extends DocumentIdentity<TsxOrigin | HtmlOrigin | MarkdownOrigin>, EmailContent, ReadonlyAccess {}
+  extends DocumentIdentity<HtmlOrigin | MarkdownOrigin>, EmailContent, ReadonlyAccess {}
 export interface ReadonlySmsDocument extends DocumentIdentity, SmsContent, ReadonlyAccess {}
 export interface ReadonlyWhatsAppDocument
   extends DocumentIdentity, WhatsAppContent, ReadonlyAccess {}
@@ -321,7 +314,7 @@ export const emailContentOf = (
   document.channel === "email" ? document : null;
 
 /**
- * A save unit. `authoredSource` replaces the open origin's file (TSX or Markdown) and carries
+ * A save unit. `authoredSource` replaces the open origin's file (HTML, text or Markdown) and carries
  * `baseRev` for conflict detection. `metadata` patches envelope
  * defaults and the name; it is unversioned, so it carries no `baseRev`.
  */

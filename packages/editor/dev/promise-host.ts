@@ -5,7 +5,7 @@ import {
   type EditableEmailDocument,
 } from "@samva/editor/host";
 import type { AsyncEditableEditorHost } from "@samva/editor/host";
-import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_TSX, renderMockFixture } from "@samva/editor/mock";
+import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_HTML, renderMockFixture } from "@samva/editor/mock";
 
 // A host written the way an embedder would write one: plain promises and callbacks over a
 // document held in memory, with no Effect. The render stands in for whatever compiler the
@@ -13,7 +13,7 @@ import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_TSX, renderMockFixture } from "@samv
 
 export const createPromiseHost = (): AsyncEditableEditorHost => {
   let revision = 1;
-  let authoredSource = NIMBUS_WELCOME_TSX;
+  let authoredSource = NIMBUS_WELCOME_HTML;
   let fixture = MOCK_FIXTURE_NAMES[0] ?? null;
   const listeners = new Set<(change: DocumentChange) => void>();
 
@@ -45,7 +45,7 @@ export const createPromiseHost = (): AsyncEditableEditorHost => {
           id: "welcome",
           name: "Welcome (Promise host)",
           rev: rev(),
-          origin: { kind: "tsx", file: "src/Welcome.tsx", authoredSource },
+          origin: { kind: "html", file: "templates/welcome/email.html", authoredSource },
           variables: [],
           metadata: {},
           access: { kind: "editable" },

@@ -15,6 +15,8 @@ interface PendingGroup {
 }
 
 const INLINE = new Set(["inline", "link"]);
+/** The components a Markdown issue writes inside a line of text. */
+const INLINE_COMPONENTS: ReadonlySet<string> = new Set(["Button", "Image", "Link"]);
 
 /**
  * Collapse authored indentation the way a browser lays the text out: runs of whitespace become one
@@ -77,7 +79,12 @@ export const collapseWhitespace = (nodes: readonly CompiledNode[]): CompiledNode
           group: ([rows = []]) => ({ ...node, children: rows }),
         };
       }
-      if (!("type" in node) || node.type === "component") return node;
+      if (!("type" in node)) return node;
+      if (node.type === "component") {
+        if (INLINE_COMPONENTS.has(node.name)) inlineContent();
+        else boundary();
+        return node;
+      }
       const spec = emailElement(node.tag);
       if (spec?.layout === "preformatted") {
         boundary();

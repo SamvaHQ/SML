@@ -5,7 +5,9 @@ import { applyStylesheet } from "../src/email/cascade";
 import { Column, Columns, Email, Image, Section } from "../src/email/components";
 import { parseStylesheet } from "../src/email/css";
 import { compileEmail } from "../src/email/render";
-import { compileTailwind, discoverClassCandidates, TAILWIND_VERSION } from "../src/email/tailwind";
+import { compileTailwind, TAILWIND_VERSION } from "../src/email/tailwind";
+import { render } from "../src/render";
+import { compileTemplate } from "../src/sml/compile";
 
 describe("pinned Tailwind compilation", () => {
   it("applies utility classes to primitive content and serializes multiline font tokens", async () => {
@@ -30,7 +32,7 @@ describe("pinned Tailwind compilation", () => {
     expect(html).not.toContain("var(");
   });
 
-  it("compiles the discovered candidates with the exact pinned release", async () => {
+  it("compiles the named candidates with the exact pinned release", async () => {
     const output = await compileTailwind(["text-red-500", "p-4"]);
     expect(output.version).toBe(TAILWIND_VERSION);
     expect(output.candidates).toEqual(["p-4", "text-red-500"]);
@@ -86,45 +88,26 @@ describe("pinned Tailwind compilation", () => {
   });
 });
 
-describe("class discovery", () => {
-  const module = (source: string) => discoverClassCandidates(source, "emails/welcome.tsx");
-
-  it("reads literal classes from JSX attributes and component props", () => {
-    const found = module(
-      `const Card = (props: { className: string }) => <div className="p-4 text-red-500" />;\n` +
-        `export const view = () => <Card className="mt-2" />;\n` +
-        `export const props = { class: "font-bold" };`,
-    );
-    expect(found.candidates).toEqual(["font-bold", "mt-2", "p-4", "text-red-500"]);
-    expect(found.diagnostics).toEqual([]);
-  });
-
-  it("reads both branches of a conditional and a template with no expressions", () => {
-    const found = module(
-      'export const view = (ok: boolean) => <p className={ok ? `text-green-600` : "text-red-600"} />;',
-    );
-    expect(found.candidates).toEqual(["text-green-600", "text-red-600"]);
-    expect(found.diagnostics).toEqual([]);
-  });
-
-  it("reports a class the compiler cannot discover, with its source location", () => {
-    const found = module(
-      "export const view = (tone: string) => <p className={`text-${tone}-500 p-2`} />;",
-    );
-    // The literal fragments still contribute; the interpolated class cannot.
-    expect(found.candidates).toContain("p-2");
-    expect(found.diagnostics).toHaveLength(1);
-    expect(found.diagnostics[0]?.code).toBe("tailwind-dynamic-class");
-    expect(found.diagnostics[0]?.severity).toBe("warning");
-    expect(found.diagnostics[0]?.origins[0]).toMatchObject({
-      fileName: "emails/welcome.tsx",
-      lineNumber: 1,
+describe("classes of an HTML email", () => {
+  it("compiles the classes written in the email, its components and every condition", async () => {
+    const compiled = await compileTemplate({
+      files: {
+        "templates/note/email.html": `<title>Note</title>
+<my-card></my-card>
+<p class="mt-2" data-if="ok">yes</p>
+<p class="font-bold" data-if="no">no</p>
+`,
+        "components/my-card.html": '<p class="p-4 text-red-500">card</p>\n',
+        "templates/note/examples/standard.json": '{"ok":true,"no":false}',
+      },
+      entry: "templates/note/email.html",
+      assetBase: "https://assets.example",
     });
-  });
-
-  it("reports a class read from a variable", () => {
-    const found = module("export const view = (tone: string) => <p className={tone} />;");
-    expect(found.diagnostics.map((entry) => entry.code)).toEqual(["tailwind-dynamic-class"]);
+    expect(compiled.diagnostics).toEqual([]);
+    const html = (input: unknown) => render(compiled.template!, input, { target: "email" }).html;
+    expect(html({ ok: true })).toContain('style="padding:1rem;color:#fb2c36">card</p>');
+    expect(html({ ok: true })).toContain('style="margin-top:0.5rem">yes</p>');
+    expect(html({ no: true })).toContain('style="font-weight:700">no</p>');
   });
 });
 

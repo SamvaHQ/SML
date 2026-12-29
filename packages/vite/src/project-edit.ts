@@ -47,7 +47,7 @@ import {
 } from "./sender-impact";
 import { withReplacements } from "./sender-repair";
 
-// Edits of an HTML project that a tool makes for someone: bound to the revision they were read
+// Edits of a project that a tool makes for someone: bound to the revision they were read
 // from, checked by compiling the whole project with them, described by what each message says
 // afterwards, and undone from the bytes they replaced.
 
@@ -78,7 +78,7 @@ export interface ExampleEdit extends Omit<EditTarget, "file"> {
   readonly name: string;
 }
 
-/** An edit of one file of an HTML project, bound to what its author was looking at. */
+/** An edit of one file of a project, bound to what its author was looking at. */
 export type ProjectEdit = SourceEdit | FileEdit | ExampleEdit;
 
 /** What one example of a message says differently. */
@@ -94,7 +94,7 @@ export interface EditedTemplate {
   readonly family?: string | undefined;
   readonly channel: TemplateChannel;
   readonly locale?: string | undefined;
-  /** Its revisions; for a TSX template, a digest of what it compiles to. None where it does not compile. */
+  /** Its revisions; for a newsletter issue, a digest of what it compiles to. None where it does not compile. */
   readonly before?: string | undefined;
   readonly after?: string | undefined;
   /** The examples that come out differently; the others render the same bytes. */
@@ -179,7 +179,7 @@ const refusal = (
 const revisionOf = (entry: CompiledEntry): string =>
   entry.trace?.revision ?? digestOf(JSON.stringify([entry.compiled, entry.fixtures]));
 
-/** Only an HTML template can start an edit, but shared files also reach newsletter issues. */
+/** Only a template can start an edit, but shared files also reach newsletter issues. */
 const messagesOf = (project: CompiledProject): readonly CompiledEntry[] => [
   ...project.templates,
   ...project.issues,
@@ -517,10 +517,7 @@ const applyEdit = async (
   const before = await compileProject(input);
   const target = before.templates.find((entry) => entry.id === edit.template);
   if (target?.trace === undefined)
-    return refuse(
-      "refused",
-      `${JSON.stringify(edit.template)} is not a compiled template of an HTML project here.`,
-    );
+    return refuse("refused", `${JSON.stringify(edit.template)} is not a compiled template here.`);
   if (target.trace.revision !== edit.revision)
     return refuse(
       "stale",

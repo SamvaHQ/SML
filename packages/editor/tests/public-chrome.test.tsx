@@ -9,7 +9,7 @@ import { LockedAction } from "../src/chrome/locked-action";
 import { EditorShell } from "../src/chrome/shell";
 import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
-import { markupEditor, SMS_TSX } from "./markup-host";
+import { markupEditor, SMS_TXT } from "./markup-host";
 import { mockEditor } from "./mock-host";
 
 afterEach(() => {
@@ -97,9 +97,9 @@ describe("public editor chrome", () => {
       detail: "1 finding",
       diagnostics: [
         {
-          code: "legacy-definition",
+          code: "legacy-tsx-template",
           severity: "error" as const,
-          message: "The entry default-exports something other than defineTemplate.",
+          message: "This message is a TSX template, which is not read.",
           origins: [],
         },
       ],
@@ -272,7 +272,7 @@ describe("public editor chrome", () => {
 
     // A message channel has no work pane even beside a docked assistant.
     const sms = render(
-      <EditorProvider host={markupEditor("sms", SMS_TSX).host} checks={[unverified]}>
+      <EditorProvider host={markupEditor("sms").host} checks={[unverified]}>
         <EditorShell
           contributions={[
             { slot: "rail.assistant", id: "assistant", render: () => <div>Assistant</div> },
@@ -281,7 +281,7 @@ describe("public editor chrome", () => {
       </EditorProvider>,
     );
     await waitFor(() => expect(sms.queryByTestId("statusbar.checks-trigger")).toBeTruthy());
-    expect(await sms.findByTestId("sms-workspace.category")).toBeTruthy();
+    expect(await sms.findByTestId("sms-workspace.body-segment.1")).toBeTruthy();
     fireEvent.click(sms.getByTestId("statusbar.checks-trigger"));
     expect(await sms.findByTestId("statusbar.checks-popup")).toBeTruthy();
   });
@@ -560,13 +560,13 @@ describe("public editor chrome", () => {
 
   it("keeps fixture switching in the toolbar for a message channel", async () => {
     stubWideShell();
-    const editor = markupEditor(
-      "sms",
-      SMS_TSX.replace(
-        'fixtures: { default: { name: "Ada", code: "123456", vip: true } },',
-        'fixtures: { default: { name: "Ada", code: "123456", vip: true }, returning: { name: "Grace", code: "654321" } },',
-      ),
-    );
+    const editor = markupEditor("sms", SMS_TXT, {
+      file: "templates/code/sms.txt",
+      beside: {
+        "templates/code/examples/standard.json": `{ "name": "Ada", "code": "123456" }`,
+        "templates/code/examples/returning.json": `{ "name": "Grace", "code": "654321" }`,
+      },
+    });
     const view = render(
       <EditorProvider
         host={{ ...editor.host, fixtures: { status: "ready", api: { view: async () => {} } } }}
@@ -576,7 +576,7 @@ describe("public editor chrome", () => {
     );
 
     const picker = (await view.findByTestId("topbar.fixture")) as HTMLSelectElement;
-    expect([...picker.options].map((option) => option.value)).toEqual(["default", "returning"]);
+    expect([...picker.options].map((option) => option.value)).toEqual(["standard", "returning"]);
     // An SMS has no email canvas, so no preview bar carries the picker.
     expect(view.queryByTestId("preview-bar")).toBeNull();
   });

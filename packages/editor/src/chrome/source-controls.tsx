@@ -3,7 +3,6 @@ import {
   applySourceReplacements,
   classNameEdit,
   expressionReplacement,
-  inspectSourceFixtures,
   structuralReplacements,
   inspectSourceElement,
   literalReplacement,
@@ -20,7 +19,6 @@ import { entryGuard } from "../state/derive";
 import { refusalText, undoAvailable } from "../state/project";
 import { pendingDesignEdit } from "../state/store";
 import { useHeldText } from "../state/use-leaving";
-import { fieldText, typedInto } from "../state/value-drafts";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { CheckLine } from "./check-line";
@@ -31,7 +29,6 @@ import { formatOrigin } from "./email-outline";
 import { friendlyName } from "./friendly";
 import { MarkdownControls } from "./markdown-controls";
 import { scopeOf } from "./message-values";
-import { GroupLabel } from "./ui";
 import { cn, focusRing } from "./ui-classes";
 import { useCheck } from "./use-check";
 
@@ -280,20 +277,15 @@ function scopeNote(selection: EmailElementSelection, shared: boolean): string {
  * so an element a component renders opens where this message uses the component, when that place
  * has something to change. The component itself stays one choice away in Edit scope.
  */
-const openingScope = (
-  selection: EmailElementSelection,
-  origin: EditorDocument["origin"],
-): number =>
-  origin.kind !== "html"
-    ? 0
-    : Math.max(
-        0,
-        selection.origins.findIndex(
-          (candidate) =>
-            (inspectSourceElement(origin.authoredSource, origin.file, candidate)?.properties
-              .length ?? 0) > 0,
-        ),
-      );
+const openingScope = (selection: EmailElementSelection, origin: EditorDocument["origin"]): number =>
+  Math.max(
+    0,
+    selection.origins.findIndex(
+      (candidate) =>
+        (inspectSourceElement(origin.authoredSource, origin.file, candidate)?.properties.length ??
+          0) > 0,
+    ),
+  );
 
 /** Properties operate on an explicit authoring origin, never an inferred rendered value. */
 function SourceControlsSession({ selection }: { readonly selection: EmailElementSelection }) {
@@ -563,27 +555,19 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                   No unambiguous scalar properties here. Use source or the agent for this shape.
                 </p>
               )}
-              {target.hasSpread && (
-                <p className="text-muted-foreground mt-2 text-xs">
-                  Spread properties can override attributes here. Edit attributes in Source or ask
-                  the agent.
-                </p>
-              )}
-              {target.properties
-                .filter((field) => !target.hasSpread || field.syntax === "child")
-                .map((field) => (
-                  <PropertyControl
-                    key={`${doc.rev}:${source}:${scope}:${field.name}`}
-                    field={field}
-                    source={source}
-                    apply={apply}
-                    propose={(edit) =>
-                      setProposal(
-                        check([edit], `Edit ${propertyLabel(field.name).toLowerCase()} expression`),
-                      )
-                    }
-                  />
-                ))}
+              {target.properties.map((field) => (
+                <PropertyControl
+                  key={`${doc.rev}:${source}:${scope}:${field.name}`}
+                  field={field}
+                  source={source}
+                  apply={apply}
+                  propose={(edit) =>
+                    setProposal(
+                      check([edit], `Edit ${propertyLabel(field.name).toLowerCase()} expression`),
+                    )
+                  }
+                />
+              ))}
               {classRefusal !== null && (
                 <p
                   data-testid="source.class-refusal"
@@ -634,7 +618,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                     conditional logic in Source.
                   </p>
                   <textarea
-                    aria-label={target.language === "html" ? "Insert HTML" : "Insert TSX"}
+                    aria-label="Insert HTML"
                     data-testid="source.insert"
                     value={insert}
                     className={inputClass}
@@ -648,7 +632,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                     onClick={() => {
                       const edits = structuralReplacements(source, target, {
                         kind: "insert",
-                        tsx: insert,
+                        markup: insert,
                       });
                       setStructuralProposal(edits === null ? null : check(edits, "Insert content"));
                     }}
@@ -872,98 +856,6 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
   );
 }
 
-/** Editing a declared fixture changes example input, never the render function. */
-function FixtureSourceSession() {
-  const doc = useEditorStore((state) => state.doc);
-  const pending = useEditorStore((state) => state.pendingAuthoredSource);
-  const editable = useEditorStore((state) => state.sourceEditable);
-  const { applySourceEdit, openSource } = useEditorStore((state) => state.actions);
-  const [draft, setDraft] = useState<string | null>(null);
-  useHeldText(draft !== null);
-  const [review, setReview] = useState(false);
-  // Fixtures are declared in the TSX entry; a Markdown document has none to edit here.
-  if (doc?.channel !== "email" || doc.origin.kind !== "tsx") return null;
-  const fixture = inspectSourceFixtures(doc.origin.authoredSource).find(
-    (entry) => entry.name === doc.fixture,
-  );
-  return (
-    <div className="border-border-subtle border-b py-3">
-      <GroupLabel>Fixture data · {doc.fixture}</GroupLabel>
-      <p className="text-muted-foreground text-xs">
-        Example input for this fixture. Changes do not replace template bindings or change other
-        fixtures.
-      </p>
-      {fixture === undefined ? (
-        <button type="button" className={buttonClass} onClick={() => openSource()}>
-          Open fixture source
-        </button>
-      ) : (
-        <>
-          <textarea
-            aria-label="Fixture data source"
-            data-testid="source.fixture-data"
-            className={inputClass}
-            value={fieldText(draft ?? fixture.source)}
-            onChange={(event) => {
-              setDraft(typedInto(draft ?? fixture.source, event.target.value));
-              setReview(false);
-            }}
-            disabled={!editable || pending !== null}
-          />
-          <button
-            data-testid={"source.fixture-review"}
-            type="button"
-            className={buttonClass}
-            disabled={!editable || pending !== null || draft === null}
-            onClick={() => setReview(true)}
-          >
-            Review fixture change
-          </button>
-          {review && draft !== null && (
-            <div>
-              <pre className="bg-muted overflow-auto p-2 text-xs">{`- ${fixture.source}\n+ ${draft}`}</pre>
-              <button
-                data-testid={"source.fixture-apply"}
-                type="button"
-                className={buttonClass}
-                onClick={() => {
-                  applySourceEdit({
-                    revision: doc.rev,
-                    source: doc.origin.authoredSource,
-                    edits: [
-                      {
-                        start: fixture.start,
-                        end: fixture.end,
-                        before: fixture.source,
-                        after: draft,
-                      },
-                    ],
-                    design: { label: "Edit fixture data" },
-                  });
-                  setDraft(null);
-                  setReview(false);
-                }}
-              >
-                Use this change
-              </button>{" "}
-              <button
-                type="button"
-                className={buttonClass}
-                onClick={() => {
-                  setDraft(null);
-                  setReview(false);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 export function SourceControls({ selection }: { readonly selection: EmailElementSelection }) {
   // A review or a draft value taken from one source must not apply to the next; a revision that
   // moves without the source changing keeps them.
@@ -975,9 +867,8 @@ export function SourceControls({ selection }: { readonly selection: EmailElement
     state.doc?.origin.kind === "markdown" ? state.doc.origin.file : null,
   );
   const first = selection.origins[0]?.fileName;
-  // Text written in a Markdown issue is edited as text; the element's TSX props and classes
-  // do not exist there. In a Markdown document nothing else is editable: its layout is TSX the
-  // issue does not own, so the TSX transforms are never offered.
+  // Text written in a Markdown issue is edited as text; an element's attributes and classes do not
+  // exist there. In a Markdown document nothing else is editable: the issue does not own its layout.
   if (markdownEntry !== null) {
     return first === markdownEntry ? (
       <MarkdownControls key={selection.instancePath} selection={selection} />
@@ -993,12 +884,4 @@ export function SourceControls({ selection }: { readonly selection: EmailElement
     return <MarkdownControls key={selection.instancePath} selection={selection} />;
   }
   return <SourceControlsSession key={identity} selection={selection} />;
-}
-
-export function FixtureSourceControls() {
-  const identity = useEditorStore(
-    (state) =>
-      `${state.doc?.rev}:${state.doc?.origin.authoredSource}:${state.doc?.channel === "email" ? state.doc.fixture : ""}`,
-  );
-  return <FixtureSourceSession key={identity} />;
 }

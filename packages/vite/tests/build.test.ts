@@ -7,12 +7,12 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { buildTemplates, createTemplateBuildSession } from "../src/build";
 import {
   cleanupProjects,
-  emailTemplate,
+  emailMessage,
   LOGO,
-  multiChannelTemplate,
-  SIGNATURE_PARTIAL,
+  multiChannelMessage,
   tempProject,
   THEME,
+  writeFiles,
 } from "./support/project";
 
 const themed = fileURLToPath(new URL("./fixtures/themed/", import.meta.url));
@@ -63,25 +63,33 @@ const watching = async (session: Parameters<typeof changeTo>[0], root: string, p
 describe("buildTemplates", () => {
   it("compiles every template and renders every fixture through every channel", async () => {
     const root = await tempProject({
-      "templates/welcome.tsx": emailTemplate("welcome", "Welcome"),
-      "templates/order.tsx": multiChannelTemplate("order"),
+      ...emailMessage("templates/welcome", "Welcome"),
+      ...multiChannelMessage("templates/order"),
     });
     const result = await buildTemplates({ root });
 
     expect(result.ok).toBe(true);
     expect(result.compilerVersion).toMatch(/^@samva\/markup@/);
     expect(result.files.map((file) => file.id)).toEqual([
-      "templates/order.tsx",
-      "templates/welcome.tsx",
+      "templates/order/email.html",
+      "templates/order/sms.txt",
+      "templates/order/whatsapp.html",
+      "templates/welcome/email.html",
     ]);
-    const welcome = result.files.find((file) => file.id === "templates/welcome.tsx")?.template;
+    const welcome = result.files.find(
+      (file) => file.id === "templates/welcome/email.html",
+    )?.template;
     expect(welcome?.fixtures.map((fixture) => fixture.name)).toEqual(["first", "second"]);
     expect(welcome?.fixtures[1]?.email?.subject).toBe("Welcome, Grace");
     expect(welcome?.inputSchema).toMatchObject({ type: "object", required: ["name"] });
-    const order = result.files.find((file) => file.id === "templates/order.tsx")?.template;
-    expect(order?.channels).toEqual(["email", "sms", "whatsapp"]);
-    expect(order?.fixtures[0]?.sms).toBe("Hi Ada, your order shipped.");
-    expect(order?.fixtures[0]?.whatsapp?.body).toBe("Hi Ada, your order shipped.");
+    const order = (file: string) =>
+      result.files.find((built) => built.id === `templates/order/${file}`)?.template;
+    expect(order("email.html")?.channels).toEqual(["email"]);
+    expect(order("email.html")?.fixtures[0]?.email?.subject).toBe("Order for Ada");
+    expect(order("sms.txt")?.channels).toEqual(["sms"]);
+    expect(order("sms.txt")?.fixtures[0]?.sms).toBe("Hi Ada, your order shipped.");
+    expect(order("whatsapp.html")?.channels).toEqual(["whatsapp"]);
+    expect(order("whatsapp.html")?.fixtures[0]?.whatsapp?.body).toBe("Hi Ada, your order shipped.");
   });
 
   it("themes templates from the project root and compiles without a theme when disabled", async () => {
@@ -98,21 +106,28 @@ describe("buildTemplates", () => {
 
   it("reports a fixture the input schema rejects on its template", async () => {
     const root = await tempProject({
-      "templates/bad.tsx": emailTemplate("bad", "Hello", { fixtures: "{ first: { name: 3 } }" }),
+      ...emailMessage("templates/bad"),
+      "templates/bad/schema.json": JSON.stringify({
+        type: "object",
+        required: ["name"],
+        properties: { name: { type: "string" } },
+      }),
+      "templates/bad/examples/first.json": '{ "name": 3 }\n',
     });
     const result = await buildTemplates({ root });
     expect(result.ok).toBe(false);
     const file = result.files[0];
     expect(file?.ok).toBe(false);
-    expect(file?.diagnostics.map((item) => item.code)).toContain("fixture-invalid");
+    expect(file?.template?.fixtures[0]?.diagnostics.map((item) => item.code)).toContain(
+      "fixture-invalid",
+    );
   });
 
   it("requires an https asset base for imported assets and accepts one", async () => {
     const root = await tempProject({
       "assets/logo.png": LOGO,
-      "templates/logo.tsx": emailTemplate("logo", "Hello", {
-        imports: 'import logo from "../assets/logo.png";',
-        body: '<Email><img src={logo} alt="Samva" width="12" height="12" /></Email>',
+      ...emailMessage("templates/logo", "Hello", {
+        body: '<img src="../../assets/logo.png" alt="Samva" width="12" height="12">',
       }),
     });
     const without = await buildTemplates({ root });
@@ -126,16 +141,22 @@ describe("buildTemplates", () => {
     );
   });
 
-  it("excludes helper modules from the results and reports duplicate declared ids", async () => {
+  it("builds neither components nor an app's React files, and reports ids used twice", async () => {
     const root = await tempProject({
-      "templates/one.tsx": emailTemplate("stable-id"),
+      ...emailMessage("templates/one", "Hello", { body: "<team-signature></team-signature>" }),
+      "components/team-signature.html": "<p>The Samva team</p>\n",
       "templates/helper.tsx": "export const Help = () => <p>Helper</p>;\n",
       "templates/default-helper.tsx":
         "export default function Shared() { return <p>Shared</p>; }\n",
     });
     const first = await buildTemplates({ root });
-    expect(first.files.map((file) => file.id)).toEqual(["templates/one.tsx"]);
-    await writeFile(join(root, "templates/two.tsx"), emailTemplate("stable-id"));
+    expect(first.ok).toBe(true);
+    expect(first.diagnostics).toEqual([]);
+    expect(first.files.map((file) => file.id)).toEqual(["templates/one/email.html"]);
+    await writeFiles(root, {
+      ...emailMessage("templates/two"),
+      "sml.json": '{ "ids": { "templates/two/email.html": "one-email" } }\n',
+    });
     const duplicate = await buildTemplates({ root });
     expect(duplicate.ok).toBe(false);
     expect(duplicate.diagnostics.map((item) => item.code)).toEqual(["duplicate-template-id"]);
@@ -143,7 +164,7 @@ describe("buildTemplates", () => {
 
   it("reports a broken theme on every template and keeps building the rest", async () => {
     const root = await tempProject({
-      "templates/email.tsx": emailTemplate("email"),
+      ...emailMessage("templates/email"),
       "theme.css": "@theme { --color-brand: #ffffff;",
     });
     const broken = await buildTemplates({ root });
@@ -156,27 +177,27 @@ describe("buildTemplates", () => {
 });
 
 describe("createTemplateBuildSession", () => {
-  it("rebuilds on a template change and on a partial change, and closes its watcher", async () => {
+  it("rebuilds on a template change and on a component change, and closes its watcher", async () => {
+    const signature = "<p>The Samva team</p>\n";
     const root = await tempProject({
-      "templates/watch.tsx": emailTemplate("watch", "one", {
-        imports: 'import { Signature } from "../components/signature";',
-        body: "<Email><p>one, {input.name}</p><Signature /></Email>",
+      ...emailMessage("templates/watch", "one", {
+        body: "<p>one, {{ name }}</p>\n<team-signature></team-signature>",
       }),
-      "components/signature.tsx": SIGNATURE_PARTIAL,
+      "components/team-signature.html": signature,
     });
     const session = createTemplateBuildSession({ root });
     try {
       const initial = await session.build();
       expect(initial.files[0]?.template?.fixtures[0]?.email?.html).toContain("The Samva team");
-      await watching(session, root, "templates/watch.tsx");
+      await watching(session, root, "templates/watch/email.html");
 
-      const changed = changeTo(session, "components/signature.tsx");
+      const changed = changeTo(session, "components/team-signature.html");
       await writeFile(
-        join(root, "components/signature.tsx"),
-        SIGNATURE_PARTIAL.replace("The Samva team", "Someone else"),
+        join(root, "components/team-signature.html"),
+        signature.replace("The Samva team", "Someone else"),
       );
       expect(await withTimeout(changed, "watcher reported no change")).toBe(
-        "components/signature.tsx",
+        "components/team-signature.html",
       );
       const updated = await session.build();
       expect(updated.files[0]?.template?.fixtures[0]?.email?.html).toContain("Someone else");
@@ -187,16 +208,16 @@ describe("createTemplateBuildSession", () => {
   });
 
   it("does not report the tool's own .samva output as a change", async () => {
-    const root = await tempProject({ "templates/a.tsx": emailTemplate("a") });
+    const root = await tempProject(emailMessage("templates/a"));
     const session = createTemplateBuildSession({ root });
     try {
       const seen: string[] = [];
       session.subscribe((path) => seen.push(path));
-      await watching(session, root, "templates/a.tsx");
+      await watching(session, root, "templates/a/email.html");
       await mkdir(join(root, ".samva/brands"), { recursive: true });
       await writeFile(join(root, ".samva/brands/acme.json"), "{}");
-      const marker = changeTo(session, "templates/b.tsx");
-      await writeFile(join(root, "templates/b.tsx"), emailTemplate("b"));
+      const marker = changeTo(session, "templates/b/email.html");
+      await writeFiles(root, emailMessage("templates/b"));
       await withTimeout(marker, "watcher reported no change");
       expect(seen.every((path) => !path.startsWith(".samva"))).toBe(true);
     } finally {

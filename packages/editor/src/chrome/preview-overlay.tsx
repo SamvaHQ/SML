@@ -80,18 +80,18 @@ function OpenPreviewOverlay({ onClose }: { readonly onClose: () => void }) {
           viewOption("preview", "Preview"),
           viewOption("html", "HTML"),
           viewOption("text", "Text"),
-          viewOption("source", "TSX"),
+          viewOption("source", "Source"),
         ]
       : doc.channel === "sms"
         ? [
             viewOption("preview", "Preview"),
             viewOption("text", "Text"),
-            viewOption("source", "TSX"),
+            viewOption("source", "Source"),
           ]
         : [
             viewOption("preview", "Preview"),
             viewOption("payload", "Payload"),
-            viewOption("source", "TSX"),
+            viewOption("source", "Source"),
           ];
   const computeOutput = (): string => {
     if (view === "source") return doc.origin.authoredSource;

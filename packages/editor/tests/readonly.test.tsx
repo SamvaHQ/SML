@@ -101,7 +101,7 @@ describe("readonly documents", () => {
 
     act(() => {
       const value = probe!;
-      value.replaceAuthoredSource("export default function Changed() {}");
+      value.replaceAuthoredSource("<p>Changed</p>");
       value.applySourceEdit({
         revision: value.doc?.rev ?? "",
         source: authored ?? "",
@@ -119,7 +119,7 @@ describe("readonly documents", () => {
     await act(() =>
       emitChange(editor, {
         origin: "external",
-        authoredSource: "export default function Updated() {}",
+        authoredSource: "<p>Updated</p>",
       }),
     );
     await waitFor(() => expect(view.getByTestId("authored").textContent).toContain("Updated"));
@@ -170,7 +170,7 @@ describe("readonly documents", () => {
     // The authored entry is readable but not typable when the host owns the source.
     fireEvent.click(view.getByTestId("workspace.tab.source"));
     expect(
-      (view.getByTestId("source-workspace.authored-tsx") as HTMLTextAreaElement).readOnly,
+      (view.getByTestId("source-workspace.authored-html") as HTMLTextAreaElement).readOnly,
     ).toBe(true);
   });
 });

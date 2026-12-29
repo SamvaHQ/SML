@@ -2,14 +2,14 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { samvaEditor } from "@samva/vite";
 import { createServer, type ViteDevServer } from "vite";
 
 import { keepLocal } from "./local-network";
-import { SOURCE, COPY } from "./source-editing-fixture";
+import { COPY, ENTRY, FILES, SOURCE } from "./source-editing-fixture";
 
 /** Pointer coordinates include the canvas fit transform around the iframe. */
 const clickRendered = async (page: Page, target: Locator) => {
@@ -29,6 +29,19 @@ const clickRendered = async (page: Page, target: Locator) => {
   );
 };
 
+const showInspector = async (page: Page) => {
+  const show = page.getByTestId("shell.show-right");
+  if (await show.isVisible()) await show.click();
+};
+
+/** Open the markup controls of the selected element, down to its structure. */
+const showStructure = async (page: Page) => {
+  const appearance = page.getByTestId("message-inspector.appearance");
+  if ((await appearance.getAttribute("aria-expanded")) !== "true") await appearance.click();
+  await page.getByTestId("source.advanced-toggle").click();
+  await page.getByTestId("source.structure-toggle").click();
+};
+
 let root: string;
 let origin: string;
 let server: ViteDevServer;
@@ -36,8 +49,10 @@ let http: Server;
 let outside: readonly string[];
 test.beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "samva-visual-proof-"));
-  await mkdir(join(root, "templates"));
-  await writeFile(join(root, "templates/visual-proof.tsx"), SOURCE);
+  for (const [path, content] of Object.entries(FILES)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
   server = await createServer({
     root,
     configFile: false,
@@ -67,20 +82,17 @@ test("local host preserves source intent through visual edits, undo, fixtures an
   page,
 }, info) => {
   test.setTimeout(60_000);
+  const read = () => readFile(join(root, ENTRY), "utf8");
   await page.goto(origin);
-  await page.getByTestId("template-card.templates/visual-proof.tsx").click();
+  await page.getByTestId(`template-card.${ENTRY}`).click();
   const frame = page.locator("iframe").contentFrame();
   await expect(frame.getByText(COPY.heading)).toBeVisible();
   await frame.getByText(COPY.heading).click();
-  const show = page.getByTestId("shell.show-right");
-  if (await show.isVisible()) await show.click();
-  // The heading's text is a Design property; the edit is staged on the draft, which is saved.
-  await page.getByTestId("design-properties.text.children").fill("Changed heading");
-  await page.getByTestId("design-properties.text.children").press("Enter");
+  await showInspector(page);
+  await page.getByTestId("message-value.input").first().fill(COPY.changedHeading);
+  await page.getByTestId("message-value.save").click();
   await expect(frame.getByText(COPY.changedHeading)).toBeVisible();
-  await expect
-    .poll(() => readFile(join(root, "templates/visual-proof.tsx"), "utf8"))
-    .toContain("<h1>Changed heading</h1>");
+  await expect.poll(read).toContain("<h1>Changed heading</h1>");
   await page.getByTestId("topbar.undo").click();
   await expect(frame.getByText(COPY.heading)).toBeVisible();
   await page.getByTestId("topbar.redo").click();
@@ -88,17 +100,10 @@ test("local host preserves source intent through visual edits, undo, fixtures an
 
   await page.getByTestId("preview-bar.fixture").selectOption("second");
   await expect(frame.getByText(COPY.grace, { exact: true })).toBeVisible();
-  await page.getByTestId("inspector.document").click();
-  await page.getByTestId("inspector.document.sample-data-toggle").click();
-  await page.getByTestId("source.fixture-data").fill('{ name: "Lin" }');
-  await page.getByTestId("source.fixture-review").click();
-  await page.getByTestId("source.fixture-apply").click();
-  await expect(frame.getByText(COPY.lin, { exact: true })).toBeVisible();
   await page.getByTestId("preview-bar.fixture").selectOption("first");
   await expect(frame.getByText(COPY.ada, { exact: true })).toBeVisible();
   await clickRendered(page, frame.getByText(COPY.movable));
-  await page.getByTestId("source.advanced-toggle").click();
-  await page.getByTestId("source.structure-toggle").click();
+  await showStructure(page);
   await page.getByTestId("source.insert").fill("<span>Added text</span>");
   await page.getByTestId("source.review-insert").click();
   await page.getByTestId("source.apply-structure").click();
@@ -106,40 +111,34 @@ test("local host preserves source intent through visual edits, undo, fixtures an
   await page.getByTestId("topbar.undo").click();
   await expect(frame.getByText(COPY.added, { exact: true })).toHaveCount(0);
   await clickRendered(page, frame.getByText(COPY.movable));
-  await page.getByTestId("source.advanced-toggle").click();
-  await page.getByTestId("source.structure-toggle").click();
+  await showStructure(page);
   await page.getByTestId("source.review-delete").click();
   await page.getByTestId("source.apply-structure").click();
   await expect(frame.getByText(COPY.movable, { exact: true })).toHaveCount(0);
   await page.getByTestId("topbar.undo").click();
   await expect(frame.getByText(COPY.movable, { exact: true })).toBeVisible();
   await clickRendered(page, frame.getByText(COPY.movable));
-  await page.getByTestId("source.advanced-toggle").click();
-  await page.getByTestId("source.structure-toggle").click();
+  await showStructure(page);
   const destination = await frame
     .getByText(COPY.destination, { exact: true })
     .getAttribute("data-samva-instance");
   await page.getByTestId("source.destination").selectOption(destination!);
   await page.getByTestId("source.review-move").click();
   await page.getByTestId("source.apply-structure").click();
-  await expect
-    .poll(() => readFile(join(root, "templates/visual-proof.tsx"), "utf8"))
-    .toContain("Destination<p>Movable block</p>");
+  await expect.poll(read).toContain("Destination<p>Movable block</p>");
   await page.getByTestId("topbar.undo").click();
-  await expect
-    .poll(() => readFile(join(root, "templates/visual-proof.tsx"), "utf8"))
-    .toContain("<div><p>Movable block</p></div>");
+  await expect.poll(read).toContain("<div><p>Movable block</p></div>");
   // A reload comes back to the message that was open.
   await page.reload();
   await expect(frame.getByText(COPY.changedHeading)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await clickRendered(page, frame.getByText(COPY.changedHeading));
-  if (await show.isVisible()) await show.click();
-  await expect(page.getByTestId("design-properties.text.children")).toBeVisible();
+  await showInspector(page);
+  await expect(page.getByTestId("message-value.input").first()).toBeVisible();
   await expect
     .poll(async () => (await page.getByTestId("inspector").boundingBox())?.width ?? 0)
     .toBeGreaterThan(260);
-  await page.getByTestId("design-properties.text.children").scrollIntoViewIfNeeded();
+  await page.getByTestId("message-value.input").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("source-properties-mobile.png"), fullPage: true });
 });
 
@@ -147,7 +146,7 @@ test("groups fixture diagnostics and persists a one-click fix through undo and r
   page,
 }, info) => {
   test.setTimeout(60_000);
-  const path = join(root, "templates/visual-proof.tsx");
+  const path = join(root, ENTRY);
   await writeFile(
     path,
     SOURCE.replace(
@@ -156,16 +155,16 @@ test("groups fixture diagnostics and persists a one-click fix through undo and r
     ),
   );
   await page.goto(origin);
-  await page.getByTestId("template-card.templates/visual-proof.tsx").click();
+  await page.getByTestId(`template-card.${ENTRY}`).click();
   const frame = page.locator("iframe").contentFrame();
   await expect(frame.getByText(COPY.heading)).toBeVisible();
-  const show = page.getByTestId("shell.show-right");
-  if (await show.isVisible()) await show.click();
+  await showInspector(page);
   const targetCheck = page.getByTestId("check.compat:caniemail/target-attribute");
   await expect(targetCheck).toHaveCount(1);
   await targetCheck.locator("summary").click();
   await expect(targetCheck).toContainText("Fixtures: first, second");
   await expect(targetCheck).toContainText("caniemail@2.0.2");
+
   const badge = page.getByTestId("statusbar.checks-trigger");
   const before = Number((await badge.textContent())?.match(/\d+/)?.[0]);
   await page.getByTestId("check.fix-target").click();
@@ -181,7 +180,7 @@ test("groups fixture diagnostics and persists a one-click fix through undo and r
   // A reload comes back to the message that was open.
   await page.reload();
   await expect(frame.locator("a")).toHaveAttribute("target", "_blank");
-  if (await show.isVisible()) await show.click();
+  await showInspector(page);
   await page.getByTestId("checks.compatibility-report").click();
   await page.getByTestId("checks.report.assessment").selectOption("not-applicable");
   await targetCheck.locator("summary").click();

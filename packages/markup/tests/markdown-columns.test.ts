@@ -5,19 +5,15 @@ import { isValueNode, type SemanticComponent } from "../src/ir/nodes";
 import { compileIssue } from "../src/issue";
 import { parseIssue } from "../src/markdown/index";
 import { render } from "../src/render";
-import { compileTemplate } from "../src/sml/compile";
 
 const metadata = "---\ntitle: Column news\nslug: column-news\ntopic: product\n---\n";
-const layout = (body: string) => `
-import { defineTemplate } from "@samva/markup";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { Email, Section, Columns, Column, IssueContent } from "@samva/markup/email";
-export default defineTemplate({
-  id: "column-news",
-  schema: jsonSchema({ type: "object", properties: {} }),
-  fixtures: { default: {} },
-  email: { subject: () => "Column news", body: () => <Email>${body}</Email> }
-});`;
+const layout = "<!doctype html><html><body><issue-content></issue-content></body></html>";
+
+// The row a `<Columns>` draws, and its cells with and without the class that stacks them.
+const row = (cells: string): string =>
+  `<table role="presentation" border="0" cellpadding="0" cellspacing="0" align="center" width="100%"><tbody><tr style="width:100%">${cells}</tr></tbody></table>`;
+const stacked = (content: string): string => `<td class="sml-stack">${content}</td>`;
+const kept = (content: string): string => `<td>${content}</td>`;
 
 const columnNodes = (nodes: readonly CompiledNode[]): SemanticComponent[] =>
   nodes.flatMap((node): SemanticComponent[] => {
@@ -33,55 +29,63 @@ const cases = [
     name: "bare stack",
     markdown: "<Columns stack><Column>A</Column><Column>B</Column></Columns>",
     stacks: [true, true],
+    content: row(stacked("A") + stacked("B")),
   },
   {
     name: "default stack",
     markdown: "<Columns><Column>A</Column><Column>B</Column></Columns>",
     stacks: [true, true],
+    content: row(stacked("A") + stacked("B")),
   },
   {
     name: "explicit true",
     markdown: '<Columns stack="true"><Column>A</Column><Column>B</Column></Columns>',
     stacks: [true, true],
+    content: row(stacked("A") + stacked("B")),
   },
   {
     name: "explicit false",
     markdown: '<Columns stack="false"><Column>A</Column><Column>B</Column></Columns>',
     stacks: [false, false],
+    content: row(kept("A") + kept("B")),
   },
   {
     name: "nested false overrides true and preserves the outer sibling",
     markdown:
       '<Columns><Column><Columns stack="false"><Column>A</Column><Column>B</Column></Columns></Column><Column>C</Column></Columns>',
     stacks: [true, false, false, true],
+    content: row(stacked(row(kept("A") + kept("B"))) + stacked("C")),
   },
   {
     name: "nested default resets false",
     markdown:
       '<Columns stack="false"><Column><Columns><Column>A</Column><Column>B</Column></Columns></Column><Column>C</Column></Columns>',
     stacks: [false, true, true, false],
+    content: row(kept(row(stacked("A") + stacked("B"))) + kept("C")),
   },
   {
     name: "nested explicit true overrides false",
     markdown:
       '<Columns stack="false"><Column><Columns stack><Column>A</Column></Columns></Column></Columns>',
     stacks: [false, true],
+    content: row(kept(row(stacked("A")))),
   },
   {
     name: "nested Markdown content",
     markdown: "<Columns><Column>**A**</Column><Column>*B*</Column></Columns>",
-    tsx: "<Columns><Column><strong>A</strong></Column><Column><em>B</em></Column></Columns>",
     stacks: [true, true],
+    content: row(stacked("<strong>A</strong>") + stacked("<em>B</em>")),
   },
   {
     name: "standalone column has no inherited policy",
     markdown: "<Column>A</Column>",
     stacks: [false],
+    content: kept("A"),
   },
 ];
 
 describe("Markdown column stacking", () => {
-  it.each(cases)("matches TSX email output for $name", async ({ markdown, tsx, stacks }) => {
+  it.each(cases)("draws the email columns for $name", async ({ markdown, stacks, content }) => {
     const source = metadata + markdown;
     const parsed = parseIssue(source, "issues/columns.md");
     expect(parsed.diagnostics).toEqual([]);
@@ -91,26 +95,15 @@ describe("Markdown column stacking", () => {
 
     const compiled = await compileIssue({
       entry: "issues/columns.md",
-      files: { "issues/columns.md": source, "layout.tsx": layout("<IssueContent />") },
-      assetBase: "",
-      tailwind: false,
-    });
-    const equivalent = await compileTemplate({
-      entry: "template.tsx",
-      files: {
-        "template.tsx": layout(
-          `<p>${tsx ?? markdown.replaceAll('stack="true"', "stack={true}").replaceAll('stack="false"', "stack={false}")}</p>`,
-        ),
-      },
+      files: { "issues/columns.md": source, "layout.html": layout },
       assetBase: "",
       tailwind: false,
     });
     expect(compiled.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
-    expect(equivalent.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
-    expect(compiled.template).toBeDefined();
-    expect(equivalent.template).toBeDefined();
     const email = render(compiled.template!, {}, { target: "email" });
-    expect(email).toEqual(render(equivalent.template!, {}, { target: "email" }));
+    expect(
+      /<td class="sml-email[^>]*>(.*)<\/td><\/tr><\/tbody><\/table><\/body>/.exec(email.html)?.[1],
+    ).toBe(`<p>${content}</p>`);
     expect(email.html.match(/<td\b[^>]*class="[^"]*\bsml-stack\b/g) ?? []).toHaveLength(
       stacks.filter(Boolean).length,
     );

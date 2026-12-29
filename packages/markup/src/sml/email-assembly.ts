@@ -16,13 +16,11 @@ import { emailPresentationOverrides } from "../ir/email-presentation";
 import { isValueNode } from "../ir/nodes";
 import { webPresentation } from "../ir/web-presentation";
 import { lowerEmailNodes } from "../lower/email";
-import { checkBindings, checkStructure, type CheckFinding } from "./check";
+import { checkStructure, type CheckFinding } from "./check";
 import type { Findings } from "./diagnostics";
 import { applyStyles } from "./styles";
 
-// The half of an email compile that does not depend on the authoring language: a lowered body in,
-// styled and checked email IR out. The TSX and HTML front ends both end here, so a body means the
-// same thing whichever language wrote it.
+// The last half of an email compile: a lowered body in, styled and checked email IR out.
 
 /** Rebuild a tree with `edit` applied to the first element it matches. */
 const editFirst = (
@@ -119,18 +117,12 @@ export interface EmailAssembly {
   readonly tailwindSheet: Stylesheet | undefined;
   /** Project paths a `CompiledSource` file index names; index 0 is the entry. */
   readonly sources: readonly string[];
-  readonly schema: Readonly<Record<string, unknown>> | undefined;
   readonly assetBase: string | undefined;
   readonly brandPlugin: BrandPlugin;
   readonly findings: Findings;
   readonly checks: CheckFinding[];
-  readonly preheaderWithoutShell: () => void;
-  /** Settle conditional styles per element while compiling, instead of leaving them to the client. */
-  readonly settle?: boolean | undefined;
-  /** Decides, from the resolved styles, how email draws a layout this language leaves to CSS. */
-  readonly arrange?: ((styled: StyledBody) => ArrangedBody) | undefined;
-  /** How this authoring language brings an image into the project. */
-  readonly externalImageFix: string;
+  /** Decides, from the resolved styles, how email draws a layout the author left to CSS. */
+  readonly arrange: (styled: StyledBody) => ArrangedBody;
 }
 
 /** Style, check and package one lowered email body. */
@@ -150,21 +142,19 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
     };
   };
   const sheet = mergeStylesheets(sheets);
-  const { settle } = input;
   const styled = applyStyles(input.expanded, sheet, {
-    settle,
     locate,
     report: (diagnostic) => {
       findings.items.push(diagnostic);
     },
   });
   const conditional = new Map(styled.conditional);
-  const arranged = input.arrange?.({
+  const arranged = input.arrange({
     body: input.body,
     styled: styled.root,
     sheet,
     resolve: (other) =>
-      applyStyles(input.expanded, other, { settle, locate, report: () => undefined }).root,
+      applyStyles(input.expanded, other, { locate, report: () => undefined }).root,
     narrow: (className, without) => {
       const blocks = conditional.get(className);
       if (blocks === undefined) return className;
@@ -180,7 +170,7 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
       return name;
     },
     positional: styled.positional,
-  }) ?? { body: input.body, styled: styled.root };
+  });
   const { body } = arranged;
   const expanded =
     body === input.body ? input.expanded : lowerEmailNodes([body], input.brandPlugin)[0]!;
@@ -208,16 +198,7 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
         children: [...(head.children ?? []), ...additions],
       }),
     );
-    if (!edited.done)
-      findings.report({
-        code: "missing-head",
-        severity: "error",
-        message:
-          "Styles that cannot be inlined — media queries, dark-scheme rules and pseudo-selectors — need a <head> to live in.",
-        fix: "Wrap the message in <Email>, or write those declarations as inline styles.",
-        origins: [],
-      });
-    else root = edited.nodes[0] ?? root;
+    root = edited.nodes[0] ?? root;
   }
   if (preheader !== undefined) {
     const edited = editFirst(
@@ -228,8 +209,7 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
         children: [{ preheader: true as const }, ...(bodyElement.children ?? [])],
       }),
     );
-    if (!edited.done) input.preheaderWithoutShell();
-    else root = edited.nodes[0] ?? root;
+    root = edited.nodes[0] ?? root;
   }
   checkStructure([root], (finding) => checks.push(finding));
   for (const external of externalImages(root, input.assetBase)) {
@@ -238,18 +218,14 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
       code: "email-external-asset",
       severity: "warning",
       message: `The image ${JSON.stringify(external.url)} is hosted on ${external.host}, outside the project. A hotlinked image can disappear, be blocked by the client, track recipients or slow the message.`,
-      fix: input.externalImageFix,
+      fix:
+        // A Markdown issue can only name an address, so its images belong to the layout or a host.
+        where?.fileName.endsWith(".md") === true
+          ? "Serve the image from an address you control, or show it from the issue's layout, which can name a project image by its path."
+          : "Add the image to the project and name it by its path from this file, such as ./assets/logo.png.",
       origins: where === undefined ? [] : [where],
     });
   }
-  if (input.schema !== undefined)
-    checks.push(
-      ...checkBindings(
-        input.schema,
-        [root],
-        [subject, ...(preheader === undefined ? [] : [preheader])],
-      ),
-    );
   const hidden = ({ attrs, style }: CompiledElement): boolean => {
     const classes = typeof attrs?.class === "string" ? attrs.class.split(/\s+/) : [];
     return hiddenOnDesktop(
@@ -263,11 +239,7 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
     body,
     web: webPresentation(sheets, input.tailwindSheet, body),
     presentation: {
-      nodes: emailPresentationOverrides(
-        expanded,
-        arranged.styled,
-        settle === true ? hidden : undefined,
-      ),
+      nodes: emailPresentationOverrides(expanded, arranged.styled, hidden),
       headCss,
       fontFaceCss: styled.fontFaceCss,
       brandPlugin: input.brandPlugin,

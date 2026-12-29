@@ -230,9 +230,9 @@ const digestOf = async (value: unknown): Promise<string> => {
 };
 
 /**
- * The contract of one compiled entry. A template that declares several channels, which only a TSX
- * entry does, has one contract per `channel`; without it the WhatsApp message is read, else the
- * SMS, else the email.
+ * The contract of one compiled entry. A compiled template can hold several channels, and then has
+ * one contract per `channel`; without it the WhatsApp message is read, else the SMS, else the
+ * email.
  */
 export const entryContract = async (result: {
   readonly template: CompiledTemplate;

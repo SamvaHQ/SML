@@ -2,7 +2,7 @@ import { parseHtml } from "caniemail";
 import { generate, parse, walk } from "css-tree";
 
 import type { EmittedPosition } from "../preview";
-import type { JsxSourceLocation } from "../source-locations";
+import type { SourceLocation } from "../source-locations";
 import type { CompatibilityInput } from "./compatibility";
 import { parseStylesheet, type CssRule } from "./css";
 import { parseColor } from "./css-color";
@@ -314,7 +314,7 @@ const advance = (
 const originsAt = (
   positions: readonly EmittedPosition[],
   offset: number | undefined,
-): readonly JsxSourceLocation[] => {
+): readonly SourceLocation[] => {
   if (offset === undefined) return [];
   let best: EmittedPosition | undefined;
   for (const position of positions) {
@@ -342,7 +342,7 @@ const textOf = (node: DomElement): string =>
 interface Finding {
   readonly key: string;
   readonly diagnostic: EmailDiagnostic;
-  readonly occurrences: (readonly JsxSourceLocation[])[];
+  readonly occurrences: (readonly SourceLocation[])[];
 }
 
 const MODE_LABEL: Readonly<Record<Mode, string>> = { light: "Light mode", dark: "Dark mode" };

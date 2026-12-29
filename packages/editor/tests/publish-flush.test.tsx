@@ -27,9 +27,9 @@ const INITIAL: EditableEditorDocument = {
   name: "Welcome",
   rev: "rev_1",
   origin: {
-    kind: "tsx",
-    file: "src/Welcome.tsx",
-    authoredSource: "export default () => <Email />",
+    kind: "html",
+    file: "templates/welcome/email.html",
+    authoredSource: "<p>Welcome</p>",
   },
   access: { kind: "editable" },
   variables: [],
@@ -113,7 +113,7 @@ describe("flushSaves — publish waits for pending saves", () => {
     await waitFor(() => expect(api().doc).not.toBeNull());
 
     // Queue a persist; the drain calls host.save and blocks on the gate.
-    act(() => api().replaceAuthoredSource("export default () => <Email><Text>New</Text></Email>"));
+    act(() => api().replaceAuthoredSource("<p>New</p>"));
 
     let flushed = false;
     let revision = "";

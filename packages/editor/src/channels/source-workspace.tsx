@@ -85,12 +85,11 @@ function SourcePanel({
 }
 
 const SOURCE_LABELS = {
-  tsx: "Authored TSX",
   html: "Authored HTML",
   markdown: "Authored Markdown",
 } as const;
 
-/** The canonical authored entry: TSX or HTML, a text message, or a Markdown issue and its frontmatter. */
+/** The canonical authored entry: HTML, a text message, or a Markdown issue and its frontmatter. */
 export function SourceWorkspace() {
   const doc = useEditorStore((state) => state.doc);
   const sourceEditable = useEditorStore((state) => state.sourceEditable);

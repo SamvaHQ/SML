@@ -1,52 +1,63 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import { checkTemplate } from "../src/compiler";
+import {
+  applySourceReplacements,
+  elementValues,
+  fieldValues,
+  inspectMarkdownNode,
+  literalReplacement,
+  previewEmail,
+  valueReplacement,
+} from "../src/edit";
 import { compileIssue } from "../src/issue";
 import { render } from "../src/render";
 import { compileTemplate } from "../src/sml/compile";
-import {
-  applySourceReplacements,
-  inspectMarkdownNode,
-  literalReplacement,
-} from "../src/source-edit";
 
 const issue = (body: string, slug = "october") =>
   `---\ntitle: October news\nslug: ${slug}\ntopic: product\npreheader: This month\n---\n${body}\n`;
-const layout = (body = "<IssueContent />") => `
-import { defineTemplate } from "@samva/markup";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { Button, Email, Section, IssueContent, IssueContent as Content, IssueTitle, IssueTitle as Title, IssueDate, IssueDate as Date } from "@samva/markup/email";
-export default defineTemplate({
-  id: "newsletter-layout",
-  schema: jsonSchema({ type: "object", properties: { show: { type: "boolean" }, items: { type: "array", items: { type: "string" } } }, required: ["show", "items"] }),
-  fixtures: { default: { show: true, items: ["one"] } },
-  email: { subject: () => "Layout subject", body: (input) => <Email><Section className="issue">${body}</Section><p className="after">After</p></Email> }
-});`;
+const CONTENT = "<issue-content></issue-content>";
+const TITLE = "<issue-title></issue-title>";
+const DATE = "<issue-date></issue-date>";
+const layout = (body = CONTENT) =>
+  `<!doctype html>
+<html lang="en">
+  <body>
+    <div class="issue">${body}</div>
+    <p class="after">After</p>
+  </body>
+</html>
+`;
+const DATED = issue("Hello").replace("preheader:", "date: 2026-10-28\npreheader:");
 
-const compile = (body: string, shell = layout()) =>
+const compile = (body: string, shell = layout(), files: Readonly<Record<string, string>> = {}) =>
   compileIssue({
     entry: "issues/october.md",
-    files: { "issues/october.md": issue(body), "layout.tsx": shell },
+    files: { "issues/october.md": issue(body), "layout.html": shell, ...files },
     assetBase: "",
     tailwind: { css: ".issue p { color: #123456; } .after { color: #654321; }" },
   });
+const errors = (result: { readonly diagnostics: readonly { readonly severity: string }[] }) =>
+  result.diagnostics.filter((item) => item.severity === "error");
 
 describe("issue layout compilation", () => {
   it("inserts semantic nodes before styling and retains both source files", async () => {
     const result = await compile(
       '# Hello\n\nMarkdown prose\n\n<Button href="https://example.com" className="text-red-500">Read more</Button>',
     );
-    expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+    expect(errors(result)).toEqual([]);
     const template = result.template!;
     expect(template.template).toBe("october");
-    expect(template.sources).toEqual(["layout.tsx", "issues/october.md"]);
-    const email = render(template, result.fixtures.default, { target: "email" });
+    expect(template.sources).toEqual(["layout.html", "issues/october.md"]);
+    expect(result.fixtures).toEqual({ standard: {} });
+    const email = render(template, {}, { target: "email" });
     expect(email.subject).toBe("October news");
     expect(email.preheader).toBe("This month");
     expect(email.html).toContain("color:#123456");
     expect(email.html).toContain("color:#654321");
     expect(email.html).toContain("Read more");
-    expect(email.html).not.toContain("IssueContent");
-    const web = render(template, result.fixtures.default, { target: "web" });
+    expect(email.html).not.toContain("issue-content");
+    const web = render(template, {}, { target: "web" });
     expect(web.html).toContain("<h1");
     expect(web.html).toContain("Hello</h1>");
     expect(web.headHints.styles).toContain("text-red-500");
@@ -58,211 +69,249 @@ describe("issue layout compilation", () => {
     );
   });
 
-  it("recognizes the imported slot identity through an alias", async () => {
-    expect((await compile("Hello", layout("<Content />"))).template).toBeDefined();
+  it("names the issue by its frontmatter, whatever the layout calls itself", async () => {
+    const shell = layout().replace(
+      '<html lang="en">',
+      '<html lang="en"><head><title>Layout</title><meta name="preheader" content="Layout preview" /></head>',
+    );
+    const result = await compile("Hello", shell);
+    expect(errors(result)).toEqual([]);
+    const email = render(result.template!, {}, { target: "email" });
+    expect(email.subject).toBe("October news");
+    expect(email.preheader).toBe("This month");
   });
 
   it("inlines escaped title and date text in email and web before styling", async () => {
-    const source = issue("Hello")
-      .replace("October news", "News <&> 🦊")
-      .replace("preheader:", "date: 2026-10-28\npreheader:");
     const result = await compileIssue({
       entry: "issues/october.md",
       files: {
-        "issues/october.md": source,
-        "layout.tsx": layout("<h1><Title /></h1><p><Date /></p><IssueContent />"),
+        "issues/october.md": DATED.replace("October news", "News <&> {{ name }} 🦊"),
+        "layout.html": layout(`<h1>${TITLE}</h1><p>${DATE}</p>${CONTENT}`),
       },
       assetBase: "",
       tailwind: { css: "h1 { color: #123456; }" },
     });
-    expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+    expect(errors(result)).toEqual([]);
     expect(result.frontmatter?.date).toBe("2026-10-28");
-    expect(result.template!.email!.subject).toBe("News <&> 🦊");
+    expect(result.template!.email!.subject).toBe("News <&> {{ name }} 🦊");
     for (const target of ["email", "web"] as const) {
-      const rendered = render(result.template!, result.fixtures.default, {
-        target,
-        locale: "fr-FR",
-        timeZone: "America/Los_Angeles",
-      });
-      expect(rendered.html).toContain("News &lt;&amp;&gt; 🦊</h1>");
+      const rendered = render(
+        result.template!,
+        {},
+        { target, locale: "fr-FR", timeZone: "America/Los_Angeles" },
+      );
+      expect(rendered.html).toContain("News &lt;&amp;&gt; {{ name }} 🦊</h1>");
       expect(rendered.html).toContain("Oct 28, 2026</p>");
-      expect(rendered.html).not.toContain("sml-issue-");
-      expect(rendered.html).not.toContain('format="date"');
+      expect(rendered.html).not.toContain("issue-");
     }
-    expect(render(result.template!, result.fixtures.default, { target: "email" }).html).toContain(
-      "color:#123456",
-    );
+    expect(render(result.template!, {}, { target: "email" }).html).toContain("color:#123456");
   });
 
   it("omits an absent date without omitting the title", async () => {
     const result = await compile(
       "Hello",
-      layout("<h1><IssueTitle /></h1><p>Before<IssueDate />After</p><IssueContent />"),
+      layout(`<h1>${TITLE}</h1><p>Before${DATE}After</p>${CONTENT}`),
     );
-    expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+    expect(errors(result)).toEqual([]);
     for (const target of ["email", "web"] as const) {
-      const rendered = render(result.template!, result.fixtures.default, { target });
+      const rendered = render(result.template!, {}, { target });
       expect(rendered.html).toContain("October news</h1>");
       expect(rendered.html).toContain("BeforeAfter</p>");
     }
   });
 
   it.each([
-    ["<IssueTitle />", "October news"],
-    ["<IssueDate />", "Oct 28, 2026"],
-  ])("checks a Button's %s child as static text", async (directive, label) => {
+    [TITLE, "October news"],
+    [DATE, "Oct 28, 2026"],
+  ])("draws a button around %s as static text", async (tag, label) => {
     const result = await compileIssue({
       entry: "issue.md",
       files: {
-        "issue.md": issue("Hello").replace("preheader:", "date: 2026-10-28\npreheader:"),
-        "layout.tsx": layout(
-          `<Button height={44} href="https://example.com">${directive}</Button><IssueContent />`,
+        "issue.md": DATED,
+        "layout.html": layout(
+          `<a href="https://example.com" style="display:inline-block;padding:12px 20px;background-color:#123456;color:#ffffff">${tag}</a>${CONTENT}`,
         ),
       },
       assetBase: "",
       tailwind: false,
     });
-    expect(
-      result.diagnostics.filter(
-        (item) => item.severity === "error" || item.code === "button-outlook-fallback",
-      ),
-    ).toEqual([]);
-    const email = render(result.template!, result.fixtures.default, { target: "email" });
-    expect(email.html).toContain("<!--[if mso]><v:roundrect");
-    expect(email.html).toContain(`>${label}</center></v:roundrect>`);
+    expect(errors(result)).toEqual([]);
+    const email = render(result.template!, {}, { target: "email" });
+    expect(email.html).toContain(`<span style="mso-text-raise:9pt">${label}</span>`);
   });
 
-  it.each([
-    '<Button href="https://example.com"><IssueTitle /></Button>',
-    '<Button height={44} href="https://example.com"><IssueDate /></Button>',
-  ])("retains genuine Outlook fallback warnings for %s", async (button) => {
-    const result = await compile("Hello", layout(`${button}<IssueContent />`));
-    expect(result.template).toBeDefined();
-    expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "button-outlook-fallback", severity: "warning" }),
-    );
-    expect(
-      render(result.template!, result.fixtures.default, { target: "email" }).html,
-    ).not.toContain("<v:roundrect");
-  });
-
-  it("uses literal fmt.date style and locale options at compile time", async () => {
+  it("writes the date by its literal format and locale at compile time", async () => {
     const result = await compileIssue({
       entry: "issue.md",
       files: {
         "issue.md": issue("Hello").replace("preheader:", "date: '2024-02-29'\npreheader:"),
-        "layout.tsx": layout('<p><IssueDate style="long" locale={"en-GB"} /></p><IssueContent />'),
+        "layout.html": layout(
+          `<p><issue-date format="long" locale="en-GB"></issue-date></p>${CONTENT}`,
+        ),
       },
       assetBase: "",
       tailwind: false,
     });
-    expect(result.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+    expect(errors(result)).toEqual([]);
     for (const target of ["email", "web"] as const)
-      expect(render(result.template!, result.fixtures.default, { target }).html).toContain(
-        "29 February 2024</p>",
-      );
+      expect(render(result.template!, {}, { target }).html).toContain("29 February 2024</p>");
   });
 
-  it.each(["IssueTitle", "IssueDate"])("refuses %s outside an issue layout", async (name) => {
+  it.each([CONTENT, TITLE, DATE])("refuses %s outside an issue layout", async (tag) => {
     const result = await compileTemplate({
-      files: { "layout.tsx": layout(`<${name} />`) },
-      entry: "layout.tsx",
+      files: {
+        "templates/news/email.html": layout(tag).replace(
+          '<html lang="en">',
+          '<html lang="en"><head><title>News</title></head>',
+        ),
+      },
+      entry: "templates/news/email.html",
       assetBase: "",
       tailwind: false,
     });
     expect(result.template).toBeUndefined();
-    expect(
-      result.diagnostics.some(
-        (item) => item.code === "issue-slot" && item.origins?.[0]?.fileName === "layout.tsx",
-      ),
-    ).toBe(true);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "issue-slot",
+        origins: [expect.objectContaining({ fileName: "templates/news/email.html" })],
+      }),
+    );
   });
 
   it.each([
-    '<IssueTitle className="extra" />',
-    '<IssueDate format="long" />',
-    '<IssueDate style="invalid" />',
-    '<IssueDate locale="invalid_locale" />',
-    "<IssueDate style={input.show} />",
-    "<IssueDate {...input} />",
-    '<IssueDate locale="en-US" locale="en-GB" />',
-    "<IssueTitle>extra</IssueTitle>",
-    "<IssueDate>extra</IssueDate>",
-    "{input.show && <IssueTitle />}",
-    "{input.show ? <IssueDate /> : null}",
-    "{input.items.map((item) => <p><IssueDate /></p>)}",
-  ])("refuses invalid metadata directive %s even without a date", async (directive) => {
-    const result = await compile("Hello", layout(`${directive}<IssueContent />`));
+    ['<issue-title class="extra"></issue-title>', "unknown-prop"],
+    ['<issue-date class="extra"></issue-date>', "unknown-prop"],
+    ['<issue-date data-bind-format="show"></issue-date>', "unknown-prop"],
+    ['<issue-date format="invalid"></issue-date>', "issue-slot"],
+    ['<issue-date locale="invalid_locale"></issue-date>', "issue-slot"],
+    ['<issue-date format="{{ show }}"></issue-date>', "issue-slot"],
+    ["<issue-title>extra</issue-title>", "invalid-slot"],
+    ["<issue-date>extra</issue-date>", "invalid-slot"],
+    [`<div data-if="show">${TITLE}</div>`, "issue-slot"],
+    [`<p data-if="show">${DATE}</p>`, "issue-slot"],
+    [`<p data-each="item in items">${DATE}</p>`, "issue-slot"],
+    ['<issue-title data-if="show"></issue-title>', "issue-slot"],
+  ])("refuses the metadata tag %s even without a date", async (tag, code) => {
+    const result = await compile("Hello", layout(`${tag}${CONTENT}`));
     expect(result.template).toBeUndefined();
-    expect(result.diagnostics.some((item) => item.code === "issue-slot")).toBe(true);
+    expect(result.diagnostics.map((item) => item.code)).toContain(code);
   });
 
-  it.each(["IssueTitle", "IssueDate"])(
-    "checks %s placement after partial expansion",
-    async (name) => {
-      const shell = layout(`<Wrap show={input.show}><${name} /></Wrap><IssueContent />`).replace(
-        "export default",
-        "const Wrap = ({ children, show }) => <p>{show && children}</p>;\nexport default",
+  it.each([CONTENT, TITLE, DATE])("needs the closing tag of %s", async (tag) => {
+    const name = /<([a-z-]+)/.exec(tag)![1]!;
+    for (const written of [`<${name}>`, `<${name} />`]) {
+      const result = await compile(
+        "Hello",
+        layout(`<p>${written}</p>${tag === CONTENT ? "" : CONTENT}`),
       );
-      const result = await compile("Hello", shell);
-      expect(result.template).toBeUndefined();
-      expect(result.diagnostics.some((item) => item.code === "issue-slot")).toBe(true);
-    },
-  );
+      expect(result.template, written).toBeUndefined();
+      expect(errors(result).length, written).toBeGreaterThan(0);
+    }
+  });
 
   it.each([
-    "<p>No slot</p>",
-    "<IssueContent /><IssueContent />",
-    '<IssueContent className="extra" />',
-    "<IssueContent>extra</IssueContent>",
-    "{input.show && <IssueContent />}",
-    "{input.show ? <IssueContent /> : null}",
-    "{input.items.map((item) => <Section><IssueContent /></Section>)}",
-  ])("refuses malformed or non-singleton slot %s", async (body) => {
+    ["<p>No slot</p>", "issue-slot"],
+    [`${CONTENT}${CONTENT}`, "issue-slot"],
+    ['<issue-content class="extra"></issue-content>', "unknown-prop"],
+    ["<issue-content>extra</issue-content>", "invalid-slot"],
+    [`<div data-if="show">${CONTENT}</div>`, "issue-slot"],
+    [`<div data-each="item in items">${CONTENT}</div>`, "issue-slot"],
+  ])("refuses malformed or non-singleton slot %s", async (body, code) => {
     const result = await compile("Hello", layout(body));
     expect(result.template).toBeUndefined();
-    expect(result.diagnostics.some((item) => item.code === "issue-slot")).toBe(true);
+    expect(result.diagnostics.map((item) => item.code)).toContain(code);
   });
 
   it.each([
-    ["({ children }) => <Section>Discarded</Section>", "<Wrap><IssueContent /></Wrap>"],
-    ["({ children }) => <Section>{children}{children}</Section>", "<Wrap><IssueContent /></Wrap>"],
+    ["<div>Discarded</div>", `<issue-wrap>${CONTENT}</issue-wrap>`],
+    ["<div><slot></slot><slot></slot></div>", `<issue-wrap>${CONTENT}</issue-wrap>`],
     [
-      "({ children, show }) => <Section>{show && children}</Section>",
-      "<Wrap show={input.show}><IssueContent /></Wrap>",
+      '<div data-if="props.show"><slot></slot></div>',
+      `<issue-wrap data-bind-show="show">${CONTENT}</issue-wrap>`,
     ],
     [
-      "({ content, items }) => <Section>{items.map((item) => <Section>{content}</Section>)}</Section>",
-      "<Wrap content={<IssueContent />} items={input.items} />",
+      '<div data-each="item in props.items"><slot></slot></div>',
+      `<issue-wrap data-bind-items="items">${CONTENT}</issue-wrap>`,
     ],
-  ])("validates slot count and control flow after partial expansion", async (partial, body) => {
-    const shell = layout(body).replace(
-      "export default",
-      `const Wrap = ${partial};\nexport default`,
-    );
-    const result = await compile("Hello", shell);
+  ])("counts and places the slot after %s is expanded", async (component, body) => {
+    const result = await compile("Hello", layout(body), {
+      "components/issue-wrap.html": component,
+    });
     expect(result.template).toBeUndefined();
-    expect(result.diagnostics.some((item) => item.code === "issue-slot")).toBe(true);
+    expect(errors(result).length).toBeGreaterThan(0);
   });
 
-  it("allows one unconditional slot forwarded through partial children", async () => {
-    const shell = layout("<Wrap><IssueContent /></Wrap>").replace(
-      "export default",
-      "const Wrap = ({ children }) => <Section>{children}</Section>;\nexport default",
-    );
-    const result = await compile("Hello", shell);
-    expect(result.template).toBeDefined();
+  it("takes the slot from a component's content and from a component itself", async () => {
+    for (const [component, body] of [
+      ["<div><slot></slot></div>", `<issue-wrap>${CONTENT}</issue-wrap>`],
+      [`<div><h1>${TITLE}</h1>${CONTENT}</div>`, "<issue-wrap></issue-wrap>"],
+    ] as const) {
+      const result = await compile("Hello", layout(body), {
+        "components/issue-wrap.html": component,
+      });
+      expect(errors(result)).toEqual([]);
+      expect(render(result.template!, {}, { target: "email" }).html).toContain("Hello");
+    }
   });
 
-  it("refuses an unresolved slot in an ordinary template", async () => {
-    const result = await compileTemplate({
-      files: { "layout.tsx": layout() },
-      entry: "layout.tsx",
+  it("reads the input of the examples beside the layout", async () => {
+    const shell = layout(`<p>Hi {{ reader.name }}</p>${CONTENT}`);
+    const result = await compile("Hello", shell, {
+      "examples/standard.json": '{ "reader": { "name": "Ada" } }',
+    });
+    expect(errors(result)).toEqual([]);
+    expect(Object.keys(result.fixtures)).toEqual(["standard"]);
+    expect(
+      render(result.template!, result.fixtures["standard"], { target: "email" }).html,
+    ).toContain("Hi Ada");
+  });
+
+  it("traces the title, the preview text and the prose to the issue", async () => {
+    const files = {
+      "issues/october.md": DATED.replace("October news", '"October: news"'),
+      "layout.html": layout(`<h1>${TITLE}</h1><p>${DATE}</p>${CONTENT}`),
+    };
+    const result = await compileIssue({
+      entry: "issues/october.md",
+      files,
       assetBase: "",
       tailwind: false,
     });
-    expect(result.template).toBeUndefined();
-    expect(result.diagnostics.some((item) => item.code === "issue-slot")).toBe(true);
+    expect(errors(result)).toEqual([]);
+    const trace = result.trace!;
+    const source = files["issues/october.md"];
+    for (const [field, written] of [
+      ["subject", '"October: news"'],
+      ["preheader", "This month"],
+    ] as const) {
+      const [value] = fieldValues(trace, field);
+      expect(value?.source.file).toBe("issues/october.md");
+      expect(source.slice(value!.source.start, value!.source.end)).toBe(written);
+      const edit = valueReplacement(source, value!, 'A "new" title: today')!;
+      const changed = applySourceReplacements(source, [edit], {
+        markdown: { file: "issues/october.md" },
+      });
+      expect(changed.ok).toBe(true);
+      const again = await compileIssue({
+        entry: "issues/october.md",
+        files: { ...files, "issues/october.md": changed.ok ? changed.source : "" },
+        assetBase: "",
+        tailwind: false,
+      });
+      expect(again.template?.email?.[field]).toBe('A "new" title: today');
+    }
+    const preview = previewEmail(result.template!, {}, { trace });
+    const heading = preview.selections.find((selection) => selection.tag === "h1")!;
+    expect(elementValues(trace, heading, files)).toMatchObject([
+      { field: "body", text: "October: news", source: { file: "issues/october.md" } },
+    ]);
+  });
+
+  it("checks a layout on its own with a sample issue in it", () => {
+    const check = (source: string) =>
+      checkTemplate({ "layout.html": source }, { entry: "layout.html" });
+    expect(check(layout(`<h1>${TITLE}</h1>${CONTENT}`))).toEqual([]);
+    expect(check(layout(`${CONTENT}${CONTENT}`)).map(({ code }) => code)).toEqual(["issue-slot"]);
   });
 
   it("reports a missing layout and missing issue source", async () => {
@@ -272,12 +321,36 @@ describe("issue layout compilation", () => {
       assetBase: "",
     });
     expect(result.template).toBeUndefined();
-    expect(result.diagnostics.some((item) => item.severity === "error")).toBe(true);
+    expect(result.diagnostics.map(({ code }) => code)).toEqual(["issue-layout"]);
     expect(
       (await compileIssue({ files: {}, entry: "issues/missing.md", assetBase: "" })).diagnostics[0]
         ?.code,
     ).toBe("markdown-syntax");
   });
+
+  it.each([undefined, "layout.tsx"])(
+    "says how to move a TSX layout, asked for %s",
+    async (path) => {
+      const result = await compileIssue({
+        files: {
+          "issues/october.md": issue("Hello"),
+          "layout.tsx":
+            'import { Email, IssueContent as Content } from "@samva/markup/email";\nexport default () => <Email><Content /></Email>;',
+        },
+        entry: "issues/october.md",
+        layout: path,
+        assetBase: "",
+      });
+      expect(result.template).toBeUndefined();
+      expect(result.diagnostics).toEqual([
+        expect.objectContaining({
+          code: "legacy-tsx-template",
+          severity: "error",
+          origins: [expect.objectContaining({ fileName: "layout.tsx" })],
+        }),
+      ]);
+    },
+  );
 });
 
 describe("Markdown source replacements", () => {

@@ -1,11 +1,8 @@
 # @samva/editor
 
-An embeddable template editor for Git-backed email template projects. The canonical value is
-a TSX entry, an HTML or SMS file, or a Markdown issue (including frontmatter), editable when the
-host grants source access.
-The host compiles the source to a compiled template
-and hands the editor one rendered fixture per channel, so the workspace shows the message a
-recipient receives.
+Embed Studio in a React application. The host compiles a message, renders an example and
+supplies its source and diagnostics. The editor displays the result and maps selections back
+to the HTML, SMS text or Markdown issue that the host allows the author to edit.
 
 ## Entry points
 
@@ -99,7 +96,7 @@ Keypad + and − work too. With focus in the editor frame, ⌘S (Ctrl+S off macO
 when the host provides that action; menus, dialogs and Base UI popups do not trigger it.
 Escape closes overlay panels in compact and narrow layouts.
 
-### Messages of an HTML project
+### Editing a message
 
 A document that carries `message` (a `MessageSource`: the compiler's trace, the files it read, and
 which messages read each) gets controls made for it:
@@ -191,8 +188,7 @@ waits while `previewBusy` reports an assistant turn, so the two never edit the e
 While an edit is on its way to the preview, the element's panel keeps its controls: the control
 that made it shows as pending, further edits to the same element are taken, and other elements
 and block edits wait without hiding their controls. A refused edit says why under the controls,
-with Undo. An element written in a partial is saved through `lifecycle` immediately, because
-other templates share it.
+with Undo. For a shared component, the project plan lists every affected message before the host writes the change.
 
 The status bar owns saving: "2 changes not in a version yet" with **Save version**, "Saving
 version…", "Saved as version 13" (the number the host's `versions` returns), or "Couldn't save:
@@ -203,7 +199,7 @@ confirm, back to the saved head through `lifecycle`, or to the version this sess
 "Saving…", "Saved", or "Couldn't save: …" with Retry.
 
 The Design tab and the properties beside the email speak the author's language. Layers list
-the blocks and elements the template wrote, by component name (`Section`, `Button`) or a plain
+the blocks and elements the template wrote, by component name or a plain
 word (`Heading`, `Text`, `Image`), and leave out the tables and cells the compiler renders them
 into; the compiler's authored marks decide which is which. The properties edit the selected
 element's text (data fields stay pills, named the way an author says them with the active
@@ -325,7 +321,7 @@ host's rendered HTML in a same-origin iframe. SMS and WhatsApp read their forms 
 authored source (`@samva/markup/edit`) and preview the host's render; a form change is an
 exact source replacement saved like any other edit. Expressions, conditionals and elements
 inside a body are locked segments, so a form edit cannot rewrite them, and an edit that would
-leave the static profile is refused with its reason. A `WhatsAppRender` can carry `message`, the
+invalidate the message is refused with its reason. A `WhatsAppRender` can carry `message`, the
 rendered template in every form Meta has, which the preview draws; without it the preview shows the
 text parts. A message with a part the form cannot hold, such as a carousel, is edited in Source.
 
@@ -392,32 +388,28 @@ The document is a union over two independent concerns:
 - `access`: editable or read-only, including the reason shown by the chrome.
 
 Every document carries `origin.authoredSource`, the complete source of `origin.file`, and that
-is the only file an `authoredSource` save writes. `origin.kind` is `"tsx"` for a TSX entry,
-`"html"` for one file of an HTML project (`email.html`, `whatsapp.html` or `sms.txt`, each the
-source of its own channel alone), or `"markdown"` for an email issue. A Markdown origin also
-identifies the host-owned TSX layout:
+is the only file an `authoredSource` save writes. `origin.kind` is `"html"` for a message entry
+(`email.html`, `whatsapp.html` or `sms.txt`) or `"markdown"` for a newsletter issue.
+A Markdown origin also identifies its host-owned layout.
 
 ```ts
 origin: {
   kind: "markdown",
   file: "issues/launch.md",
   authoredSource: "---\ntitle: Launch\nslug: launch\ntopic: product\n---\n\nHello",
-  layout: { file: "layout.tsx" },
+  layout: { file: "layout.html" },
 }
 ```
 
-Hosts must carry the `contractVersion` `@samva/editor/host` exports and handle every email origin kind. Source
-replacement, undo/redo, and prose span edits use the same revision-fenced writer for the open
-file. A Markdown host needs no `lifecycle` capability for prose edits; foreign Markdown spans in
-a TSX document still use `lifecycle.inspect` and `updateFile`, and so do the component files of an
-HTML document. An element an HTML component renders opens for editing where the open file uses the
-component, when that place has something to change. `components` on an email document and its
-changes holds the sources of the component files the message uses, by project-relative path. They
-say which props and content each call takes, so a visual edit is checked against them; without a
-component's file, an edit that depends on it is refused and left to Source. Fixture data is edited only for TSX, and a
-Markdown document has no structural, expression or class-name transforms. Layout spans in a Markdown document are
-read-only here. `render(entry, fixture, target)` receives the open issue path, and the host renders
-it against the declared layout.
+Use the `contractVersion` exported by `@samva/editor/host`. Handle both email origins. For
+a Markdown issue, the writer saves the prose and frontmatter to the open issue. Its layout
+stays read-only. `render(entry, fixture, target)` receives the open issue path and the host
+renders it against the declared layout.
+
+For HTML, include the source of each component in `components`, keyed by project-relative path.
+The editor uses those files to check the props and content at each call. It refuses an edit that
+depends on a missing component file. Use the host’s `project` capability for changes to shared
+files, example data and assets. Bind each change to the revision the author saw.
 
 Every document additionally carries what the
 host's compile produced at that revision: the fixture names the template

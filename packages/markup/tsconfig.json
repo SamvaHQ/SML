@@ -23,9 +23,10 @@
     "jsx": "react-jsx",
     "types": ["node"],
     "paths": {
-      "@samva/markup": ["./src/index.ts"],
+      // Tests build email nodes in JSX; the package itself has no JSX runtime for authors.
+      "@samva/markup/email/jsx-dev-runtime": ["./tests/support/jsx-dev-runtime.ts"],
       "@samva/markup/*": ["./src/*.ts"]
     }
   },
-  "include": ["src", "tests", "scripts", "samva-brand.d.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "scripts", "vitest.config.ts"]
 }

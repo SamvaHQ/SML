@@ -222,20 +222,6 @@ export const withBrandImport = (theme: EditorProjectTheme, brand: EditorBrand): 
 const brandSpecifier = (brand: EditorBrand): string =>
   brand.isDefault ? BRAND_SPECIFIER : `${BRAND_SPECIFIER}/${brand.slug}`;
 
-const BRAND_MODULE_SPECIFIER =
-  /(\b(?:from|import)\s*\(?\s*)(["'])samva:brand(?:\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)?\2/g;
-
-/**
- * A script's `samva:brand` module imports (components such as `BrandFooter`) pointed at `brand`,
- * so the project's TSX and its theme name one brand. The compiler refuses a project that imports
- * two.
- */
-export const withBrandModuleSpecifiers = (source: string, brand: EditorBrand): string =>
-  source.replace(
-    BRAND_MODULE_SPECIFIER,
-    (_match, head: string, quote: string) => `${head}${quote}${brandSpecifier(brand)}${quote}`,
-  );
-
 /** What the topbar brand chip shows. */
 export type BrandChipView =
   /** The theme or the brand list has not been read yet. */

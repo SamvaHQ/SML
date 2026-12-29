@@ -3,7 +3,7 @@ import type { EmailDiagnostic } from "../email/diagnostics";
 
 export interface IssueFrontmatter {
   readonly title: string;
-  /** Calendar date in YYYY-MM-DD form, formatted in UTC by IssueDate. */
+  /** Calendar date in YYYY-MM-DD form, formatted in UTC where the layout shows it. */
   readonly date?: string;
   readonly slug: string;
   readonly topic: string;
@@ -15,6 +15,14 @@ export interface IssueFrontmatter {
   };
   /** Number of leading top-level blocks visible before the subscription gate. */
   readonly gate?: { readonly leadIn: number };
+}
+
+/** The frontmatter an issue's layout and envelope show. */
+export type FrontmatterField = "title" | "date" | "preheader";
+
+export interface MarkdownSourceRange {
+  readonly start: number;
+  readonly end: number;
 }
 
 /** Value offsets are UTF-16, end-exclusive; quoted spans include both literal quotes. */
@@ -43,6 +51,8 @@ export interface ParseIssueResult {
   /** Empty whenever any diagnostic is an error. Brand components await host resolution. */
   readonly nodes: readonly CompiledNode[];
   readonly frontmatter: IssueFrontmatter | undefined;
+  /** Where the frontmatter writes the values it shows, quotes included. */
+  readonly frontmatterFields: Readonly<Partial<Record<FrontmatterField, MarkdownSourceRange>>>;
   readonly diagnostics: readonly EmailDiagnostic[];
   readonly sources: readonly string[];
   readonly sourceNodes: readonly MarkdownSourceNode[];

@@ -2,7 +2,7 @@ import {
   applySourceReplacements,
   inspectMarkdownNode,
   literalReplacement,
-  type JsxSourceLocation,
+  type SourceLocation,
   type SourceReplacement,
 } from "@samva/markup/edit";
 import { parseIssue } from "@samva/markup/markdown";
@@ -23,7 +23,7 @@ export type MarkdownEditResult =
 export const markdownEdit = (
   source: string,
   file: string,
-  origin: JsxSourceLocation,
+  origin: SourceLocation,
   change: MarkdownChange,
   options: { readonly tag?: string | undefined } = {},
 ): MarkdownEditResult => {

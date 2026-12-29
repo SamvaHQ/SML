@@ -2,96 +2,56 @@ import { readFile, readdir } from "node:fs/promises";
 
 import { describe, expect, it } from "@effect/vitest";
 
-import { compileTemplate } from "../src/compiler";
-import * as emailComponents from "../src/email";
-import { brandComponents } from "../src/email/brand";
+import type { CompiledTemplate } from "../src/compiled-template";
 import { render } from "../src/render-template";
 import manifest from "./fixtures/rendered-email-baseline/manifest.json";
-import starterFiles from "./fixtures/rendered-email-baseline/starter-project.json";
-import {
-  BASELINE_DIRECTORY,
-  BASELINE_HEAD,
-  BUILTIN_BASELINES,
-  starterProject,
-} from "./support/rendered-email-baseline";
 
-const projects = [
-  ...BUILTIN_BASELINES,
-  ...manifest.starterEntries.map((entry) => ({
-    name: `starter-${entry.slice("templates/".length, -4)}`,
-    options: {
-      files: starterFiles,
-      entry,
-      assetBase: "https://assets.example.test/baseline",
-      tailwind: { css: starterFiles["theme.css"], cssPath: "theme.css" },
-    },
-  })),
-];
+const DIRECTORY = new URL("./fixtures/rendered-email-baseline/", import.meta.url);
 
-// These are full outputs captured before compiler/renderer changes. Keep the captures intact
-// and account for intentional output changes explicitly before comparing bytes.
+const golden = (name: string): Promise<string> =>
+  readFile(new URL(`${name}.golden`, DIRECTORY), "utf8");
+
+// Compiled templates of an earlier release, and the full output each one had. Published templates
+// are kept in this form, so the renderer owes them the same bytes; the captures are never rewritten
+// to make a change pass.
 describe("rendered email baseline", () => {
-  it("covers the built-in components and every starter entry and fixture", async () => {
-    expect(manifest.head).toBe(BASELINE_HEAD);
-    expect(manifest.components.toSorted()).toEqual(
-      [
-        ...Object.entries(emailComponents)
-          // Issue directives have no standalone rendered output.
-          .filter(
-            ([name, value]) =>
-              !["IssueContent", "IssueTitle", "IssueDate"].includes(name) &&
-              /^[A-Z]/.test(name) &&
-              typeof value === "function",
-          )
-          .map(([name]) => name),
-        ...Object.keys(brandComponents({ slug: "bare", css: "" })),
-      ].sort(),
-    );
-    expect(projects.map(({ name }) => name)).toEqual(manifest.projects.map(({ name }) => name));
-
-    const currentStarter = await starterProject();
-    expect(currentStarter).toEqual(starterFiles);
-    expect(
-      Object.entries(currentStarter)
-        .filter(
-          ([path, source]) =>
-            path.endsWith(".tsx") && /export\s+default\s+defineTemplate\s*\(/.test(source),
-        )
-        .map(([path]) => path),
-    ).toEqual(manifest.starterEntries);
-
-    const expectedFiles = ["README.md", "manifest.json", "starter-project.json"];
+  it("holds a capture of every project and nothing else", async () => {
+    const expectedFiles = ["README.md", "manifest.json"];
     for (const project of manifest.projects) {
-      for (const fixture of project.fixtures) {
+      expectedFiles.push(`${project.name}.compiled.golden`);
+      for (const fixture of project.fixtures)
         for (const field of [
           "subject",
           "html",
           "text",
           ...(fixture.preheader ? ["preheader"] : []),
-        ]) {
+        ])
           expectedFiles.push(`${project.name}.${fixture.name}.${field}.golden`);
-        }
-      }
     }
-    expect((await readdir(BASELINE_DIRECTORY)).sort()).toEqual(expectedFiles.sort());
+    expect((await readdir(DIRECTORY)).sort()).toEqual(expectedFiles.sort());
+  });
+
+  it("covers every built-in component", async () => {
+    const compiled = await Promise.all(
+      manifest.projects.map(({ name }) => golden(`${name}.compiled`)),
+    );
+    for (const component of manifest.components)
+      expect(
+        compiled.some((text) => text.includes(`"type":"component","name":"${component}"`)),
+        component,
+      ).toBe(true);
   });
 
   for (const baseline of manifest.projects) {
     describe(baseline.name, () => {
       for (const fixture of baseline.fixtures) {
         it(`preserves ${fixture.name} subject, preheader, HTML and text byte-for-byte`, async () => {
-          const project = projects.find(({ name }) => name === baseline.name);
-          expect(project).toBeDefined();
-          if (project === undefined) return;
-          const compiled = await compileTemplate(project.options);
-          expect(compiled.diagnostics.map(({ code, severity }) => ({ code, severity }))).toEqual(
-            baseline.diagnostics,
-          );
-          expect(Object.keys(compiled.fixtures)).toEqual(baseline.fixtures.map(({ name }) => name));
-          expect(compiled.template).toBeDefined();
-          if (compiled.template === undefined) return;
-
-          const rendered = render(compiled.template, compiled.fixtures[fixture.name], {
+          const { template, inputs } = JSON.parse(await golden(`${baseline.name}.compiled`)) as {
+            readonly template: CompiledTemplate;
+            readonly inputs: Readonly<Record<string, unknown>>;
+          };
+          expect(Object.keys(inputs)).toEqual(baseline.fixtures.map(({ name }) => name));
+          const rendered = render(template, inputs[fixture.name], {
             target: "email",
             locale: "en-US",
             timeZone: "UTC",
@@ -102,10 +62,7 @@ describe("rendered email baseline", () => {
               expect(rendered.preheader).toBeUndefined();
               continue;
             }
-            const expected = await readFile(
-              new URL(`${baseline.name}.${fixture.name}.${field}.golden`, BASELINE_DIRECTORY),
-              "utf8",
-            );
+            const expected = await golden(`${baseline.name}.${fixture.name}.${field}`);
             // The brand footer's underline utility gained an email shorthand fallback.
             const expectedOutput =
               field === "html"

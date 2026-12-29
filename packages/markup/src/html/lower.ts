@@ -7,12 +7,21 @@ import type {
   CompiledValue,
 } from "../compiled-template";
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
-import { DIAGNOSTIC_CODES } from "../diagnostic-codes";
+import { DIAGNOSTIC_CODES, type DiagnosticCode } from "../diagnostic-codes";
+import { buildLineMap, lineColumn } from "../diagnostic-model";
+import type { EmailBrand } from "../email/brand";
 import { reservedBrandAttributes, type BrandPlugin } from "../email/brand-plugin";
 import { emailElement, isUrlAttribute, type EmailElementSpec } from "../email/elements";
 import { checkAttribute } from "../email/html";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
-import type { SemanticIntrinsic } from "../ir/nodes";
+import { callFormatter, createFmt } from "../fmt";
+import {
+  isValueNode,
+  type SemanticComponent,
+  type SemanticIntrinsic,
+  type SemanticProp,
+} from "../ir/nodes";
+import type { FrontmatterField } from "../markdown/types";
 import { VIEW_VARIABLE } from "../prepare/ir";
 import {
   fieldNames,
@@ -27,6 +36,7 @@ import {
 import { didYouMean } from "../sml/suggest";
 import { METADATA_TAGS, SHELL_TAGS } from "./document";
 import { locationOf, type HtmlFindings } from "./findings";
+import { isIssueTag, type IssueInput, type IssueTag } from "./issue";
 import {
   blankNode,
   elementsOf,
@@ -43,9 +53,9 @@ import { readInlineStyle } from "./style";
 import { EACH } from "./text";
 import type { TraceCondition, TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
 
-// Lowers an authored HTML tree to the semantic nodes the TSX front end produces. Components and
-// slots are expanded here, so nothing about them reaches the compiled template: what remains is
-// text, elements, conditions and loops over input paths.
+// Lowers an authored HTML tree to semantic nodes. Components and slots are expanded here, so
+// nothing about them reaches the compiled template: what remains is text, elements, conditions and
+// loops over input paths, and the brand components, which each target draws its own way.
 
 /** A JSON type, as a schema names it. */
 export type InputKind = "string" | "number" | "boolean" | "object" | "array";
@@ -146,6 +156,8 @@ export interface Scope {
   readonly proven: ReadonlySet<string>;
   /** The conditions around this place, innermost first, wherever each was written. */
   readonly conditions: readonly TraceCondition[];
+  /** A loop around this place repeats it. */
+  readonly repeated: boolean;
   /** Component files being expanded, to refuse a cycle. */
   readonly stack: readonly string[];
 }
@@ -158,6 +170,7 @@ export const entryScope = (document: HtmlDocument): Scope => ({
   slots: [],
   proven: new Set(),
   conditions: [],
+  repeated: false,
   stack: [],
 });
 
@@ -168,6 +181,10 @@ export interface LowerHtmlOptions {
   readonly componentTags: readonly string[];
   readonly findings: HtmlFindings;
   readonly brandPlugin: BrandPlugin;
+  /** The brand `<brand-logo>` and `<brand-footer>` show. */
+  readonly brand?: EmailBrand | undefined;
+  /** The issue this file is the layout of. */
+  readonly issue?: IssueInput | undefined;
   /** The served URL of a project asset, or `undefined` when the project has no such asset. */
   readonly assetUrl: (path: string) => string | undefined;
   /** The file that stands for an asset in the message's language, `mark.hi.png` for `mark.png`. */
@@ -181,6 +198,42 @@ export interface LowerHtmlOptions {
 }
 
 const MAX_DEPTH = 24;
+
+interface BrandAttribute {
+  readonly prop: string;
+  /** `text` may read the input. The others size and place the block, so they are fixed. */
+  readonly takes: "text" | "class" | "number" | readonly string[];
+}
+
+/** The tags that show the brand a build resolved. A component file of the same name replaces one. */
+export const BRAND_TAGS: Readonly<
+  Record<
+    string,
+    {
+      readonly name: "BrandLogo" | "BrandFooter";
+      readonly attributes: Readonly<Record<string, BrandAttribute>>;
+    }
+  >
+> = {
+  "brand-logo": {
+    name: "BrandLogo",
+    attributes: {
+      width: { prop: "width", takes: "number" },
+      alt: { prop: "alt", takes: "text" },
+      align: { prop: "align", takes: ["left", "center", "right"] },
+      class: { prop: "className", takes: "class" },
+    },
+  },
+  "brand-footer": {
+    name: "BrandFooter",
+    attributes: {
+      "unsubscribe-label": { prop: "unsubscribeLabel", takes: "text" },
+      class: { prop: "className", takes: "class" },
+    },
+  },
+};
+
+const DATE_FORMATS = ["short", "medium", "long", "full"] as const;
 const PRIVATE_USE = /[\uE000-\uE003]/;
 /** Attributes that place an element rather than belong to it. */
 export const STRUCTURAL: ReadonlySet<string> = new Set(["data-if", "data-each", "data-key"]);
@@ -306,6 +359,17 @@ const reading = (place: InputPlace): Pick<TraceValue, "input" | "view" | "comput
   };
 };
 
+const withoutCss = ({ css: _css, ...brand }: EmailBrand): Omit<EmailBrand, "css"> => {
+  void _css;
+  return brand;
+};
+
+/** A range of the Markdown file, as a trace states it. */
+const placeIn = (
+  { file, source }: IssueInput,
+  { start, end }: { readonly start: number; readonly end: number },
+): TraceSource => ({ file, start, end, ...lineColumn(buildLineMap(source), start) });
+
 export class HtmlLowerer {
   readonly reads: InputRead[] = [];
   readonly values: TraceValue[] = [];
@@ -326,6 +390,8 @@ export class HtmlLowerer {
       this.currentAction === undefined ? value : { ...value, action: this.currentAction },
     );
   }
+  /** Every place that shows the issue. */
+  readonly issueSites: TraceSource[] = [];
   /** Assets a relative URL named. */
   readonly assets = new Set<string>();
   private readonly nodes: TraceNode[] = [];
@@ -353,7 +419,7 @@ export class HtmlLowerer {
   error(
     scope: Scope,
     range: { readonly start: number; readonly end: number },
-    ...finding: readonly [code: Parameters<HtmlFindings["add"]>[1], message: string, fix: string]
+    ...finding: readonly [code: DiagnosticCode, message: string, fix: string]
   ): void {
     this.options.findings.add(scope.document.at(range), ...finding, { callers: scope.callers });
   }
@@ -774,7 +840,11 @@ export class HtmlLowerer {
       );
       return [];
     }
-    const inner: Scope = { ...scope, variables: new Map(scope.variables).set(name, row) };
+    const inner: Scope = {
+      ...scope,
+      variables: new Map(scope.variables).set(name, row),
+      repeated: true,
+    };
     const keyPath = key === undefined ? undefined : this.directivePath(inner, key);
     let rowKey: string | undefined;
     if (key !== undefined && keyPath !== undefined) {
@@ -961,11 +1031,7 @@ export class HtmlLowerer {
     bound: boolean,
     scope: Scope,
   ): boolean {
-    const refuse = (
-      code: Parameters<HtmlFindings["add"]>[1],
-      message: string,
-      fix: string,
-    ): true => {
+    const refuse = (code: DiagnosticCode, message: string, fix: string): true => {
       this.error(scope, attribute, code, message, fix);
       return true;
     };
@@ -1157,6 +1223,7 @@ export class HtmlLowerer {
           // The caller's names, under every condition the component shows its slot on.
           proven: scope.proven,
           conditions: scope.conditions,
+          repeated: scope.repeated,
           slots: [component.invocation, ...component.slot.scope.slots],
         });
   }
@@ -1176,8 +1243,11 @@ export class HtmlLowerer {
     }
     const document = this.options.components.get(tag);
     if (document === undefined) {
+      const brand = Object.hasOwn(BRAND_TAGS, tag) ? BRAND_TAGS[tag] : undefined;
+      if (brand !== undefined) return this.brandComponent(element, brand, scope);
+      if (isIssueTag(tag)) return this.issueSlot(element, tag, scope);
       if (this.options.lenient === true) return this.content(element.children, scope);
-      const near = didYouMean(tag, this.options.componentTags);
+      const near = didYouMean(tag, [...this.options.componentTags, ...Object.keys(BRAND_TAGS)]);
       this.error(
         scope,
         opening,
@@ -1244,8 +1314,284 @@ export class HtmlLowerer {
       slots: [],
       proven: scope.proven,
       conditions: scope.conditions,
+      repeated: scope.repeated,
       stack: [...scope.stack, path],
     });
+  }
+
+  /** Refuse content where a tag has no place to show it. */
+  private emptyTag(element: HtmlElement, scope: Scope): void {
+    if (!element.children.every(blankNode))
+      this.error(
+        scope,
+        element,
+        "invalid-slot",
+        `<${element.tag}> shows no content of its own, so what is written here would disappear.`,
+        `Write <${element.tag}></${element.tag}>, and move the content beside it.`,
+      );
+  }
+
+  private unknownAttribute(
+    element: HtmlElement,
+    attribute: HtmlAttribute,
+    known: readonly string[],
+    scope: Scope,
+  ): void {
+    const near = didYouMean(attribute.name, known);
+    this.error(
+      scope,
+      attribute,
+      "unknown-prop",
+      `<${element.tag}> does not take \`${attribute.name}\`${known.length === 0 ? "; it takes no attributes" : ` (it takes ${known.map((name) => `\`${name}\``).join(", ")})`}.`,
+      near === undefined ? "Remove it." : `Did you mean \`${near}\`?`,
+    );
+  }
+
+  // ── The brand ─────────────────────────────────────────────────────────────
+
+  private brandComponent(
+    element: HtmlElement,
+    { name, attributes }: (typeof BRAND_TAGS)[string],
+    scope: Scope,
+  ): CompiledNode[] {
+    this.emptyTag(element, scope);
+    const props: Record<string, SemanticProp> = {};
+    for (const attribute of element.attributes) {
+      if (STRUCTURAL.has(attribute.name)) continue;
+      const bound = attribute.name.startsWith("data-bind-");
+      const written = bound ? attribute.name.slice("data-bind-".length) : attribute.name;
+      const spec = Object.hasOwn(attributes, written) ? attributes[written] : undefined;
+      if (spec === undefined) {
+        this.unknownAttribute(element, attribute, Object.keys(attributes), scope);
+        continue;
+      }
+      if (Object.hasOwn(props, spec.prop)) {
+        this.error(
+          scope,
+          attribute,
+          "duplicate-attribute",
+          `<${element.tag}> sets \`${written}\` both literally and from the input.`,
+          "Keep one of them.",
+        );
+        continue;
+      }
+      const value =
+        spec.takes === "text"
+          ? this.brandText(attribute, written, bound, scope)
+          : this.brandSetting(element, attribute, written, spec.takes, bound, scope);
+      if (value !== undefined) props[spec.prop] = value;
+    }
+    const { brand } = this.options;
+    if (brand === undefined) {
+      // A structural check has no brand to look for, and says nothing of the message without one.
+      if (this.options.lenient !== true)
+        this.error(
+          scope,
+          { start: element.start, end: element.openEnd },
+          "brand-unavailable",
+          `<${element.tag}> shows the brand, and this build has none.`,
+          `Create or select a brand, or write components/${element.tag}.html to show your own.`,
+        );
+      return [];
+    }
+    return [
+      {
+        type: "component",
+        name,
+        ...(Object.keys(props).length === 0 ? {} : { props }),
+        brand: withoutCss(brand),
+        src: this.stamp("element", scope.document.at(element), scope),
+      } satisfies SemanticComponent,
+    ];
+  }
+
+  private brandText(
+    attribute: HtmlAttribute,
+    name: string,
+    bound: boolean,
+    scope: Scope,
+  ): CompiledValue | undefined {
+    const use = { field: "body", attribute: name } as const;
+    if (!bound) return folded(this.value(scope, attribute.parts, use));
+    const path = this.directivePath(scope, attribute);
+    return path === undefined ? undefined : this.bound(scope, path, attribute, use);
+  }
+
+  private brandSetting(
+    element: HtmlElement,
+    attribute: HtmlAttribute,
+    name: string,
+    takes: Exclude<BrandAttribute["takes"], "text">,
+    bound: boolean,
+    scope: Scope,
+  ): string | number | undefined {
+    const written = bound ? undefined : literalOf(attribute)?.trim().replace(/\s+/g, " ");
+    if (written === undefined) {
+      this.error(
+        scope,
+        attribute,
+        takes === "class" ? "dynamic-class" : "invalid-attribute-value",
+        `\`${name}\` is fixed when the message is compiled, so it cannot read the input.`,
+        "Write it literally, and use data-if to choose between two elements.",
+      );
+      return undefined;
+    }
+    if (takes === "class") return written === "" ? undefined : written;
+    if (takes === "number") {
+      if (/^[1-9]\d{0,3}$/.test(written)) return Number(written);
+      this.error(
+        scope,
+        attribute,
+        "invalid-attribute-value",
+        `\`${name}\` of <${element.tag}> is a whole number of pixels, and \`${written}\` is not one.`,
+        `Write ${name}="120".`,
+      );
+      return undefined;
+    }
+    if (takes.includes(written)) return written;
+    this.error(
+      scope,
+      attribute,
+      "invalid-attribute-value",
+      `\`${name}\` of <${element.tag}> is ${takes.join(", ")}, and \`${written}\` is none of them.`,
+      `Write ${name}="${takes[0]!}".`,
+    );
+    return undefined;
+  }
+
+  // ── The issue ─────────────────────────────────────────────────────────────
+
+  private issueSlot(element: HtmlElement, tag: IssueTag, scope: Scope): CompiledNode[] {
+    const { issue } = this.options;
+    const opening = { start: element.start, end: element.openEnd };
+    const refuse = (
+      at: { readonly start: number; readonly end: number },
+      message: string,
+      fix: string,
+    ): CompiledNode[] => {
+      this.error(scope, at, "issue-slot", message, fix);
+      return [];
+    };
+    if (issue === undefined)
+      return refuse(
+        opening,
+        `<${tag}> places a Markdown issue, and this message is not the layout of one.`,
+        "Remove it, or move the file to the project's layout.html.",
+      );
+    this.emptyTag(element, scope);
+    const site = scope.document.at(element);
+    if (tag === "issue-content") this.issueSites.push(site);
+    if (scope.repeated || scope.conditions.length > 0)
+      return refuse(
+        opening,
+        `<${tag}> is inside a data-if or a data-each, and every reader gets the same issue once.`,
+        "Move it out of the condition or the loop.",
+      );
+    const known = tag === "issue-date" ? ["format", "locale"] : [];
+    const set = new Map<string, string>();
+    for (const attribute of element.attributes) {
+      const written = literalOf(attribute);
+      if (!known.includes(attribute.name)) {
+        this.unknownAttribute(element, attribute, known, scope);
+        continue;
+      }
+      if (written === undefined)
+        return refuse(
+          attribute,
+          `\`${attribute.name}\` of <${tag}> is fixed when the issue is compiled, so it cannot read the input.`,
+          `Write it literally, as in ${attribute.name}="${attribute.name === "format" ? "long" : "en-GB"}".`,
+        );
+      set.set(attribute.name, written.trim());
+    }
+    if (tag === "issue-content")
+      return issue.nodes.map((node) => this.issueNode(node, issue, element, scope));
+    const { title, date } = issue.frontmatter;
+    const placed = { field: "body", ...around(scope) } as const;
+    if (tag === "issue-title") {
+      const source = this.fieldSource("title", issue);
+      this.record({ ...placed, source: source ?? site, text: title, through: [site] });
+      return [title];
+    }
+    const format = set.get("format");
+    if (format !== undefined && !(DATE_FORMATS as readonly string[]).includes(format))
+      return refuse(
+        opening,
+        `\`${format}\` is not a date format.`,
+        `Write format="${DATE_FORMATS.join('", "')}", or leave it out for medium.`,
+      );
+    // oxlint-disable-next-line samva/no-try-catch-or-throw -- Intl refuses a malformed locale by throwing; it is reported where it is written.
+    try {
+      const shown = callFormatter(createFmt(), "date", [
+        date ?? "1970-01-01",
+        format,
+        set.get("locale"),
+      ]);
+      if (date === undefined) return [];
+      const source = this.fieldSource("date", issue);
+      this.record({
+        ...placed,
+        source: site,
+        ...(source === undefined ? {} : { computed: { source, from: [] } }),
+      });
+      return [shown];
+    } catch (error) {
+      // oxlint-disable-next-line samva/no-try-catch-or-throw -- Anything else is a defect of the formatter.
+      if (!(error instanceof RangeError)) throw error;
+      return refuse(
+        opening,
+        `\`${set.get("locale") ?? ""}\` is not a language tag.`,
+        'Write a tag such as locale="en-GB".',
+      );
+    }
+  }
+
+  /** Where the issue's frontmatter writes one of its fields. */
+  fieldSource(field: FrontmatterField, issue: IssueInput): TraceSource | undefined {
+    const range = issue.fields[field];
+    return range && placeIn(issue, range);
+  }
+
+  /** One node of the issue, placed where the layout shows it and traced to the Markdown. */
+  private issueNode(
+    node: CompiledNode,
+    issue: IssueInput,
+    slot: HtmlElement,
+    scope: Scope,
+  ): CompiledNode {
+    if (isValueNode(node) || !("type" in node)) return node;
+    const [line, column] = node.src ?? [1, 1];
+    const named = node.type === "component" ? node.name : node.tag;
+    const here = issue.sourceNodes.filter(({ src }) => src[0] === line && src[1] === column);
+    const written = here.find(({ tag }) => tag === named) ?? here[0];
+    const source: TraceSource =
+      written === undefined
+        ? { file: issue.file, start: 0, end: 0, line, column }
+        : placeIn(issue, written);
+    this.nodes.push({
+      kind: "element",
+      source,
+      callers: [],
+      slots: [scope.document.at(slot), ...scope.slots],
+    });
+    const src = [this.nodes.length - 1, 0] as const;
+    const children =
+      node.children === undefined
+        ? {}
+        : { children: node.children.map((child) => this.issueNode(child, issue, slot, scope)) };
+    if (node.type !== "component" || !(node.name === "BrandLogo" || node.name === "BrandFooter"))
+      return { ...node, ...children, src };
+    const { brand } = this.options;
+    if (brand === undefined) {
+      if (this.options.lenient !== true)
+        this.options.findings.add(
+          source,
+          "brand-unavailable",
+          `<${node.name}> shows the brand, and this build has none.`,
+          "Create or select a brand, or remove it from the issue.",
+        );
+      return "";
+    }
+    return { ...node, ...children, brand: withoutCss(brand), src };
   }
 
   private props(

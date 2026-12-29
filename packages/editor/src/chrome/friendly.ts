@@ -4,7 +4,7 @@ import { selectionComponentLabel, type EmailOutline } from "./email-outline";
 
 // The Design tab speaks the author's language: the blocks and components they wrote, by name,
 // rather than the tables, rows and cells the compiler renders them into. Provenance comes from
-// the compiler (`selection.authored`): exactly one rendered element per authored JSX element is
+// the compiler (`selection.authored`): exactly one rendered element per authored element is
 // marked authored, and everything else is scaffolding the author never wrote.
 
 /** What an intrinsic tag is called where an author would look for it. */
@@ -34,8 +34,8 @@ const TAG_NAMES: Readonly<Record<string, string>> = {
 };
 
 /**
- * The name an author knows an element by: the component they wrote (`Button`, `Section`), or a
- * plain word for an HTML element (`Heading`, `Text`, `Image`). The root is the Email.
+ * The name an author knows an element by: the Markdown component they wrote (`Button`, `Section`),
+ * or a plain word for an HTML element (`Heading`, `Text`, `Image`). The root is the Email.
  */
 export const friendlyName = (selection: EmailElementSelection, authoredSource: string): string => {
   if (selection.tag === "html") return "Email";

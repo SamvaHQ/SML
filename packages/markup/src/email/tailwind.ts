@@ -1,14 +1,9 @@
-import { parse } from "@babel/parser";
 import { parse as parseCss, type CssNode } from "css-tree";
 import { compile } from "tailwindcss";
 
-import { buildLineMap, lineColumn } from "../diagnostic-model";
-import { isObject } from "../internal/guards";
-import type { JsxSourceLocation } from "../source-locations";
 import { DEFAULT_THEME_CSS, foregroundDefaults } from "../theme-css";
 import { parseBrandSpecifier, type BrandPlugin } from "./brand-plugin";
 import { DARK_SCHEME_MEDIA, isDarkSchemeQuery } from "./dark-scheme";
-import type { EmailDiagnostic } from "./diagnostics";
 import { PRIMITIVE_CSS } from "./primitive-css";
 import {
   TAILWIND_PREFLIGHT_CSS,
@@ -23,9 +18,8 @@ import { projectDirectory, resolveFromDirectory } from "./theme-imports";
 // downloaded from the project's locked graph.
 //
 // The compiler needs the complete class set up front. A send-time render cannot
-// contribute candidates, so classes are discovered from authored source: string
-// literals in `class`/`className` position. A class assembled at run time cannot
-// be discovered, and that is a diagnostic rather than silently unstyled output.
+// contribute candidates, so every class is one a file states literally; one that
+// would read the input is a diagnostic rather than silently unstyled output.
 
 export { TAILWIND_VERSION };
 
@@ -250,124 +244,4 @@ export const compileTailwind = async (
       `Generated CSS limit exceeded: ${bytes} bytes, limit ${limits.cssBytes}. Reduce the utility classes this project uses, or its declared safelist.`,
     );
   return { css, version: TAILWIND_VERSION, candidates: all };
-};
-
-// ── Static class discovery ───────────────────────────────────────────────────
-
-interface AstNode {
-  readonly type: string;
-  readonly start: number;
-  readonly end: number;
-  readonly [key: string]: unknown;
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  isObject(value) && !Array.isArray(value);
-
-const isAstNode = (value: unknown): value is AstNode =>
-  isRecord(value) &&
-  typeof value.type === "string" &&
-  typeof value.start === "number" &&
-  typeof value.end === "number";
-
-const walk = (value: unknown, visit: (node: AstNode) => void): void => {
-  if (Array.isArray(value)) {
-    for (const item of value) walk(item, visit);
-    return;
-  }
-  if (!isRecord(value)) return;
-  if (isAstNode(value)) visit(value);
-  for (const [key, child] of Object.entries(value)) {
-    if (key === "loc" || key === "extra" || key === "comments" || key === "tokens") continue;
-    walk(child, visit);
-  }
-};
-
-const CLASS_KEYS = new Set(["class", "className"]);
-
-const nameOf = (node: unknown): string | undefined => {
-  if (!isAstNode(node)) return undefined;
-  if (node.type === "JSXIdentifier" || node.type === "Identifier")
-    return typeof node.name === "string" ? node.name : undefined;
-  if (node.type === "StringLiteral") return typeof node.value === "string" ? node.value : undefined;
-  return undefined;
-};
-
-export interface ClassDiscovery {
-  readonly candidates: readonly string[];
-  readonly diagnostics: readonly EmailDiagnostic[];
-}
-
-/**
- * Collect the class names one module states literally, and report the positions
- * where a class is assembled from values the compiler cannot see.
- */
-export const discoverClassCandidates = (source: string, fileName: string): ClassDiscovery => {
-  let parsed;
-  // oxlint-disable-next-line samva/no-try-catch-or-throw -- Babel throws on unparseable source; the module transform reports that separately.
-  try {
-    parsed = parse(source, { plugins: ["typescript", "jsx"], sourceType: "module" });
-  } catch {
-    return { candidates: [], diagnostics: [] };
-  }
-  const lineMap = buildLineMap(source);
-  const candidates = new Set<string>();
-  const diagnostics: EmailDiagnostic[] = [];
-  const at = (offset: number): JsxSourceLocation => {
-    const position = lineColumn(lineMap, offset);
-    return { fileName, lineNumber: position.line, columnNumber: position.column };
-  };
-
-  /** Returns true when every class in the expression is statically known. */
-  const readValue = (node: unknown): boolean => {
-    if (!isAstNode(node)) return false;
-    switch (node.type) {
-      case "StringLiteral": {
-        if (typeof node.value !== "string") return false;
-        for (const name of node.value.split(/\s+/)) if (name !== "") candidates.add(name);
-        return true;
-      }
-      case "TemplateLiteral": {
-        const quasis = Array.isArray(node.quasis) ? node.quasis : [];
-        for (const quasi of quasis) {
-          const cooked = isAstNode(quasi) && isRecord(quasi.value) ? quasi.value.cooked : undefined;
-          if (typeof cooked !== "string") continue;
-          for (const name of cooked.split(/\s+/)) if (name !== "") candidates.add(name);
-        }
-        return Array.isArray(node.expressions) && node.expressions.length === 0;
-      }
-      case "JSXExpressionContainer":
-        return readValue(node.expression);
-      case "ConditionalExpression":
-        // Both branches are reachable across renders, so both are candidates.
-        return [node.consequent, node.alternate].every((branch) => readValue(branch));
-      case "LogicalExpression":
-        return readValue(node.right);
-      case "BinaryExpression":
-        return node.operator === "+" && [node.left, node.right].every((side) => readValue(side));
-      case "ArrayExpression":
-        return Array.isArray(node.elements) && node.elements.every((element) => readValue(element));
-      default:
-        return false;
-    }
-  };
-
-  walk(parsed.program, (node) => {
-    const isJsxAttribute = node.type === "JSXAttribute";
-    const isObjectProperty = node.type === "ObjectProperty";
-    if (!isJsxAttribute && !isObjectProperty) return;
-    const key = nameOf(isJsxAttribute ? node.name : node.key);
-    if (key === undefined || !CLASS_KEYS.has(key)) return;
-    const value = isJsxAttribute ? node.value : node.value;
-    if (value === null || value === undefined) return;
-    if (readValue(value)) return;
-    diagnostics.push({
-      code: "tailwind-dynamic-class",
-      severity: "warning",
-      message: `This ${key} is assembled at run time, so the compiler cannot discover the classes it produces and they will have no styles. Write the classes literally, or declare them in the project's Tailwind safelist.`,
-      origins: [at(node.start)],
-    });
-  });
-
-  return { candidates: [...candidates].sort(), diagnostics };
 };

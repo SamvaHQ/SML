@@ -1,4 +1,4 @@
-import { isHtmlEntryPath, type Adaptation, type TemplateTrace } from "@samva/markup/compiler";
+import type { Adaptation, TemplateTrace } from "@samva/markup/compiler";
 import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 import markupPackage from "@samva/markup/package.json" with { type: "json" };
 import type {
@@ -42,13 +42,13 @@ export interface FixtureBuild {
 
 /** A template's IR, its input contract, and what each declared fixture rendered. */
 export interface TemplateBuild {
-  /** The id the definition declares. */
+  /** The id it is published under. */
   readonly template: string;
-  /** Where each part of an HTML template came from, and the revision of its files. */
+  /** Where each part of a template came from, and the revision of its files. */
   readonly trace?: TemplateTrace | undefined;
-  /** What email draws another way, or without, in an HTML template. */
+  /** What email draws another way, or without. */
   readonly adaptations?: readonly Adaptation[] | undefined;
-  /** What Meta reviews before an HTML WhatsApp template can be sent. */
+  /** What Meta reviews before a WhatsApp template can be sent. */
   readonly registration?: WhatsAppRegistration | undefined;
   readonly channels: readonly TemplateChannel[];
   readonly ok: boolean;
@@ -63,20 +63,19 @@ export interface TemplateBuild {
   readonly compatibility: readonly EmailDiagnostic[];
 }
 
-type EntryKind = "tsx" | "html" | "md";
+type EntryKind = "html" | "md";
 
-const kindOf = (path: string): EntryKind =>
-  path.endsWith(".md") ? "md" : isHtmlEntryPath(path) ? "html" : "tsx";
+const kindOf = (path: string): EntryKind => (path.endsWith(".md") ? "md" : "html");
 
-/** One template entry of the project. `template` is absent when the entry did not compile. */
+/** One template or issue of the project. `template` is absent when it did not compile. */
 export interface BuildFile {
   /** Project-relative path of the entry. */
   readonly id: string;
-  /** What the entry is written in; an HTML project's `sms.txt` is `html` too. */
+  /** What the entry is written in: a template, `sms.txt` included, or a Markdown issue. */
   readonly kind: EntryKind;
-  /** The id it is published under; unknown for a TSX entry that did not compile. */
+  /** The id it is published under; unknown for an issue that did not compile. */
   readonly templateId?: string | undefined;
-  /** The message an HTML entry is one channel of. */
+  /** The message a template is one channel of. */
   readonly family?: string | undefined;
   /** The language the entry's file names. */
   readonly locale?: string | undefined;
@@ -87,9 +86,9 @@ export interface BuildFile {
 
 export interface BuildTemplatesResult {
   readonly compilerVersion: string;
-  /** Template entries, sorted by path; helper modules have no entry here. */
+  /** Template and issue entries, sorted by path. */
   readonly files: readonly BuildFile[];
-  /** Findings about the project as a whole: the brand, a duplicate id. */
+  /** Findings about the project as a whole: the brand, a duplicate id, a TSX template. */
   readonly diagnostics: readonly EmailDiagnostic[];
   readonly ok: boolean;
 }

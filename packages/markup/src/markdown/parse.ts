@@ -18,7 +18,7 @@ import { readFrontmatter } from "./frontmatter";
 import type { MarkdownSourceNode, MarkdownSourceProperty, ParseIssueResult } from "./types";
 
 type JsxNode = Extract<Nodes, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>;
-type ComponentSpec = (typeof contract.components)[number];
+type ComponentSpec = (typeof contract.issue.components)[number];
 
 const componentName = (name: string): name is SemanticComponentName =>
   Object.hasOwn(COMPONENT_DEGRADATIONS, name);
@@ -35,12 +35,13 @@ export const parseIssue = (source: string, file: string): ParseIssueResult => {
   const report = (code: string, message: string, offset: number): void => {
     diagnostics.push({ code, message, severity: "error", origins: [location(offset)] });
   };
-  const { markdown, frontmatter } = readFrontmatter(source, (message, offset) =>
+  const { markdown, frontmatter, fields } = readFrontmatter(source, (message, offset) =>
     report("markdown-frontmatter", message, offset),
   );
   const result = (nodes: readonly CompiledNode[]): ParseIssueResult => ({
     nodes: diagnostics.some((item) => item.severity === "error") ? [] : nodes,
     frontmatter,
+    frontmatterFields: fields,
     diagnostics,
     sources: [file],
     sourceNodes,
@@ -245,7 +246,7 @@ export const parseIssue = (source: string, file: string): ParseIssueResult => {
       );
       return [];
     }
-    const spec = contract.components.find((candidate) => candidate.name === name);
+    const spec = contract.issue.components.find((candidate) => candidate.name === name);
     if (spec === undefined) {
       report("markdown-prop", `The generated prop contract is missing ${name}.`, start(node));
       return [];

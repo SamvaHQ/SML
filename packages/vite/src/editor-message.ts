@@ -19,7 +19,7 @@ import {
 import type { SenderWarning } from "./sender-impact";
 
 // What the local editor shows of one message: its renders with instance paths, the source behind
-// an HTML one, and an earlier build of it beside the current one.
+// it, and an earlier build of it beside the current one.
 
 /**
  * One render of one declared fixture. `html` carries `data-samva-instance` on every element,
@@ -50,7 +50,7 @@ export interface EditorPageRender {
   readonly selections: ReadonlyArray<EmailElementSelection>;
 }
 
-/** The files behind an HTML message, and who else reads each of them. */
+/** The files behind a message, and who else reads each of them. */
 export interface EditorMessageSource {
   readonly template: string;
   readonly trace: TemplateTrace;
@@ -180,7 +180,7 @@ export interface EditorComparison {
   readonly before: EditorEmailRender | EditorChannelRender | null;
   /** Null when either build cannot show the example: that says nothing about what changed. */
   readonly changes: readonly MessageChange[] | null;
-  /** What the current build asks of its sender that the earlier one did not, for an HTML message. */
+  /** What the current build asks of its sender that the earlier one did not. */
   readonly sender?: EditorSenderChanges | undefined;
 }
 

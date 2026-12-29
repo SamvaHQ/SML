@@ -2,8 +2,8 @@ import type { EmailDiagnostic } from "../../src/email/diagnostics";
 import { EmailCompileError } from "../../src/email/diagnostics";
 import type { EmailNode } from "../../src/email/jsx-runtime";
 import { compileEmail } from "../../src/email/render";
+import type { EmailContent } from "../../src/email/render";
 import { inputSchema, jsonSchema } from "../../src/input-schema";
-import type { EmailContent } from "../../src/template";
 import type { TemplateDefinition } from "../support/email-fixture";
 
 /**

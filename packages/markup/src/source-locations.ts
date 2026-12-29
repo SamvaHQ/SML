@@ -8,8 +8,8 @@ export interface JsxSource {
   readonly columnNumber?: number | undefined;
 }
 
-/** A complete, normalized source origin for a JSX element. */
-export interface JsxSourceLocation {
+/** Where an element is written. */
+export interface SourceLocation {
   readonly fileName: string;
   readonly lineNumber: number;
   readonly columnNumber: number;
@@ -21,7 +21,7 @@ export const JSX_SOURCE_LOCATION_PROP = "__samva_source_location" as const;
 /** Normalize the optional payload a JSX transform attaches. */
 export const completeJsxSourceLocation = (
   source: JsxSource | null | undefined,
-): JsxSourceLocation | undefined => {
+): SourceLocation | undefined => {
   if (
     source?.fileName === undefined ||
     source.lineNumber === undefined ||

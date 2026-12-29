@@ -33,7 +33,7 @@ const document: EditableEditorDocument = {
   id: "tmpl_brand",
   name: "Welcome",
   rev: "rev_1",
-  origin: { kind: "tsx", file: "emails/welcome.tsx", authoredSource: "export default null" },
+  origin: { kind: "html", file: "templates/welcome/email.html", authoredSource: "<p>Welcome</p>" },
   access: { kind: "editable" },
   variables: [],
   metadata: {},
@@ -248,33 +248,6 @@ describe("topbar brand chip", () => {
       content: `@import "./starter.css";\n@import "samva:brand/holiday";\n${OVERRIDES}`,
     });
     expect((await view.findByTestId("topbar.brand")).textContent).toBe("Holiday");
-  });
-
-  it("points the project's brand component imports at the chosen brand too", async () => {
-    stubWideShell();
-    const footer = `import { BrandFooter } from "samva:brand";\nexport const Footer = BrandFooter;\n`;
-    const project = arrangeProject(`@import "samva:brand";\n`, { "partials/footer.tsx": footer });
-    const view = render(
-      <EditorProvider
-        host={withVersions(project.host, async (revision) => ({ revision: `${revision}_saved` }))}
-      >
-        <EditorShell brand={brandSource(project.readTheme, [acme, holiday])} />
-      </EditorProvider>,
-    );
-
-    await openMenu(view, "topbar.brand");
-    await act(async () => {
-      fireEvent.click(view.getByTestId("topbar.brand-option.holiday"));
-    });
-
-    await waitFor(() =>
-      expect(project.files["partials/footer.tsx"]).toBe(
-        `import { BrandFooter } from "samva:brand/holiday";\nexport const Footer = BrandFooter;\n`,
-      ),
-    );
-    expect(project.files["theme.css"]).toBe(`@import "samva:brand/holiday";\n`);
-    expect(project.updateFile).toHaveBeenCalledTimes(2);
-    expect(project.updateFile.mock.calls[1]?.[0].baseRev).toBe("rev_2");
   });
 
   it("layers the default brand into the theme and saves a version from the menu", async () => {

@@ -12,7 +12,7 @@ import type {
 import { WHATSAPP_CATEGORIES } from "../channel-specs";
 import { buildLineMap } from "../diagnostic-model";
 import type { SourceElement, SourceProperty, SourceRange, SourceReplacement } from "../source-edit";
-import type { JsxSourceLocation } from "../source-locations";
+import type { SourceLocation } from "../source-locations";
 import { METADATA_TAGS, SHELL_TAGS } from "./document";
 import { STRUCTURAL } from "./lower";
 import {
@@ -32,7 +32,7 @@ import {
 // file, and write one change back over the characters it is about. Everything else in the file,
 // its entities, quotes and line endings included, stays as the author typed it.
 
-/** Whether an edit reads this file as HTML or plain text rather than as TSX. */
+/** Whether an edit reads this file as HTML or plain text. */
 export const isMarkupFile = (file: string | undefined): file is string =>
   file !== undefined && /\.(?:html|txt)$/.test(file);
 
@@ -224,7 +224,7 @@ const textProperties = (source: string, element: HtmlElement): readonly SourcePr
 export const inspectHtmlElement = (
   source: string,
   file: string,
-  origin: JsxSourceLocation,
+  origin: SourceLocation,
 ): SourceElement | null => {
   if (file !== origin.fileName) return null;
   const lineStart = buildLineMap(source)[origin.lineNumber - 1];
@@ -250,7 +250,6 @@ export const inspectHtmlElement = (
         contentEnd: node.contentEnd,
         tag: node.tag,
         attributeInsertion: node.start + 1 + node.tag.length,
-        hasSpread: false,
         properties: [
           ...node.attributes.flatMap((attribute) => attributeProperty(attribute) ?? []),
           ...textProperties(source, node),
@@ -329,15 +328,12 @@ const newlineOf = (source: string): string => (source.includes("\r\n") ? "\r\n" 
 export const readTextSms = (source: string): SmsChannelForm => {
   const { parts, end } = smsParts(source);
   return {
-    category: { kind: "absent" },
     segments: segmentsOf(source, parts, { start: 0, end }, (text) => text),
     variables: [...new Set(pathsOf(parts))].toSorted(),
   };
 };
 
 export const editTextSms = (source: string, edit: SmsEdit): ChannelEditResult => {
-  if (edit.kind === "category")
-    return refuse("An sms.txt holds the message only. The category is chosen when it is sent.");
   const segment = readTextSms(source).segments[edit.segment];
   if (segment?.kind !== "text") return refuse("That text no longer exists.");
   if (segment.text === edit.text) return { ok: true, edits: [] };
@@ -600,7 +596,6 @@ export const readHtmlWhatsApp = (source: string, file: string): WhatsAppChannelF
     language: attributeState(source, parts.root, "language"),
     category: attributeState(source, parts.root, "category"),
     header: header === undefined ? undefined : elementSegments(source, header, false),
-    headerType: { kind: "absent" },
     body: elementSegments(source, body, true),
     footer: footer === undefined ? undefined : elementSegments(source, footer, false),
     buttons: parts.buttons.map((button) => buttonRow(source, button)),
@@ -625,8 +620,6 @@ export const editHtmlWhatsApp = (
       )
         return refuse("Choose a WhatsApp category.");
       return setAttribute(source, parts.root, edit.name, edit.value);
-    case "headerType":
-      return refuse("An HTML WhatsApp header is text.");
     case "text": {
       const element = edit.part === "body" ? body : parts.find(`wa-${edit.part}`);
       if (element === undefined) {

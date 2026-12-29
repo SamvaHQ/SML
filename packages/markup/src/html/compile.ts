@@ -1,18 +1,21 @@
 import { assetUrl, isAssetPath, type AssetEntry } from "../email/assets";
+import { BRAND_COMPONENT_CLASSES } from "../email/brand";
 import { EmailCompileError } from "../email/diagnostics";
 import { imageSize, type ImageSize } from "../email/image-size";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
 import { resolveThemeImports } from "../email/theme-imports";
 import { transformProject } from "../email/transform";
-import type { CompileResult } from "../sml/lower-project";
-import { readHtmlEntry } from "./entry";
+import { refusedCompile, type CompileResult } from "../sml/compile-result";
+import { FIRST_EXAMPLE, readHtmlEntry } from "./entry";
 import { HtmlFindings, locationOf } from "./findings";
+import { issueClasses, showsBrand } from "./issue";
+import { BRAND_TAGS } from "./lower";
 import { lowerHtmlEntry, parseHtmlEntry, textOf, type HtmlCompileOptions } from "./lower-entry";
 import { elementsOf, literalOf, type HtmlDocument } from "./parse";
 import type { TemplateTrace } from "./trace";
 
-// Compiles one HTML or text entry of a project. Nothing is executed; the result is the same
-// compiled template a TSX entry produces, plus a trace of where each part came from.
+// Compiles one HTML or text entry of a project. Nothing is executed; the result is the compiled
+// template a send renders, plus a trace of where each part came from.
 
 const encoder = new TextEncoder();
 const bytesOf = (file: string | Uint8Array): Uint8Array =>
@@ -56,12 +59,7 @@ const classesOf = (documents: Iterable<HtmlDocument>): readonly string[] => [
 /** Compile one HTML or text entry of a project. */
 export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<CompileResult> => {
   const findings = new HtmlFindings();
-  const failed = (): CompileResult => ({
-    template: undefined,
-    fixtures: {},
-    assets: [],
-    diagnostics: findings.items,
-  });
+  const failed = (): CompileResult => refusedCompile(findings.items);
   const parsed = parseHtmlEntry(options.files, options.entry, findings, false);
   if (parsed === undefined) {
     findings.add(
@@ -72,7 +70,13 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     );
     return failed();
   }
-  const { files } = options;
+  const { files, issue } = options;
+  const documents = [parsed.document, ...parsed.components.values()];
+  const branded =
+    (issue !== undefined && showsBrand(issue.nodes)) ||
+    elementsOf(documents.flatMap(({ children }) => children)).some(
+      ({ tag }) => Object.hasOwn(BRAND_TAGS, tag) && !parsed.components.has(tag),
+    );
   const isEmail = parsed.metadata !== undefined;
   const tailwind = options.tailwind === false ? undefined : (options.tailwind ?? {});
   const themePath = tailwind?.cssPath ?? "theme.css";
@@ -103,7 +107,9 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
                   ...(theme === undefined ? {} : { css: theme, cssPath: themePath }),
                   safelist: [
                     ...(tailwind.safelist ?? []),
-                    ...classesOf([parsed.document, ...parsed.components.values()]),
+                    ...classesOf(documents),
+                    ...issueClasses(issue?.nodes ?? []),
+                    ...(branded ? BRAND_COMPONENT_CLASSES : []),
                   ],
                 },
         },
@@ -184,6 +190,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
   const covered = [
     ...new Set([
       options.entry,
+      ...(issue === undefined ? [] : [issue.file]),
       ...[...parsed.components.values()].map((component) => component.file),
       ...(parsed.metadata?.stylesheets ?? []),
       ...themeFiles,
@@ -199,7 +206,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     .toSorted();
   const trace: TemplateTrace = {
     revision: await revisionOf(options, covered),
-    template: options.id ?? readHtmlEntry(options.entry)?.id ?? "",
+    template: options.id ?? issue?.frontmatter.slug ?? readHtmlEntry(options.entry)?.id ?? "",
     channel: readHtmlEntry(options.entry)?.channel ?? "email",
     entry: options.entry,
     ...(locale === undefined || locale.locale === "" ? {} : { locale: locale.locale }),
@@ -209,9 +216,14 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     ...(preparation === undefined ? {} : { preparation }),
     ...(declared === undefined ? {} : { declared }),
   };
+  // A message that asks for nothing is shown as it is, with no example file to say so.
+  const fixtures =
+    examples.paths.size === 0 && lowerer.reads.length === 0 && contract.length === 0
+      ? { [FIRST_EXAMPLE]: {} }
+      : Object.fromEntries(examples.inputs);
   return {
     template,
-    fixtures: Object.fromEntries(examples.inputs),
+    fixtures,
     assets,
     diagnostics: findings.items,
     trace,

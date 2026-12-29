@@ -601,7 +601,7 @@ export interface EditorState {
   // ── document (derived fields computed IN transitions, never in effects/memos)
   readonly doc: EditorDocument | null;
   /**
-   * Authored TSX the editor holds that the host has not answered with a render
+   * Authored source the editor holds that the host has not answered with a render
    * yet. Non-null means what the canvas shows is behind the source rail.
    */
   readonly pendingAuthoredSource: string | null;
@@ -1447,7 +1447,7 @@ export const createEditorBundle = (
           set({ sourceEditError: "Design waits for the assistant to finish." });
           return;
         }
-        // An edit that would leave the static profile is refused where the author can read why.
+        // An edit that would stop the message compiling is refused where the author can read why.
         const result = applySourceReplacements(
           input.source,
           input.edits,

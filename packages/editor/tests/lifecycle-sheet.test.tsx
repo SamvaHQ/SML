@@ -29,7 +29,7 @@ const document: EditableEditorDocument = {
   id: "tmpl_test",
   name: "Welcome",
   rev: "rev_1",
-  origin: { kind: "tsx", file: "emails/welcome.tsx", authoredSource: "export default null" },
+  origin: { kind: "html", file: "templates/welcome/email.html", authoredSource: "<p>Welcome</p>" },
   access: { kind: "editable" },
   variables: [],
   metadata: {},
@@ -68,7 +68,7 @@ const state = (dirty = false) => ({
   dirty,
   files: [
     {
-      path: "emails/welcome.tsx",
+      path: "templates/welcome/email.html",
       status: dirty ? ("modified" as const) : ("clean" as const),
       content: "welcome source",
     },
@@ -254,7 +254,7 @@ describe("LifecycleSheet", () => {
   it("stages a historical commit and adopts the returned workspace revision", async () => {
     const inspect = vi.fn(() => Promise.resolve(state()));
     const restore = vi.fn(() =>
-      Promise.resolve({ rev: "rev_2", authoredSource: "export default function Initial() {}" }),
+      Promise.resolve({ rev: "rev_2", authoredSource: "<p>Initial</p>" }),
     );
     const view = mount({
       inspect,
@@ -279,7 +279,7 @@ describe("LifecycleSheet", () => {
     );
     const inspect = vi.fn(() => Promise.resolve(state()));
     const restore = vi.fn(() =>
-      Promise.resolve({ rev: "rev_3", authoredSource: "export default function Initial() {}" }),
+      Promise.resolve({ rev: "rev_3", authoredSource: "<p>Initial</p>" }),
     );
     const storeRef: EditorStoreRef = { current: null };
     const api = lifecycleApi({ inspect, restore });
@@ -293,9 +293,7 @@ describe("LifecycleSheet", () => {
     fireEvent.click(await view.findByTestId(`lifecycle-sheet.commit.${PARENT}`));
 
     act(() => {
-      storeRef.current
-        ?.getState()
-        .actions.replaceAuthoredSource("export default function Edited() {}");
+      storeRef.current?.getState().actions.replaceAuthoredSource("<p> Edited() {}");
     });
     // The edit is queued after inspection; the restore must fence it before calling the host.
     fireEvent.click(await view.findByTestId("lifecycle-sheet.restore"));
@@ -303,7 +301,7 @@ describe("LifecycleSheet", () => {
       expect(save).toHaveBeenCalledWith({
         kind: "authoredSource",
         baseRev: "rev_1",
-        authoredSource: "export default function Edited() {}",
+        authoredSource: "<p> Edited() {}",
       }),
     );
     expect(restore).not.toHaveBeenCalled();
@@ -338,23 +336,21 @@ describe("LifecycleSheet", () => {
     expect(storeRef.current?.getState().lifecycleBusy).toBe(true);
 
     act(() => {
-      storeRef.current
-        ?.getState()
-        .actions.replaceAuthoredSource("export default function Lost() {}");
+      storeRef.current?.getState().actions.replaceAuthoredSource("<p>Lost</p>");
     });
     expect(storeRef.current?.getState().doc?.origin).toMatchObject({
-      kind: "tsx",
-      authoredSource: "export default null",
+      kind: "html",
+      authoredSource: "<p>Welcome</p>",
     });
     expect(save).not.toHaveBeenCalled();
 
     await act(async () => {
-      releaseRestore?.({ rev: "rev_2", authoredSource: "export default function Initial() {}" });
+      releaseRestore?.({ rev: "rev_2", authoredSource: "<p>Initial</p>" });
     });
     await waitFor(() => expect(storeRef.current?.getState().lifecycleBusy).toBe(false));
     expect(storeRef.current?.getState().doc?.origin).toMatchObject({
-      kind: "tsx",
-      authoredSource: "export default function Initial() {}",
+      kind: "html",
+      authoredSource: "<p>Initial</p>",
     });
   });
 
@@ -409,7 +405,7 @@ describe("LifecycleSheet", () => {
     };
 
     it("adds a picked image beside the entry and selects it", async () => {
-      const putAsset = vi.fn(() => Promise.resolve(withAsset("emails/assets/logo.png")));
+      const putAsset = vi.fn(() => Promise.resolve(withAsset("templates/welcome/assets/logo.png")));
       const view = mount({ inspect: () => Promise.resolve(state(false)), putAsset });
       const add = await view.findByTestId("lifecycle-sheet.add-file");
       expect(add.textContent).toBe("Add file");
@@ -423,15 +419,17 @@ describe("LifecycleSheet", () => {
 
       await waitFor(() => expect(putAsset).toHaveBeenCalledOnce());
       expect(putAsset).toHaveBeenCalledWith({
-        path: "emails/assets/logo.png",
+        path: "templates/welcome/assets/logo.png",
         baseRev: "rev_1",
         bytes: new Uint8Array(PNG),
         replace: false,
       });
       expect((await view.findByTestId("lifecycle-sheet.notice")).textContent).toBe(
-        "Added emails/assets/logo.png. Save a version to keep this change.",
+        "Added templates/welcome/assets/logo.png. Save a version to keep this change.",
       );
-      expect(view.getByTestId("lifecycle-sheet.file.emails/assets/logo.png")).toBeTruthy();
+      expect(
+        view.getByTestId("lifecycle-sheet.file.templates/welcome/assets/logo.png"),
+      ).toBeTruthy();
       expect(view.getByTestId("lifecycle-sheet.replace-file")).toBeTruthy();
     });
 
@@ -447,37 +445,37 @@ describe("LifecycleSheet", () => {
     });
 
     it("asks before replacing a listed file with the same name", async () => {
-      const putAsset = vi.fn(() => Promise.resolve(withAsset("emails/assets/logo.png")));
+      const putAsset = vi.fn(() => Promise.resolve(withAsset("templates/welcome/assets/logo.png")));
       const view = mount({
-        inspect: () => Promise.resolve(withAsset("emails/assets/logo.png")),
+        inspect: () => Promise.resolve(withAsset("templates/welcome/assets/logo.png")),
         putAsset,
       });
       await pick(view, png("logo.png"));
 
       expect((await view.findByTestId("lifecycle-sheet.replace-prompt")).textContent).toContain(
-        "emails/assets/logo.png already exists.",
+        "templates/welcome/assets/logo.png already exists.",
       );
       expect(putAsset).not.toHaveBeenCalled();
       fireEvent.click(view.getByTestId("lifecycle-sheet.confirm-replace"));
 
       await waitFor(() =>
         expect(putAsset).toHaveBeenCalledWith(
-          expect.objectContaining({ path: "emails/assets/logo.png", replace: true }),
+          expect.objectContaining({ path: "templates/welcome/assets/logo.png", replace: true }),
         ),
       );
       expect((await view.findByTestId("lifecycle-sheet.notice")).textContent).toContain(
-        "Replaced emails/assets/logo.png.",
+        "Replaced templates/welcome/assets/logo.png.",
       );
     });
 
     it("offers to replace when the project already holds the path", async () => {
       const putAsset = vi.fn((input: { readonly replace: boolean }) =>
         input.replace
-          ? Promise.resolve(withAsset("emails/assets/logo.png"))
+          ? Promise.resolve(withAsset("templates/welcome/assets/logo.png"))
           : Promise.reject(
               Object.assign(new Error("exists"), {
                 _tag: "ProjectFileExists",
-                path: "emails/assets/logo.png",
+                path: "templates/welcome/assets/logo.png",
                 reason: "exists",
               }),
             ),
@@ -488,7 +486,7 @@ describe("LifecycleSheet", () => {
       fireEvent.click(await view.findByTestId("lifecycle-sheet.confirm-replace"));
       await waitFor(() => expect(putAsset).toHaveBeenCalledTimes(2));
       expect(putAsset).toHaveBeenLastCalledWith(
-        expect.objectContaining({ path: "emails/assets/logo.png", replace: true }),
+        expect.objectContaining({ path: "templates/welcome/assets/logo.png", replace: true }),
       );
       expect(view.queryByRole("alert")).toBeNull();
     });
@@ -519,7 +517,11 @@ describe("LifecycleSheet", () => {
     const project = {
       ...state(false),
       files: [
-        { path: "emails/welcome.tsx", status: "clean" as const, content: "welcome source" },
+        {
+          path: "templates/welcome/email.html",
+          status: "clean" as const,
+          content: "welcome source",
+        },
         { path: "theme.ts", status: "clean" as const, content: "theme source" },
       ],
     };
@@ -532,7 +534,7 @@ describe("LifecycleSheet", () => {
     const source = await view.findByTestId("lifecycle-sheet.file-source.theme.ts");
     fireEvent.change(source, { target: { value: "local draft" } });
 
-    fireEvent.click(await view.findByTestId("lifecycle-sheet.file.emails/welcome.tsx"));
+    fireEvent.click(await view.findByTestId("lifecycle-sheet.file.templates/welcome/email.html"));
     fireEvent.click(await view.findByTestId("lifecycle-sheet.file.theme.ts"));
     const restoredSource = (await view.findByTestId(
       "lifecycle-sheet.file-source.theme.ts",
@@ -576,12 +578,16 @@ describe("LifecycleSheet", () => {
     const conflicted = {
       ...state(true),
       files: [
-        { path: "emails/welcome.tsx", status: "conflicted" as const, content: "draft source" },
+        {
+          path: "templates/welcome/email.html",
+          status: "conflicted" as const,
+          content: "draft source",
+        },
         { path: "theme.ts", status: "clean" as const, content: "theme source" },
       ],
       conflicts: [
         {
-          path: "emails/welcome.tsx",
+          path: "templates/welcome/email.html",
           base: "base source",
           draft: "draft source",
           main: "main source",
@@ -596,19 +602,23 @@ describe("LifecycleSheet", () => {
     });
 
     expect(await view.findByTestId("lifecycle-sheet.file.theme.ts")).toBeTruthy();
-    const source = await view.findByTestId("lifecycle-sheet.conflict-source.emails/welcome.tsx");
+    const source = await view.findByTestId(
+      "lifecycle-sheet.conflict-source.templates/welcome/email.html",
+    );
     fireEvent.change(source, { target: { value: "merged source" } });
-    fireEvent.click(await view.findByTestId("lifecycle-sheet.resolve-edited.emails/welcome.tsx"));
+    fireEvent.click(
+      await view.findByTestId("lifecycle-sheet.resolve-edited.templates/welcome/email.html"),
+    );
 
     await waitFor(() =>
       expect(resolveConflict).toHaveBeenCalledWith({
-        path: "emails/welcome.tsx",
+        path: "templates/welcome/email.html",
         baseRev: "rev_1",
         resolution: { content: "merged source" },
       }),
     );
     expect((await view.findByTestId("lifecycle-sheet.notice")).textContent).toContain(
-      "Resolved emails/welcome.tsx",
+      "Resolved templates/welcome/email.html",
     );
   });
 
@@ -624,7 +634,7 @@ describe("LifecycleSheet", () => {
       ...state(true),
       conflicts: [
         {
-          path: "emails/welcome.tsx",
+          path: "templates/welcome/email.html",
           base: "base source",
           draft: "draft source",
           main: "main source",
@@ -647,9 +657,7 @@ describe("LifecycleSheet", () => {
 
     const keepDraft = await view.findByTestId("lifecycle-sheet.keep-draft");
     act(() => {
-      storeRef.current
-        ?.getState()
-        .actions.replaceAuthoredSource("export default function Edited() {}");
+      storeRef.current?.getState().actions.replaceAuthoredSource("<p> Edited() {}");
     });
     fireEvent.click(keepDraft);
 
@@ -660,7 +668,7 @@ describe("LifecycleSheet", () => {
     releaseSave?.({ rev: "rev_2" });
     await waitFor(() =>
       expect(resolveConflict).toHaveBeenCalledWith({
-        path: "emails/welcome.tsx",
+        path: "templates/welcome/email.html",
         baseRev: "rev_2",
         resolution: "draft",
       }),
@@ -672,7 +680,11 @@ describe("LifecycleSheet", () => {
     const project = {
       ...state(false),
       files: [
-        { path: "emails/welcome.tsx", status: "clean" as const, content: "welcome source" },
+        {
+          path: "templates/welcome/email.html",
+          status: "clean" as const,
+          content: "welcome source",
+        },
         { path: "theme.ts", status: "clean" as const, content: "theme source" },
       ],
     };
@@ -713,7 +725,11 @@ describe("LifecycleSheet", () => {
     const project = {
       ...state(false),
       files: [
-        { path: "emails/welcome.tsx", status: "clean" as const, content: "welcome source" },
+        {
+          path: "templates/welcome/email.html",
+          status: "clean" as const,
+          content: "welcome source",
+        },
         { path: "theme.ts", status: "clean" as const, content: "theme source" },
       ],
     };
@@ -761,7 +777,11 @@ describe("LifecycleSheet", () => {
     const project = {
       ...state(false),
       files: [
-        { path: "emails/welcome.tsx", status: "clean" as const, content: "welcome source" },
+        {
+          path: "templates/welcome/email.html",
+          status: "clean" as const,
+          content: "welcome source",
+        },
         { path: "theme.ts", status: "clean" as const, content: "theme source" },
       ],
     };
@@ -801,7 +821,11 @@ describe("LifecycleSheet", () => {
     const project = {
       ...state(false),
       files: [
-        { path: "emails/welcome.tsx", status: "clean" as const, content: "welcome source" },
+        {
+          path: "templates/welcome/email.html",
+          status: "clean" as const,
+          content: "welcome source",
+        },
         { path: "theme.ts", status: "clean" as const, content: "theme source" },
       ],
     };

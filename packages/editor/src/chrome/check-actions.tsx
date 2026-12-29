@@ -22,10 +22,10 @@ export function CheckActions({ check }: { readonly check: CheckItem }) {
   const requestDiagnosticAssistance = useEditorStore(
     (state) => state.actions.requestDiagnosticAssistance,
   );
-  // The link-target fix is a TSX transform; a Markdown document has no anchors to rewrite here.
+  // A Markdown document has no anchor of its own to rewrite.
   if (doc === null || !sourceEditable) return null;
   const edits =
-    doc.origin.kind === "tsx"
+    doc.origin.kind === "html"
       ? newWindowTargetFix(check, doc.origin.authoredSource, doc.origin.file)
       : [];
   if (edits.length === 0 && !assistantDocked) return null;

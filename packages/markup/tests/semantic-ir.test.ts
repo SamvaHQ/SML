@@ -1,20 +1,23 @@
 /* oxlint-disable samva/no-hand-rolled-object-guard, samva/no-unsafe-type-assertion -- Tests inspect internal discriminated IR and deliberately submit malformed artifacts. */
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "@effect/vitest";
 
 import type { CompiledNode, CompiledTemplate } from "../src/compiled-template";
-import { compileTemplate } from "../src/compiler";
 import { COMPONENT_DEGRADATIONS } from "../src/ir/degradations";
 import { isValueNode, type SemanticComponent } from "../src/ir/nodes";
 import { previewEmail } from "../src/preview";
 import { render, RenderError } from "../src/render";
-import {
-  PARITY_COMPILE_OPTIONS,
-  PARITY_DIGESTS,
-  PARITY_ENTRY,
-  PARITY_PROJECT,
-  parityDigests,
-} from "./support/email-parity";
-import { BUILTIN_BASELINES } from "./support/rendered-email-baseline";
+import manifest from "./fixtures/rendered-email-baseline/manifest.json";
+import { baselineTemplate, compiledTemplate } from "./support/compiled-template";
+
+// The parity receipt's output, as every host pins it.
+const PARITY_DIGESTS = {
+  subject: "57d08cb8284aa1a977674a5cbd235e563cfa08817ef31e71adf0b76301792a4d",
+  html: "f7244a3e89d123dd5842d327793e91852995da460b36e59b0b823239f17b9aa8",
+  text: "8a0304bd19b9a76cf28124a215ce36643fa3e964135adfe988a7e01e0d47a051",
+};
+const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 const descendants = (node: CompiledNode): CompiledNode[] => {
   if (isValueNode(node)) return [node];
@@ -26,34 +29,11 @@ const descendants = (node: CompiledNode): CompiledNode[] => {
 const component = (node: CompiledNode): node is SemanticComponent =>
   typeof node === "object" && node !== null && "type" in node && node.type === "component";
 
-const entry = `import { defineTemplate } from "@samva/markup";
-import { Email, Section, Link } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { Item } from "./item";
-export default defineTemplate({
-  id: "semantic", schema: jsonSchema({ type: "object", required: ["items", "show"], properties: {
-    items: { type: "array", items: { type: "object", required: ["label"], properties: { label: { type: "string" } } } },
-    show: { type: "boolean" },
-  } }),
-  fixtures: { basic: { items: [{ label: "One" }, { label: "Two" }], show: true } },
-  email: { subject: () => "Semantic", preheader: () => "Preview", body: (input) => (
-    <Email><Section style={{ padding: 12 }}>
-      {input.show && <p>Intro <span>inline</span></p>}
-      {input.items.map((item) => <Item label={item.label} />)}
-      <Link href="https://example.test">Read</Link>
-    </Section></Email>
-  ) },
-});`;
-const partial = `import { Section } from "@samva/markup/email";
-export const Item = ({ label }) => <Section><p><span>{label}</span></p></Section>;`;
-
 describe("semantic compiled document", () => {
-  it("keeps every built-in identity and authored props without email scaffolding", async () => {
+  it("keeps every built-in identity and authored props without email scaffolding", () => {
     const names = new Set<string>();
-    for (const baseline of BUILTIN_BASELINES) {
-      const compiled = await compileTemplate(baseline.options);
-      expect(compiled.template).toBeDefined();
-      const template = compiled.template!;
+    for (const project of manifest.projects) {
+      const { template } = baselineTemplate(project.name);
       expect(template.sml).toBe(2);
       const nodes = descendants(template.email!.body);
       for (const node of nodes) {
@@ -72,14 +52,8 @@ describe("semantic compiled document", () => {
     expect([...names].sort()).toEqual(Object.keys(COMPONENT_DEGRADATIONS).sort());
   });
 
-  it("preserves block/inline kinds, imported spans, conditionals and iteration instances", async () => {
-    const compiled = await compileTemplate({
-      files: { "entry.tsx": entry, "item.tsx": partial },
-      entry: "entry.tsx",
-      assetBase: "/assets",
-    });
-    expect(compiled.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
-    const template = compiled.template!;
+  it("preserves block/inline kinds, imported spans, conditionals and iteration instances", () => {
+    const { template, inputs } = compiledTemplate("semantic-document");
     const nodes = descendants(template.email!.body);
     expect(nodes).toContainEqual(expect.objectContaining({ type: "block", tag: "p" }));
     expect(nodes).toContainEqual(expect.objectContaining({ type: "inline", tag: "span" }));
@@ -92,7 +66,7 @@ describe("semantic compiled document", () => {
     const sections = nodes.filter(component).filter((node) => node.name === "Section");
     expect(sections[0]!.props).toEqual({ style: { object: { padding: 12 } } });
     expect(sections[1]!.src?.[2]).toBe(template.sources!.indexOf("item.tsx"));
-    const preview = previewEmail(template, compiled.fixtures.basic);
+    const preview = previewEmail(template, inputs.basic);
     const spans = preview.selections.filter(
       (selection) => selection.tag === "span" && selection.origins[0]?.fileName === "item.tsx",
     );
@@ -104,37 +78,16 @@ describe("semantic compiled document", () => {
     expect(preview.html).toContain("Two</span>");
   });
 
-  it("reports root cardinality when a semantic component expands to zero or several nodes", async () => {
-    const source = entry
-      .replace('import { Item } from "./item";', 'import { BrandLogo } from "samva:brand";')
-      .replace(/<Email>[\s\S]*<\/Email>/, "<BrandLogo />");
-    for (const assets of [
-      {},
-      { logoUrl: "https://example.test/light.png", logoDarkUrl: "https://example.test/dark.png" },
-    ]) {
-      const compiled = await compileTemplate({
-        files: { "entry.tsx": source },
-        entry: "entry.tsx",
-        assetBase: "/assets",
-        brand: { slug: "root", css: "", assets },
-      });
-      expect(compiled.template).toBeUndefined();
-      expect(compiled.diagnostics.map((item) => item.code)).toContain("multiple-roots");
-    }
-  });
-
-  it("keeps the immutable rendered output digests with a semantic artifact", async () => {
-    const compiled = await compileTemplate({
-      files: PARITY_PROJECT,
-      entry: PARITY_ENTRY,
-      ...PARITY_COMPILE_OPTIONS,
-    });
-    expect(compiled.diagnostics).toEqual([]);
-    const template = compiled.template!;
+  it("keeps the immutable rendered output digests with a semantic artifact", () => {
+    const { template, inputs } = baselineTemplate("parity");
     const before = JSON.stringify(template);
-    const input = Object.freeze({ ...(compiled.fixtures.basic as object) });
+    const input = Object.freeze({ ...(inputs.basic as object) });
     const first = render(template, input, { target: "email" });
-    expect(await parityDigests(first)).toEqual(PARITY_DIGESTS);
+    expect({
+      subject: sha256(first.subject),
+      html: sha256(first.html),
+      text: sha256(first.text),
+    }).toEqual(PARITY_DIGESTS);
     expect(render(template, input, { target: "email" })).toEqual(first);
     expect(JSON.stringify(template)).toBe(before);
     expect(render(JSON.parse(before), input, { target: "email" })).toEqual(first);

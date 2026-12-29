@@ -1,15 +1,14 @@
 {
   "name": "@samva/markup",
   "version": "0.24.1",
-  "description": "Type-safe authoring and compilation primitives for Samva templates",
+  "description": "Compiler and renderer for Samva message templates written in HTML and text",
   "keywords": [
     "email",
-    "jsx",
+    "html",
     "samva",
     "sml",
     "sms",
     "templates",
-    "tsx",
     "whatsapp"
   ],
   "homepage": "https://samva.dev",
@@ -25,7 +24,6 @@
   },
   "files": [
     "dist",
-    "samva-brand.d.ts",
     "generated",
     "skills",
     "package.json",
@@ -37,33 +35,9 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./email": {
-      "types": "./dist/email.d.ts",
-      "import": "./dist/email.js"
-    },
-    "./email/jsx-runtime": {
-      "types": "./dist/email/jsx-runtime.d.ts",
-      "import": "./dist/email/jsx-runtime.js"
-    },
-    "./email/jsx-dev-runtime": {
-      "types": "./dist/email/jsx-dev-runtime.d.ts",
-      "import": "./dist/email/jsx-dev-runtime.js"
-    },
     "./fmt": {
       "types": "./dist/fmt.d.ts",
       "import": "./dist/fmt.js"
-    },
-    "./sms": {
-      "types": "./dist/sms.d.ts",
-      "import": "./dist/sms.js"
-    },
-    "./whatsapp": {
-      "types": "./dist/whatsapp.d.ts",
-      "import": "./dist/whatsapp.js"
     },
     "./input-schema": {
       "types": "./dist/input-schema.d.ts",
@@ -92,9 +66,6 @@
     "./brand": {
       "types": "./dist/brand.d.ts",
       "import": "./dist/brand.js"
-    },
-    "./samva-brand": {
-      "types": "./samva-brand.d.ts"
     },
     "./contract.json": "./generated/contract.json",
     "./reference.md": "./generated/reference.md",

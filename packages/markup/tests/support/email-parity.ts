@@ -53,13 +53,13 @@ export const PARITY_COMPILE_OPTIONS = {
   brand: PARITY_BRAND,
 } as const;
 
-export const PARITY_ENTRY = "emails/receipt.tsx";
+export const PARITY_ENTRY = "templates/receipt/email.html";
 
 /**
- * One project exercising every construct the two hosts have to agree on:
- * imported CSS with a media-query override and a project font, a Tailwind
- * utility discovered from source, an imported asset, a component in another
- * module, and a conditional.
+ * One project exercising every construct the two hosts have to agree on: a linked stylesheet with
+ * a media-query override and a project font, a theme over a starter theme and a brand, Tailwind
+ * utilities, a component with a slot, the brand's logo and footer, a condition, a loop, a planned
+ * row of columns, a button, and the input the example implies.
  */
 export const PARITY_PROJECT: Readonly<Record<string, string>> = {
   "package.json": JSON.stringify({ name: "parity", private: true }),
@@ -69,52 +69,48 @@ export const PARITY_PROJECT: Readonly<Record<string, string>> = {
   "fonts/parity-sans.woff2": "wOF2 parity font bytes",
   "styles.css":
     "@font-face{font-family:'Parity Sans';src:url(./fonts/parity-sans.woff2) format('woff2');font-weight:400}.panel{padding:16px;background-color:#f6f6f6;font-family:'Parity Sans', Helvetica, sans-serif}@media (width>=40rem){.panel{padding:32px}}",
-  "emails/badge.tsx": `/** @jsxImportSource @samva/markup/email */
-export const Badge = ({ label }: { readonly label: string }) => (
-  <span className="text-red-500 font-bold">{label}</span>
-);
+  "components/total-badge.html": `<p>
+  {{ props.label }} <span class="font-bold text-red-500"><slot></slot></span>
+</p>
 `,
-  "emails/receipt.tsx": `/** @jsxImportSource @samva/markup/email */
-import "../styles.css";
-import { defineTemplate } from "@samva/markup";
-import { Email, Section, Button } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { BrandFooter, BrandLogo } from "samva:brand";
-import { Badge } from "./badge";
-
-export default defineTemplate({
-  id: "parity-receipt",
-  schema: jsonSchema<{ name: string; total: string }>({
-    type: "object",
-    additionalProperties: false,
-    required: ["name", "total"],
-    properties: { name: { type: "string" }, total: { type: "string" } },
+  "templates/receipt/examples/standard.json": JSON.stringify({
+    name: "Ada Lovelace",
+    total: "$42.00",
+    url: "https://example.com/order",
+    items: [
+      { id: "tea", name: "Tea & toast", price: "$12.00" },
+      { id: "cake", name: "Cake", price: "$30.00" },
+    ],
   }),
-  fixtures: { basic: { name: "Ada Lovelace", total: "$42.00" } },
-  email: {
-    subject: (input) => \`Receipt for \${input.name}\`,
-    preheader: () => "Your order is confirmed",
-    body: (input) => (
-      <Email title="Receipt" backgroundColor="#ffffff">
-        <Section style={{ padding: 24 }}>
-          <BrandLogo width={96} />
-          <h1 className="panel font-heading text-primary">Thanks, {input.name}</h1>
-          <p className="text-muted-foreground">Starter-themed copy</p>
-          <p className="text-accent">Project-themed copy</p>
-          <p>
-            Total <Badge label={input.total} />
-          </p>
-          {input.total === "$0.00" ? null : (
-            <Button href="https://example.com/order" width={200} height={44}>
-              View order
-            </Button>
-          )}
-        </Section>
-        <BrandFooter />
-      </Email>
-    ),
-  },
-});
+  [PARITY_ENTRY]: `<!doctype html>
+<html lang="en">
+  <head>
+    <title>Receipt for {{ name }}</title>
+    <meta name="preheader" content="Your order is confirmed" />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <div style="max-width: 600px; margin: 0 auto; padding: 24px">
+      <brand-logo width="96"></brand-logo>
+      <h1 class="panel font-heading text-primary">Thanks, {{ name }}</h1>
+      <p class="text-muted-foreground">Starter-themed copy</p>
+      <p class="text-accent">Project-themed copy</p>
+      <div data-each="item in items" data-key="item.id" style="display: flex; gap: 16px">
+        <p style="flex: 1">{{ item.name }}</p>
+        <p style="width: 96px; text-align: right">{{ item.price }}</p>
+      </div>
+      <total-badge label="Total">{{ total }}</total-badge>
+      <a
+        data-if="url"
+        data-bind-href="url"
+        class="bg-primary rounded"
+        style="display: inline-block; padding: 12px 24px; color: #ffffff"
+        >View order</a
+      >
+    </div>
+    <brand-footer></brand-footer>
+  </body>
+</html>
 `,
 };
 
@@ -124,17 +120,17 @@ export default defineTemplate({
  */
 export const PARITY_DIGESTS = {
   subject: "57d08cb8284aa1a977674a5cbd235e563cfa08817ef31e71adf0b76301792a4d",
-  html: "f7244a3e89d123dd5842d327793e91852995da460b36e59b0b823239f17b9aa8",
-  text: "8a0304bd19b9a76cf28124a215ce36643fa3e964135adfe988a7e01e0d47a051",
+  html: "b54db6339666ec1400b1c23a3eddb89c93a51ba1d81776b8e87ebd88ca9cd8db",
+  text: "be48ac3bda33b1d48e3f04d978eaa779df55b81ac578c2cd67d8331b2e3ed472",
 } as const;
 
 /**
- * SHA-256 of the compiler's whole output for this project: the IR and the asset manifest. Both
+ * SHA-256 of the compiler's whole output for this project: the compiled template and the asset manifest. Both
  * hosts compute it from the same call, so a compile that reaches one host and not the other fails
  * on one side.
  */
 export const PARITY_COMPILE_DIGEST =
-  "fab87449820da0926770b623563bb6d2a5dd0f5cbb04f3ea6c35a145367e0476";
+  "1ac8d360364046261d03a168991309661daf924aa6f246bd368f50caaf950e37";
 
 const hex = (buffer: ArrayBuffer): string =>
   Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");

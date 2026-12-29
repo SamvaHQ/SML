@@ -4,8 +4,13 @@ import { compileTemplate } from "@samva/markup/compiler";
 import { previewEmail } from "@samva/markup/edit";
 import { render, type RenderedPage, type Target } from "@samva/markup/render";
 
-import { compileProject, renderChannelFixture, renderEmailFixtures } from "../src/compile";
-import { emailTemplate, multiChannelTemplate, THEME } from "./support/project";
+import {
+  compileProject,
+  renderChannelFixture,
+  renderEmailFixtures,
+  type TemplateChannel,
+} from "../src/compile";
+import { emailMessage, multiChannelMessage, THEME } from "./support/project";
 
 describe("compiled package entries and fixture render target API", () => {
   it("imports the published compiler, brand, edit and render entries without initialization cycles", async () => {
@@ -14,8 +19,8 @@ describe("compiled package entries and fixture render target API", () => {
       unsubscribeLink: false,
     });
     const compiled = await compileTemplate({
-      files: { "entry.tsx": emailTemplate("published") },
-      entry: "entry.tsx",
+      files: emailMessage("templates/published"),
+      entry: "templates/published/email.html",
       assetBase: "https://assets.example.test",
     });
     expect(compiled.template).toBeDefined();
@@ -30,24 +35,30 @@ describe("compiled package entries and fixture render target API", () => {
   });
 
   it("keeps authored channel results while calling the new markup target option", async () => {
-    const files = { "templates/order.tsx": multiChannelTemplate("order"), "theme.css": THEME };
+    const files = { ...multiChannelMessage("templates/order"), "theme.css": THEME };
     const project = await compileProject({
       files,
-      entries: ["templates/order.tsx"],
+      entries: [
+        "templates/order/email.html",
+        "templates/order/sms.txt",
+        "templates/order/whatsapp.html",
+      ],
       assetBase: "https://assets.example.test",
       theme: { css: THEME, path: "theme.css" },
     });
     expect(project.failures).toEqual([]);
-    const entry = project.templates[0]!;
+    const of = (channel: TemplateChannel) =>
+      project.templates.find((compiled) => compiled.channels.includes(channel))!;
+    const entry = of("email");
     const email = renderEmailFixtures(entry);
     expect(email[0]!.diagnostics).toEqual([]);
     expect(email[0]!.rendered?.subject).toBe("Order for Ada");
-    expect(renderChannelFixture(entry, "sms", "first")).toEqual({
+    expect(renderChannelFixture(of("sms"), "sms", "first")).toEqual({
       ok: true,
       channel: "sms",
       text: "Hi Ada, your order shipped.",
     });
-    expect(renderChannelFixture(entry, "whatsapp", "first")).toMatchObject({
+    expect(renderChannelFixture(of("whatsapp"), "whatsapp", "first")).toMatchObject({
       ok: true,
       channel: "whatsapp",
       message: { body: "Hi Ada, your order shipped." },

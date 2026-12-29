@@ -1,15 +1,15 @@
 {
   "name": "@samva/editor",
   "version": "0.24.1",
-  "description": "Embeddable editor for Samva template projects written in TSX",
+  "description": "Embeddable editor for Samva message templates written in HTML and text",
   "keywords": [
     "editor",
     "email",
+    "html",
     "react",
     "samva",
     "sml",
-    "templates",
-    "tsx"
+    "templates"
   ],
   "homepage": "https://samva.dev",
   "bugs": {
@@ -71,7 +71,6 @@
     "test:browser:cross": "bun run build:dependencies && playwright test --config playwright.config.ts"
   },
   "dependencies": {
-    "@babel/parser": "^8.0.4",
     "@hugeicons/core-free-icons": "^4.3.5",
     "@hugeicons/react": "^1.1.10",
     "@samva/markup": "workspace:^",

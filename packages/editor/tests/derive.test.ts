@@ -7,7 +7,7 @@ import type {
   SmsDocumentChange,
 } from "@samva/editor/host";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
-import type { JsxSourceLocation } from "@samva/markup/edit";
+import type { SourceLocation } from "@samva/markup/edit";
 import type { EmailElementSelection } from "@samva/markup/edit";
 
 import { emailOutline } from "../src/chrome/email-outline";
@@ -25,8 +25,8 @@ import {
 } from "../src/state/derive";
 import { DOCUMENT_SELECTION, ENVELOPE_SELECTION, type CheckItem } from "../src/state/types";
 
-const at = (lineNumber: number, columnNumber: number): JsxSourceLocation => ({
-  fileName: "src/Welcome.tsx",
+const at = (lineNumber: number, columnNumber: number): SourceLocation => ({
+  fileName: "templates/welcome/email.html",
   lineNumber,
   columnNumber,
 });
@@ -84,9 +84,9 @@ const emailDocument = (overrides: Partial<EditableEmailDocument> = {}): Editable
   name: "Welcome",
   rev: "rev_1",
   origin: {
-    kind: "tsx",
-    file: "src/Welcome.tsx",
-    authoredSource: "export default () => <Email />",
+    kind: "html",
+    file: "templates/welcome/email.html",
+    authoredSource: "<p>Welcome</p>",
   },
   access: { kind: "editable" },
   variables: [],
@@ -106,7 +106,7 @@ const smsDocument = (text = "Hello", overrides: Partial<EditorDocument> = {}): E
     id: "tpl_2",
     name: "Code",
     rev: "rev_1",
-    origin: { kind: "tsx", file: "src/Code.tsx", authoredSource: "export default () => null" },
+    origin: { kind: "html", file: "templates/code/email.html", authoredSource: "<p>Code</p>" },
     access: { kind: "editable" },
     variables: [],
     metadata: {},
@@ -388,16 +388,16 @@ describe("withDocumentChange", () => {
   it("takes the authored entry when the editor holds no newer unsaved edit", () => {
     const next = withDocumentChange(
       emailDocument(),
-      emailChangeAt("rev_2", { authoredSource: "export default () => <Email v2 />" }),
+      emailChangeAt("rev_2", { authoredSource: "<p>Welcome, second</p>" }),
       null,
     );
-    expect(next.origin.authoredSource).toBe("export default () => <Email v2 />");
+    expect(next.origin.authoredSource).toBe("<p>Welcome, second</p>");
   });
 
   it("checks an edit against the components of the latest build", () => {
     const heading = { "components/shop-heading.html": "<h1>{{ props.copy }}</h1>" };
     const document = emailDocument({ components: heading });
-    expect(entryGuard(document)).toEqual({ entry: "src/Welcome.tsx", files: heading });
+    expect(entryGuard(document)).toEqual({ entry: "templates/welcome/email.html", files: heading });
     const slotted = { "components/shop-heading.html": "<h1><slot></slot></h1>" };
     const next = withDocumentChange(
       document,
@@ -410,13 +410,13 @@ describe("withDocumentChange", () => {
   });
 
   it("keeps a newer local edit rather than rewinding to the render's authored entry", () => {
-    const pending = "export default () => <Email v3 />";
+    const pending = "<p>Welcome, third</p>";
     const document = emailDocument({
-      origin: { kind: "tsx", file: "src/Welcome.tsx", authoredSource: pending },
+      origin: { kind: "html", file: "templates/welcome/email.html", authoredSource: pending },
     });
     const next = withDocumentChange(
       document,
-      emailChangeAt("rev_2", { authoredSource: "export default () => <Email v2 />" }),
+      emailChangeAt("rev_2", { authoredSource: "<p>Welcome, second</p>" }),
       pending,
     );
     expect(next.origin.authoredSource).toBe(pending);
@@ -426,7 +426,7 @@ describe("withDocumentChange", () => {
     const change: SmsDocumentChange = {
       rev: "rev_2",
       origin: "agent",
-      authoredSource: "export default () => 2",
+      authoredSource: "<p>2</p>",
       channel: "sms",
       preview: { status: "current" },
       fixtures: ["default", "vip"],
@@ -437,7 +437,7 @@ describe("withDocumentChange", () => {
     const next = withDocumentChange(smsDocument("Old"), change, null);
     expect(next.rev).toBe("rev_2");
     expect(next.channel).toBe("sms");
-    expect(next.origin.authoredSource).toBe("export default () => 2");
+    expect(next.origin.authoredSource).toBe("<p>2</p>");
     if (next.channel !== "sms") return;
     expect(next.render?.text).toBe("New");
     expect(next.fixture).toBe("vip");

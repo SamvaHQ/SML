@@ -2,7 +2,7 @@
 import { isObject } from "../internal/guards";
 import { BRAND_FOOTER_MARKER, UNSUBSCRIBE_LINK } from "../internal/unsubscribe-link";
 import { INSTANCE_PATH_ATTRIBUTE, type EmittedPosition } from "../preview";
-import type { JsxSourceLocation } from "../source-locations";
+import type { SourceLocation } from "../source-locations";
 import { reservedBrandAttributes, type BrandPlugin } from "./brand-plugin";
 import type { EmailDiagnostic } from "./diagnostics";
 import {
@@ -113,7 +113,7 @@ const report = (
   sink: Sink,
   code: string,
   message: string,
-  origins: readonly JsxSourceLocation[],
+  origins: readonly SourceLocation[],
   severity: EmailDiagnostic["severity"] = "error",
 ): void => {
   sink.diagnostics.push({ code, severity, message, origins });
@@ -122,7 +122,7 @@ const report = (
 const declarations = (
   sink: Sink,
   style: Readonly<Record<string, unknown>>,
-  origins: readonly JsxSourceLocation[],
+  origins: readonly SourceLocation[],
 ): string => {
   const parts: string[] = [];
   for (const [property, value] of Object.entries(style)) {
@@ -179,7 +179,7 @@ const attributeValue = (
   name: string,
   spec: EmailAttributeSpec,
   value: unknown,
-  origins: readonly JsxSourceLocation[],
+  origins: readonly SourceLocation[],
 ): string | undefined => {
   if (value === undefined || value === null || value === false) return undefined;
   if (value === true) return "";
@@ -243,7 +243,7 @@ const attributes = (
   tag: string,
   spec: EmailElementSpec,
   props: Readonly<Record<string, unknown>>,
-  origins: readonly JsxSourceLocation[],
+  origins: readonly SourceLocation[],
 ): string => {
   const emitted: string[] = [];
   const present = new Set<string>();
@@ -369,7 +369,7 @@ const checkContentModel = (
   tag: string,
   spec: EmailElementSpec,
   children: readonly EmailNode[],
-  origins: readonly JsxSourceLocation[],
+  origins: readonly SourceLocation[],
 ): void => {
   if (spec.content === "void") {
     if (contentChildren(children).length > 0)
@@ -552,7 +552,7 @@ export const serializeEmailHtml = (
 /** An authored style object as a declaration list, checked by the same rules as a serialized tree. */
 export const serializeStyle = (
   style: Readonly<Record<string, unknown>>,
-  origins: readonly JsxSourceLocation[],
+  origins: readonly SourceLocation[],
 ): { readonly css: string; readonly diagnostics: readonly EmailDiagnostic[] } => {
   const sink = serializationSink({});
   const css = declarations(sink, style, origins);
@@ -567,7 +567,7 @@ export const checkAttribute = (
   tag: string,
   name: string,
   value: unknown,
-  origins: readonly JsxSourceLocation[],
+  origins: readonly SourceLocation[],
 ): { readonly text: string | undefined; readonly diagnostics: readonly EmailDiagnostic[] } => {
   const sink = serializationSink({});
   const element = emailElement(tag);

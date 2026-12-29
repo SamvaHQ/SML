@@ -9,22 +9,13 @@ import { emailDifferences } from "../src/chrome/email-differences";
 // reports no degradation. The panel's row shape is covered by the synthetic Chart finding in
 // dual-preview.test.tsx; this pins what a real fixture shows: nothing differs.
 
-const LAYOUT = `import { defineTemplate } from "@samva/markup";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { Email, IssueContent } from "@samva/markup/email";
-export default defineTemplate({
-  id: "layout",
-  schema: jsonSchema({ type: "object", properties: {} }),
-  fixtures: { reader: {} },
-  email: { subject: () => "News", body: () => <Email><IssueContent /></Email> },
-});
-`;
+const LAYOUT = "<title>News</title>\n\n<issue-content></issue-content>\n";
 const ISSUE = "---\ntitle: News\nslug: news\ntopic: product\n---\n\n# Hello\n\nSome words.\n";
 
 describe("Email differences on a real fixture", () => {
   it("reports none when the compiler finds no degradation", async () => {
     const compiled = await compileIssue({
-      files: { "layout.tsx": LAYOUT, "issues/news.md": ISSUE },
+      files: { "layout.html": LAYOUT, "issues/news.md": ISSUE, "examples/reader.json": "{}" },
       entry: "issues/news.md",
       assetBase: "",
       tailwind: false,
@@ -32,7 +23,7 @@ describe("Email differences on a real fixture", () => {
     expect(compiled.template).toBeDefined();
     const template = compiled.template!;
     const diagnostics = checkCompatibility(template, compiled.fixtures);
-    const preview = previewEmail(template, compiled.fixtures.reader);
+    const preview = previewEmail(template, compiled.fixtures.reader, { trace: compiled.trace });
     const rows = emailDifferences(
       [{ id: "compatibility", severity: "info", label: "", detail: "", diagnostics }],
       preview.selections,

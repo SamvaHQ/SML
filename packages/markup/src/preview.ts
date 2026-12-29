@@ -7,7 +7,7 @@ import { mapSources } from "./ir/sources";
 import type { PrepareOrigins } from "./prepare/evaluate";
 import { VIEW_VARIABLE } from "./prepare/ir";
 import { preparedView, render, renderEmail } from "./render-template";
-import type { JsxSourceLocation } from "./source-locations";
+import type { SourceLocation } from "./source-locations";
 
 // A rendered email is what a visual editor points at, and source is what it edits. These are the
 // two ends of that mapping. The compiler records the source span of every node it lowers, the
@@ -26,7 +26,7 @@ export const INSTANCE_PATH_ATTRIBUTE = "data-samva-instance";
 export interface EmittedPosition {
   readonly start: number;
   readonly end: number;
-  readonly origins: ReadonlyArray<JsxSourceLocation>;
+  readonly origins: ReadonlyArray<SourceLocation>;
   /**
    * Dot-separated element indices from the document root, assigned in document order. It is the
    * identity of one rendered instance.
@@ -66,10 +66,10 @@ export interface EmailElementSelection {
   readonly instancePath: string;
   readonly tag: string;
   /**
-   * The authored JSX element. Empty when the compiler generated this element with no authoring
+   * The authored element. Empty when the compiler generated this element with no authoring
    * behind it, the hidden preheader block for instance.
    */
-  readonly origins: ReadonlyArray<JsxSourceLocation>;
+  readonly origins: ReadonlyArray<SourceLocation>;
   /**
    * False when a compiler primitive generated this element. `origins[0]` is then the authoring
    * element that asked for it rather than this element itself, so the wrapper selects the
@@ -108,11 +108,11 @@ export interface EmailPreview {
   readonly revision?: string;
 }
 
-const locationKey = (origin: JsxSourceLocation): string =>
+const locationKey = (origin: SourceLocation): string =>
   `${origin.fileName}:${origin.lineNumber}:${origin.columnNumber}`;
 
 const originKey = (selection: {
-  readonly origins: readonly JsxSourceLocation[];
+  readonly origins: readonly SourceLocation[];
   readonly tag: string;
 }): string => `${selection.tag}\u0000${selection.origins.map(locationKey).join("\u0000")}`;
 
@@ -163,14 +163,14 @@ interface Placed {
   readonly end: number;
   readonly tag: string;
   readonly src: string | undefined;
-  readonly origins: readonly JsxSourceLocation[];
+  readonly origins: readonly SourceLocation[];
   readonly node: number | undefined;
   readonly row: RowIdentity | undefined;
   path: string;
   parent: Placed | undefined;
 }
 
-const locationOf = (source: TraceSource): JsxSourceLocation => ({
+const locationOf = (source: TraceSource): SourceLocation => ({
   fileName: source.file,
   lineNumber: source.line,
   columnNumber: source.column,
@@ -307,7 +307,7 @@ const stampInstances = (
       const node = trace === undefined ? undefined : src?.[0];
       const traced = node === undefined ? undefined : trace?.nodes[node];
       const loops = traced?.loops ?? [];
-      const origins: readonly JsxSourceLocation[] =
+      const origins: readonly SourceLocation[] =
         traced !== undefined
           ? [traced.source, ...traced.callers].map(locationOf)
           : src === undefined
@@ -457,7 +457,7 @@ export const emailSelectionIndex = (
  */
 export const emailAuthoringTarget = (
   selection: EmailElementSelection,
-): JsxSourceLocation | undefined => selection.origins[0];
+): SourceLocation | undefined => selection.origins[0];
 
 /** Root-first ancestry of a selection, itself last. */
 export const emailSelectionAncestry = (
@@ -486,7 +486,7 @@ export const emailSelectionSiblings = (
 };
 
 /**
- * Every rendered instance of the same authored element. A partial edited at its definition changes
+ * Every rendered instance of the same authored element. A component edited at its definition changes
  * all of these, which is the scope a control has to name before it applies.
  */
 export const emailDefinitionInstances = (

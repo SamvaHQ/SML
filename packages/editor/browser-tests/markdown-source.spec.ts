@@ -39,7 +39,7 @@ test("Source edits the complete Markdown issue including frontmatter and saves b
   await expect(editor).toHaveAccessibleName("Authored Markdown · issues/launch.md");
   const original = await editor.inputValue();
   expect(original).toMatch(/^---\ntitle: Launch notes\n/);
-  expect(original).not.toContain("defineTemplate");
+  expect(original).not.toContain("<issue-content>");
   const next = original
     .replace("title: Launch notes", "title: October dispatch")
     .replace(ISSUE_PROSE, SAVED_ISSUE_PROSE);
@@ -87,7 +87,7 @@ for (const target of ["email", "web"] as const) {
     ).toBeVisible();
     const source = await sourceTab(page);
     await expect(source).toHaveValue(new RegExp(`^---\\ntitle: Launch notes[\\s\\S]*${edited}`));
-    await expect(source).not.toHaveValue(/<Email|defineTemplate/);
+    await expect(source).not.toHaveValue(/<issue-content>|<html/);
   });
 }
 

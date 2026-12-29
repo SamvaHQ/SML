@@ -5,7 +5,7 @@ import { isAssetPath } from "@samva/markup/brand";
 import { isHtmlEntryPath } from "@samva/markup/compiler";
 
 // Where a template project keeps its files. A project has one root: the folder
-// holding `theme.css`, shared imports and the generated `.samva/` folder. Its
+// holding `theme.css`, shared files and the generated `.samva/` folder. Its
 // templates live in `templates/`, and `emails/` is recognized beside it. The
 // compiler reads files, never a module graph, so everything here is reading
 // the tree and naming its paths.
@@ -13,7 +13,7 @@ import { isHtmlEntryPath } from "@samva/markup/compiler";
 /** Directories scanned for templates when no `dir` is configured, in scan order. */
 export const DEFAULT_TEMPLATE_DIRS = ["templates", "emails"] as const;
 
-/** The file that makes a project an HTML one; a project without it is read as TSX. */
+/** The project's optional settings, at its root. */
 export const PROJECT_CONFIG = "sml.json";
 
 /** The folder for files this package generates, relative to the project root. Gitignore it. */
@@ -29,19 +29,19 @@ export type ProjectFiles = Readonly<Record<string, string | Uint8Array>>;
 export const toPosix = (value: string): string =>
   sep === "/" ? value : value.split(sep).join("/");
 
-const SCRIPT = /\.[cm]?[jt]sx?$/;
-const isProjectText = (name: string): boolean =>
-  SCRIPT.test(name) || name.endsWith(".css") || name.endsWith(".json");
+/** `prepare.js` computes values for a message. A JSX file is read so a TSX template is reported. */
+const SCRIPT = /(?:^|\/)prepare\.js$|\.[jt]sx$/;
 
-/** The text only an HTML project reads: its markup and its SMS bodies. */
-const isMessageText = (path: string): boolean => path.endsWith(".html") || isHtmlEntryPath(path);
-
-/** True for a file a compile can read: markup, scripts, stylesheets, JSON and importable assets. */
-export const isProjectFile = (path: string): boolean =>
-  isProjectText(path) ||
-  isMessageText(path) ||
-  isAssetPath(path) ||
+const isProjectText = (path: string): boolean =>
+  SCRIPT.test(path) ||
+  path.endsWith(".html") ||
+  path.endsWith(".css") ||
+  path.endsWith(".json") ||
+  isHtmlEntryPath(path) ||
   (path.startsWith("issues/") && path.endsWith(".md"));
+
+/** True for a file a compile can read: markup, `prepare.js`, stylesheets, JSON and importable assets. */
+export const isProjectFile = (path: string): boolean => isProjectText(path) || isAssetPath(path);
 
 const skipped = (name: string): boolean => name.startsWith(".") || name === "node_modules";
 
@@ -109,13 +109,6 @@ const discover = async (
   return [...new Set(found)].sort();
 };
 
-/** Every `.tsx` file beneath the given directories, as root-relative paths, sorted. */
-export const discoverEntries = async (
-  root: string,
-  dirs: readonly string[],
-  extension = ".tsx",
-): Promise<readonly string[]> => discover(root, dirs, (path) => path.endsWith(extension));
-
 /** Every `email.html`, `whatsapp.html` and `sms.txt` beneath the given directories, sorted. */
 export const discoverHtmlEntries = async (
   root: string,
@@ -123,14 +116,11 @@ export const discoverHtmlEntries = async (
 ): Promise<readonly string[]> => discover(root, dirs, isHtmlEntryPath);
 
 /**
- * Read the project into the map the compiler consumes: scripts, stylesheets
- * and JSON as text, imported assets as bytes. Hidden folders (`.samva`, `.git`)
- * and `node_modules` are not part of a project. `html` also reads markup and SMS bodies.
+ * Read the project into the map the compiler consumes: markup, SMS bodies, `prepare.js`,
+ * stylesheets and JSON as text, imported assets as bytes. Hidden folders (`.samva`, `.git`)
+ * and `node_modules` are not part of a project.
  */
-export const readProjectFiles = async (
-  root: string,
-  options: { readonly html?: boolean | undefined } = {},
-): Promise<ProjectFiles> => {
+export const readProjectFiles = async (root: string): Promise<ProjectFiles> => {
   const files: Record<string, string | Uint8Array> = {};
   const walk = async (current: string): Promise<void> => {
     const entries = await readdir(current, { withFileTypes: true }).catch(() => []);
@@ -142,15 +132,10 @@ export const readProjectFiles = async (
           if (entry.isDirectory()) return walk(full);
           if (!entry.isFile()) return;
           const path = projectPath(root, full);
-          if (options.html === true && isMessageText(path)) {
+          if (isProjectText(path)) {
             files[path] = await readFile(full, "utf8");
           } else if (isAssetPath(path)) {
             files[path] = new Uint8Array(await readFile(full));
-          } else if (
-            isProjectText(entry.name) ||
-            (path.startsWith("issues/") && path.endsWith(".md"))
-          ) {
-            files[path] = await readFile(full, "utf8");
           }
         }),
     );
@@ -159,6 +144,6 @@ export const readProjectFiles = async (
   return files;
 };
 
-/** Issue documents are discovered independently of registered TSX template entries. */
+/** Issue documents are discovered separately from template entries. */
 export const discoverIssues = async (root: string): Promise<readonly string[]> =>
-  discoverEntries(root, [join(root, "issues")], ".md");
+  discover(root, [join(root, "issues")], (path) => path.endsWith(".md"));

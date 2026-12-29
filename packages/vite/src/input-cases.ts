@@ -312,7 +312,7 @@ const make = (
   return made;
 };
 
-/** Every fact of an entry, for an HTML one; other entries say nothing of where a field comes from. */
+/** Every fact of a traced entry; an issue says nothing of where a field comes from. */
 export const factsOf = ({ compiled, trace, fixtures }: CompiledEntry): readonly InputFact[] =>
   trace === undefined ? [] : explainInputs(compiled, trace, fixtures);
 

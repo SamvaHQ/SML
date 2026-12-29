@@ -7,7 +7,7 @@ import { render } from "@samva/markup/render";
 import { buildTemplates } from "../src/build";
 import { EditorFileStore } from "../src/editor-store";
 import { editProject, exportProject, loadProject, type LoadedProject } from "../src/project";
-import { cleanupProjects, emailTemplate, htmlProject, tempProject } from "./support/project";
+import { cleanupProjects, htmlProject, tempProject } from "./support/project";
 
 afterEach(cleanupProjects);
 
@@ -17,23 +17,16 @@ const ids = (project: LoadedProject) =>
 const EMAIL = "templates/parcel/email.html";
 
 describe("an HTML project", () => {
-  it("is read only where sml.json asks for it", async () => {
-    const files: Readonly<Record<string, string | Uint8Array>> = {
-      ...htmlProject(),
-      "templates/old.tsx": emailTemplate("old"),
-    };
-    const html = await loadProject({ root: await tempProject(files) });
-    expect(html.profile).toBe("html");
-    expect(html.catalog.templates.map((entry) => entry.entryPath)).not.toContain(
-      "templates/old.tsx",
-    );
-    const { "sml.json": _, ...without } = files;
-    const tsx = await loadProject({
-      root: await tempProject(without),
-      assetBase: "https://assets.example.com",
+  it("needs no sml.json", async () => {
+    const { "sml.json": _, ...files } = htmlProject();
+    const project = await loadProject({ root: await tempProject(files) });
+    expect(codes(project)).toEqual([]);
+    expect(ids(project)).toEqual({
+      "templates/notice/email.html": "notice-email",
+      [EMAIL]: "parcel-email",
+      "templates/parcel/sms.txt": "parcel-sms",
+      "templates/parcel/whatsapp.html": "parcel-whatsapp",
     });
-    expect(tsx.profile).toBe("tsx");
-    expect(tsx.catalog.templates.map((entry) => entry.id)).toEqual(["old"]);
   });
 
   it("gives every channel of a message its own id and keeps the family beside it", async () => {
@@ -53,10 +46,11 @@ describe("an HTML project", () => {
     ["{", /is not JSON/],
     ["[]", /does not hold an object/],
     ['{ "profile": "mjml" }', /names no profile/],
+    ['{ "profile": "tsx" }', /names no profile/],
     ['{ "profile": "html", "themes": 1 }', /nothing reads: themes/],
     ['{ "profile": "html", "ids": [1] }', /ids|string/],
     ['{ "profile": "html", "ids": { "a": 1 } }', /something other than a string/],
-  ])("refuses the setting %s instead of guessing a profile", async (config, message) => {
+  ])("refuses the setting %s instead of ignoring it", async (config, message) => {
     const project = await loadProject({
       root: await tempProject(htmlProject({ "sml.json": config })),
     });
@@ -288,13 +282,11 @@ describe("the editor's documents of an HTML project", () => {
   it("opens each file as one document at the revision a check reports", async () => {
     const root = await tempProject(htmlProject());
     const store = new EditorFileStore({ root });
-    expect(
-      (await store.list()).map(({ id, channel, sourceKind }) => [id, channel, sourceKind]),
-    ).toEqual([
-      ["templates/notice/email.html", "email", "html"],
-      [EMAIL, "email", "html"],
-      ["templates/parcel/sms.txt", "sms", "html"],
-      ["templates/parcel/whatsapp.html", "whatsapp", "html"],
+    expect((await store.list()).map(({ id, channel }) => [id, channel])).toEqual([
+      ["templates/notice/email.html", "email"],
+      [EMAIL, "email"],
+      ["templates/parcel/sms.txt", "sms"],
+      ["templates/parcel/whatsapp.html", "whatsapp"],
     ]);
     const project = await loadProject({ root });
     for (const entry of project.catalog.templates) {

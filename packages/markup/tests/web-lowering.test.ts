@@ -3,25 +3,14 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "@effect/vitest";
 
-import { compileTemplate } from "../src/compiler";
 import type { BrandPlugin } from "../src/email/brand-plugin";
 import { render, RenderError, type CompiledTemplate, type RenderedPage } from "../src/render";
-import starterFiles from "./fixtures/rendered-email-baseline/starter-project.json";
-import { BUILTIN_BASELINES } from "./support/rendered-email-baseline";
-import { EMAIL_REGRESSIONS } from "./support/semantic-email-regressions";
-
-const projects = [
-  ...BUILTIN_BASELINES,
-  {
-    name: "starter",
-    options: {
-      files: starterFiles,
-      entry: "templates/welcome.tsx",
-      assetBase: "https://assets.example.test/baseline",
-      tailwind: { css: starterFiles["theme.css"], cssPath: "theme.css" },
-    },
-  },
-];
+import manifest from "./fixtures/rendered-email-baseline/manifest.json";
+import {
+  baselineTemplate,
+  compiledTemplate,
+  regressionTemplate,
+} from "./support/compiled-template";
 
 // Web body and head-hint goldens; email's independently captured fixture files stay immutable.
 const WEB_DIGESTS: Readonly<Record<string, string>> = {
@@ -36,8 +25,8 @@ const WEB_DIGESTS: Readonly<Record<string, string>> = {
   "brand-light/basic": "162c165255cee0f0c09ed0b817877475c951e7369b76f68ad5ea9c38458eab34",
   "brand-bare/basic": "b368a9fc7129cfac39c135e7f879003bee2054636129fd9bd2c6b7da996746e0",
   "parity/basic": "1971226beefe2fea15b97f6d74f3c25f8c60992e2670456c7e54cbd5abce746f",
-  "starter/default": "deec9782168c868da95288b69d1ae5ef81726c0b0b06c5dea281952e229fca3c",
-  "starter/team": "237aec5ec2914778c3d8634e90d3cf4ef05ca8d5cfc80b97850dfe57f62e9982",
+  "starter-welcome/default": "deec9782168c868da95288b69d1ae5ef81726c0b0b06c5dea281952e229fca3c",
+  "starter-welcome/team": "237aec5ec2914778c3d8634e90d3cf4ef05ca8d5cfc80b97850dfe57f62e9982",
 };
 const digest = (page: RenderedPage) =>
   createHash("sha256")
@@ -45,11 +34,9 @@ const digest = (page: RenderedPage) =>
     .digest("hex");
 
 describe("web target lowerings", () => {
-  it("lets a publication shell omit the generated root background without changing email or authored styles", async () => {
-    const project = BUILTIN_BASELINES.find(({ name }) => name === "primitive-styles")!;
-    const compiled = await compileTemplate(project.options);
-    const template = compiled.template!;
-    const input = compiled.fixtures.basic;
+  it("lets a publication shell omit the generated root background without changing email or authored styles", () => {
+    const { template, inputs } = baselineTemplate("primitive-styles");
+    const input = inputs.basic;
     const email = render(template, input, { target: "email" });
     const page = render(template, input, { target: "web" });
     const transparent = render(template, input, { target: "web", rootBackground: "transparent" });
@@ -65,19 +52,20 @@ describe("web target lowerings", () => {
     );
   });
 
-  for (const project of projects)
-    it(`pins semantic HTML and CSS for ${project.name}`, async () => {
-      const compiled = await compileTemplate(project.options);
-      expect(compiled.template).toBeDefined();
-      for (const [fixture, input] of Object.entries(compiled.fixtures)) {
-        const page = render(compiled.template!, input, { target: "web" });
+  for (const project of manifest.projects)
+    it(`pins semantic HTML and CSS for ${project.name}`, () => {
+      const { template, inputs } = baselineTemplate(project.name);
+      expect(Object.keys(inputs)).toEqual(project.fixtures.map(({ name }) => name));
+      for (const [fixture, input] of Object.entries(inputs)) {
+        const page = render(template, input, { target: "web" });
         expect(digest(page)).toBe(WEB_DIGESTS[`${project.name}/${fixture}`]);
         expect(page.html).toMatch(/^<main\b/);
         expect(page.html).not.toMatch(
           /<\/?(?:html|head|body|style)\b|<!--|<v:|\sstyle=|preheader|mso-/i,
         );
         // The starter authors two tables directly; semantic lowering must preserve those.
-        if (project.name === "starter") expect(page.html.match(/<table\b/g)).toHaveLength(2);
+        if (project.name === "starter-welcome")
+          expect(page.html.match(/<table\b/g)).toHaveLength(2);
         else expect(page.html).not.toMatch(/<\/?(?:table|tbody|tr|td)\b/);
         expect(page.headHints.styles).not.toMatch(/sml-stack|sml-dark-|mso-|<!--[\s\S]*-->/);
         expect(page.positions.length).toBeGreaterThan(0);
@@ -90,9 +78,9 @@ describe("web target lowerings", () => {
       }
     });
 
-  it("maps primitives to semantic tags and keeps navigation links", async () => {
-    const compiled = await compileTemplate(BUILTIN_BASELINES[0]!.options);
-    const page = render(compiled.template!, compiled.fixtures.basic, { target: "web" });
+  it("maps primitives to semantic tags and keeps navigation links", () => {
+    const { template, inputs } = baselineTemplate("primitive-defaults");
+    const page = render(template, inputs.basic, { target: "web" });
     expect(page.html).toContain(
       '<main class="sml-web-email sml-email"><section class="sml-web-section">',
     );
@@ -111,16 +99,9 @@ describe("web target lowerings", () => {
     expect(page.headHints.styles).toContain("height:16px");
   });
 
-  it("renders scalar children props with JSX children taking precedence", async () => {
-    const source = `import { defineTemplate } from "@samva/markup"; import { Email, Link, Section } from "@samva/markup/email"; import { jsonSchema } from "@samva/markup/input-schema";
-export default defineTemplate({ id: "prop-children", schema: jsonSchema({ type: "object", required: ["label"], properties: { label: { type: "string" } } }), fixtures: { basic: { label: "Bound <&>" } }, email: { subject: () => "Children", body: (input) => <Email><Link href="https://example.test" children="Read & more" /><Section children={input.label} /><Link href="https://example.test" children="Ignored">JSX {input.label}</Link></Email> } });`;
-    const compiled = await compileTemplate({
-      files: { "entry.tsx": source },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-    });
-    expect(compiled.diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
-    const page = render(compiled.template!, compiled.fixtures.basic, { target: "web" });
+  it("renders scalar children props, with written children taking precedence", () => {
+    const { template, inputs } = compiledTemplate("prop-children");
+    const page = render(template, inputs.basic, { target: "web" });
     expect(page.html).toContain(
       '<a href="https://example.test" class="sml-web-link sml-link">Read &amp; more</a>',
     );
@@ -211,16 +192,9 @@ export default defineTemplate({ id: "prop-children", schema: jsonSchema({ type: 
       expect(() => render(artifact(body), { width }, { target: "web" })).toThrow(RenderError);
   });
 
-  it("resolves direct Column tracks from bindings in each loop scope", async () => {
-    const source = `import { defineTemplate } from "@samva/markup"; import { Email, Columns, Column } from "@samva/markup/email"; import { jsonSchema } from "@samva/markup/input-schema";
-export default defineTemplate({ id: "bound-widths", schema: jsonSchema({ type: "object", required: ["widths"], properties: { widths: { type: "array", items: { type: "string" } } } }), fixtures: { basic: { widths: ["180", "35%", "240px"] } }, email: { subject: () => "Widths", body: (input) => <Email>{input.widths.map((width) => <Columns width={width}><Column width={width}>Sized</Column><Column>Flexible</Column></Columns>)}</Email> } });`;
-    const compiled = await compileTemplate({
-      files: { "entry.tsx": source },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-    });
-    expect(compiled.diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
-    const page = render(compiled.template!, compiled.fixtures.basic, { target: "web" });
+  it("resolves direct Column tracks from bindings in each loop scope", () => {
+    const { template, inputs } = compiledTemplate("bound-widths");
+    const page = render(template, inputs.basic, { target: "web" });
     for (const width of ["180px", "35%", "240px"])
       expect(page.headHints.styles).toContain(
         `max-width:${width};--sml-web-columns:${width} minmax(0,1fr)`,
@@ -228,21 +202,18 @@ export default defineTemplate({ id: "bound-widths", schema: jsonSchema({ type: "
     expect(page.html.match(/class="sml-web-column"/g)).toHaveLength(6);
   });
 
-  it("preserves chunked Columns children once, including partials, empty lists and row indices", async () => {
-    for (const scenario of EMAIL_REGRESSIONS.filter(
-      ({ name }) => name.includes("partial") || name === "direct-per",
-    )) {
-      const compiled = await compileTemplate(scenario.options);
-      const page = render(compiled.template!, compiled.fixtures.basic, { target: "web" });
+  it("preserves chunked Columns children once, including partials, empty lists and row indices", () => {
+    for (const name of ["partial-static", "partial-each", "partial-per", "direct-per"]) {
+      const { template, inputs } = regressionTemplate(name);
+      const page = render(template, inputs.basic, { target: "web" });
       expect(page.html.match(/>First</g)).toHaveLength(1);
       expect(page.html.match(/>Second</g)).toHaveLength(1);
-      if (scenario.name.endsWith("each") || scenario.name.endsWith("per")) {
+      if (name.endsWith("each") || name.endsWith("per")) {
         expect(page.html.match(/>Third</g)).toHaveLength(1);
-        const empty = render(compiled.template!, { items: [] }, { target: "web" });
+        const empty = render(template, { items: [] }, { target: "web" });
         expect(empty.html).not.toContain('sml-web-column"');
       }
-      if (scenario.name.endsWith("per"))
-        expect(page.headHints.styles).toContain("repeat(2,minmax(0,1fr))");
+      if (name.endsWith("per")) expect(page.headHints.styles).toContain("repeat(2,minmax(0,1fr))");
     }
   });
 
@@ -277,10 +248,9 @@ export default defineTemplate({ id: "bound-widths", schema: jsonSchema({ type: "
     );
   });
 
-  it("returns shell hints and preserves authored selectors, theme tokens, dark mode and fonts", async () => {
-    const project = BUILTIN_BASELINES.find(({ name }) => name === "primitive-styles")!;
-    const compiled = await compileTemplate(project.options);
-    const page = render(compiled.template!, compiled.fixtures.basic, { target: "web" });
+  it("returns shell hints and preserves authored selectors, theme tokens, dark mode and fonts", () => {
+    const { template, inputs } = baselineTemplate("primitive-styles");
+    const page = render(template, inputs.basic, { target: "web" });
     expect(page.headHints).toMatchObject({ title: "Styled & titled", lang: "ar", dir: "rtl" });
     expect(page.headHints.styles).toContain("--color-primary:#075985");
     expect(page.headHints.styles).toContain("--color-primary:#7dd3fc");
@@ -288,52 +258,17 @@ export default defineTemplate({ id: "bound-widths", schema: jsonSchema({ type: "
     expect(page.headHints.styles).toContain(".bg-card{background-color:var(--color-card)}");
     expect(page.headHints.styles).toContain("@media (width>=40rem)");
     expect(page.headHints.styles).not.toMatch(/border-collapse|border-spacing|table-layout/);
-    const parity = BUILTIN_BASELINES.find(({ name }) => name === "parity")!;
-    const withFont = await compileTemplate(parity.options);
-    const fontPage = render(withFont.template!, withFont.fixtures.basic, { target: "web" });
+    const parity = baselineTemplate("parity");
+    const fontPage = render(parity.template, parity.inputs.basic, { target: "web" });
     expect(fontPage.headHints.styles).toContain("@font-face{");
     expect(fontPage.headHints.styles).toContain("https://assets.samva.test/parity/");
     expect(fontPage.headHints.styles).toContain(".panel");
   });
 
-  it("renders snapshot brand details with dark logo CSS and a custom brand plugin", async () => {
-    const plugin: BrandPlugin = {
-      specifier: "acme:brand",
-      footerAttribute: "data-acme-footer",
-      unsubscribeRowAttribute: "data-acme-row",
-      noTrackAttribute: "data-acme-no-track",
-      unsubscribeUrlPlaceholder: "{{acme&unsubscribe}}",
-    };
-    const source = `import { defineTemplate } from "@samva/markup"; import { Email } from "@samva/markup/email"; import { BrandLogo, BrandFooter } from "acme:brand"; import { jsonSchema } from "@samva/markup/input-schema";
-export default defineTemplate({ id: "brand", schema: jsonSchema({ type: "object" }), fixtures: { basic: {} }, email: { subject: () => "Brand", body: () => <Email><BrandLogo /><BrandFooter unsubscribeLabel="Leave & return" /></Email> } });`;
-    const compiled = await compileTemplate({
-      files: { "entry.tsx": source },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-      brandPlugin: plugin,
-      brand: {
-        slug: "brand",
-        css: "",
-        assets: {
-          logoUrl: "https://example.test/light.png",
-          logoDarkUrl: "https://example.test/dark.png",
-        },
-        footer: {
-          companyName: "Acme & Co",
-          socialLinks: [{ label: "Support", url: "https://example.test/support" }],
-          address: {
-            street1: "One Road",
-            city: "City",
-            region: "State",
-            postalCode: "123",
-            country: "GB",
-          },
-        },
-      },
-    });
-    expect(compiled.template).toBeDefined();
+  it("renders snapshot brand details with dark logo CSS and a custom brand plugin", () => {
+    const { template } = compiledTemplate("brand-plugin-footer");
     // The compiled plugin remains authoritative even when the render caller does not pass it again.
-    const page = render(compiled.template!, {}, { target: "web" });
+    const page = render(template, {}, { target: "web" });
     expect(page.html).toContain('<footer data-acme-footer=""');
     expect(page.html).toContain('<span data-acme-row="">');
     expect(page.html).toContain('href="{{acme&amp;unsubscribe}}" data-acme-no-track');
@@ -344,19 +279,9 @@ export default defineTemplate({ id: "brand", schema: jsonSchema({ type: "object"
     expect(page.headHints.styles).toContain(".sml-web-logo-dark{display:block}");
   });
 
-  it("keeps project selectors that customize primitive classes, including theme CSS compiled by Tailwind", async () => {
-    const source = `import { defineTemplate } from "@samva/markup"; import { Email, Button, Divider, Link } from "@samva/markup/email"; import { jsonSchema } from "@samva/markup/input-schema";
-export default defineTemplate({ id: "selectors", schema: jsonSchema({ type: "object" }), fixtures: { basic: {} }, email: { subject: () => "Selectors", body: () => <Email><p>Copy</p><Button href="https://example.test" height={44}>Read</Button><Link href="https://example.test">More</Link><Divider /></Email> } });`;
-    const css =
-      ".sml-email > p { font-weight: 600; } .sml-button { letter-spacing: 2px; } .sml-link:hover { text-decoration: none; } .sml-divider { opacity: .5; }";
-    const compiled = await compileTemplate({
-      files: { "entry.tsx": source, "theme.css": css },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-      tailwind: { css, cssPath: "theme.css" },
-    });
-    expect(compiled.template).toBeDefined();
-    const page = render(compiled.template!, {}, { target: "web" });
+  it("keeps project selectors that customize primitive classes, including theme CSS compiled by Tailwind", () => {
+    const { template } = compiledTemplate("class-selectors");
+    const page = render(template, {}, { target: "web" });
     expect(page.html).toContain("sml-web-email sml-email");
     expect(page.html).toContain("sml-web-button sml-button");
     expect(page.html).toContain("sml-web-link sml-link");
@@ -367,74 +292,34 @@ export default defineTemplate({ id: "selectors", schema: jsonSchema({ type: "obj
     expect(page.headHints.styles).not.toContain(".sml-stack");
   });
 
-  it("moves an authored HTML shell and parsed head styles into hints, retaining safe declaration bindings", async () => {
-    const source = `import { defineTemplate } from "@samva/markup"; import { jsonSchema } from "@samva/markup/input-schema";
-export default defineTemplate({ id: "shell", schema: jsonSchema({ type: "object", required: ["title", "color"], properties: { title: { type: "string" }, color: { type: "string" } } }), fixtures: { basic: { title: "Authored & title", color: "#123456" } }, email: { subject: () => "Subject", body: (input) => <html xmlns="http://www.w3.org/1999/xhtml" lang="de" dir="auto"><head><meta charset="utf-8" /><title>{input.title}</title><style>{\`p { color: \${input.color}; }\`}</style></head><body bgcolor="#ffffff"><p>{input.title}</p></body></html> } });`;
-    const compiled = await compileTemplate({
-      files: { "entry.tsx": source },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-    });
-    expect(compiled.diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
-    const page = render(compiled.template!, compiled.fixtures.basic, { target: "web" });
+  it("moves an authored HTML shell and parsed head styles into hints, retaining safe declaration bindings", () => {
+    const { template, inputs } = compiledTemplate("authored-shell");
+    const page = render(template, inputs.basic, { target: "web" });
     expect(page.headHints).toMatchObject({ title: "Authored & title", lang: "de", dir: "auto" });
     expect(page.headHints.styles).toContain("p{color:#123456}");
     expect(page.html).toContain("<p>Authored &amp; title</p>");
     expect(page.html).not.toMatch(/xmlns|<head|<style| style=/);
     expect(() =>
-      render(
-        compiled.template!,
-        { title: "Title", color: "red;}body{display:none" },
-        { target: "web" },
-      ),
+      render(template, { title: "Title", color: "red;}body{display:none" }, { target: "web" }),
     ).toThrow(RenderError);
-    const conditionalSource = source
-      .replace("<style>{", '{input.title !== "Hidden" && <style>{')
-      .replace("</style>", "</style>}");
-    const conditional = await compileTemplate({
-      files: { "entry.tsx": conditionalSource },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-    });
-    expect(conditional.template).toBeDefined();
+    const conditional = compiledTemplate("authored-shell-conditional").template;
     expect(
-      render(conditional.template!, { title: "Shown", color: "#123456" }, { target: "web" })
-        .headHints.styles,
+      render(conditional, { title: "Shown", color: "#123456" }, { target: "web" }).headHints.styles,
     ).toContain("p{color:#123456}");
     expect(
-      render(conditional.template!, { title: "Hidden", color: "#123456" }, { target: "web" })
-        .headHints.styles,
+      render(conditional, { title: "Hidden", color: "#123456" }, { target: "web" }).headHints
+        .styles,
     ).not.toContain("p{color:#123456}");
-    const raw = await compileTemplate({
-      files: {
-        "entry.tsx": source.replace(/<style>[\s\S]*?<\/style>/, "<style>{input.color}</style>"),
-      },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-    });
-    expect(raw.template).toBeDefined();
-    expect(() =>
-      render(raw.template!, { title: "Raw", color: "p{color:red}" }, { target: "web" }),
-    ).toThrow(RenderError);
+    const raw = compiledTemplate("authored-shell-bound-style").template;
+    expect(() => render(raw, { title: "Raw", color: "p{color:red}" }, { target: "web" })).toThrow(
+      RenderError,
+    );
   });
 
-  it("preserves bindings, conditions, normalized loop indices and imported source offsets", async () => {
-    const source = `import { defineTemplate } from "@samva/markup"; import { Email, Section, Columns, Column, Button } from "@samva/markup/email"; import { jsonSchema } from "@samva/markup/input-schema"; import { Cell } from "./cell"; import "./project.css";
-export default defineTemplate({ id: "dynamic", schema: jsonSchema({ type: "object", required: ["name", "url", "color", "show", "vip", "items"], properties: { name: { type: "string" }, url: { type: "string" }, color: { type: "string" }, show: { type: "boolean" }, vip: { type: "boolean" }, items: { type: "array", items: { type: "string" } } } }), fixtures: { basic: { name: "<&>", url: "https://example.test/?a=1&b=2", color: "#123456", show: true, vip: true, items: ["First", "Second", "Third"] } }, email: { subject: (input) => input.name, body: (input) => <Email title={input.name} lang="fr" dir="ltr"><Section className={input.vip ? "vip" : "standard"} style={{ color: input.color }}>{input.show && <p id="intro">Hello {input.name}</p>}<Columns each={input.items} per={2}>{(item, index) => <Column><span>{index}:{item}</span></Column>}</Columns>{input.items.map((item) => <Cell label={item} />)}<Button href={input.url} width={200} height={44}>{input.name}</Button></Section></Email> } });`;
-    const compiled = await compileTemplate({
-      files: {
-        "entry.tsx": source,
-        "cell.tsx": "export const Cell = ({ label }) => <p><span>{label}</span></p>;",
-        "project.css":
-          "#intro { font-weight: 500; } .vip > p:hover { color: red; } @media (width < 600px) { .standard { color: blue; } }",
-      },
-      entry: "entry.tsx",
-      assetBase: "https://assets.example.test",
-    });
-    expect(compiled.diagnostics.filter(({ severity }) => severity === "error")).toEqual([]);
-    const template = compiled.template!;
+  it("preserves bindings, conditions, normalized loop indices and imported source offsets", () => {
+    const { template, inputs } = compiledTemplate("dynamic-bindings");
     const original = JSON.stringify(template);
-    const page = render(template, compiled.fixtures.basic, { target: "web" });
+    const page = render(template, inputs.basic, { target: "web" });
     expect(page.headHints).toMatchObject({ title: "<&>", lang: "fr", dir: "ltr" });
     expect(page.html).toContain("Hello &lt;&amp;&gt;");
     expect(page.html).toContain("0:First</span>");
@@ -456,11 +341,11 @@ export default defineTemplate({ id: "dynamic", schema: jsonSchema({ type: "objec
       "<span>Second</span>",
       "<span>Third</span>",
     ]);
-    expect(render(JSON.parse(original), compiled.fixtures.basic, { target: "web" })).toEqual(page);
+    expect(render(JSON.parse(original), inputs.basic, { target: "web" })).toEqual(page);
     expect(JSON.stringify(template)).toBe(original);
     const hidden = render(
       template,
-      { ...(compiled.fixtures.basic as object), show: false, vip: false, items: [] },
+      { ...(inputs.basic as object), show: false, vip: false, items: [] },
       { target: "web" },
     );
     expect(hidden.html).not.toContain("Hello");

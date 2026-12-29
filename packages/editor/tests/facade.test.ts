@@ -29,7 +29,7 @@ const renderAt = (revision: string): EmailRender => ({
     {
       instancePath: "0",
       tag: "body",
-      origins: [{ fileName: "src/Welcome.tsx", lineNumber: 1, columnNumber: 1 }],
+      origins: [{ fileName: "templates/welcome/email.html", lineNumber: 1, columnNumber: 1 }],
       authored: false,
       occurrence: 1,
       occurrences: 1,
@@ -45,9 +45,9 @@ const sampleDoc: EditableEmailDocument = {
   channel: "email",
   preview: { status: "current" },
   origin: {
-    kind: "tsx",
-    file: "src/Welcome.tsx",
-    authoredSource: "export default () => <Email />",
+    kind: "html",
+    file: "templates/welcome/email.html",
+    authoredSource: "<p>Welcome</p>",
   },
   access: { kind: "editable" },
   rev: "rev_1",
@@ -123,7 +123,7 @@ describe("toAsyncHost document", () => {
       await asyncHost.writer.save({
         kind: "authoredSource",
         baseRev: "rev_1",
-        authoredSource: "export default () => <Email />",
+        authoredSource: "<p>Welcome</p>",
       }),
     ).toStrictEqual({
       rev: "rev_2",
@@ -332,7 +332,7 @@ describe("toAsyncHost fixtures", () => {
 describe("toAsyncHost lifecycle", () => {
   it.each([true, false])("maps the lifecycle with publish available: %s", async (publishing) => {
     const publishedAt = new Date("2026-07-10T00:00:00.000Z");
-    const restoredSource = "export default function Initial() {}";
+    const restoredSource = "<p>Initial</p>";
     const host: EditableEditorHost = {
       ...baseHost(),
       lifecycle: {

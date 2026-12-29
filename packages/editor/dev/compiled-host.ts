@@ -14,15 +14,16 @@ import { render as renderMessage } from "@samva/markup/render";
 
 import {
   NIMBUS_ENTRY_FILE,
+  NIMBUS_EXAMPLES,
   NIMBUS_LOGO_DATA_URI,
   NIMBUS_LOGO_URL,
-  NIMBUS_TEMPLATE_TSX,
+  NIMBUS_TEMPLATE_HTML,
   NIMBUS_THEME_CSS,
   NIMBUS_THEME_FILE,
 } from "./nimbus-template";
 
-// A host that does what a real one does: it holds the authored TSX, compiles it with the static
-// compiler in the browser, renders the viewed fixture from the IR, and answers each save with the
+// A host that does what a real one does: it holds the authored HTML, compiles it in the
+// browser, renders the viewed example from the compiled template, and answers each save with the
 // render of what was saved. `?demo=workspace` runs on it so screenshots show a real email.
 //
 // `@samva/markup/compiler` loads caniemail, whose glob dependency reads Node's `process.platform`
@@ -62,7 +63,11 @@ type Compiled = Awaited<ReturnType<typeof compileTemplate>>;
 
 const compile = (source: string): Promise<Compiled> =>
   compileTemplate({
-    files: { [NIMBUS_ENTRY_FILE]: source, [NIMBUS_THEME_FILE]: NIMBUS_THEME_CSS },
+    files: {
+      ...NIMBUS_EXAMPLES,
+      [NIMBUS_ENTRY_FILE]: source,
+      [NIMBUS_THEME_FILE]: NIMBUS_THEME_CSS,
+    },
     entry: NIMBUS_ENTRY_FILE,
     assetBase: "https://assets.nimbus.example",
     tailwind: { css: NIMBUS_THEME_CSS, cssPath: NIMBUS_THEME_FILE },
@@ -101,7 +106,7 @@ const render = (compiled: Compiled, fixture: string, revision: string): EmailRen
   const input = compiled.fixtures[fixture];
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- Plain library boundary: the renderer signals a refused render by throwing; the document then shows no preview.
   try {
-    const preview = previewEmail(template, input);
+    const preview = previewEmail(template, input, { trace: compiled.trace });
     const delivered = renderMessage(template, input, { target: "email" });
     return {
       revision,
@@ -118,11 +123,11 @@ const render = (compiled: Compiled, fixture: string, revision: string): EmailRen
 };
 
 export const createCompiledHost = async (): Promise<CompiledHostControls> => {
-  let source = NIMBUS_TEMPLATE_TSX;
+  let source = NIMBUS_TEMPLATE_HTML;
   let counter = 1;
   let previewCounter = 1;
   let compiled = await compile(source);
-  let fixture: string | null = Object.keys(compiled.fixtures)[0] ?? null;
+  let fixture: string | null = "welcome";
   let staleReason: string | undefined;
   let broken: boolean | "not-built" = false;
   let name = "Welcome — first bag on us";
@@ -183,7 +188,7 @@ export const createCompiledHost = async (): Promise<CompiledHostControls> => {
           id: "tpl_nimbus_welcome",
           name,
           rev: rev(),
-          origin: { kind: "tsx", file: NIMBUS_ENTRY_FILE, authoredSource: source },
+          origin: { kind: "html", file: NIMBUS_ENTRY_FILE, authoredSource: source },
           access: { kind: "editable" },
           variables: VARIABLES,
           metadata,

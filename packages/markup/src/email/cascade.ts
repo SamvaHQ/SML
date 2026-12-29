@@ -1,7 +1,7 @@
 import { generate, lexer, parse } from "css-tree";
 
 import { isObject } from "../internal/guards";
-import type { JsxSourceLocation } from "../source-locations";
+import type { SourceLocation } from "../source-locations";
 import {
   classSuffix,
   conditionalClass,
@@ -639,15 +639,15 @@ export const applyStylesheet = (
         declaration.property === "all",
     ),
   );
-  const unmatched = new Map<string, JsxSourceLocation[]>();
+  const unmatched = new Map<string, SourceLocation[]>();
   // A stack naming a project font must end in a generic; each distinct stack is
   // reported once, at the first element that uses it.
   const declaredFamilies = new Set(sheet.fontFaces.map((face) => face.family.toLowerCase()));
-  const fallbackFindings = new Map<string, readonly JsxSourceLocation[]>();
+  const fallbackFindings = new Map<string, readonly SourceLocation[]>();
   const checkFallback = (
     property: string,
     value: string,
-    origins: readonly JsxSourceLocation[],
+    origins: readonly SourceLocation[],
   ): void => {
     if (declaredFamilies.size === 0) return;
     const stack =

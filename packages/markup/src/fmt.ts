@@ -127,26 +127,11 @@ export const createFmt = (context: FormatContext = {}): Fmt => {
   };
 };
 
-let ambient: FormatContext = {};
-
-export const withFormatContext = <T>(context: FormatContext, run: () => T): T => {
-  const previous = ambient;
-  ambient = context;
-  try {
-    return run();
-  } finally {
-    ambient = previous;
-  }
-};
-
-export const fmt: Fmt = {
-  money: (a, c, l) => createFmt(ambient).money(a, c, l),
-  number: (v, o, l) => createFmt(ambient).number(v, o, l),
-  date: (i, s, l) => createFmt(ambient).date(i, s, l),
-  time: (i, s, l) => createFmt(ambient).time(i, s, l),
-  plural: (c, f, l) => createFmt(ambient).plural(c, f, l),
-  list: (v, l) => createFmt(ambient).list(v, l),
-};
+/**
+ * What a `prepare.js` imports. A render formats with the send's locale and time zone; this value has
+ * neither, so a preparation called by its own tests formats in the default locale and UTC.
+ */
+export const fmt: Fmt = createFmt();
 
 const STYLES: readonly string[] = ["short", "medium", "long", "full"];
 const PLURAL_KEYS = ["zero", "one", "two", "few", "many", "other"] as const;

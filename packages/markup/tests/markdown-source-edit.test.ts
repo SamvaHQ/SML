@@ -13,10 +13,7 @@ const file = "issues/news.md";
 const metadata = "---\ntitle: News\nslug: news\ntopic: product\n---\n";
 const origin = { fileName: file, lineNumber: 6, columnNumber: 1 };
 
-const layout = `import {defineTemplate} from "@samva/markup";
-import {jsonSchema} from "@samva/markup/input-schema";
-import {Email,IssueContent} from "@samva/markup/email";
-export default defineTemplate({id:"layout",schema:jsonSchema({type:"object",properties:{}}),fixtures:{default:{}},email:{subject:()=>"News",body:()=> <Email><IssueContent /></Email>}});`;
+const layout = "<!doctype html><html><body><issue-content></issue-content></body></html>";
 
 describe("Markdown origins shared by authored elements", () => {
   it("prefers editable leading links over their mixed-content paragraph", () => {
@@ -46,7 +43,7 @@ describe("Markdown origins shared by authored elements", () => {
   it("resolves each rendered intrinsic sharing the same origin using its tag", async () => {
     const source = metadata + "[Read](https://example.com) more";
     const compiled = await compileIssue({
-      files: { [file]: source, "layout.tsx": layout },
+      files: { [file]: source, "layout.html": layout },
       entry: file,
       assetBase: "",
     });

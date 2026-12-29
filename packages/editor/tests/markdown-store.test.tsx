@@ -23,13 +23,10 @@ import { useEditorProbe, type EditorProbe } from "./store-probe";
 
 afterEach(cleanup);
 
-const ENTRY = "layout.tsx";
+const ENTRY = "layout.html";
 const ISSUE = "issues/news.md";
 const metadata = "---\ntitle: News\nslug: news\ntopic: product\n---\n";
-const layout = `import {defineTemplate} from "@samva/markup";
-import {jsonSchema} from "@samva/markup/input-schema";
-import {Email,IssueContent} from "@samva/markup/email";
-export default defineTemplate({id:"layout",schema:jsonSchema({type:"object",properties:{}}),fixtures:{welcome:{}},email:{subject:()=>"News",body:()=> <Email><IssueContent /></Email>}});`;
+const layout = "<title>News</title>\n\n<issue-content></issue-content>\n";
 
 const unused = (): never => {
   throw new Error("Unscripted lifecycle operation");
@@ -41,7 +38,11 @@ const harness = async (
   extra: ReactNode = null,
 ) => {
   const base = await mockEditor();
-  const project: Record<string, string> = { [ENTRY]: layout, [ISSUE]: metadata + body };
+  const project: Record<string, string> = {
+    [ENTRY]: layout,
+    [ISSUE]: metadata + body,
+    "examples/welcome.json": "{}",
+  };
   const fileWrites: Parameters<AsyncLifecycleApi["updateFile"]>[0][] = [];
   const buildRender = async () => {
     const compiled = await compileIssue({
@@ -51,7 +52,9 @@ const harness = async (
       tailwind: false,
     });
     if (compiled.template === undefined) throw new Error(JSON.stringify(compiled.diagnostics));
-    const preview = previewEmail(compiled.template, compiled.fixtures.welcome);
+    const preview = previewEmail(compiled.template, compiled.fixtures.welcome, {
+      trace: compiled.trace,
+    });
     return {
       subject: preview.subject,
       ...(preview.preheader === undefined ? {} : { preheader: preview.preheader }),
@@ -188,7 +191,7 @@ describe("Markdown editing through the real editor store", () => {
       content: metadata + "Welcome",
     });
     expect(editor.probe.doc?.origin).toMatchObject({
-      kind: "tsx",
+      kind: "html",
       file: ENTRY,
       authoredSource: layout,
     });

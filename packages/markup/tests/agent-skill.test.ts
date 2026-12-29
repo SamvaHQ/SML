@@ -13,21 +13,21 @@ describe("sml skill", () => {
     expect(skill).toMatch(/^---\nname: sml\ndescription: .+\n---\n/);
   });
 
-  it("ships an example that compiles and renders every fixture", async () => {
-    const source = /```tsx\n([\s\S]*?)```/.exec(skill)?.[1];
-    expect(source).toBeDefined();
-    const compiled = await compileTemplate({
-      files: { "templates/order-shipped.tsx": source!, "theme.css": "", "starter.css": "" },
-      entry: "templates/order-shipped.tsx",
-      assetBase: "https://assets.example",
-      tailwind: { css: "", cssPath: "theme.css" },
-    });
-    expect(compiled.diagnostics.filter((item) => item.severity === "error")).toEqual([]);
-    expect(compiled.template).toBeDefined();
-    for (const fixture of Object.values(compiled.fixtures)) {
-      const rendered = render(compiled.template!, fixture, { target: "email" });
-      expect(rendered.subject).toContain("your order shipped");
-      expect(rendered.html).toContain("it shipped");
-    }
+  it("ships a message and an example that compile and render together", async () => {
+    const entry = "templates/shipped/email.html";
+    const block = (language: string): string =>
+      new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\`\`\``).exec(skill)?.[1] ?? "";
+    const files = {
+      [entry]: block("html"),
+      "templates/shipped/examples/standard.json": block("json"),
+    };
+    expect(files[entry]).not.toBe("");
+    const compiled = await compileTemplate({ files, entry, assetBase: "https://assets.example" });
+    expect(compiled.diagnostics).toEqual([]);
+    expect(Object.keys(compiled.fixtures)).toEqual(["standard"]);
+    const rendered = render(compiled.template!, compiled.fixtures["standard"], { target: "email" });
+    expect(rendered.subject).toBe("Order FW-2841 has shipped");
+    expect(rendered.html).toContain("On the way");
+    expect(rendered.html).toContain('href="https://example.com/orders/FW-2841"');
   });
 });

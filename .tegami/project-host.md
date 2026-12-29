@@ -7,8 +7,8 @@ packages:
 ## Give an embedded editor a whole HTML project
 
 `AsyncEditorHost` takes an optional `project` capability (`plan`, `apply`, `undo`, `redo`, `history`,
-`earlier`, `compare`), and a document may carry `message`, the source behind it. The contract version
-is `2026-12-28.2`; build the host against the new one.
+`earlier`, `compare`), and a document may carry `message`, the source behind it. Build the host against the
+`contractVersion` exported by `@samva/editor/host`.
 
 The element controls, the style toolbar and the SMS and WhatsApp forms of such a message edit through
 `apply` too, not the host's writer, so an edit the project refuses is not written. `apply` takes

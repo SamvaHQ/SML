@@ -228,7 +228,7 @@ describe("container-responsive rail policy", () => {
     const store = storeOf();
     act(() => store.getState().actions.openWorkTab("source"));
     expect(view.getByTestId("work-pane.tab.source").getAttribute("aria-selected")).toBe("true");
-    expect(view.getByTestId("source-workspace.authored-tsx")).toBeTruthy();
+    expect(view.getByTestId("source-workspace.authored-html")).toBeTruthy();
     fireEvent.click(view.getByTestId("work-pane.close.source"));
     expect(view.queryByTestId("work-pane.tab.source")).toBeNull();
     expect(view.getByTestId("work-pane.tab.preview").getAttribute("aria-selected")).toBe("true");
