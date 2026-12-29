@@ -300,6 +300,17 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "a stored value that may be missing": body(`
     const notes = new Map(order.items.map((item) => [item.id, item.note ?? null]));
     return { has: notes.has("a1"), note: (notes.has("a1") ? notes.get("a1") : null)?.trim() ?? "-" };`),
+  "list positions outside a tuple or a mapped list": body(`
+    const pair = [1, 2];
+    const ids = order.items.map(item => item.id);
+    return {
+      negative: pair[-1] ?? 0,
+      fractional: pair[0.5] ?? 0,
+      past: pair[2] ?? 0,
+      first: pair[-0],
+      last: pair[1],
+      missing: ids[-1] ?? "none",
+    };`),
   "negative zero": `import { fmt } from "@samva/markup/fmt";
     export function prepare({ order }) {
       const zero = order.items.length * 0;

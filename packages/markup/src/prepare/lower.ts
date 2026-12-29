@@ -1857,9 +1857,10 @@ class PrepareLowerer {
     const ir: PrepareValue = { item: index, of: owner.ir };
     if (this.absent(owner.shape, node, "a list")) return { ir, shape: NONE };
     this.read(owner.shape, "list", node);
+    const position = typeof index === "number" && Number.isInteger(index) && index >= 0;
     const shapes = membersOf(owner.shape).map((item) => {
-      if (item.kind === "list" && typeof index === "number" && index < (item.tuple?.length ?? 0))
-        return item.tuple![index]!.shape;
+      const cell = item.kind === "list" && position ? item.tuple?.[index] : undefined;
+      if (cell !== undefined) return cell.shape;
       const found = itemOf(item);
       return found === undefined ? undefined : join(found, ABSENT);
     });
