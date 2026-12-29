@@ -4,7 +4,16 @@ import { parseArgs } from "node:util";
 
 import type { Adaptation, TraceSource, TraceValue } from "@samva/markup/compiler";
 
-import { buildTemplates, COMPILER, type BuildFile, type TemplateBuild } from "./build";
+import { buildProject, COMPILER, type BuildFile, type TemplateBuild } from "./build";
+import {
+  caseFindings,
+  caseReport,
+  caseText,
+  coverEntries,
+  replayCase,
+  replayText,
+  type CaseReport,
+} from "./cli-cases";
 import { capture, compare } from "./cli-compare";
 import { contract, types } from "./cli-contract";
 import { edit, undo } from "./cli-edit";
@@ -25,8 +34,10 @@ import {
   type CommandInput,
   type ReportedFinding,
 } from "./cli-findings";
+import { aboutInput, inputText } from "./cli-inputs";
 import { hasErrors, type CompiledEntry } from "./compile";
 import { startDevServer } from "./dev";
+import { factsOf } from "./input-cases";
 import { UNSERVED } from "./local-assets";
 import { exportProject, loadProject, type ProjectFiles } from "./project";
 
@@ -39,8 +50,12 @@ export type { CliOutput, ReportedFinding } from "./cli-findings";
 export const USAGE = `sml <command>
 
   dev [--port <n>] [--host <host>] [--open]      Edit and preview the project in a browser.
-  check [template…] [--examples] [--json]        Compile every template and render every example.
+  check [template…] [--examples] [--json]        Compile every template, render every example and
+                                                 try inputs no example has.
+  check [template…] --stress [--seed <n>]        Try many more, several changes at once.
+  check [template…] --replay <case>              Try one of those inputs again.
   inspect <template> [--target <what>] [--json]  Show where each part of a message is written.
+  inspect <template> --inputs [--json]           Show what a message asks of its sender, and why.
   build [--out <dir>]                            Write every example as files; dist by default.
   types [template…]                              Print the TypeScript of each template's input.
   contract [template…] [--against <file>] [--json]
@@ -60,6 +75,7 @@ A template is a message (shipped), one channel of it (shipped/email), one langua
 (shipped/email.hi), an id or a file.
 --replace is text that stands exactly once in the template's own file, or in --file.
 --revision refuses the edit unless the template is still the one that was read.
+--examples also prints what each example says and every input that was tried.
 --target is action, subject, preheader, text, or an input path such as order.items.
 --asset-base <url> names the https address that serves the project's images.
 --root <dir> names another project; the current directory by default.
@@ -69,6 +85,10 @@ const OPTIONS = {
   root: { type: "string" },
   json: { type: "boolean" },
   examples: { type: "boolean" },
+  stress: { type: "boolean" },
+  seed: { type: "string" },
+  replay: { type: "string" },
+  inputs: { type: "boolean" },
   target: { type: "string" },
   against: { type: "string" },
   out: { type: "string" },
@@ -96,8 +116,8 @@ const OPTIONS = {
 
 const ACCEPTED: Readonly<Record<string, readonly (keyof typeof OPTIONS)[]>> = {
   dev: ["port", "host", "open"],
-  check: ["examples", "json", "asset-base"],
-  inspect: ["target", "json"],
+  check: ["examples", "stress", "seed", "replay", "json", "asset-base"],
+  inspect: ["target", "inputs", "json"],
   build: ["out", "asset-base"],
   types: [],
   contract: ["against", "json"],
@@ -127,19 +147,31 @@ const exampleReport = (template: TemplateBuild, withContent: boolean) =>
     findings: fixture.diagnostics.map((item) => reported(item, template.trace)),
   }));
 
-const checkReport = (file: BuildFile, withContent: boolean) => {
+const identified = ({ id, templateId, family, locale, template }: BuildFile) => ({
+  entry: id,
+  ...(templateId === undefined ? {} : { id: templateId }),
+  ...(family === undefined ? {} : { family }),
+  ...(locale === undefined ? {} : { locale }),
+  ...(template === undefined ? {} : { channels: template.channels }),
+  ...(template?.trace === undefined ? {} : { revision: template.trace.revision }),
+});
+
+interface Generated {
+  readonly cases: CaseReport;
+  readonly findings: readonly ReportedFinding[];
+}
+
+const checkReport = (file: BuildFile, withContent: boolean, generated: Generated | undefined) => {
   const { template } = file;
   return {
-    entry: file.id,
-    ...(file.templateId === undefined ? {} : { id: file.templateId }),
-    ...(file.family === undefined ? {} : { family: file.family }),
-    ...(file.locale === undefined ? {} : { locale: file.locale }),
-    ...(template === undefined ? {} : { channels: template.channels }),
-    ...(template?.trace === undefined ? {} : { revision: template.trace.revision }),
+    ...identified(file),
     ok: file.ok,
-    findings: [...file.diagnostics, ...(template?.compatibility ?? [])].map((item) =>
-      reported(item, template?.trace),
-    ),
+    findings: [
+      ...[...file.diagnostics, ...(template?.compatibility ?? [])].map((item) =>
+        reported(item, template?.trace),
+      ),
+      ...(generated?.findings ?? []),
+    ],
     ...(template?.adaptations === undefined ? {} : { adaptations: template.adaptations }),
     ...(template?.registration === undefined
       ? {}
@@ -150,6 +182,7 @@ const checkReport = (file: BuildFile, withContent: boolean) => {
           },
         }),
     examples: template === undefined ? [] : exampleReport(template, withContent),
+    ...(generated === undefined ? {} : { cases: generated.cases }),
   };
 };
 
@@ -176,12 +209,79 @@ const checkText = (report: CheckReport, withContent: boolean): string => {
     // A fallback looks like what was written, so only sml inspect lists those.
     ...(report.adaptations ?? []).filter(({ kind }) => kind !== "fallback").map(adapted),
     ...examples,
+    ...(report.cases === undefined ? [] : caseText(report.cases)),
   ].join("\n");
 };
 
+const SEEDS = 2 ** 32;
+
+/** The seed `--stress` asks for, or why the flags about generated cases make no sense together. */
+const seedOf = ({
+  stress = false,
+  seed,
+  replay,
+}: CommandInput["values"]): { readonly seed: number | undefined } | ReportedFinding => {
+  const wrong = (message: string): ReportedFinding =>
+    problem(
+      "invalid-arguments",
+      message,
+      "Run sml check <template> --stress --seed 42, or sml check <template> --replay <case>.",
+    );
+  if (replay !== undefined && (stress || seed !== undefined))
+    return wrong("--replay tries one case, so it takes neither --stress nor --seed.");
+  if (seed !== undefined && !stress) return wrong("--seed chooses what --stress tries.");
+  const chosen = Number(seed ?? 1);
+  return seed !== undefined && !(/^\d+$/.test(seed) && chosen < SEEDS)
+    ? wrong(`--seed takes a whole number under ${SEEDS}, not ${seed}.`)
+    : { seed: stress ? chosen : undefined };
+};
+
+const replay = (
+  { values, io }: Pick<CommandInput, "values" | "io">,
+  id: string,
+  wanted: readonly BuildFile[],
+  entries: readonly CompiledEntry[],
+): number => {
+  const answer = replayCase(entries, id, values.examples === true);
+  if (!answer.ok) {
+    const { kind, reason } = answer;
+    const refused = problem(
+      kind === "invalid" ? "invalid-case" : "stale-case",
+      reason,
+      "Run sml check <template> --examples to list the cases there are now.",
+    );
+    const code = misused({ command: "check", json: values.json, io }, refused, printed(refused));
+    return kind === "invalid" ? code : 1;
+  }
+  const ok = answer.replayed.every(({ findings }) => findings.length === 0);
+  if (values.json === true)
+    io.out(
+      JSON.stringify(
+        {
+          ok,
+          compiler: COMPILER,
+          findings: [],
+          templates: answer.replayed.map(({ entry, result, findings }) => ({
+            ...identified(wanted.find((file) => file.id === entry.entryPath)!),
+            ok: findings.length === 0,
+            findings,
+            replay: result,
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+  else io.out(answer.replayed.map(replayText).join("\n"));
+  return ok ? 0 : 1;
+};
+
 const check = async ({ root, names, values, io }: CommandInput): Promise<number> => {
+  const asked = seedOf(values);
+  if ("code" in asked)
+    return misused({ command: "check", json: values.json, io }, asked, printed(asked));
   const assetBase = values["asset-base"];
-  const result = await buildTemplates({ root, assetBase: assetBase ?? UNSERVED });
+  const { project, result } = await buildProject({ root, assetBase: assetBase ?? UNSERVED });
   const entries = result.files.map((file) => ({
     file,
     id: file.templateId,
@@ -201,11 +301,33 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
           .filter((name) => !entries.some((entry) => matches(name, entry)))
           .map((name) => unknownTemplate(name, entries))),
   ];
+  const compiled = project.catalog.templates.filter((entry) =>
+    wanted.some((file) => file.id === entry.entryPath),
+  );
+  if (values.replay !== undefined && missing.length === 0 && compiled.length > 0)
+    return replay({ values, io }, values.replay, wanted, compiled);
   const examples = values.examples === true;
-  const templates = wanted.map((file) => checkReport(file, examples));
-  const project = result.diagnostics.map((item) => reported(item));
+  const covered = coverEntries(compiled, asked.seed);
+  const generated = new Map(
+    compiled.flatMap((entry): [string, Generated][] => {
+      const coverage = covered.get(entry.entryPath);
+      return coverage === undefined
+        ? []
+        : [
+            [
+              entry.entryPath,
+              {
+                cases: caseReport(entry, coverage, examples),
+                findings: caseFindings(entry, coverage),
+              },
+            ],
+          ];
+    }),
+  );
+  const templates = wanted.map((file) => checkReport(file, examples, generated.get(file.id)));
+  const findings = result.diagnostics.map((item) => reported(item));
   const upgrades = upgradesFor([
-    ...project,
+    ...findings,
     ...templates.flatMap((template) => [
       ...template.findings,
       ...template.examples.flatMap((example) => example.findings),
@@ -222,7 +344,7 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
           compiler: result.compilerVersion,
           // Without an address for its images a message can be checked, and not yet sent.
           assetBase: assetBase ?? null,
-          findings: [...project, ...missing],
+          findings: [...findings, ...missing],
           ...(upgradable.length === 0 ? {} : { upgrades }),
           templates,
         },
@@ -232,7 +354,7 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
     );
   else {
     const text = [
-      ...project.map(printed),
+      ...findings.map(printed),
       ...templates.map((t) => checkText(t, examples)),
       ...(upgradable.length === 0
         ? []
@@ -380,10 +502,19 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
     ...(trace.preparation === undefined ? {} : { preparation: trace.preparation }),
     ...(entry.adaptations === undefined ? {} : { adaptations: entry.adaptations }),
     ...(entry.registration === undefined ? {} : { registration: entry.registration }),
-    values: trace.values
-      .filter((value) => targeted(values.target, value))
-      .map((value) => inspected(value, files)),
+    inputs:
+      values.inputs === true
+        ? factsOf(entry).filter((fact) => aboutInput(values.target, fact))
+        : undefined,
+    values:
+      values.inputs === true
+        ? []
+        : trace.values
+            .filter((value) => targeted(values.target, value))
+            .map((value) => inspected(value, files)),
   }));
+  const nothingFound = (item: (typeof templates)[number]): boolean =>
+    item.values.length === 0 && (item.inputs ?? []).length === 0;
   const unmatched = async (): Promise<readonly ReportedFinding[]> => {
     if (failed.length > 0) return [];
     const [first] = found;
@@ -396,7 +527,7 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
       ];
     }
     if (templates.length === 0) return [untraced(name, first.entryPath)];
-    return values.target !== undefined && templates.every((item) => item.values.length === 0)
+    return values.target !== undefined && templates.every(nothingFound)
       ? [
           unknownTarget(
             values.target,
@@ -425,7 +556,10 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
           .map((template) =>
             [
               `${template.id}  revision ${template.revision.slice(0, 12)}`,
-              ...(values.target === undefined ? (template.adaptations ?? []).map(adapted) : []),
+              ...(values.target === undefined && values.inputs !== true
+                ? (template.adaptations ?? []).map(adapted)
+                : []),
+              ...(template.inputs ?? []).map(inputText),
               ...template.values.map(inspectText),
             ].join("\n"),
           )

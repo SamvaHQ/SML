@@ -5,7 +5,10 @@ import { readHtmlEntry, type TemplateTrace } from "@samva/markup/compiler";
 import { DIAGNOSTIC_CODES, type TemplateDiagnostic } from "@samva/markup/diagnostics";
 
 import { COMPILER } from "./build";
+import type { InputCase } from "./input-cases";
 import { PROJECT_CONFIG } from "./layout";
+import type { EditWarning, SourceEdit } from "./project-edit";
+import type { SenderRepair } from "./sender-repair";
 
 // What every `sml` command shares: a finding as it is reported, the names a template answers to,
 // and the findings about the command line itself.
@@ -36,6 +39,18 @@ export interface ReportedFinding {
   }[];
   readonly examples?: readonly string[] | undefined;
   readonly clients?: readonly string[] | undefined;
+  /** What else is known: why it is so, or what shows it. */
+  readonly notes?: string | undefined;
+  /** The message it is about, where one file is part of several. */
+  readonly template?: string | undefined;
+  /** The input path it is about. */
+  readonly path?: string | undefined;
+  /** The input that shows it. `sml check <template> --replay <id>` tries it again. */
+  readonly case?: Pick<InputCase, "id" | "label" | "example"> | undefined;
+  /** An edit that repairs it. It was compiled and compared, and nothing has written it. */
+  readonly repair?:
+    | (Omit<SenderRepair, "replacements"> & { readonly patch?: SourceEdit | undefined })
+    | undefined;
 }
 
 export const reported = (item: TemplateDiagnostic, trace?: TemplateTrace): ReportedFinding => {
@@ -67,6 +82,40 @@ export const reported = (item: TemplateDiagnostic, trace?: TemplateTrace): Repor
     })),
     ...(item.fixtures === undefined ? {} : { examples: item.fixtures }),
     ...(item.clients === undefined ? {} : { clients: item.clients }),
+    ...(item.notes === undefined ? {} : { notes: item.notes }),
+  };
+};
+
+/** The case that shows a finding, without the input it makes. */
+export const shownBy = ({
+  id,
+  label,
+  example,
+}: Pick<InputCase, "id" | "label" | "example">): ReportedFinding["case"] => ({
+  id,
+  label,
+  example,
+});
+
+export const reportedWarning = (item: EditWarning): ReportedFinding => {
+  const { template, path, regression, repair, patch } = item;
+  return {
+    ...reported(item),
+    template,
+    path,
+    ...(regression === undefined ? {} : { case: shownBy(regression) }),
+    ...(repair === undefined
+      ? {}
+      : {
+          repair: {
+            kind: repair.kind,
+            message: repair.message,
+            source: repair.source,
+            file: repair.file,
+            remaining: repair.remaining,
+            ...(patch === undefined ? {} : { patch }),
+          },
+        }),
   };
 };
 
@@ -87,8 +136,9 @@ export const upgradesFor = (
 
 export const printed = (item: ReportedFinding): string =>
   [
-    `  ${item.severity} ${item.code}  ${item.file === undefined ? "" : `${item.file}:${item.line}:${item.column}`}`.trimEnd(),
+    `  ${[`${item.severity} ${item.code}`, item.template, item.file === undefined ? undefined : `${item.file}:${item.line}:${item.column}`].filter((part) => part !== undefined).join("  ")}`,
     `    ${item.message}`,
+    ...(item.notes === undefined ? [] : [`    ${item.notes}`]),
     ...(item.fix === undefined ? [] : [`    Fix: ${item.fix}`]),
     ...item.callers.map((caller) => `    used at ${caller.file}:${caller.line}:${caller.column}`),
   ].join("\n");
@@ -237,6 +287,10 @@ export interface CommandInput {
   readonly values: {
     readonly json?: boolean | undefined;
     readonly examples?: boolean | undefined;
+    readonly stress?: boolean | undefined;
+    readonly seed?: string | undefined;
+    readonly replay?: string | undefined;
+    readonly inputs?: boolean | undefined;
     readonly target?: string | undefined;
     readonly against?: string | undefined;
     readonly out?: string | undefined;

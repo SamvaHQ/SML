@@ -4,6 +4,7 @@ import { previewEmail, previewPage, type EmailElementSelection } from "@samva/ma
 import type { TemplateTrace } from "@samva/markup/edit";
 import type { RenderedWhatsApp } from "@samva/markup/render";
 
+import { accepts } from "./case-run";
 import { renderChannelFixture, type CompiledEntry, type TemplateChannel } from "./compile";
 import type { CompiledProject } from "./compile";
 import type { ProjectFiles } from "./layout";
@@ -15,7 +16,6 @@ import {
   nameImages,
   type MessageChange,
 } from "./message-diff";
-import { accepts } from "./sender-impact";
 
 // What the local editor shows of one message: its renders with instance paths, the source behind
 // an HTML one, and an earlier build of it beside the current one.
@@ -170,6 +170,8 @@ export interface EarlierBuild {
   /** The first build of the document, as it stood when the editor opened it. */
   readonly opened: boolean;
   readonly entry: CompiledEntry;
+  /** The text of the document's own file. */
+  readonly source: string;
 }
 
 export interface EditorComparison {

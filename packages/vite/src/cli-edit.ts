@@ -10,6 +10,7 @@ import {
   printed,
   problem,
   reported,
+  reportedWarning,
   unknownTemplate,
   type CommandInput,
   type ReportedFinding,
@@ -65,17 +66,16 @@ const resultText = (result: Extract<ProjectEditResult, { readonly ok: true }>): 
       : [
           `  Not compared, because it does not compile: ${result.uncompared.map(({ id, entryPath }) => id ?? entryPath).join(", ")}`,
         ]),
-    ...result.warnings.flatMap((item) => [
-      printed(reported(item)),
-      ...(item.notes === undefined ? [] : [`    ${item.notes}`]),
-    ]),
+    ...result.warnings.map((item) => printed(reportedWarning(item))),
   ].join("\n");
 
 const answer = (
   { io, values }: Pick<CommandInput, "io" | "values">,
   result: ProjectEditResult,
 ): number => {
-  const findings = (result.ok ? result.warnings : result.diagnostics).map((item) => reported(item));
+  const findings = result.ok
+    ? result.warnings.map(reportedWarning)
+    : result.diagnostics.map((item) => reported(item));
   if (values.json === true) {
     const { ok, ...body } = result.ok
       ? { ...result, warnings: undefined }

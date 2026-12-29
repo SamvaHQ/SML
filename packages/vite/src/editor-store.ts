@@ -10,6 +10,7 @@ import {
   renderChannelFixture,
   renderEmailFixtures,
   type CompiledEntry,
+  type CompileProjectInput,
   type TemplateChannel,
 } from "./compile";
 import {
@@ -30,7 +31,7 @@ import { noteEdit } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import { isWithin, projectPath, templateDirectories } from "./layout";
-import { loadProject, type LoadedProject, type ProjectOptions } from "./load";
+import { readAndCompile, type LoadedProject, type ProjectOptions } from "./load";
 import { compileBase, sentBytes } from "./local-assets";
 import {
   editHistory,
@@ -41,7 +42,7 @@ import {
   type ProjectEdit,
   type ProjectEditResult,
 } from "./project-edit";
-import { senderImpact, senderWarnings } from "./sender-impact";
+import { senderImpact, senderWarnings, type SenderWarning } from "./sender-impact";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
 // or HTML file compiled to IR without running it; the store exposes canonical authored
@@ -403,6 +404,15 @@ export class EditorFileStore {
   private readonly catalogListeners = new Set<() => void>();
   /** The builds of a document this server showed, each once, in the order they were last current. */
   private readonly builds = new Map<string, readonly EarlierBuild[]>();
+  /** What each message asks of its sender that the build it was opened with did not. */
+  private readonly asked = new Map<
+    string,
+    {
+      readonly since: EarlierBuild;
+      readonly revision: string;
+      readonly warnings: readonly SenderWarning[];
+    }
+  >();
   /** The bytes behind those builds' images, by content address. */
   private readonly served = new Map<string, ServedAsset>();
 
@@ -507,12 +517,12 @@ export class EditorFileStore {
 
   private async rebuild(emitDocuments: boolean): Promise<EditorCatalog> {
     const previous = new Map(this.entries);
-    const project = await loadProject(this.projectOptions);
+    const { project, input } = await readAndCompile(this.projectOptions);
     // Worked out before the documents are replaced, which nothing may wait in the middle of.
     const warnings = new Map(
       await Promise.all(
         project.catalog.templates.map(
-          async (entry) => [entry.entryPath, await this.warningsSinceOpened(entry)] as const,
+          async (entry) => [entry.entryPath, await this.warningsSinceOpened(entry, input)] as const,
         ),
       ),
     );
@@ -596,14 +606,27 @@ export class EditorFileStore {
    * What an HTML message asks of its sender that it did not when this server first showed it. A
    * change made anywhere counts, whether in the editor, by a command or in another program.
    */
-  private async warningsSinceOpened(now: CompiledEntry): Promise<readonly EmailDiagnostic[]> {
+  private async warningsSinceOpened(
+    now: CompiledEntry,
+    input: CompileProjectInput,
+  ): Promise<readonly SenderWarning[]> {
     if (now.trace === undefined) return [];
     const opened = this.builds.get(now.entryPath)?.find((build) => build.opened);
-    if (opened === undefined || opened.revision === now.trace.revision) return [];
-    return senderWarnings(opened.entry, now, await senderImpact(opened.entry, now));
+    const { revision } = now.trace;
+    if (opened === undefined || opened.revision === revision) return [];
+    // A message no edit since has touched is neither compared nor given its example cases again.
+    const known = this.asked.get(now.entryPath);
+    if (known?.since === opened && known.revision === revision) return known.warnings;
+    const warnings = await senderWarnings(
+      opened,
+      { entry: now, input },
+      await senderImpact(opened.entry, now),
+    );
+    this.asked.set(now.entryPath, { since: opened, revision, warnings });
+    return warnings;
   }
 
-  private keepBuild(id: string, { rev, compiled }: CachedDocument): void {
+  private keepBuild(id: string, { rev, compiled, authoredSource }: CachedDocument): void {
     const kept = this.builds.get(id) ?? [];
     if (kept.at(-1)?.revision === rev) return;
     // Undoing comes back to an earlier build, which is then the latest again and still the same one.
@@ -611,7 +634,13 @@ export class EditorFileStore {
       kept.length === 0 || kept.some((build) => build.opened && build.revision === rev);
     const next: readonly EarlierBuild[] = [
       ...kept.filter((build) => build.revision !== rev),
-      { revision: rev, at: new Date().toISOString(), opened, entry: compiled },
+      {
+        revision: rev,
+        at: new Date().toISOString(),
+        opened,
+        entry: compiled,
+        source: authoredSource,
+      },
     ];
     const extra = next.length > KEPT_BUILDS ? next.find((build) => !build.opened) : undefined;
     this.builds.set(
@@ -841,7 +870,7 @@ export class EditorFileStore {
   }
 
   /** The earlier builds of a document, newest first. */
-  async earlier(id: string): Promise<ReadonlyArray<Omit<EarlierBuild, "entry">>> {
+  async earlier(id: string): Promise<ReadonlyArray<Omit<EarlierBuild, "entry" | "source">>> {
     await this.ensureLoaded();
     const shown = this.entries.get(id)?.content.render?.revision;
     return (this.builds.get(id) ?? [])

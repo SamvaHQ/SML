@@ -86,7 +86,8 @@ describe("an edit that asks more of the sender", () => {
       ],
       regression: {
         example: "standard",
-        edits: [{ omit: ["meeting"] }],
+        label: "Without meeting",
+        edits: [{ do: "omit", at: ["meeting"] }],
         diagnostics: [{ code: "missing-input" }],
       },
     });
@@ -188,7 +189,7 @@ describe("an edit that asks more of the sender", () => {
         {
           path: "walks.*.distance",
           change: "required-added",
-          regression: { edits: [{ omit: ["walks", 0, "distance"] }] },
+          regression: { edits: [{ do: "omit", at: ["walks", 0, "distance"] }] },
         },
       ],
     });
@@ -255,6 +256,86 @@ describe("an edit that asks more of the sender", () => {
   });
 });
 
+describe("a repair of an edit that asks more", () => {
+  const warned = (result: ProjectEditResult) => {
+    expect(result).toMatchObject({ ok: true });
+    return result.ok ? result.warnings : [];
+  };
+
+  it("shows the prepared value again, as an edit of the file the warning is about", async () => {
+    const { root, replace, text } = await started();
+    const source = await text(WEEK);
+    const edit = await replace(WEEK, PREPARED, RAW);
+    const [planned] = warned(await editProject({ root }, edit, { dryRun: true }));
+    expect(planned!.repair).toMatchObject({ kind: "restore", remaining: [] });
+    // Before the edit is made, repairing it is leaving it out.
+    expect(planned!.patch).toBeUndefined();
+
+    const [saved] = warned(await editProject({ root }, edit));
+    const repaired = await editProject({ root }, saved!.patch!);
+    expect(warned(repaired)).toEqual([]);
+    expect(await text(WEEK)).toBe(source);
+    // The patch was for one revision.
+    expect(await editProject({ root }, saved!.patch!)).toMatchObject({ ok: false, kind: "stale" });
+  });
+
+  it("guards a new place, and a dry run gives the edit with the guard in it", async () => {
+    const { root, replace, text, entry } = await started();
+    const edit = await replace(
+      WEEK,
+      "{{ walk.trail }}",
+      "{{ walk.trail }} <em>{{ walk.distance }} km</em>",
+    );
+    const [planned] = warned(await editProject({ root }, edit, { dryRun: true }));
+    expect(planned!.repair).toMatchObject({ kind: "guard" });
+    expect(warned(await editProject({ root }, planned!.patch!))).toEqual([]);
+    expect(await text(WEEK)).toContain(
+      '{{ walk.trail }} <em data-if="walk.distance">{{ walk.distance }} km</em>',
+    );
+    const { compiled, trace } = await entry();
+    const walks = [{ id: "a", trail: "Heron Loop" }];
+    expect(checkInput(compiled, trace!, { ...EXAMPLES["standard"], walks })).toEqual([]);
+  });
+
+  it("does not bring back a value that came from another field", async () => {
+    const examples = Object.fromEntries(
+      Object.entries(EXAMPLES).map(([name, input]) => [
+        `templates/week/examples/${name}.json`,
+        JSON.stringify({ ...input, place: "The mill" }),
+      ]),
+    );
+    const { root, replace } = await started(examples);
+    const edit = await replace(WEEK, PREPARED, "{{ place }}");
+    const [found] = warned(await editProject({ root }, edit, { dryRun: true }));
+    expect(found).toMatchObject({ path: "place", repair: { kind: "guard" } });
+  });
+
+  it("is not offered when it would change what an example shows, or a file others read", async () => {
+    const { root, replace } = await started();
+    // One example has a blank meeting point, which a guard would hide.
+    const blank = await replace(WEEK, "{{ leader }}", "{{ leader }} <em>{{ meeting }}</em>");
+    const [shown] = warned(await editProject({ root }, blank, { dryRun: true }));
+    expect(shown).toMatchObject({ path: "meeting" });
+    expect(shown!.repair).toBeUndefined();
+    const shared = await replace(PREPARE, 'meeting ?? ""', "meeting.trim()");
+    const found = warned(await editProject({ root }, shared, { dryRun: true }));
+    expect(found.length).toBeGreaterThan(0);
+    for (const item of found) expect(item.repair).toBeUndefined();
+  });
+
+  it("names the message, when one file is part of several", async () => {
+    const { root, replace } = await started({
+      "templates/week/sms.txt": "{{ club }}{{ view.meeting }}\n",
+    });
+    const edit = await replace(PREPARE, 'meeting ?? ""', "meeting.trim()");
+    const found = warned(await editProject({ root }, edit, { dryRun: true }));
+    expect(found.map(({ template, path }) => [template, path])).toEqual([
+      ["week-email", "meeting"],
+      ["week-sms", "meeting"],
+    ]);
+  });
+});
+
 const run = async (root: string, ...argv: readonly string[]) => {
   const out: string[] = [];
   const err: string[] = [];
@@ -273,7 +354,7 @@ describe("sml edit", () => {
     const { code, out, err } = await run(root, ...edit);
     expect({ code, err }).toEqual({ code: 0, err: "" });
     expect(out).toContain("every example renders the same");
-    expect(out).toContain("`meeting` is now required.");
+    expect(out).toContain("Senders must now include `meeting`.");
     expect(out).toContain(`${WEEK}:4:6`);
     expect(out).toContain("view.hasMeeting");
     expect(out).toContain("{{ view.meeting }}");

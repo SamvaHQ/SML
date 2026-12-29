@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { isAssetPath } from "@samva/markup/brand";
 import { introducedErrors } from "@samva/markup/compiler";
-import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
+import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { SourceReplacement } from "@samva/markup/edit";
 
 import {
@@ -37,7 +37,13 @@ import {
   nameImages,
   type MessageChange,
 } from "./message-diff";
-import { senderImpact, senderWarnings, type SenderImpact } from "./sender-impact";
+import {
+  senderImpact,
+  senderWarnings,
+  type SenderImpact,
+  type SenderWarning,
+} from "./sender-impact";
+import { withReplacements } from "./sender-repair";
 
 // Edits of an HTML project that a tool makes for someone: bound to the revision they were read
 // from, checked by compiling the whole project with them, described by what each message says
@@ -90,6 +96,15 @@ export interface EditedTemplate {
   readonly sender: SenderImpact;
 }
 
+/** A warning about one message, with the edit that repairs it when one was found and checked. */
+export interface EditWarning extends SenderWarning {
+  /**
+   * What `repair` changes in the files as this call leaves them. After a dry run it makes the edit
+   * and the repair together. Absent when that is no change, or is one of another file.
+   */
+  readonly patch?: SourceEdit | undefined;
+}
+
 /** An entry that compiles neither before nor after an edit. */
 export interface UncomparedEntry {
   readonly id?: string | undefined;
@@ -109,7 +124,7 @@ export type ProjectEditResult =
       /** The entries nothing can be said about, because they compile neither before nor after. */
       readonly uncompared: readonly UncomparedEntry[];
       /** What a sender has to change before it can send what the edit makes of a message. */
-      readonly warnings: readonly TemplateDiagnostic[];
+      readonly warnings: readonly EditWarning[];
     }
   | {
       readonly ok: false;
@@ -275,23 +290,86 @@ const withFile = (
     : {}),
 });
 
+const sourceIn = ({ files }: CompileProjectInput, path: string): string => {
+  const file = files[path];
+  return typeof file === "string" ? file : "";
+};
+
 type Description = Pick<
   Extract<ProjectEditResult, { readonly ok: true }>,
   "templates" | "unaffected" | "uncompared" | "warnings"
 >;
 
+/** A project as it was read, or as one file of it would make it, and what it compiles to. */
+interface Side {
+  readonly input: CompileProjectInput;
+  readonly project: CompiledProject;
+}
+
+/** The one replacement that makes a text another, or none when they are the same. */
+const difference = (before: string, after: string): readonly SourceReplacement[] => {
+  if (before === after) return [];
+  const shorter = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shorter && before[start] === after[start]) start += 1;
+  let tail = 0;
+  while (tail < shorter - start && before.at(-1 - tail) === after.at(-1 - tail)) tail += 1;
+  const end = before.length - tail;
+  return [
+    {
+      start,
+      end,
+      before: before.slice(start, end),
+      after: after.slice(start, after.length - tail),
+    },
+  ];
+};
+
+/** The repair of a warning as an edit of what is on disk: the old text, or the new once written. */
+const patched = ({ repair, ...warning }: SenderWarning, disk: Side, after: Side): EditWarning => {
+  if (repair === undefined) return warning;
+  const [there, wanted] = [disk.input.files[repair.file], after.input.files[repair.file]];
+  const target = byPath(disk.project).get(warning.entryPath)?.trace;
+  const others = Object.keys(after.input.files).some(
+    (path) => path !== repair.file && after.input.files[path] !== disk.input.files[path],
+  );
+  const replacements =
+    typeof there !== "string" || typeof wanted !== "string" || others
+      ? []
+      : there === wanted
+        ? repair.replacements
+        : difference(there, withReplacements(wanted, repair.replacements));
+  return {
+    ...warning,
+    repair,
+    ...(replacements.length === 0 || target === undefined
+      ? {}
+      : {
+          patch: {
+            template: warning.template,
+            revision: target.revision,
+            file: repair.file,
+            replacements,
+          },
+        }),
+  };
+};
+
 /** What every message says, and asks of its sender, before and after one file changes. */
 const describe = async (
-  before: CompiledProject,
-  after: CompiledProject,
+  from: Side,
+  to: Side,
+  written: boolean,
   assetBase: string,
 ): Promise<Description> => {
+  const { project: before } = from;
+  const { project: after } = to;
   const previous = byPath(before);
   const current = byPath(after);
   const paths = [...new Set([...previous.keys(), ...current.keys()])].toSorted();
   const templates: EditedTemplate[] = [];
   const unaffected: string[] = [];
-  const warnings: TemplateDiagnostic[] = [];
+  const warnings: EditWarning[] = [];
   const failed = (project: CompiledProject, path: string) =>
     project.failures.find(({ entryPath }) => entryPath === path);
   // oxlint-disable no-await-in-loop -- Contracts are digested in memory; one at a time keeps the report in path order.
@@ -300,8 +378,8 @@ const describe = async (
     const now = current.get(path);
     const entry = now ?? old;
     if (entry === undefined) continue;
-    const [from, to] = [old && revisionOf(old), now && revisionOf(now)];
-    if (from === to) {
+    const [was, is] = [old && revisionOf(old), now && revisionOf(now)];
+    if (was === is) {
       unaffected.push(entry.id);
       continue;
     }
@@ -315,7 +393,14 @@ const describe = async (
       compileBase(assetBase),
     );
     const sender = await senderImpact(old ?? failed(before, path), now ?? failed(after, path));
-    warnings.push(...senderWarnings(old, now, sender));
+    if (old !== undefined && now !== undefined) {
+      const found = await senderWarnings(
+        { entry: old, source: sourceIn(from.input, path) },
+        { entry: now, input: to.input },
+        sender,
+      );
+      warnings.push(...found.map((item) => patched(item, written ? to : from, to)));
+    }
     const empty = { text: "", links: [], images: [], digest: "" };
     templates.push({
       id: entry.id,
@@ -323,8 +408,8 @@ const describe = async (
       ...(entry.family === undefined ? {} : { family: entry.family }),
       channel,
       ...(entry.locale === undefined ? {} : { locale: entry.locale }),
-      ...(from === undefined ? {} : { before: from }),
-      ...(to === undefined ? {} : { after: to }),
+      ...(was === undefined ? {} : { before: was }),
+      ...(is === undefined ? {} : { after: is }),
       examples: [...names].flatMap((name) => {
         const left = old === undefined ? undefined : exampleContent(old, channel, name);
         const right = now === undefined ? undefined : exampleContent(now, channel, name);
@@ -377,7 +462,8 @@ const applyEdit = async (
     return refuse("refused", `${edit.template} reads no file ${edit.file}.`);
   const change = edited(edit, source);
   if (!("next" in change)) return change;
-  const after = await compileProject(withFile(input, edit.file, change.next));
+  const next = withFile(input, edit.file, change.next);
+  const after = await compileProject(next);
   const introduced = [
     ...introducedErrors(errorsIn(before), errorsIn(after)),
     ...introducedInExamples(before, after),
@@ -395,7 +481,12 @@ const applyEdit = async (
     ok: true,
     written: writer !== undefined,
     file: edit.file,
-    ...(await describe(before, after, options.assetBase ?? LOCAL_ASSETS)),
+    ...(await describe(
+      { input, project: before },
+      { input: next, project: after },
+      writer !== undefined,
+      options.assetBase ?? LOCAL_ASSETS,
+    )),
   };
 };
 
@@ -467,11 +558,12 @@ const step = async (
   const known = input.files[entry.file];
   if (known === undefined || !Buffer.from(known).equals(disk))
     return refusal(entry.file, "stale", `${entry.file} is changing now. Try again.`);
-  const next = typeof known === "string" ? Buffer.from(content).toString("utf8") : content;
-  const [before, after] = await Promise.all([
-    compileProject(input),
-    compileProject(withFile(input, entry.file, next)),
-  ]);
+  const next = withFile(
+    input,
+    entry.file,
+    typeof known === "string" ? Buffer.from(content).toString("utf8") : content,
+  );
+  const [before, after] = await Promise.all([compileProject(input), compileProject(next)]);
   if (writer !== undefined) {
     if (!(await writer.replace(join(root, entry.file), disk, content)))
       return refusal(entry.file, "stale", `${entry.file} is changing now. Try again.`);
@@ -481,7 +573,12 @@ const step = async (
     ok: true,
     written: writer !== undefined,
     file: entry.file,
-    ...(await describe(before, after, options.assetBase ?? LOCAL_ASSETS)),
+    ...(await describe(
+      { input, project: before },
+      { input: next, project: after },
+      writer !== undefined,
+      options.assetBase ?? LOCAL_ASSETS,
+    )),
   };
 };
 
