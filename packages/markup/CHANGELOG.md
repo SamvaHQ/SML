@@ -1,3 +1,35 @@
+## @samva/markup@0.25.0
+
+### Breaking change · SML no longer compiles TSX templates
+
+[Move each message to its own directory](https://github.com/SamvaHQ/SML/blob/e3ff96b1346582b85dd5c2f10f63b380c03c9bac/packages/markup/README.md#move-from-tsx).
+For example, replace `templates/welcome.tsx` with `templates/welcome/email.html` and put one
+sample input in `templates/welcome/examples/standard.json`. Add `whatsapp.html` or `sms.txt`
+alongside the email for other channels.
+
+**Before you switch**
+
+- Each channel gets its own ID. You can pin the old ID to one channel in `sml.json`. Check the
+  WhatsApp name Meta approved before choosing, then update the other callers.
+- The starter uses `welcome-email`. Supply nonempty `ctaUrl`, `membersUrl` and `trialEndsAt`.
+  The invite link uses `membersUrl`.
+- Upgrade the renderer first. It reads compiled versions 2 and 3. A missing required value now
+  causes `render` and `previewEmail` to throw a `RenderError` with the code `missing-input`.
+
+**What’s new**
+
+- Share layouts, components and translations. Group or sort data in `prepare.js`.
+- Start with inferred inputs. Declare individual fields in `inputs.json` or a full schema in
+  `schema.json`. Generate TypeScript types with `sml types`.
+- Run `sml check --examples` to try missing fields and blank text. Save useful cases as examples.
+- Preview a shared edit in Studio or with `sml edit --dry-run`. See which messages, links and
+  sender requirements change. Studio and the CLI share undo history.
+- Email gets table fallbacks for supported flex and grid layouts. WhatsApp adds authentication
+  templates, media headers and carousels. SMS counts now account for emoji at segment boundaries.
+
+[Host upgrade notes](https://github.com/SamvaHQ/SML/blob/e3ff96b1346582b85dd5c2f10f63b380c03c9bac/.tegami/html-authoring.md#update-a-host-or-integration)
+cover the editor contract, removed exports and updated email parity digests.
+
 ## @samva/markup@0.24.1
 
 ### Remove link underlines in more email clients
