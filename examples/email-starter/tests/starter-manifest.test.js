@@ -235,8 +235,7 @@ test("the complete starter installs and checks outside the repository", async ()
     );
     await runBun(destination, "x", "tsc", "-p", "probe/tsconfig.json");
     await rm(join(destination, "probe"), { force: true, recursive: true });
-    await runBun(destination, "run", "build");
-    await runBun(destination, "run", "check");
+    await runBun(destination, "run", "verify");
     const buildDigestScript = `
       import { createHash } from "node:crypto";
       import { buildTemplates } from "@samva/vite/build";

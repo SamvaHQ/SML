@@ -35,20 +35,8 @@ jobs:
       - name: install dependencies
         run: bun install --frozen-lockfile
 
-      - name: format
-        run: bun run format:check
-
-      - name: lint
-        run: bun run lint
-
-      - name: build
-        run: bun run build
-
-      - name: typecheck
-        run: bun run typecheck
-
-      - name: unit tests
-        run: bun run test
+      - name: verify
+        run: bun run verify
 
       - name: install Chromium
         working-directory: packages/editor

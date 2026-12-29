@@ -54,7 +54,7 @@ bun add --dev vite@8 @samva/markup@file:<path> @samva/vite@file:<path>
 
 ```sh
 bun run dev                                       # edit and preview
-bun run check -- shipped --examples               # what each example says on each channel
+bun run templates:check -- shipped --examples     # what each example says on each channel
 bunx sml inspect shipped/email --target action    # where the button's label and address are written
 bun run build                                     # every example as files in dist/
 ```

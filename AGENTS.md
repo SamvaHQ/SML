@@ -24,11 +24,15 @@ Read this file, then the package's own `AGENTS.md`.
 
 ## Commands
 
-- `bun run build`, `bun run typecheck`, `bun run test`, `bun run test:browser`,
-  `bun run starter:check`, `bun run format:check`, `bun run lint`.
+- Run `bun run verify` after `bun install --frozen-lockfile`. It runs `format:check`, lint, build,
+  typecheck, unit tests and `templates:check` in order. It leaves tracked files unchanged.
+- Reserve `bun check` for Bun's native checker. Use `bun run typecheck` for the workspace after
+  building. Name scoped validation `<domain>:check`, including in examples.
+- CI also runs `bun run test:browser` with Chromium and `bun run starter:check` with an isolated
+  install of the published packages. Keep both separate from the local suite.
 - Spell package scripts as `bun run --filter @samva/<package> <script>`. Bare `bun test` starts
   Bun's runner against Vitest suites.
-- `bun run check:packages` builds and audits the exact tarballs a release would publish.
+- `bun run packages:check` builds and audits the exact tarballs a release would publish.
 
 ## Rules
 
