@@ -94,12 +94,14 @@ After building, use `bun run typecheck` for the packages and root tooling, or
 `bun run templates:check` for the HTML examples. Bare `bun check` runs Bun's native checker
 on the root tooling alone.
 
-CI runs two additional checks with separate prerequisites.
+CI also runs three checks with separate prerequisites.
 
 - `bun run test:browser` needs Chromium. Install it from `packages/editor` with
   `bun x playwright install chromium`, then run the tests from the repository root.
 - `bun run starter:check` installs the standalone starter from its frozen lockfile and tests a
   clean copy outside the workspace. It needs registry access or a populated cache.
+- `bun run candidate:check` tests the starter against packages built from this checkout.
+  It uses a private install cache and needs registry access for third-party dependencies.
 
 Run one package's scripts with `bun run --filter @samva/<package> <script>`. Use `bun run test`,
 not bare `bun test`, which starts Bun's own runner instead of Vitest.
@@ -127,25 +129,29 @@ publishes to npm from GitHub Actions with provenance, after the package audit.
 Run `bun run packages:check` separately to build twice and compare the release tarballs locally.
 It does not publish them.
 
-`bun run starter:check` installs `examples/email-starter` from its committed lockfile and runs
-`tests/starter-manifest.test.js`. Before publishing, that test can install the exact packed
-`@samva/markup` and `@samva/vite` tarballs instead of the registry pins when the starter matches the candidate language. Run it from
-`examples/email-starter`:
+### Test the next starter before publishing
 
-```bash
-SAMVA_STARTER_MARKUP_TARBALL=/absolute/path/samva-markup.tgz \
-SAMVA_STARTER_VITE_TARBALL=/absolute/path/samva-vite.tgz \
-  bun test ./tests/starter-manifest.test.js
+`examples/email-starter` installs the published packages from its own lockfile. When a new
+starter requires an unreleased compiler, stage its files in `examples/email-starter-next`.
+Leave out the SML dependency pins, lockfile and manifest. The staged directory becomes a
+standalone project when the release workflow supplies those files.
+
+Run `bun run candidate:check` to build and pack the local packages. To test two existing
+tarballs instead, use
+
+```sh
+bun scripts/check-starter.ts /path/to/markup.tgz /path/to/vite.tgz
 ```
 
-Only the temporary copy's dependency pins change. The committed starter stays on the published
-versions.
+Both commands rehearse the refresh in a temporary directory, check the installed packages
+against the archives, build the starter, render the example from the installed agent skill and
+start the Studio server. The starter files in the checkout stay unchanged.
 
-After an authoring release publishes `@samva/markup` or `@samva/vite`, `scripts/refresh-starter.ts`
-pins `examples/email-starter` to those versions, resolves `bun.lock` against them, rewrites
-`starter-manifest.json`, and opens the pull request that carries all three. The Version Packages
-pull request never edits that directory: the lock records the integrity of published tarballs,
-which exist only after publish.
+After publication, `scripts/refresh-starter.ts` opens a separate pull request with the published
+pins, `bun.lock` and `starter-manifest.json`. If a staged starter exists, the same change moves
+it into `examples/email-starter` and removes the staging directory. Subsequent refreshes update
+only the pins, lockfile and manifest. The version pull request leaves the starter alone because
+the registry supplies the tarball integrity values after publication.
 
 Both pull requests come from the workflow token, so GitHub holds their `check` run until a
 maintainer approves it from the pull request's Checks tab. A later push to the same branch starts

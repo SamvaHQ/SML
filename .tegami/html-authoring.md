@@ -21,6 +21,10 @@ Check sender IDs when splitting channels. Pin a previous ID to one path in `sml.
 each other channel its own ID. Run `sml check --examples` and compare the results with your saved
 messages. The `legacy-tsx-template` diagnostic includes a migration recipe.
 
+The HTML starter’s welcome email uses the ID `welcome-email`. If your sender uses `welcome`,
+update the ID or pin it in `sml.json`. Supply `membersUrl` for “Invite teammates” alongside
+`ctaUrl` for the main button. Each link takes a complete destination.
+
 ### Update a host or integration
 
 - The authoring reference at `@samva/markup/contract.json` now has `contract: 2`. Read

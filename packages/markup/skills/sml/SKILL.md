@@ -30,8 +30,8 @@ Give `templates/shipped/examples/standard.json` a plausible order.
 }
 ```
 
-Run `sml check shipped --examples`. Verify the subject includes FW-2841 and the button links to
-that order. Open `sml dev` to inspect the result. Check the narrow layout, the plain text and the
+Run `sml check shipped --examples --json`. Verify the subject is “Order FW-2841 has shipped”
+and the button links to that order. Open `sml dev` to inspect the narrow layout, plain text and
 link destination. Review client warnings before calling the email ready. A local browser preview
 cannot prove delivery or rendering in a particular inbox.
 

@@ -31,7 +31,7 @@ this.
 ## sml-email-starter-pins
 
 - Severity: high
-- Applies to: `package.json`, `examples/email-starter/**`, `scripts/refresh-starter.ts`
+- Applies to: `package.json`, `examples/email-starter/**`, `examples/email-starter-next/**`, `scripts/starter.ts`, `scripts/check-starter.ts`, `scripts/refresh-starter.ts`
 
 examples/email-starter is not a workspace member. It pins the published @samva/markup and
 @samva/vite releases and installs from its own bun.lock. Do not add it to the root workspaces array

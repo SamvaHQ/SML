@@ -23,7 +23,8 @@ upgrade recipe. The editor itself uses React, independently of the template lang
 - `examples/email-starter` is not a workspace member. It pins the published releases and installs
   from its own `bun.lock`, exactly as a template author does. `scripts/refresh-starter.ts` moves
   its pins after a release; do not point it at workspace packages.
-  Check the next HTML starter against packed candidates before switching the published pins.
+  Stage a starter that needs an unreleased compiler in `examples/email-starter-next` without
+  SML pins, lockfile or manifest. The first refresh after publication installs it in place.
 - `examples/minimal`, `examples/fieldwork` and `examples/fieldwork-full` are HTML projects and not
   workspace members either. `scripts/pack-kit.ts` ships all three. The Vite package's tests read them, so a change to their files is a change to what those
   tests prove. Keep `fieldwork` to HTML and text with fields; what needs `prepare.js`, `schema.json`,
@@ -37,7 +38,8 @@ upgrade recipe. The editor itself uses React, independently of the template lang
 - Reserve `bun check` for Bun's native checker. Use `bun run typecheck` for the workspace after
   building. Name scoped validation `<domain>:check`, including in examples.
 - CI also runs `bun run test:browser` with Chromium and `bun run starter:check` with an isolated
-  install of the published packages. Keep both separate from the local suite.
+  install of the published packages. `bun run candidate:check` rehearses the refresh against
+  packed tarballs with a private cache. Keep all three separate from the local suite.
 - Spell package scripts as `bun run --filter @samva/<package> <script>`. Bare `bun test` starts
   Bun's runner against Vitest suites.
 - `bun run packages:check` builds and audits the exact tarballs a release would publish.
