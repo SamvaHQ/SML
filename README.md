@@ -37,18 +37,24 @@ Each package README covers its API. `@samva/markup` also ships an agent skill an
 Requires Bun 1.5.0 or newer and Node 24.
 
 ```sh
-bun install
-bun run build          # markup, then the editor, then vite with its embedded editor
-bun run typecheck
-bun run test           # Vitest, each package under its own config
-bun run test:browser   # Chromium suites for the editor and the Vite plugin
-bun run starter:check  # the starter installs from its lockfile and builds outside the workspace
-bun run format:check
-bun run lint
+bun install --frozen-lockfile
+bun run verify
 ```
 
-Use `bun run typecheck` to check all packages and the root tooling. Running `bun check` at the root
-checks only the tooling.
+`verify` checks formatting and lint, builds markup, editor and Vite in order, runs the project
+type checks and unit tests, then checks all three HTML examples with the built CLI. It writes
+build output and caches without changing tracked files. Use `bun run format` to rewrite files.
+
+After building, use `bun run typecheck` for the packages and root tooling, or
+`bun run templates:check` for the HTML examples. Bare `bun check` runs Bun's native checker
+on the root tooling alone.
+
+CI runs two additional checks with separate prerequisites.
+
+- `bun run test:browser` needs Chromium. Install it from `packages/editor` with
+  `bun x playwright install chromium`, then run the tests from the repository root.
+- `bun run starter:check` installs the standalone starter from its frozen lockfile and tests a
+  clean copy outside the workspace. It needs registry access or a populated cache.
 
 Run one package's scripts with `bun run --filter @samva/<package> <script>`. Use `bun run test`,
 not bare `bun test`, which starts Bun's own runner instead of Vitest.
@@ -72,8 +78,9 @@ The three packages release together as the `authoring` group with Tegami. Add a 
 `.tegami/` with a change that customers will notice. A change that makes previously valid templates
 fail adds an `upgrade` recipe to the diagnostic code it reports, so hosted and local agents can
 migrate projects. A scheduled workflow opens the Version Packages pull request; merging it
-publishes to npm from GitHub Actions with provenance, after `scripts/check-packages.ts` builds and
-audits every tarball.
+publishes to npm from GitHub Actions with provenance, after the package audit.
+Run `bun run packages:check` separately to build twice and compare the release tarballs locally.
+It does not publish them.
 
 `bun run starter:check` installs `examples/email-starter` from its committed lockfile and runs
 `tests/starter-manifest.test.js`. Before publishing, that test can install the exact packed

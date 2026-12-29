@@ -32,7 +32,7 @@ Give the preview an order in `templates/ready/examples/standard.json`.
 Run the check from the project root.
 
 ```sh
-bun run check -- ready --examples
+bun run templates:check -- ready --examples
 ```
 
 Look for “Hi Mina, your order is waiting at Fieldwork East.” The link should end in `/east`. Examples supply preview data. Your application supplies the real order when it renders the email.
@@ -63,7 +63,7 @@ The result shows where the button reads its link and where the pickup email supp
 Copy `standard.json` to `templates/ready/examples/second.json`. Change the store to Fieldwork West and the address to `https://example.com/west`.
 
 ```sh
-bun run check -- ready --examples
+bun run templates:check -- ready --examples
 bun run build
 ```
 

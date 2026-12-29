@@ -8,7 +8,7 @@ as [the Fieldwork project](../fieldwork) does.
 Install it as [Fieldwork](../fieldwork#install) describes, then:
 
 ```sh
-bun run dev       # edit and preview
-bun run check     # compile it and render the example
-bun run build     # write the email as files in dist/
+bun run dev              # edit and preview
+bun run templates:check  # compile it and render the example
+bun run build            # write the email as files in dist/
 ```

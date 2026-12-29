@@ -45,7 +45,7 @@ Open the address it prints. Change the heading in the editor, then in
 ```sh
 cd ../project
 bun install
-bun run check --examples    # every message, and what each example says
+bun run templates:check --examples    # every message, and what each example says
 bun run dev
 ```
 
