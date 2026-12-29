@@ -16,6 +16,7 @@ An HTML message can now have an `inputs.json` beside it that states facts about 
 }
 ```
 
+A key is one name, and a path such as `"walks.*.distance"` is an error that shows how to nest it.
 Everything it leaves out still comes from the message and its examples. `"optional": true` is a
 promise that a sender may leave the field out, so a place that shows it with no guard is an error at
 both the place and the promise. A message has an `inputs.json` or a whole `schema.json`, not both. A

@@ -231,8 +231,10 @@ compiler's codes, the command reports `unknown-template`, `unknown-target`,
 
 Examples hold what someone thought of. After them, `check` tries each HTML message with small changes
 of them: a field left out, null or blank text, long text, a list with no row or with one more than a
-limit in `prepare.js`. An input the message accepts and cannot show is a `case-failed` warning, and the
-command still exits with 0. `--examples` lists every case with its id:
+limit in `prepare.js`. An input the message accepts and cannot show is `case-failed`: a warning, or
+info where only the text of one field was changed, such as a blank address. Neither changes the exit
+code. The text report sums up the info ones in a line, and `--json` holds each. `--examples` lists
+every case with its id:
 
 ```
   12 generated cases: 9 rendered, 3 refused, 11 not tried; 2 to look at
@@ -245,16 +247,26 @@ command still exits with 0. `--examples` lists every case with its id:
 
 A refused case is one the message says it does not take. The cases are made in memory: they change no
 file, input type, revision or export, and what an example holds stays out of their names and the log.
-A run tries at most 12 for each message and 96 in all, and counts the rest as not tried.
+A run tries at most 12 for each message and 96 in all, or 200 and 1,000 with `--stress`, and counts
+the other single changes as not tried.
+
+A row that a case adds repeats one of the example with new values for the fields that any channel or
+language names in `data-key`, or for `id` where none does. Where the message takes no other value of
+such a field, or `prepare.js` works the key out, no row is added and `--examples` says so.
 
 ```sh
-sml check shipped --replay <case>                     # one case again; exits with 1 when it is not shown
+sml check shipped --replay <case>                     # one case again, in every channel and language
 sml check shipped --stress --seed 42                  # many more, several changes at once
 sml edit shipped --keep <case> --as no-tracking       # write the case as a new example
 ```
 
+`--replay` is strict: it exits with 1 when a message refuses the case or cannot show it, whatever the
+reason, and when a message you named or the project has an error of its own. A message without the
+case's example is listed under `skipped`.
+
 An id names the example, a digest of what it holds and the change, so it finds the same input after an
-edit of the message. Once the example itself changes, the id is refused as `stale-case`. A seed repeats
+edit of the message. Once the example itself changes, the id is refused as `stale-case`. So is one of
+an earlier version of `@samva/vite` that would now make another input. A seed repeats
 the same cases while the message and its examples stay as they are. A failure `--stress` finds is cut
 down to the fewest changes that still show it.
 
@@ -350,6 +362,8 @@ need it and the conditions around them, and `regression`, the example and the fi
 it to see the difference. `findings` holds a warning for each field a sender has to act on. Its `case`
 can be given to `--replay` and `--keep`. Its `repair` is there when a change of the message was compiled
 and lets a sender leave the field out again: the earlier prepared value, or a `data-if` around the place.
+A `data-if` hides 0, false and blank text too. Where the place says something of such a value, there is
+no `repair`, and `fix` says what to do instead.
 `repair.patch` is that change for `sml edit --patch`, and `repair.remaining` what senders would still
 have to do, such as send a number where any value was taken. After a dry run the patch makes your edit
 and the repair together. A refused edit exits

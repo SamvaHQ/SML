@@ -57,9 +57,10 @@ every sender must send. Read `sender-input-changed` in the answer to a dry run.
 
 - If the requirement was not asked for, do not write the edit as it is. `repair.patch`, where there is
   one, is a change that was compiled and lets a sender leave the field out again; after a dry run it
-  holds your edit too. Tell the user what `repair.remaining` lists. Without a patch, show the prepared
-  value or guard the place with `data-if` on the field itself. A flag from `prepare.js` proves nothing
-  about the field behind it.
+  holds your edit too. Tell the user what `repair.remaining` lists. Without a patch, follow `fix`: show
+  the prepared value, or guard the place with `data-if` on the field itself. `data-if` hides 0, false
+  and blank text too, so where the place says something of those, return a flag and the value from
+  `prepare.js` and read both from `view`. The flag alone proves nothing about the field behind it.
 - If the requirement is wanted, keep it and tell the user what senders have to change. Do not invent a
   default text, or loosen `inputs.json` to quiet a warning.
 
@@ -67,7 +68,7 @@ every sender must send. Read `sender-input-changed` in the answer to a dry run.
 warning, or a case that shows an empty heading or label:
 
 ```bash
-sml check shipped --replay <case> --json                # the finding, and the place that needs it
+sml check shipped --replay <case> --json                # exits with 1 until every channel shows it
 sml edit shipped --keep <case> --as no-tracking         # once it is mended, keep it as an example
 ```
 

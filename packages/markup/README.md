@@ -432,7 +432,8 @@ comes from the message and its examples:
 ```
 
 A key at the top is a field of the input. `properties` holds the fields of an object, and `items`
-describes each row of a list.
+describes each row of a list. A key is one name and not a path: `"walks.*.distance"` is an error that
+shows how to nest it.
 
 | Word                                                                   | Says                                                                                                                                  |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
