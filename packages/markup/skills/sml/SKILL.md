@@ -52,28 +52,30 @@ inspect again before the next one, and run `sml check <message>` when you are do
 
 ### What senders supply
 
-Examples that render the same do not prove an edit is safe: a field every example holds can become one
-every sender must send. Read `sender-input-changed` in the answer to a dry run.
+An edit can make a field mandatory even when every example looks identical. Before saving, run
+`sml edit` with `--dry-run --json` and check `findings` for `sender-input-changed`.
 
-- If the requirement was not asked for, do not write the edit as it is. `repair.patch`, where there is
-  one, is a change that was compiled and lets a sender leave the field out again; after a dry run it
-  holds your edit too. Tell the user what `repair.remaining` lists. Without a patch, follow `fix`: show
-  the prepared value, or guard the place with `data-if` on the field itself. `data-if` hides 0, false
-  and blank text too, so where the place says something of those, return a flag and the value from
-  `prepare.js` and read both from `view`. The flag alone proves nothing about the field behind it.
-- If the requirement is wanted, keep it and tell the user what senders have to change. Do not invent a
-  default text, or loosen `inputs.json` to quiet a warning.
+- If the user wants the new requirement, explain which senders need to change and how.
+- Otherwise, inspect `repair.patch` and `repair.remaining`. A patch from a dry run includes the
+  requested edit and the proposed repair. It may restore omission while narrowing the allowed
+  values. Check the remaining restrictions before applying the patch with `sml edit --patch`.
+- If there is no patch, read `fix`. Reuse an existing prepared value when possible. A direct
+  `data-if` hides zero, false and blank text. To show “Spots left: 0” when zero is valid, return
+  `{ hasSpots: spots != null, spots: spots ?? 0 }` from `prepare.js` and use
+  `<p data-if="view.hasSpots">Spots left: {{ view.spots }}</p>`. Reading the raw field inside
+  that condition can still make it required.
 
-`sml check` also tries inputs no example has. `--examples` lists them with ids. For a `case-failed`
-warning, or a case that shows an empty heading or label:
+Use `sml check shipped --examples` to find a generated case that exercises the change. Replace
+`<case>` below with its id. Check each channel and any entries listed under `skipped`.
 
 ```bash
-sml check shipped --replay <case> --json                # exits with 1 until every channel shows it
-sml edit shipped --keep <case> --as no-tracking         # once it is mended, keep it as an example
+sml check shipped --replay <case> --json
+sml edit shipped --keep <case> --as no-tracking
 ```
 
-Add a limit to `inputs.json` only when the user or the sending code says such an input cannot happen;
-it refuses sends that work today. Before a larger change, run `--stress --seed 1`.
+Replay after the repair. Save a useful passing case as a regression example with `--keep`.
+Use `sml check shipped --stress --seed 1` for broader coverage. Only tighten `inputs.json` when
+the user or sending code confirms the constraint. A new limit can reject previously valid sends.
 
 ## Upgrades
 

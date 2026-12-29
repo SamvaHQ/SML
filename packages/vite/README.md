@@ -227,14 +227,11 @@ entry of `templates` carries its own, with `locale`, `adaptations` and `registra
 compiler's codes, the command reports `unknown-template`, `unknown-target`,
 `untraced-template`, `no-template`, `unknown-command`, `invalid-arguments` and `project-unreadable`.
 
-### Inputs no example has
+### Check generated inputs
 
-Examples hold what someone thought of. After them, `check` tries each HTML message with small changes
-of them: a field left out, null or blank text, long text, a list with no row or with one more than a
-limit in `prepare.js`. An input the message accepts and cannot show is `case-failed`: a warning, or
-info where only the text of one field was changed, such as a blank address. Neither changes the exit
-code. The text report sums up the info ones in a line, and `--json` holds each. `--examples` lists
-every case with its id:
+After rendering the examples in an HTML project, `sml check` tries variations such as omitting a
+field, supplying null, changing the length of a string or adding a row just beyond a limit in
+`prepare.js`. Use `--examples` to see the id and result of each case.
 
 ```
   12 generated cases: 9 rendered, 3 refused, 11 not tried; 2 to look at
@@ -245,14 +242,18 @@ every case with its id:
       1:standard:22e336fcd8:blank@walk.day
 ```
 
-A refused case is one the message says it does not take. The cases are made in memory: they change no
-file, input type, revision or export, and what an example holds stays out of their names and the log.
-A run tries at most 12 for each message and 96 in all, or 200 and 1,000 with `--stress`, and counts
-the other single changes as not tried.
+**Refused** means the input failed validation. **Failed** means the message accepted the input
+but could not render it. A generated `case-failed` finding is a warning, or informational if
+only the text of one field changed. Neither affects the exit code of a batch check. Use `--json`
+to see individual informational findings.
 
-A row that a case adds repeats one of the example with new values for the fields that any channel or
-language names in `data-key`, or for `id` where none does. Where the message takes no other value of
-such a field, or `prepare.js` works the key out, no row is added and `--examples` says so.
+Generated inputs stay in memory until you save one. They do not affect inference, revisions or
+exports. By default, a run tries up to 12 cases per message and 96 overall. With `--stress` the
+limits are 200 and 1,000. The count marked `not tried` covers single changes only.
+
+When adding a row, SML copies an existing row and generates fresh keys for the fields used by
+`data-key` across channels and languages. If it cannot generate a valid key, for example because
+`prepare.js` computes the key, it skips that change and reports the gap under `--examples`.
 
 ```sh
 sml check shipped --replay <case>                     # one case again, in every channel and language
@@ -260,19 +261,18 @@ sml check shipped --stress --seed 42                  # many more, several chang
 sml edit shipped --keep <case> --as no-tracking       # write the case as a new example
 ```
 
-`--replay` is strict: it exits with 1 when a message refuses the case or cannot show it, whatever the
-reason, and when a message you named or the project has an error of its own. A message without the
-case's example is listed under `skipped`.
+Replay tests the same input across the selected channels and languages. It exits with 1 if a
+message rejects the input or fails to render, or if a selected message or the project has an
+error. Check `skipped` in the JSON report for entries where the case did not apply.
 
-An id names the example, a digest of what it holds and the change, so it finds the same input after an
-edit of the message. Once the example itself changes, the id is refused as `stale-case`. So is one of
-an earlier version of `@samva/vite` that would now make another input. A seed repeats
-the same cases while the message and its examples stay as they are. A failure `--stress` finds is cut
-down to the fewest changes that still show it.
+The case id identifies the source example, a digest of its contents and the change. You can
+replay it after editing the template. If the example changes or a new generator would produce
+different input for that id, SML reports `stale-case`. Run `check --examples` again for current
+ids. The same seed reproduces a stress run while the message and examples stay unchanged.
 
-When a case should not happen, say so in `inputs.json`, such as `"minLength": 1` for an address. When
-it should work, mend the message and keep the case, so that every later check renders it. In a TSX
-project `check` renders the declared fixtures only.
+If the sender can supply the input, fix the message and keep the case as a regression example.
+If the sender guarantees a constraint, declare it in `inputs.json`. For instance,
+`"minLength": 1` rejects an empty address. In TSX projects `check` renders declared fixtures only.
 
 ### The local editor
 
@@ -354,21 +354,22 @@ The edit is valid, so it can be made and exits with 0. `sml contract --against` 
 fails. A `data-if` proves only the path it names: a flag `prepare.js` worked out does not prove that
 the field behind it was sent.
 
-With `--json` the answer holds `written`, `file`, `templates`, `unaffected` and `uncompared`, the
-entries that compile neither before nor after. In `templates`, `sender.status` is `unchanged`,
-`changed`, `added`, `removed`, or `unknown` when one side does not compile. Each of its `changes` is
-one that `sml contract` would report. One that makes a field required has `uses`, the places that
-need it and the conditions around them, and `regression`, the example and the field to leave out of
-it to see the difference. `findings` holds a warning for each field a sender has to act on. Its `case`
-can be given to `--replay` and `--keep`. Its `repair` is there when a change of the message was compiled
-and lets a sender leave the field out again: the earlier prepared value, or a `data-if` around the place.
-A `data-if` hides 0, false and blank text too. Where the place says something of such a value, there is
-no `repair`, and `fix` says what to do instead.
-`repair.patch` is that change for `sml edit --patch`, and `repair.remaining` what senders would still
-have to do, such as send a number where any value was taken. After a dry run the patch makes your edit
-and the repair together. A refused edit exits
-with 1 and has a `kind`: `stale` means read the source again, `refused` comes with the findings the
-edit would cause.
+The JSON report includes `written`, `file`, `templates`, `unaffected` and `uncompared`. Entries
+that fail to compile both before and after the edit appear under `uncompared`.
+
+- Each template has a `sender.status` of `unchanged`, `changed`, `added`, `removed` or `unknown`.
+  The last means one version failed to compile. The `changes` match `sml contract`.
+- For a newly required field, look for `uses` to locate the reads and surrounding conditions.
+  A `regression` identifies an example and the field to omit to reproduce the break.
+- A warning in `findings` can include a `case` for `--replay` and `--keep`. When SML can verify
+  a repair, it suggests restoring a prepared value or guarding the element with `data-if`.
+  A guard also hides zero, false and blank text. Read `fix` if no patch is available.
+- Apply `repair.patch` with `sml edit --patch`. A dry-run patch combines the edit and repair.
+  Check `repair.remaining` first. For example, senders may be able to omit a field again but
+  still need to supply a number when they include it.
+
+An unsuccessful edit exits with 1. For `kind: stale`, read the source again. For `kind: refused`,
+inspect the findings and revise the edit.
 
 `sml undo` takes back the last edit that `sml edit`, `editProject` or the local editor made, and
 `sml undo --redo` makes it again. It refuses when the file has changed since. The last 50 edits are
