@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { checkInput } from "@samva/markup/compiler";
 
+import { renderInput } from "../src/case-run";
 import { runCli } from "../src/cli";
 import { compileProject } from "../src/compile";
 import { EditorFileStore } from "../src/editor-store";
@@ -283,7 +284,11 @@ describe("a repair of an edit that asks more", () => {
   });
 
   it("guards a new place, and a dry run gives the edit with the guard in it", async () => {
-    const { root, replace, text, entry } = await started();
+    // No walk is of no distance, so a guard hides nothing a sender gives.
+    const { root, replace, text, entry } = await started({
+      "templates/week/inputs.json":
+        '{ "walks": { "items": { "properties": { "distance": { "type": "number", "minimum": 1 } } } } }',
+    });
     const edit = await replace(
       WEEK,
       "{{ walk.trail }}",
@@ -294,10 +299,12 @@ describe("a repair of an edit that asks more", () => {
     // Any walk may be sent without a distance again. One that has it still has to give a number, so
     // what the repair leaves is what the repaired message warns of.
     const left = warned(await editProject({ root }, planned!.patch!));
-    expect(left.map(({ path, message }) => ({ path, message }))).toEqual(
-      planned!.repair!.remaining,
+    // A field with several of them has one warning, which says each.
+    const { remaining } = planned!.repair!;
+    expect(left.map(({ message }) => message).join(" ")).toBe(
+      remaining.map(({ message }) => message).join(" "),
     );
-    for (const { path, message } of left) {
+    for (const { path, message } of remaining) {
       expect(path).toBe("walks.*.distance");
       expect(message).not.toMatch(/must now include|can’t be null/);
       expect(planned!.fix).toContain(message);
@@ -314,7 +321,7 @@ describe("a repair of an edit that asks more", () => {
     const message = String(walkingClub()[WEEK]);
     const version = async (most: string, shown: string) => {
       const { root } = await started({
-        "templates/week/inputs.json": `{ "walks": { "items": { "properties": { "distance": { "type": "number"${most} } } } } }`,
+        "templates/week/inputs.json": `{ "walks": { "items": { "properties": { "distance": { "type": "number", "minimum": 1${most} } } } } }`,
         [WEEK]: message.replace("{{ walk.trail }}", `{{ walk.trail }} ${shown}`),
       });
       const { input } = await readProject({ root }, [WEEK]);
@@ -352,6 +359,81 @@ describe("a repair of an edit that asks more", () => {
     const edit = await replace(WEEK, PREPARED, "{{ place }}");
     const [found] = warned(await editProject({ root }, edit, { dryRun: true }));
     expect(found).toMatchObject({ path: "place", repair: { kind: "guard" } });
+    // Its paragraph is empty without it, so hiding a blank one takes nothing away.
+    expect(found!.fix).toContain("It is hidden when `place` is blank too");
+  });
+
+  const spots = (value: unknown, says?: string) =>
+    started({
+      ...Object.fromEntries(
+        Object.entries(EXAMPLES).map(([name, input]) => [
+          `templates/week/examples/${name}.json`,
+          JSON.stringify({ ...input, spots: value }),
+        ]),
+      ),
+      ...(says === undefined ? {} : { "templates/week/inputs.json": `{ "spots": { ${says} } }` }),
+    });
+
+  it.each([
+    ["0", 4, "<p>Spots left: {{ spots }}</p>", '"type": "number"', '"minimum": 1'],
+    ["blank", "Lane", "<p>Meet at {{ spots }}</p>", undefined, '"minLength": 1'],
+  ])(
+    "is no guard where the place says something of %s",
+    async (named, value, shown, says, never) => {
+      const edit = async (
+        root: string,
+        replace: Awaited<ReturnType<typeof started>>["replace"],
+      ) => {
+        const [found] = warned(
+          await editProject({ root }, await replace(WEEK, "<ul>", `${shown}\n<ul>`), {
+            dryRun: true,
+          }),
+        );
+        return found!;
+      };
+      const open = await spots(value, says);
+      const unsafe = await edit(open.root, open.replace);
+      expect(unsafe).toMatchObject({ path: "spots" });
+      expect(unsafe.repair).toBeUndefined();
+      expect(unsafe.patch).toBeUndefined();
+      expect(unsafe.fix).toContain(`\`spots\` may be ${named}`);
+      expect(unsafe.fix).toContain("`spots != null`");
+      expect(unsafe.fix).toContain(never);
+      // What the fix says to declare is enough for the guard to be safe.
+      const closed = await spots(value, [...(says === undefined ? [] : [says]), never].join(", "));
+      const safe = await edit(closed.root, closed.replace);
+      expect(safe.repair).toMatchObject({ kind: "guard" });
+      expect(safe.fix).not.toContain("hidden when");
+    },
+  );
+
+  it("names a way out that keeps 0 and lets the field be left out", async () => {
+    const { root, entry, text } = await spots(4, '"type": "number"');
+    const shown = '<p data-if="view.hasSpots">Spots left: {{ view.spots }}</p>';
+    await writeFile(join(root, WEEK), (await text(WEEK)).replace("<ul>", `${shown}\n<ul>`));
+    await writeFile(
+      join(root, PREPARE),
+      (await text(PREPARE))
+        .replace("{ meeting }", "{ meeting, spots }")
+        .replace("return {", "return { hasSpots: spots != null, spots: spots ?? 0,"),
+    );
+    const now = await entry();
+    const said = (given: Readonly<Record<string, unknown>>) => {
+      const input = { ...EXAMPLES["standard"], ...given };
+      expect(checkInput(now.compiled, now.trace!, input)).toEqual([]);
+      const rendered = renderInput(now, "case", input);
+      return rendered.ok && rendered.text.includes("Spots left: 0");
+    };
+    expect(said({ spots: 0 })).toBe(true);
+    expect(said({})).toBe(false);
+  });
+
+  it("is no guard when an example already has the value it would hide", async () => {
+    const { root, replace } = await spots(0);
+    const edit = await replace(WEEK, "<ul>", "<p>Spots left: {{ spots }}</p>\n<ul>");
+    const [found] = warned(await editProject({ root }, edit, { dryRun: true }));
+    expect(found!.repair).toBeUndefined();
+    expect(found!.fix).toContain("`spots` may be 0");
   });
 
   it("is not offered when it would change what an example shows, or a file others read", async () => {

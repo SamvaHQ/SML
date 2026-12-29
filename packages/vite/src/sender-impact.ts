@@ -229,7 +229,7 @@ export const senderWarnings = async (
     [...Map.groupBy(breaking, ({ path }) => path)].map(async ([path, changes]) => {
       const { uses = [] } = changes.find((change) => change.uses !== undefined) ?? {};
       const { regression } = changes.find((change) => change.regression !== undefined) ?? {};
-      const repair = await findRepair({ before, after, path, uses });
+      const { repair, fix } = await findRepair({ before, after, path, uses });
       const [use] = uses;
       const notes = [
         ...conditionNote(path, use),
@@ -247,6 +247,7 @@ export const senderWarnings = async (
         ...(notes.length === 0 ? {} : { notes: notes.join(" ") }),
         fix:
           (repair && repairText(path, repair)) ??
+          fix ??
           (changes.some((change) => asks(change) !== undefined)
             ? `Have every sender supply it, or show it only where \`${path}\` is there.`
             : "Have every sender follow the change, or take it back."),
