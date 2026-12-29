@@ -2,6 +2,7 @@ import {
   compareContracts,
   entryContract,
   type ContractChange,
+  type InputFact,
   type InputUse,
   type TraceSource,
   type TraceValue,
@@ -10,16 +11,15 @@ import type { SourceReplacement } from "@samva/markup/edit";
 
 import { accepts, renderInput } from "./case-run";
 import { compileProject, hasErrors, type CompiledEntry } from "./compile";
-import { contractFile, placeOf } from "./input-cases";
-import { replaced } from "./input-paths";
-import { compareContent, exampleContent } from "./message-diff";
+import { contractFile, factsOf } from "./input-cases";
 import type { CurrentMessage, FormerMessage } from "./sender-impact";
 
 // A change of the source that takes a new requirement away again. It is offered only after it was
 // compiled: the message must still say the same for every example, and take an input without the
 // field again. What it still asks is told with it. What a field should fall back to is the author's
-// to decide, so no text is ever invented. A `data-if` hides a place for 0, false and blank text too,
-// so one that would hide something the message says of such a value is not offered.
+// to decide, so no text is ever invented. A `data-if` hides its element for 0, false and blank text
+// too, and no set of examples shows every place a value can reach. So a guard is offered only where
+// the contract and the source prove that it hides nothing else, whatever a sender gives.
 
 export interface SenderRepair {
   /** `restore` shows the value the place showed before; `guard` shows the place only with the field. */
@@ -116,12 +116,21 @@ const restored = (
 
 const READ = /^(?:\{\{\s*|[\w:-]+\s*=\s*")([\w$.]+)(?:\s*\}\}|")$/;
 
-/** `data-if` on the element that holds the place, when that element says nothing of the kind yet. */
-const guarded = (
-  { after, path }: RepairInput,
-  use: InputUse,
-  text: string,
-): Proposal | undefined => {
+/** An element that `data-if` could go on, as its author wrote it. */
+interface Holder {
+  readonly start: number;
+  /** `<em` */
+  readonly tag: string;
+  /** The whole opening tag. */
+  readonly opening: string;
+  /** What stands in it beside the place. */
+  readonly rest: string;
+  /** The path as the element names it. */
+  readonly read: string;
+}
+
+/** The element that holds the place, when it says nothing yet of when it shows. */
+const holderOf = ({ after }: RepairInput, use: InputUse, text: string): Holder | undefined => {
   const { file, start, end } = use.source;
   const read = READ.exec(text.slice(start, end))?.[1];
   const [holder] = (after.entry.trace?.nodes ?? [])
@@ -139,16 +148,28 @@ const guarded = (
   const opening = /^<(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(text.slice(at, holder.source.end))?.[0];
   if (tag === undefined || opening === undefined || /\sdata-(?:if|each)\b/.test(opening))
     return undefined;
-  return {
-    kind: "guard",
-    message: `Add \`data-if="${read}"\` to the \`${tag}>\` around it, so it shows only when \`${path}\` has a value.`,
-    source: use.source,
-    file,
-    replacements: [
-      { start: at, end: at + tag.length, before: tag, after: `${tag} data-if="${read}"` },
-    ],
-  };
+  const content = [
+    text.slice(at + opening.length, start),
+    text.slice(end, holder.source.end).replace(/<\/[a-z][\w-]*\s*>\s*$/i, ""),
+  ];
+  return { start: at, tag, opening, rest: content.join(" "), read };
 };
+
+/** `data-if` on that element, for the path the place reads. */
+const guarded = (
+  { path }: RepairInput,
+  use: InputUse,
+  { start, tag, read }: Holder,
+  mayBeBlank: boolean,
+): Proposal => ({
+  kind: "guard",
+  message: `Add \`data-if="${read}"\` to the \`${tag}>\` around it, so it shows only when \`${path}\` has a value.${mayBeBlank ? ` It is hidden when \`${path}\` is blank too, where it has nothing to show.` : ""}`,
+  source: use.source,
+  file: use.source.file,
+  replacements: [
+    { start, end: start + tag.length, before: tag, after: `${tag} data-if="${read}"` },
+  ],
+});
 
 export const withReplacements = (
   source: string,
@@ -198,53 +219,108 @@ const saysTheSame = (left: CompiledEntry, right: CompiledEntry): boolean =>
     return !one.ok || (other.ok && accepts(right, input) && one.digest === other.digest);
   });
 
-/** Values a sender may give a field that `data-if` takes for none, and how a contract rules each out. */
+/** Values that are there and that `data-if` takes for none, and what says a field never has one. */
 const FALSY = [
-  { value: 0, named: "0", never: '"minimum": 1' },
-  { value: false, named: "false", never: '"enum": [true]' },
-  { value: "", named: "blank", never: '"minLength": 1' },
+  {
+    value: 0,
+    named: "0",
+    type: "number",
+    never: 'If every value is 1 or more, say so with "minimum": 1',
+  },
+  {
+    value: false,
+    named: "false",
+    type: "boolean",
+    never: 'If it is always true, say so with "enum": [true]',
+  },
+  {
+    value: "",
+    named: "blank text",
+    type: "string",
+    never: 'If it is never blank, say so with "minLength": 1',
+  },
 ] as const;
 
 type Falsy = (typeof FALSY)[number];
 
-/** More examples than this say nothing new of what a place shows. */
-const MOST_EXAMPLES = 12;
-
-interface Hidden {
-  /** Its place says something of this value, which the guard takes away. */
-  readonly lost?: Falsy | undefined;
-  /** Its place has nothing in it for these, and the guard takes the empty place away. */
-  readonly empty: readonly Falsy[];
-}
-
-/** What a guard hides of the values a message takes and that are there. */
-const hiddenBy = (open: CompiledEntry, guard: CompiledEntry, path: string): Hidden => {
-  const [channel = "email"] = open.channels;
-  const empty: Falsy[] = [];
-  for (const falsy of FALSY)
-    for (const input of Object.values(open.fixtures).slice(0, MOST_EXAMPLES)) {
-      const at = placeOf(input, path.split("."), true);
-      const given = at === undefined ? undefined : replaced(input, at, { to: falsy.value });
-      if (given === undefined || !accepts(open, given)) continue;
-      const [shown, left] = [open, guard].map((entry) =>
-        exampleContent(
-          { ...entry, fixtures: { given }, fixtureDiagnostics: undefined },
-          channel,
-          "given",
-        ),
-      );
-      if (shown === undefined) continue;
-      const changes = left === undefined ? undefined : compareContent(shown, left);
-      if (changes === undefined || changes.some(({ part }) => part !== "appearance"))
-        return { lost: falsy, empty };
-      if (changes.length > 0 && !empty.includes(falsy)) empty.push(falsy);
-    }
-  return { empty };
+/** Whether a contract leaves room for a value. What it does not plainly rule out, it may take. */
+const allows = ({ types, limits }: InputFact, { value, type }: Falsy): boolean => {
+  const kinds = types.map((kind) => (kind === "integer" ? "number" : kind));
+  if (kinds.length > 0 && !kinds.includes(type)) return false;
+  const { enum: values, const: only } = limits;
+  if (Array.isArray(values) && !values.includes(value)) return false;
+  if (only !== undefined && only !== value) return false;
+  const limit = (word: string): number | undefined => {
+    const stated = limits[word];
+    return typeof stated === "number" ? stated : undefined;
+  };
+  return type === "number"
+    ? !(
+        (limit("minimum") ?? 0) > 0 ||
+        (limit("maximum") ?? 0) < 0 ||
+        (limit("exclusiveMinimum") ?? -1) >= 0 ||
+        (limit("exclusiveMaximum") ?? 1) <= 0
+      )
+    : type !== "string" || (limit("minLength") ?? 0) < 1;
 };
 
-/** What to do about a field whose place a guard would hide too often. */
-const withheld = ({ after, path }: RepairInput, { named, never }: Falsy): string =>
-  `Have every sender supply it. \`data-if\` is no repair here, because \`${path}\` may be ${named} and the place would be hidden then too. If senders may leave it out, return from prepare.js whether it is there, as \`${path.split(".").at(-1)} != null\`, and what to show, and read both from \`view\`. If it is never ${named}, say so in ${contractFile(after.entry)}, such as with ${never}.`;
+/** Elements that are only their text: no link, image, cell or row of a list goes with them. */
+const TEXT_ONLY = /^<(?:p|span|em|strong|b|i|u|s|small|div|h[1-6])$/i;
+
+const wordsOf = (text: string): readonly string[] =>
+  text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * Whether an element holds nothing but the place and new words about it. A sender who leaves the
+ * field out must still be sent whatever the message said before.
+ */
+const holdsOnly = (
+  { before, after }: RepairInput,
+  use: InputUse,
+  { tag, opening, rest }: Holder,
+): boolean => {
+  const { trace } = after.entry;
+  const said = new Set(
+    (before.entry.trace?.values ?? []).flatMap(({ text = "" }) => wordsOf(text)),
+  );
+  return (
+    before.entry.trace !== undefined &&
+    trace?.values.some(
+      ({ field, attribute, source }) =>
+        field === "body" && attribute === undefined && samePlace(source, use.source),
+    ) === true &&
+    TEXT_ONLY.test(tag) &&
+    /^<[\w-]+(?:\s+class="[^"]*")?\s*>$/.test(opening) &&
+    !/[<>]|\{\{/.test(rest) &&
+    !wordsOf(rest).some((word) => said.has(word)) &&
+    // An image a stylesheet puts behind it is no part of the element's source.
+    trace.files.every((path) => {
+      const file = after.input.files[path];
+      return (
+        typeof file !== "string" || !/url\(/i.test(file.replace(/@font-face\s*\{[^}]*\}/gi, ""))
+      );
+    })
+  );
+};
+
+const FLAGGED = /^[a-z_$][\w$]*$/i;
+
+/** What to do about a field where a guard is not proven safe, for the author to choose. */
+const withheld = ({ after, path }: RepairInput, falsy: Falsy | undefined): string => {
+  const flag = FLAGGED.test(path) ? `, with \`${path} != null\` as the flag` : "";
+  const [hides, shows] =
+    falsy === undefined
+      ? ["everything in this element", "To keep the rest of it"]
+      : [
+          `this element for ${falsy.named}`,
+          falsy.value === "" ? "To display it for blank text" : `To display ${falsy.named}`,
+        ];
+  return [
+    `Have every sender supply it. Use \`data-if\` only if hiding ${hides} is intentional.`,
+    `${shows}, return a presence flag and the value from prepare.js and read both from \`view\`${flag}.`,
+    ...(falsy === undefined ? [] : [`${falsy.never} in ${contractFile(after.entry)}.`]),
+  ].join(" ");
+};
 
 /**
  * One change that repairs a new requirement, or nothing when none holds up. It is looked for only
@@ -262,28 +338,34 @@ export const findRepair = async (input: RepairInput): Promise<RepairAnswer> => {
     typeof source !== "string"
   )
     return {};
-  for (const proposal of [restored(input, use, source), guarded(input, use, source)]) {
-    if (proposal === undefined) continue;
-    // oxlint-disable-next-line no-await-in-loop -- The second is compiled only when the first does not hold.
+  const holds = async (proposal: Proposal): Promise<SenderRepair | undefined> => {
     const entry = await withSource(after, withReplacements(source, proposal.replacements));
-    if (entry === undefined) continue;
-    const { lost, empty }: Hidden =
-      proposal.kind === "guard" ? hiddenBy(after.entry, entry, path) : { empty: [] };
-    if (lost !== undefined) return { fix: withheld(input, lost) };
-    if (!saysTheSame(after.entry, entry)) continue;
-    // oxlint-disable-next-line no-await-in-loop -- As above.
+    if (entry === undefined || !saysTheSame(after.entry, entry)) return undefined;
     const asked = await stillAsked(before.entry, entry);
-    if (asked.some((change) => change.path === path && asks(change) !== undefined)) continue;
-    return {
-      repair: {
-        ...proposal,
-        message:
-          empty.length === 0
-            ? proposal.message
-            : `${proposal.message} It is hidden when \`${path}\` is ${empty.map(({ named }) => named).join(" or ")} too, where it has nothing to show.`,
-        remaining: asked.map(({ path: at, message }) => ({ path: at, message })),
-      },
-    };
-  }
+    return asked.some((change) => change.path === path && asks(change) !== undefined)
+      ? undefined
+      : { ...proposal, remaining: asked.map(({ path: at, message }) => ({ path: at, message })) };
+  };
+  const former = restored(input, use, source);
+  const restore = former && (await holds(former));
+  if (restore !== undefined) return { repair: restore };
+
+  const holder = holderOf(input, use, source);
+  const read = after.entry.trace?.values.find((value) =>
+    samePlace(value.source, use.source),
+  )?.input;
+  const fact = factsOf(after.entry).find((item) => item.path === (read ?? path));
+  if (holder === undefined || fact === undefined) return {};
+  const falsy = FALSY.filter((item) => allows(fact, item));
+  const proposed = guarded(input, use, holder, falsy.length > 0);
+  // The guard may be the one the element had, and then the message is its author's own again.
+  const alone =
+    withReplacements(source, proposed.replacements) === before.source ||
+    holdsOnly(input, use, holder);
+  // Blank text leaves an element that has nothing else in it empty, and any other value shows.
+  const shown = falsy.find(({ value }) => value !== "" || !alone || holder.rest.trim() !== "");
+  if (shown !== undefined || !alone) return { fix: withheld(input, shown) };
+  const guard = await holds(proposed);
+  if (guard !== undefined) return { repair: guard };
   return {};
 };

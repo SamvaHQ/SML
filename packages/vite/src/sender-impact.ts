@@ -247,9 +247,8 @@ export const senderWarnings = async (
         ...(notes.length === 0 ? {} : { notes: notes.join(" ") }),
         fix:
           (repair && repairText(path, repair)) ??
-          fix ??
           (changes.some((change) => asks(change) !== undefined)
-            ? `Have every sender supply it, or show it only where \`${path}\` is there.`
+            ? (fix ?? `Have every sender supply it, or show it only where \`${path}\` is there.`)
             : "Have every sender follow the change, or take it back."),
         template: after.entry.id,
         entryPath: after.entry.entryPath,

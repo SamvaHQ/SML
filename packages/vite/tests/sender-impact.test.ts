@@ -376,7 +376,7 @@ describe("a repair of an edit that asks more", () => {
 
   it.each([
     ["0", 4, "<p>Spots left: {{ spots }}</p>", '"type": "number"', '"minimum": 1'],
-    ["blank", "Lane", "<p>Meet at {{ spots }}</p>", undefined, '"minLength": 1'],
+    ["blank text", "Lane", "<p>Meet at {{ spots }}</p>", undefined, '"minLength": 1'],
   ])(
     "is no guard where the place says something of %s",
     async (named, value, shown, says, never) => {
@@ -396,7 +396,7 @@ describe("a repair of an edit that asks more", () => {
       expect(unsafe).toMatchObject({ path: "spots" });
       expect(unsafe.repair).toBeUndefined();
       expect(unsafe.patch).toBeUndefined();
-      expect(unsafe.fix).toContain(`\`spots\` may be ${named}`);
+      expect(unsafe.fix).toContain(`only if hiding this element for ${named} is intentional`);
       expect(unsafe.fix).toContain("`spots != null`");
       expect(unsafe.fix).toContain(never);
       // What the fix says to declare is enough for the guard to be safe.
@@ -406,6 +406,124 @@ describe("a repair of an edit that asks more", () => {
       expect(safe.fix).not.toContain("hidden when");
     },
   );
+
+  /** What an edit that shows `shown` in place of `Details` is offered. */
+  const offered = async ({
+    body,
+    shown,
+    example,
+    says,
+    files,
+  }: {
+    readonly body: string;
+    readonly shown: string;
+    readonly example: unknown;
+    readonly says?: string;
+    readonly files?: Readonly<Record<string, string | Uint8Array>>;
+  }) => {
+    const file = "templates/tour/email.html";
+    const root = await tempProject({
+      "sml.json": '{ "profile": "html" }',
+      [file]: `<title>Tour</title>\n${body}\n`,
+      "templates/tour/examples/standard.json": JSON.stringify(example),
+      ...(says === undefined ? {} : { "templates/tour/inputs.json": says }),
+      ...files,
+    });
+    const source = await readFile(join(root, file), "utf8");
+    const { catalog } = await loadProject({ root, assetBase: "https://a.example.com" });
+    expect(catalog.failures.flatMap(({ diagnostics }) => diagnostics)).toEqual([]);
+    const start = source.indexOf("Details");
+    const [found] = warned(
+      await editProject(
+        { root },
+        {
+          template: "tour-email",
+          revision: catalog.templates[0]!.trace!.revision,
+          file,
+          replacements: [{ start, end: start + 7, before: "Details", after: shown }],
+        },
+        { dryRun: true },
+      ),
+    );
+    return found!;
+  };
+  const PIXEL = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const SPOTS = "Spots left: {{ spots }}";
+  const least = (stated: string) => `{ "spots": { "type": "number", ${stated} } }`;
+
+  it("is no guard for a place no example shows, in a row or under a condition", async () => {
+    const hidden = { body: '<div data-if="open"><p>Details</p></div>', shown: SPOTS };
+    const example = { open: false, spots: 4 };
+    const unseen = await offered({ ...hidden, example });
+    const row = await offered({
+      body: '<div data-each="row in walks" data-key="row.id"><div data-if="row.open"><p>Details</p></div></div>',
+      shown: "Spots left: {{ row.spots }}",
+      example: {
+        walks: [
+          { id: "a", open: false, spots: 4 },
+          { id: "b", open: true, spots: 2 },
+        ],
+      },
+    });
+    for (const found of [unseen, row]) {
+      expect(found.repair).toBeUndefined();
+      expect(found.fix).toContain("only if hiding this element for 0 is intentional");
+      expect(found.fix).toContain('If every value is 1 or more, say so with "minimum": 1');
+    }
+    expect(unseen.fix).toContain("`spots != null`");
+    // A row has no name of its own in prepare.js to write the flag with.
+    expect(row.fix).not.toContain("!= null");
+    const closed = await offered({ ...hidden, example, says: least('"minimum": 1') });
+    expect(closed.repair).toMatchObject({ kind: "guard" });
+  });
+
+  it.each([
+    ["a least value above it", '"minimum": 0.5', true],
+    ["values without it", '"enum": [2, 4]', true],
+    ["values with it", '"enum": [0, 4]', false],
+    ["a range around it", '"minimum": -5', false],
+    ["the least it can be", '"minimum": 0', false],
+  ])("counts 0 out only where the contract does: %s", async (_, stated, safe) => {
+    const found = await offered({
+      body: "<p>Details</p>",
+      shown: SPOTS,
+      example: { spots: 4 },
+      says: least(stated),
+    });
+    expect(found.repair !== undefined).toBe(safe);
+  });
+
+  it.each([
+    ["text it already had", "<p>Call the leader. Details</p>", SPOTS],
+    ["a link beside it", '<p><a href="https://example.com/map">Map</a> Details</p>', SPOTS],
+    ["the link it is in", '<p><a href="https://example.com/map">Details</a></p>', SPOTS],
+    ["a new link", "<p>Details</p>", `${SPOTS} <a href="https://example.com/map">Map</a>`],
+    [
+      "an image beside it",
+      "<div>Details</div>",
+      `${SPOTS} <img src="./map.png" alt="Map" width="9" height="9">`,
+    ],
+    ["another field", "<p>{{ club }} Details</p>", SPOTS],
+    [
+      "an image behind it",
+      '<style>.map { background-image: url("https://example.com/map.png") }</style><p class="map">Details</p>',
+      SPOTS,
+    ],
+  ])("is no guard that would hide %s with the field", async (_, body, shown) => {
+    const found = await offered({
+      body,
+      shown,
+      example: { spots: 4, club: "Alder" },
+      says: least('"minimum": 1'),
+      files: { "templates/tour/map.png": PIXEL },
+    });
+    expect(found.repair).toBeUndefined();
+    expect(found.fix).toContain("only if hiding everything in this element is intentional");
+    expect(found.fix).not.toContain("minimum");
+  });
 
   it("names a way out that keeps 0 and lets the field be left out", async () => {
     const { root, entry, text } = await spots(4, '"type": "number"');
@@ -433,7 +551,7 @@ describe("a repair of an edit that asks more", () => {
     const edit = await replace(WEEK, "<ul>", "<p>Spots left: {{ spots }}</p>\n<ul>");
     const [found] = warned(await editProject({ root }, edit, { dryRun: true }));
     expect(found!.repair).toBeUndefined();
-    expect(found!.fix).toContain("`spots` may be 0");
+    expect(found!.fix).toContain("To display 0, return a presence flag and the value");
   });
 
   it("is not offered when it would change what an example shows, or a file others read", async () => {
