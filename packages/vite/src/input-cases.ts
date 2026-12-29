@@ -473,7 +473,9 @@ const candidatesOf = (
       const longest = held.toSorted(
         (left, right) => [right.value].flat().length - [left.value].flat().length,
       )[0]!;
-      const length = [longest.value].flat().length;
+      const listed: readonly unknown[] = [longest.value].flat();
+      const { length } = listed;
+      const [sample] = listed;
       const counts = new Set([
         0,
         1,
@@ -489,13 +491,8 @@ const candidatesOf = (
         length + 1,
       ]);
       const tried = new Set(held.map(({ value }) => [value].flat().length));
-      const key = keys.get(fact.path) ?? (isObject([longest.value].flat()[0]) ? "id" : undefined);
-      const keyed =
-        key !== undefined &&
-        isObject([longest.value].flat()[0]) &&
-        Object.hasOwn(Object([longest.value].flat()[0]), key)
-          ? `.${key}`
-          : "";
+      const key = keys.get(fact.path) ?? "id";
+      const keyed = isObject(sample) && Object.hasOwn(sample, key) ? `.${key}` : "";
       for (const count of counts)
         if (count >= 0 && !tried.has(count) && (length > 0 || count === 0))
           rows.push(change(`rows.${count}${count > length ? keyed : ""}`, longest));
@@ -527,11 +524,7 @@ const candidatesOf = (
     }
   }
   // Three kinds of text in one field say as much as each in every field.
-  const spread = texts.toSorted(
-    (left, right) =>
-      texts.filter(({ edit }) => edit.do === left.edit.do).indexOf(left) -
-      texts.filter(({ edit }) => edit.do === right.edit.do).indexOf(right),
-  );
+  const spread = interleaved([...Map.groupBy(texts, ({ edit }) => edit.do).values()]);
   return {
     found: interleaved([
       optional,
