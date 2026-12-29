@@ -1,126 +1,59 @@
-# Samva email starter
+# Your first SML email
 
-One ordinary TSX email project. Clone or copy this directory, install its locked dependencies, and
-author the `welcome` template in `templates/welcome.tsx`, composed from the blocks in
-`templates/blocks/`.
+Start with a welcome email for two workspaces. Change the copy once, then check how it reads
+for Maya at Northwind and Sam on the Design team. Everything runs locally with Bun and Node.js.
+You can preview both emails without a Samva account.
 
-The starter intentionally contains one email entry and no source metadata or sidecar. The
-compiler reads the TSX and never runs it; Git owns this TSX project as the source tree.
+## Open Studio
 
-The checked-in `starter-manifest.json` records the canonical file list and digest, so a project
-created from this starter can prove it starts from this exact tree.
+From the directory containing this README, run
 
-## Start
-
-This directory is a standalone project, inside the SML repository or copied out of it. It pins
-the published `@samva/markup` and `@samva/vite` releases, never the repository's workspace
-packages, so its `bun.lock` is the same lock a customer installs from. Install that pinned
-toolchain from it:
-
-```bash
+```sh
 bun install --frozen-lockfile
 bun run dev
 ```
 
-Use Bun: `bun.lock` is the only tracked lockfile. A lockfile from npm, Yarn or pnpm
-(`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`) is git-ignored, so installing with one of them
-leaves the working tree clean for `samva templates publish`, but it resolves its own versions, not
-the ones `bun.lock` pins.
+Open the URL Studio prints. Select the welcome email and switch between the `standard` and
+`team` examples. The subject, greeting, workspace details and links follow the example you pick.
 
-Open `http://localhost:5173/` and edit `templates/welcome.tsx`. Choose a fixture to render concrete
-input. Supported visual edits update the authored TSX; source remains canonical.
+## Try a revision
 
-## Authoring
+Give your agent the following brief, or edit `templates/welcome/email.html` yourself.
 
-An email module default-exports a `defineTemplate` object with a stable project-unique id, a JSON
-Schema input contract, named fixtures, and an `email` channel of functions of the input:
+> Change “Open your workspace” to “Go to workspace”. Keep the invite link, subject and trial
+> date intact. Show me both examples at phone width and check the plain text.
 
-```tsx
-/** @jsxImportSource @samva/markup/email */
-import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
+The words sit inside `<primary-button>` in the message. Leave `data-bind-href="ctaUrl"` in place
+so the button still opens the right workspace. The separate “Invite teammates” link reads
+`membersUrl`. For Sam it should lead to `https://app.example.com/team/settings/members`.
 
-export default defineTemplate({
-  id: "hello",
-  schema: jsonSchema<{ name: string }>({
-    type: "object",
-    properties: { name: { type: "string" } },
-    required: ["name"],
-    additionalProperties: false,
-  }),
-  fixtures: { default: { name: "Maya" } },
-  email: {
-    subject: (input) => `Hello, ${input.name}`,
-    body: (input) => (
-      <Email>
-        <p>Hello, {input.name}</p>
-      </Email>
-    ),
-  },
-});
-```
-
-A body is read, not run: it binds input values, uses `&&` and `?:` conditions, maps over input
-lists and calls the `fmt.*` formatters. Compute anything else in the caller and send it in the
-input. Helpers are separate modules and do not appear in the catalog. The `email` channel owns the
-subject, an optional preheader and the body; plain text is derived from the semantic content.
-Fixtures are checked against the schema before publication, and actual send input is validated
-against the immutable publication schema.
-
-## Theme and blocks
-
-`theme.css` is the project theme, in Tailwind v4 syntax, and it layers by `@import` over the
-default theme every project compiles with: `starter.css` holds this starter's look in the theme
-vocabulary (`--color-background`, `--color-card`, `--color-primary`, `--color-muted-foreground`,
-`--radius`, `--font-heading` and the rest), `@import "samva:brand";` when present layers your
-organization's brand over it, and the file's own `@theme` block overrides both. Dark mode is the
-same tokens in `starter.css`'s `@media (prefers-color-scheme: dark)` block; a class such as
-`bg-card` switches with it.
-
-The blocks in `templates/blocks/` (`Header`, `Hero`, `PrimaryButton`, `KeyValue`, `Callout`,
-`Footer`) are ordinary project partials that read only that vocabulary, so changing the theme
-restyles every one of them in light and dark mode. Copy a block to make a variant; replace the
-wordmark in `Header` with your logo. Local previews and hosted publication builds use the version
-committed with the project. Build once per exact source tree; publication consumes the committed
-Bun lockfile and verifies package integrity.
-
-## Check, build, commit, and publish
-
-Type-check the source project and run a Vite smoke build locally:
-
-```bash
+```sh
 bun run verify
 ```
 
-`bun run verify` runs `bun run typecheck` followed by `bun run build`. The build writes to
-`dist/` and checks the browser entry. For template compilation, use
-`samva templates build` or the programmatic [`buildTemplates` API](../../packages/vite/README.md).
-`samva templates check` also compiles every template and renders its declared fixtures. The browser canvas is a structural preview,
-not an exact Gmail, Outlook, Apple Mail, or Yahoo renderer. Generated HTML and delivery artifacts are not source files in this starter.
+This runs `bun run templates:check` and `bun run build`. Open `standard.html` and `team.html`
+under `dist/templates/welcome-email/` and compare their matching `.txt` files. Make edits in
+`templates/` or `components/`. The next build replaces the generated files.
 
-For a Samva-managed project, create or clone the Artifact repository with the CLI, then use native
-Git for the project history and synchronization:
+## Make it yours
 
-```bash
-samva templates init --name "Welcome email" --dir welcome-email
-cd welcome-email
-bun install --frozen-lockfile
-bun run verify
-git add .
-git commit -m "feat: update welcome email"
-git push origin main
-samva templates publish --commit HEAD --json
-```
+| What you want to change                              | Where to edit                                                                                                  |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Subject, inbox preview and body                      | `templates/welcome/email.html`                                                                                 |
+| Product name, initial, sender address and guide link | The `<page-header>`, `<page-footer>` and “Read the guide” link in the message                                  |
+| Color and type                                       | Override the defaults from `starter.css` in the `@theme` block of `theme.css`. Check both light and dark mode. |
+| Button style across emails                           | `components/primary-button.html`. Its `<slot>` takes the label from each message.                              |
+| Example names, dates and destinations                | `templates/welcome/examples/standard.json` and `team.json`                                                     |
+| How the trial end date is displayed                  | `templates/welcome/prepare.js` formats `trialEndsAt` for `{{ view.trialEnds }}`.                               |
 
-`samva templates publish` publishes the exact clean commit after confirming it is reachable from
-the fetched default branch. It does not push or rewrite history. A CLI-created clone has a
-repository-local Samva credential helper; ordinary `git fetch`, `git pull`, and `git push` invoke
-it as needed, without storing the Artifact credential in Git config or the remote URL.
+## Connect a sender
 
-For local work, use `bun run dev` and `bun run verify`. Connect it to a Samva-managed project before using
-the publish command.
+The template ID is `welcome-email`. Run `bunx --no-install sml inspect welcome --inputs` to
+see what the sender supplies. Start from one of the JSON examples and replace the example data.
+Use `workspaceUrl` for the displayed address and pass complete HTTPS destinations for `ctaUrl`
+and `membersUrl`. Pass a date such as `2026-11-02` for `trialEndsAt`. The starter’s `inputs.json`
+rejects empty strings for both links and the date.
 
-Use external HTTPS image URLs or import project assets. Delivery builds with imported assets need an
-explicit HTTPS asset base; exports include content-addressed assets and their manifest. Relative
-preview URLs are not suitable for delivered email.
+To add another message, create a sibling such as `templates/reset/email.html` with its own
+`templates/reset/examples/standard.json`. Reuse `<page-header>`, `<message-card>` and
+`<page-footer>`. Run `bun run verify` again to check both messages together.
