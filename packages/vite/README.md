@@ -51,6 +51,12 @@ That mounts the UI at `/__samva/`, the API at `/__samva/api/*`, and the bundled 
 `/__samva/assets/*`. Requests outside the configured route pass through to the rest of the Vite
 middleware stack.
 
+The API changes files only for the editor page the same server serves. A write has to come from
+this machine with an `Origin` equal to the server's own scheme, host and port, so a page on another
+local port cannot make one, and neither can a tool that sends no `Origin`; those use `sml edit`.
+Open the editor at the address Vite prints. Behind a proxy that changes the scheme, host or port,
+the editor shows messages and refuses to save them.
+
 ## Options
 
 | Option              | Type                | Default                    | Description                                                                                                       |
@@ -166,6 +172,9 @@ sml build --out dist                             # every example as files
 sml types > src/messages.ts                      # the TypeScript of each template's input
 sml contract --json > contract.json              # what each template promises its senders
 sml contract --against contract.json             # what changed since, by kind
+sml edit shipped/email --replace "Track order" --with "Follow shipment" --dry-run
+sml undo                                         # take back the last edit
+sml compare before                               # what every example says differently since an export
 ```
 
 A template is named by its message (`shipped`), one channel (`shipped/email`), one language of that
@@ -178,7 +187,8 @@ template it needs does not compile. `contract --against` exits with 1 when a cha
 sender; validation, WhatsApp bindings and what Meta reviews are reported separately.
 
 `sml` exits with 0 when clean, 1 when something in the project has to be fixed and 2 when the
-command is misused or names nothing: an unknown command or flag, and for `check` and `inspect` a
+command is misused or names nothing: an unknown command or flag, text `sml edit` cannot find exactly
+once, and for `check` and `inspect` a
 `--root` that is no directory, a project with no templates, or any template name or `--target` that
 matches nothing. One unknown name makes the exit code 2 even when the others match, and `check`
 still reports the ones that do. `inspect` also exits with 2 for a TSX or Markdown template, which it
@@ -208,11 +218,126 @@ any command line that is refused:
 }
 ```
 
-`check` adds `assetBase`. Its `findings` are about the command and the project as a whole; each
+`check` adds `assetBase`, and `upgrades` when a finding has a migration recipe. Its `findings` are about the command and the project as a whole; each
 entry of `templates` carries its own, with `locale`, `adaptations` and `registration` where they apply.
 `contract --json` writes `contracts`, and `changes` with `--against`. A finding about a place in a file has `file`, `line` and
-`column` too. Beside the compiler's codes, the command reports `unknown-template`, `unknown-target`,
+`column` too. `check` warns with `email-clipped` when an example is longer than the 102 KB Gmail shows. Beside the
+compiler's codes, the command reports `unknown-template`, `unknown-target`,
 `untraced-template`, `no-template`, `unknown-command`, `invalid-arguments` and `project-unreadable`.
+
+### The local editor
+
+`sml dev` lists the project's messages by folder and opens each with its channels, languages and
+examples. Select a part of an email to see every value it shows, where it is written and which
+messages share it. Change it there and the editor names the messages the change reaches before it
+is saved to the file that owns it: the message, a component, a language file, an example or an
+image. It refuses an edit that would break a message and one read from an older state of the files.
+Source opens every text file the message reads.
+
+Drafts for message text and example values stay with their fields as you select other parts. Save
+image choices and apply advanced markup or custom color changes before switching parts. The editor
+asks before leaving a message with unsaved changes, by its own Back, the browser's Back and Forward,
+or a reload. A draft goes once another program has made the same change.
+
+Undo is the project's own history, the one `sml undo` uses, so it survives a reload and never steps
+over a change made since. Compare shows an email as it was earlier in the session beside the
+current one. A file that stops compiling leaves the last good preview on screen until it is fixed;
+one that another tool broke outside the open message is fixed there or in that tool.
+
+The preview is this project's compiler output in your browser. It is not a test of any inbox.
+
+### Edits from the command line
+
+`sml edit` makes one edit of one file. It checks the edit by compiling the whole project with it,
+writes nothing if a message would gain an error, and lists every message it reaches with what each
+example says differently. `--dry-run` answers the same without writing. The text to replace has to
+stand exactly once in the template's own file, or in the file `--file` names, such as a component,
+an example or `theme.css`:
+
+```sh
+sml edit shipped/email --file components/brand-email.html --replace "Reply to this email." --with "We answer every reply."
+sml edit shipped/email --file assets/mark.png --with-file new-mark.png --dry-run
+```
+
+`--revision` refuses the edit when the template is no longer the one that was read. An agent sends
+the ranges `sml inspect --json` reports, which always carry a revision:
+
+```sh
+sml inspect shipped/email --target action --json    # revision, file, start, end and written
+sml edit --patch patch.json --json                  # or --patch - to read it from stdin
+sml check shipped --examples --json                 # the message on every channel
+```
+
+```json
+{
+  "template": "shipped-email",
+  "revision": "fecc35b0…",
+  "file": "templates/shipped/email.html",
+  "replacements": [
+    { "start": 674, "end": 685, "before": "Track order", "after": "Follow shipment" }
+  ]
+}
+```
+
+With `--json` the answer holds `written`, `file`, `templates` and `unaffected`. A refused edit exits
+with 1 and has a `kind`: `stale` means read the source again, `refused` comes with the findings the
+edit would cause.
+
+`sml undo` takes back the last edit that `sml edit`, `editProject` or the local editor made, and
+`sml undo --redo` makes it again. It refuses when the file has changed since. The last 50 edits are
+kept in `.samva/edits/`, which belongs in `.gitignore`.
+
+### Comparing two versions
+
+`sml build` writes every example with its revision and digest. `sml compare` reads such an export
+and says what changed since, or between two of them. Words, links and images come first, and
+`appearance` means only the look differs:
+
+```sh
+sml build --out before
+# make a change
+sml compare before
+sml build --out after && sml compare before after --out report.html
+```
+
+An error in either export is reported with the export it is in, and the command exits with 1. A
+message it kept out is `failed`, not `removed`: what changed in it is not known. Each message also
+says whether both exports gave its example the same data. When `input` is `changed`, the example
+itself was edited and the differences are not the message's alone; `unknown` means an older version
+wrote one of the exports. An export keeps a SHA-256 digest of each example's data, not the data. A
+digest of a value that is easy to guess can be matched by guessing, so keep real customer data out
+of examples.
+
+`sml capture` keeps a picture of an exported page beside the export, with what is needed to say what
+it proves: the client and platform, the viewport, the theme, whether images were shown, when it was
+taken, and the revision and digest of the message.
+
+```sh
+sml capture after/templates/shipped-email/standard.html --image phone.png \
+  --kind client --client "Apple Mail 18" --platform "iOS 27" --viewport 390x844 --theme dark
+```
+
+`--kind` says what the picture is worth: `client` for a real mail or messaging client, `browser` for
+the exported page in a browser, `synthetic` for a made-up example. Every report repeats it. Captures taken the same way in both exports are shown as a pair. One of
+another version of the message, or whose picture was changed, is left out with a finding. `sml`
+takes no pictures itself, and the exported page in a browser is not a test of any inbox.
+
+### Moving a project to a newer release
+
+Keep what the project says and promises now, install the newer packages, and read what differs:
+
+```sh
+sml build --out before && sml contract --json > before.json
+bun add --dev @samva/markup@latest @samva/vite@latest
+sml check --json                 # each finding has a code, a file, a range and a fix
+sml compare before               # words, links, images and look, example by example
+sml contract --against before.json
+```
+
+When a finding is about a form an older release took, `sml check --json` adds `upgrades`: the
+migration recipe of each such code, once however many files have it. The same recipes are under
+Upgrades in `@samva/markup/reference.md`. Apply one to every file the check names, then check again.
+`sml undo` does not cover the install; commit before you start.
 
 ### Edits from code
 
@@ -240,8 +365,13 @@ const result = await editProject(
 ```
 
 It writes only when the files are still at that revision, the range still holds `before`, and no
-template of the project gains an error. `result.templates` lists each template the edit changed;
-otherwise `result.kind` is `"stale"` (read the source again) or `"refused"`, with diagnostics.
+template of the project gains an error. `result.templates` lists each template the edit reaches, with
+what each example says differently, and `result.unaffected` the others; otherwise `result.kind` is
+`"stale"` (read the source again) or `"refused"`, with diagnostics. A third argument of
+`{ dryRun: true }` answers without writing, and `{ burst: "<who>" }` makes quick edits of one file under
+one name a single step to undo. An edit with `content`, the new bytes, in place of
+`replacements` replaces an image or a font. `undoProjectEdit` and `redoProjectEdit` are `sml undo`,
+and `compareExports` is `sml compare`.
 
 Edits and the local editor's saves take turns on one project root, across processes, through
 `.samva/edit.lock`. Of two edits read from the same revision, the second is `"stale"`. The lock is

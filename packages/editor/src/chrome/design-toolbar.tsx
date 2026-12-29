@@ -49,6 +49,7 @@ export function DesignToolbar({
         state.sourceEditable &&
         !state.conflict &&
         !state.lifecycleBusy &&
+        !state.projectBusy &&
         !state.hostBusy &&
         state.pendingAuthoredSource === null,
     })),

@@ -14,11 +14,20 @@ const boxOf = (rect: DOMRect): Box => ({
   height: rect.height,
 });
 
+/** Whether the appearance on screen leaves the element out, itself or with what it is in. */
+const isHidden = (element: Element): boolean => {
+  const view = element.ownerDocument.defaultView;
+  for (let at: Element | null = element; at !== null; at = at.parentElement)
+    if (view?.getComputedStyle(at).display === "none") return true;
+  return false;
+};
+
 /**
  * The rect to outline for an instance path. A renderer can emit the same path on
  * light/dark twins of one element, one of which is `display:none` and measures
  * 0×0 — so match all of them, prefer the first with a real rect, and fall back
- * deterministically to the first match when none has laid out yet.
+ * deterministically to the first match when none has laid out yet. An element
+ * that is hidden has no place to outline.
  */
 export const firstVisibleRect = (root: ParentNode, instancePath: string): Box | null => {
   const elements = root.querySelectorAll(
@@ -27,8 +36,8 @@ export const firstVisibleRect = (root: ParentNode, instancePath: string): Box | 
   let fallback: Box | null = null;
   for (const element of elements) {
     const box = boxOf(element.getBoundingClientRect());
-    fallback ??= box;
     if (box.width > 0 && box.height > 0) return box;
+    if (fallback === null && !isHidden(element)) fallback = box;
   }
   return fallback;
 };

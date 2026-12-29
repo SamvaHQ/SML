@@ -1,4 +1,4 @@
-import type { EditorDocument } from "@samva/editor/host";
+import type { EditorDocument, ProjectEdit } from "@samva/editor/host";
 import {
   applySourceReplacements,
   classNameEdit,
@@ -17,17 +17,23 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
 import { entryGuard } from "../state/derive";
+import { refusalText, undoAvailable } from "../state/project";
 import { pendingDesignEdit } from "../state/store";
+import { useHeldText } from "../state/use-leaving";
+import { fieldText, typedInto } from "../state/value-drafts";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
+import { CheckLine } from "./check-line";
 import { useContribution } from "./contributions";
 import { DesignProperties } from "./design-properties";
 import { ChevronRight } from "./editor-icons";
 import { formatOrigin } from "./email-outline";
 import { friendlyName } from "./friendly";
 import { MarkdownControls } from "./markdown-controls";
+import { scopeOf } from "./message-values";
 import { GroupLabel } from "./ui";
 import { cn, focusRing } from "./ui-classes";
+import { useCheck } from "./use-check";
 
 const inputClass = cn(
   "border-border bg-background text-foreground w-full rounded border px-2 py-1.5 text-xs",
@@ -55,11 +61,12 @@ function PropertyControl({
     if (edit !== null) apply(edit, label);
   };
   const [value, setValue] = useState(field.value);
-  const [expression, setExpression] = useState(
+  const written =
     field.kind === "literal" && field.literalType === "string"
       ? JSON.stringify(field.value)
-      : field.value,
-  );
+      : field.value;
+  const [expression, setExpression] = useState(written);
+  useHeldText(value !== field.value || expression !== written);
   return (
     <div className="mt-3 space-y-1.5">
       <label className="block text-xs">
@@ -123,6 +130,9 @@ function PropertyControl({
   );
 }
 
+/** What the insert field offers before the author writes their own. */
+const NEW_CONTENT = "<p>New content</p>";
+
 interface Reviewed {
   readonly edits: readonly SourceReplacement[];
   /** What the change does, as the staged edit names it. */
@@ -134,6 +144,63 @@ interface Reviewed {
    * after it). A delete or a move puts a neighbour there, so the next edit waits for the preview.
    */
   readonly inPlace: boolean;
+  /** The project's edit, bound to the message as it was reviewed. */
+  readonly project: ProjectEdit | undefined;
+}
+
+/**
+ * The exact change under review and the button that makes it. Where the element belongs to a
+ * project, the project says which messages the change reaches, or why it is refused, first.
+ */
+function ReviewedChange({
+  reviewed,
+  label,
+  intro,
+  testIds,
+  busy,
+  onUse,
+  onCancel,
+}: {
+  readonly reviewed: Reviewed;
+  readonly label: string;
+  readonly intro?: string | undefined;
+  readonly testIds: { readonly refusal: string; readonly use: string };
+  readonly busy: boolean;
+  readonly onUse: () => void;
+  readonly onCancel: () => void;
+}) {
+  const asked = reviewed.refusal === null ? (reviewed.project ?? null) : null;
+  const check = useCheck(asked, JSON.stringify(asked));
+  const usable =
+    reviewed.refusal === null &&
+    !busy &&
+    (asked === null || (check.status === "answered" && check.result.ok));
+  return (
+    <div role="region" aria-label={label} className="mt-3 space-y-2">
+      {intro !== undefined && <p className="text-xs">{intro}</p>}
+      <pre className="bg-muted overflow-auto p-2 text-xs">
+        {reviewed.edits.map((item) => `- ${item.before}\n+ ${item.after}`).join("\n")}
+      </pre>
+      {reviewed.refusal !== null && (
+        <p data-testid={testIds.refusal} className="text-status-error text-xs">
+          {reviewed.refusal}
+        </p>
+      )}
+      <CheckLine check={check} invalid={null} />
+      <button
+        data-testid={testIds.use}
+        type="button"
+        className={buttonClass}
+        disabled={!usable}
+        onClick={onUse}
+      >
+        Use this change
+      </button>{" "}
+      <button type="button" className={buttonClass} onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  );
 }
 
 const propertyLabel = (name: string): string =>
@@ -240,9 +307,13 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
     lifecycleBusy,
     hostBusy,
     canUndo,
+    message,
+    projectBusy,
   } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
+      message: state.projectHistory === null ? undefined : state.doc?.message,
+      projectBusy: state.projectBusy,
       pending: state.pendingAuthoredSource,
       pendingEdit: pendingDesignEdit(state),
       revision: state.render?.revision,
@@ -250,11 +321,12 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
       storeError: state.sourceEditError,
       lifecycleBusy: state.lifecycleBusy,
       hostBusy: state.hostBusy,
-      canUndo: state.sourceEditable && state.undoHistory.length > 0,
+      canUndo: undoAvailable(state),
     })),
   );
   const {
     applySourceEdit,
+    applyProjectEdit,
     openSource,
     requestSourceAssistance,
     beginLifecycle,
@@ -270,22 +342,22 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
   const [localError, setLocalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [classes, setClasses] = useState("");
-  const [insert, setInsert] = useState("<p>New content</p>");
+  const [insert, setInsert] = useState(NEW_CONTENT);
+  useHeldText(classes.trim() !== "" || insert !== NEW_CONTENT);
   const [destination, setDestination] = useState("");
   const [structuralProposal, setStructuralProposal] = useState<Reviewed | null>(null);
   const [proposal, setProposal] = useState<Reviewed | null>(null);
   const origin = selection.origins[scope];
   const entryFile = doc?.origin.file;
   const foreign = origin !== undefined && origin.fileName !== entryFile;
-  const project = useProjectFiles(foreign ? origin.fileName : null);
+  const lifecycle = useProjectFiles(foreign && message === undefined ? origin.fileName : null);
+  /** The field whose edit the project is making. */
+  const [writing, setWriting] = useState<string | null>(null);
   if (doc === null || entryFile === undefined) return null;
   const entrySource = doc.origin.authoredSource;
-  const source =
-    foreign && origin !== undefined
-      ? project.status === "ready"
-        ? (project.files[origin.fileName] ?? null)
-        : null
-      : entrySource;
+  // A message carries every text file it reads, so a part it shares is at hand without the host.
+  const files = message?.files ?? (lifecycle.status === "ready" ? lifecycle.files : {});
+  const source = foreign && origin !== undefined ? (files[origin.fileName] ?? null) : entrySource;
   const target =
     origin === undefined || source === null
       ? null
@@ -294,7 +366,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
     ? {
         entry: entryFile,
         file: origin.fileName,
-        files: { ...(project.status === "ready" ? project.files : {}), [entryFile]: entrySource },
+        files: { ...files, [entryFile]: entrySource },
       }
     : entryGuard(doc);
   // The render on screen shows the source the editor holds, so its origins point into it.
@@ -307,23 +379,63 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
     pendingEdit.originIndex === scope;
   const shown = editable && !hostBusy && target !== null && source !== null;
   const available = shown && !lifecycleBusy && !saving && (current || (!foreign && pendingHere));
+  /** The edit as the project that owns the file takes it, when there is one. */
+  const projectEdit = (edits: readonly SourceReplacement[]): ProjectEdit | undefined =>
+    message === undefined || origin === undefined
+      ? undefined
+      : {
+          template: message.template,
+          revision: message.trace.revision,
+          file: origin.fileName,
+          replacements: edits,
+        };
   const check = (edits: readonly SourceReplacement[], label: string, inPlace = true): Reviewed => {
     const result = applySourceReplacements(source ?? "", edits, { profile: guard });
-    return { edits, label, refusal: result.ok ? null : result.reason, inPlace };
+    return {
+      edits,
+      label,
+      refusal: result.ok ? null : result.reason,
+      inPlace,
+      project: projectEdit(edits),
+    };
   };
   /**
-   * Stage an entry edit as a Design edit, or save a partial's change through the host's project
-   * files: a partial is shared by other templates, so it is not part of this template's draft.
+   * Make a message's edit through its project, which checks every message that reads the file.
+   * Elsewhere, stage an entry edit as a Design edit, or save a partial's change through the host's
+   * project files: a partial is shared by other templates, so it is not part of this template's
+   * draft. `made` runs once the edit is on its way, or for a project's once it is made, so what
+   * was typed for a refused edit stays.
    */
   const commit = (
     edits: readonly SourceReplacement[],
     label: string,
     field?: string,
-    inPlace = true,
+    {
+      inPlace = true,
+      made,
+      wanted = projectEdit(edits),
+    }: {
+      readonly inPlace?: boolean;
+      readonly made?: () => void;
+      readonly wanted?: ProjectEdit | undefined;
+    } = {},
   ) => {
     if (source === null) return;
     setLocalError(null);
     setStructureError(null);
+    if (wanted !== undefined) {
+      const guarded = applySourceReplacements(source, edits, { profile: guard });
+      if (!guarded.ok) return setLocalError(guarded.reason);
+      if (guarded.source === source) return made?.();
+      setWriting(field ?? null);
+      void applyProjectEdit(wanted).then((result) => {
+        setWriting(null);
+        if (result.ok) made?.();
+        else setLocalError(refusalText(result));
+      });
+      return;
+    }
+    made?.();
     if (!foreign) {
       applySourceEdit({
         revision: revision ?? "",
@@ -343,11 +455,11 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
       setLocalError(result.reason);
       return;
     }
-    if (project.status !== "ready" || !beginLifecycle()) return;
+    if (lifecycle.status !== "ready" || !beginLifecycle()) return;
     setSaving(true);
     void flushSaves()
       .then((baseRev) =>
-        project.api.updateFile({ path: origin.fileName, baseRev, content: result.source }),
+        lifecycle.api.updateFile({ path: origin.fileName, baseRev, content: result.source }),
       )
       .catch((cause: unknown) => setLocalError(errorText(cause)))
       .finally(() => {
@@ -356,8 +468,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
       });
   };
   const apply = (edit: SourceReplacement, label: string) => {
-    commit([edit], label);
-    setProposal(null);
+    commit([edit], label, undefined, { made: () => setProposal(null) });
   };
   const shownError = localError ?? storeError;
   const className = target?.properties.find((field) => field.name === "className");
@@ -376,8 +487,10 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
           data-testid="source.partial-warning"
           className="border-border bg-muted text-foreground mt-3 rounded-lg border p-2.5 text-xs"
         >
-          This is written in a shared part ({origin.fileName}). Edits here save straight away and
-          change every template that uses it.
+          This is written in a shared part ({origin.fileName}). Edits here save straight away
+          {message === undefined
+            ? " and change every template that uses it."
+            : `. ${scopeOf(message, origin.fileName, "written")}`}
         </p>
       )}
       {(selection.occurrences > 1 || (scoped && scope > 0)) && (
@@ -393,7 +506,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
             assistant: hostBusy,
             editable,
             file: foreign ? origin.fileName : null,
-            project: project.status,
+            project: message === undefined ? lifecycle.status : "unavailable",
             behind: !current,
           })}
         </p>
@@ -404,7 +517,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
           entrySource={entrySource}
           target={target}
           instancePath={selection.instancePath}
-          pendingField={pendingHere && pendingEdit !== null ? pendingEdit.field : null}
+          pendingField={pendingHere && pendingEdit !== null ? pendingEdit.field : writing}
           available={available}
           commit={commit}
           onRefused={setLocalError}
@@ -498,9 +611,11 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                     disabled={classes.trim() === ""}
                     onClick={() => {
                       const edit = classNameEdit(source, target, { kind: "add", tokens: classes });
-                      if (edit.ok) commit(edit.edits, "Add style classes");
+                      if (edit.ok)
+                        commit(edit.edits, "Add style classes", undefined, {
+                          made: () => setClasses(""),
+                        });
                       else setLocalError(edit.reason);
-                      setClasses("");
                     }}
                   >
                     {className === undefined ? "Add styles" : "Add classes"}
@@ -673,75 +788,44 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                     </p>
                   )}
                   {structuralProposal !== null && (
-                    <div role="region" aria-label="Structural source diff" className="mt-2">
-                      <pre className="bg-muted overflow-auto p-2 text-xs">
-                        {structuralProposal.edits
-                          .map((edit) => `- ${edit.before}\n+ ${edit.after}`)
-                          .join("\n")}
-                      </pre>
-                      {structuralProposal.refusal !== null && (
-                        <p
-                          data-testid="source.structure-refusal"
-                          className="text-status-error text-xs"
-                        >
-                          {structuralProposal.refusal}
-                        </p>
-                      )}
-                      <button
-                        data-testid={"source.apply-structure"}
-                        type="button"
-                        className={buttonClass}
-                        disabled={structuralProposal.refusal !== null}
-                        onClick={() => {
-                          commit(
-                            structuralProposal.edits,
-                            structuralProposal.label,
-                            undefined,
-                            structuralProposal.inPlace,
-                          );
-                          setStructuralProposal(null);
-                        }}
-                      >
-                        Use this change
-                      </button>{" "}
-                      <button
-                        type="button"
-                        className={buttonClass}
-                        onClick={() => setStructuralProposal(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                    <ReviewedChange
+                      reviewed={structuralProposal}
+                      label="Structural source diff"
+                      testIds={{
+                        refusal: "source.structure-refusal",
+                        use: "source.apply-structure",
+                      }}
+                      busy={projectBusy}
+                      onUse={() =>
+                        commit(structuralProposal.edits, structuralProposal.label, undefined, {
+                          inPlace: structuralProposal.inPlace,
+                          wanted: structuralProposal.project,
+                          made: () => {
+                            setStructuralProposal(null);
+                            setInsert(NEW_CONTENT);
+                          },
+                        })
+                      }
+                      onCancel={() => setStructuralProposal(null)}
+                    />
                   )}
                 </fieldset>
               </details>
               {proposal !== null && (
-                <div role="region" aria-label="Proposed source diff" className="mt-3 space-y-2">
-                  <p className="text-xs">Review the exact source change</p>
-                  <pre className="bg-muted overflow-auto p-2 text-xs">
-                    {proposal.edits.map((edit) => `- ${edit.before}\n+ ${edit.after}`).join("\n")}
-                  </pre>
-                  {proposal.refusal !== null && (
-                    <p data-testid="source.proposal-refusal" className="text-status-error text-xs">
-                      {proposal.refusal}
-                    </p>
-                  )}
-                  <button
-                    data-testid={"source.apply-reviewed"}
-                    type="button"
-                    className={buttonClass}
-                    disabled={proposal.refusal !== null}
-                    onClick={() => {
-                      commit(proposal.edits, proposal.label);
-                      setProposal(null);
-                    }}
-                  >
-                    Use this change
-                  </button>{" "}
-                  <button type="button" className={buttonClass} onClick={() => setProposal(null)}>
-                    Cancel
-                  </button>
-                </div>
+                <ReviewedChange
+                  reviewed={proposal}
+                  label="Proposed source diff"
+                  intro="Review the exact source change"
+                  testIds={{ refusal: "source.proposal-refusal", use: "source.apply-reviewed" }}
+                  busy={projectBusy}
+                  onUse={() =>
+                    commit(proposal.edits, proposal.label, undefined, {
+                      wanted: proposal.project,
+                      made: () => setProposal(null),
+                    })
+                  }
+                  onCancel={() => setProposal(null)}
+                />
               )}
             </fieldset>
           )}
@@ -754,7 +838,8 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
           className="text-status-error mt-2 flex items-start gap-2 text-xs"
         >
           <p className="min-w-0 flex-1">{shownError}</p>
-          {canUndo && (
+          {/* A project makes no edit it refuses, so there is nothing of this one to take back. */}
+          {canUndo && message === undefined && (
             <Button
               variant="outline"
               size="sm"
@@ -769,7 +854,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
         </div>
       )}
       <div className="mt-3 flex gap-2">
-        <button type="button" className={buttonClass} onClick={openSource}>
+        <button type="button" className={buttonClass} onClick={() => openSource()}>
           Open source
         </button>
         {assistantDocked && (
@@ -787,47 +872,6 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
   );
 }
 
-export function SourceHistory() {
-  const { undo, redo, error, editable } = useEditorStore(
-    useShallow((state) => ({
-      undo: state.undoHistory.length,
-      redo: state.redoHistory.length,
-      error: state.sourceEditError,
-      editable: state.sourceEditable,
-    })),
-  );
-  const actions = useEditorStore((state) => state.actions);
-  return (
-    <div className="border-border border-b px-3 py-1.5">
-      <div className="flex gap-2">
-        <button
-          data-testid={"source.undo"}
-          type="button"
-          className={buttonClass}
-          disabled={!editable || undo === 0}
-          onClick={actions.undo}
-        >
-          Undo
-        </button>
-        <button
-          data-testid={"source.redo"}
-          type="button"
-          className={buttonClass}
-          disabled={!editable || redo === 0}
-          onClick={actions.redo}
-        >
-          Redo
-        </button>
-      </div>
-      {error !== null && (
-        <p role="alert" className="text-status-error mt-1 text-xs">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** Editing a declared fixture changes example input, never the render function. */
 function FixtureSourceSession() {
   const doc = useEditorStore((state) => state.doc);
@@ -835,6 +879,7 @@ function FixtureSourceSession() {
   const editable = useEditorStore((state) => state.sourceEditable);
   const { applySourceEdit, openSource } = useEditorStore((state) => state.actions);
   const [draft, setDraft] = useState<string | null>(null);
+  useHeldText(draft !== null);
   const [review, setReview] = useState(false);
   // Fixtures are declared in the TSX entry; a Markdown document has none to edit here.
   if (doc?.channel !== "email" || doc.origin.kind !== "tsx") return null;
@@ -849,7 +894,7 @@ function FixtureSourceSession() {
         fixtures.
       </p>
       {fixture === undefined ? (
-        <button type="button" className={buttonClass} onClick={openSource}>
+        <button type="button" className={buttonClass} onClick={() => openSource()}>
           Open fixture source
         </button>
       ) : (
@@ -858,9 +903,9 @@ function FixtureSourceSession() {
             aria-label="Fixture data source"
             data-testid="source.fixture-data"
             className={inputClass}
-            value={draft ?? fixture.source}
+            value={fieldText(draft ?? fixture.source)}
             onChange={(event) => {
-              setDraft(event.target.value);
+              setDraft(typedInto(draft ?? fixture.source, event.target.value));
               setReview(false);
             }}
             disabled={!editable || pending !== null}

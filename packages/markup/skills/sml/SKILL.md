@@ -49,11 +49,15 @@ under "HTML and text entries", is the guide, and `generated/reference.md` lists 
 sml check shipped --examples --json          # findings with file, range and fix; every example's text
 sml inspect shipped/email --target action    # where a label or address is written
 sml contract --against before.json           # what an edit changed for senders and for Meta
+sml edit --patch patch.json --dry-run --json # check an edit, and see what every message would say
 ```
 
 Change words where `inspect` says they are written: a button's label belongs to the message that
-uses the button, not to the shared component. Run the check again after each edit, since every edit
-moves the ranges and the revision.
+uses the button, not to the shared component. Send an edit as a patch: `template`, `revision`, `file`
+and `replacements` of `{ start, end, before, after }`, as `inspect --json` names them. `sml edit`
+writes it only while the revision holds, and answers with every message it reaches. On `stale`,
+inspect again; on `refused`, read the findings. Every edit moves the ranges and the revision, so
+inspect again before the next one, and run `sml check <message>` when you are done.
 
 ## Upgrades
 

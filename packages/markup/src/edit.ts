@@ -4,6 +4,23 @@ export * from "./source-edit";
 export * from "./channel-edit";
 export * from "./source-locations";
 export {
+  elementValues,
+  fieldValues,
+  jsonReplacement,
+  jsonScalar,
+  valueReplacement,
+  type ElementValue,
+  type JsonScalar,
+} from "./html/element-values";
+export type {
+  TemplateTrace,
+  TraceComputed,
+  TraceField,
+  TraceNode,
+  TraceSource,
+  TraceValue,
+} from "./html/trace";
+export {
   emailAuthoringTarget,
   emailDefinitionInstances,
   emailSelectionAncestry,
@@ -12,8 +29,11 @@ export {
   emailSelectionSiblings,
   INSTANCE_PATH_ATTRIBUTE,
   previewEmail,
+  previewPage,
   type EmailElementSelection,
   type EmailPreview,
   type EmittedPosition,
+  type PagePreview,
+  type PreviewOptions,
   type RowIdentity,
 } from "./preview";

@@ -61,8 +61,27 @@ test("preview controls remain reachable in a narrow reduced-motion viewport", as
   expect(duration).toBeLessThanOrEqual(0.001);
 });
 
+/** The `scrollbar-width` values the stylesheets declare for an element. */
+const declaredScrollbarWidths = (target: import("@playwright/test").Locator) =>
+  target.evaluate((element) => {
+    const declared = (rules: CSSRuleList): string[] =>
+      Array.from(rules).flatMap((rule) => {
+        const own =
+          rule instanceof CSSStyleRule &&
+          rule.style.scrollbarWidth !== "" &&
+          element.matches(rule.selectorText)
+            ? [rule.style.scrollbarWidth]
+            : [];
+        return "cssRules" in rule ? [...own, ...declared(rule.cssRules as CSSRuleList)] : own;
+      });
+    return Array.from(document.styleSheets).flatMap((sheet) => declared(sheet.cssRules));
+  });
+
 for (const mode of ["light", "dark"] as const) {
-  test(`editor resolves host and canvas theme values in ${mode} mode`, async ({ page }) => {
+  test(`editor resolves host and canvas theme values in ${mode} mode`, async ({
+    page,
+    browserName,
+  }) => {
     await open(page, "/?demo=workspace");
     const shell = page.locator(".samva-editor-shell").first();
     const readTokens = () =>
@@ -119,7 +138,10 @@ for (const mode of ["light", "dark"] as const) {
 
     const scroll = page.locator(".samva-editor-scroll").first();
     await expect(scroll).toHaveCSS("color-scheme", mode);
-    await expect(scroll).toHaveCSS("scrollbar-width", "thin");
+    // Headless Firefox computes `none` for every element's scrollbar width, whatever the page
+    // declares, so there the declaration itself is read.
+    if (browserName === "firefox") expect(await declaredScrollbarWidths(scroll)).toEqual(["thin"]);
+    else await expect(scroll).toHaveCSS("scrollbar-width", "thin");
     const scrollbar = await scroll.evaluate((element) => ({
       actual: getComputedStyle(element).scrollbarColor,
     }));

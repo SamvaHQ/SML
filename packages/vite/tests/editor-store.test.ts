@@ -232,6 +232,35 @@ describe("EditorFileStore", () => {
     ).toEqual(["templates/nested/order.tsx#sms"]);
   });
 
+  it.each([
+    ["email", ""],
+    ["SMS", "#sms"],
+    ["WhatsApp", "#whatsapp"],
+  ])("compares an earlier %s only under an example its schema allows", async (_, channel) => {
+    const id = `templates/nested/order.tsx${channel}`;
+    const named = (name: string, names: readonly string[]) =>
+      multiChannelTemplate("order")
+        .replace(
+          '{ type: "string", examples: ["Ada"] }',
+          `{ type: "string", enum: ${JSON.stringify(names)} }`,
+        )
+        .replace('first: { name: "Ada" }', `first: { name: ${JSON.stringify(name)} }`);
+    const write = async (source: string) => {
+      await writeFile(join(root, "templates/nested/order.tsx"), source);
+      await store.refreshAll();
+      const snapshot = (await store.open(id))!;
+      expect(snapshot.preview.status).toBe("current");
+      return snapshot.rev;
+    };
+    const narrow = await write(named("Ada", ["Ada"]));
+    const wide = await write(named("Ada", ["Ada", "Grace"]));
+    await write(named("Grace", ["Ada", "Grace", "Joan"]));
+    expect(await store.compare(id, narrow, "first")).toEqual({ before: null, changes: null });
+    const allowed = (await store.compare(id, wide, "first"))!;
+    expect(JSON.stringify(allowed.before)).toContain("Grace");
+    expect(allowed.changes).toEqual([]);
+  });
+
   it("refuses an authored source over the byte limit with the shared message", async () => {
     const initial = (await store.open("templates/welcome.tsx"))!;
     expect(
@@ -368,7 +397,7 @@ describe("EditorFileStore", () => {
     });
   });
 
-  it("keeps a document that stops building, with a null render and the findings", async () => {
+  it("keeps a document that stops building on its last render, marked stale with the findings", async () => {
     const opened = (await store.open("templates/welcome.tsx"))!;
     const broken = WELCOME.replace("{input.name}</p>", "{input.nmae}</p>");
     await writeFile(welcomePath, broken, "utf8");
@@ -383,9 +412,10 @@ describe("EditorFileStore", () => {
     const failed = (await store.open("templates/welcome.tsx"))!;
     expect(failed).toMatchObject({
       channel: "email",
-      fixtures: [],
-      fixture: null,
-      render: null,
+      fixtures: opened.fixtures,
+      fixture: "first",
+      preview: { status: "stale", reason: expect.stringContaining("nmae") },
+      render: opened.render,
       diagnostics: [expect.objectContaining({ code: "unknown-field" })],
       origin: { authoredSource: broken },
     });
@@ -394,6 +424,7 @@ describe("EditorFileStore", () => {
     await writeFile(welcomePath, WELCOME, "utf8");
     await store.refreshAll();
     expect(await store.open("templates/welcome.tsx")).toMatchObject({
+      preview: { status: "current" },
       fixture: "first",
       render: { subject: "Welcome, Ada" },
     });

@@ -17,6 +17,7 @@ import { METADATA_TAGS, SHELL_TAGS } from "./document";
 import { STRUCTURAL } from "./lower";
 import {
   blankNode,
+  elementsOf,
   literalOf,
   parseHtml,
   plainText,
@@ -54,6 +55,10 @@ export const encodeText = (value: string): string =>
 export const encodeAttribute = (value: string, quote: string): string =>
   encodeText(value).replaceAll(quote, quote === '"' ? "&quot;" : "&#39;");
 
+/** Encoded text beside a placeholder, where a lone brace would read as part of its braces. */
+export const besidePlaceholder = (encoded: string): string =>
+  encoded.replace(/^\}/, "&#125;").replace(/\{$/, "&#123;");
+
 /** Whether an element is part of what the message shows, and so can move, be copied or go. */
 const isContent = (element: HtmlElement): boolean =>
   !METADATA_TAGS.has(element.tag) && !SHELL_TAGS.has(element.tag) && element.tag !== "style";
@@ -76,6 +81,39 @@ export const attributeReplacement = (
     end: range.end,
     before: source.slice(range.start, range.end),
     after: quote === undefined ? `"${encodeAttribute(value, '"')}"` : encodeAttribute(value, quote),
+  };
+};
+
+/**
+ * Replace the literal text of an attribute, which is the whole value or what stands beside its
+ * placeholders. Undefined when the range is not inside an attribute's value.
+ */
+export const attributeTextReplacement = (
+  source: string,
+  file: string,
+  range: SourceRange,
+  value: string,
+): SourceReplacement | undefined => {
+  const attribute = elementsOf(parseHtml(file, source).children)
+    .flatMap(({ attributes }) => attributes)
+    .find(
+      ({ hasValue, valueStart, valueEnd }) =>
+        hasValue && valueStart <= range.start && range.end <= valueEnd,
+    );
+  if (attribute === undefined) return undefined;
+  const { valueStart, valueEnd } = attribute;
+  if (range.start === valueStart && range.end === valueEnd)
+    return attributeReplacement(source, range, value);
+  const quote = quoteBefore(source, valueStart);
+  const text = besidePlaceholder(encodeAttribute(value, quote ?? '"'));
+  if (quote !== undefined)
+    return { ...range, before: source.slice(range.start, range.end), after: text };
+  // A value without quotes ends at the first space, so quotes go around all of its parts.
+  return {
+    start: valueStart,
+    end: valueEnd,
+    before: source.slice(valueStart, valueEnd),
+    after: `"${source.slice(valueStart, range.start)}${text}${source.slice(range.end, valueEnd)}"`,
   };
 };
 
@@ -457,8 +495,7 @@ const writeText = (
   if (segment?.kind !== "text") return refuse("That text no longer exists.");
   if (segment.text === text) return { ok: true, edits: [] };
   const indent = `${newlineOf(source)}${lineIndent(source, segment.start)}`;
-  // A lone brace beside a placeholder would read as part of its braces.
-  const encoded = encodeText(text).replace(/^\}/, "&#125;").replace(/\{$/, "&#123;");
+  const encoded = besidePlaceholder(encodeText(text));
   return replace(source, segment, encoded.replace(/\r\n?|\n/g, lines ? indent : " "));
 };
 

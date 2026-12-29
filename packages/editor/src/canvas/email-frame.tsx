@@ -106,14 +106,21 @@ const fitIframeHeight = (iframe: HTMLIFrameElement): number | null => {
   return height;
 };
 
+/** Text the author is typing into an element of the document, not reported yet. */
+export interface TextInPlace {
+  readonly changed: () => boolean;
+  /** End it as leaving the element does. */
+  readonly finish: () => void;
+}
+
 export interface EmailFrameProps {
   /** The rendered email document, exactly as the host produced it. */
   readonly html: string;
   readonly width: number;
   /**
-   * Simulate `prefers-color-scheme` for the email (preview overlay): force the
+   * Simulate `prefers-color-scheme` for the email: force the
    * rendered dark rules on ("dark") or off ("light") regardless of the OS theme.
-   * Omit on the editing canvas so it follows the OS.
+   * Omit it to follow the OS.
    */
   readonly forceColorScheme?: "light" | "dark" | undefined;
   /** Chrome portalled above the document — the selection outline and its label. */
@@ -140,6 +147,8 @@ export interface EmailFrameProps {
   readonly canEditText?: ((instancePath: string) => boolean) | undefined;
   /** The text an author typed into an element in place, reported when they finish. */
   readonly onEditText?: ((instancePath: string, text: string) => void) | undefined;
+  /** An edit in place that began, or null once it ended. */
+  readonly onEditingText?: ((edit: TextInPlace | null) => void) | undefined;
   /** Mount the document again when this changes, as a refresh does. */
   readonly epoch?: number | undefined;
   /** The frame's accessible name; the web page is shown in the same frame with its own. */
@@ -164,6 +173,7 @@ const FrameDocument = ({
   onZoomGesture,
   canEditText,
   onEditText,
+  onEditingText,
   title = "Email canvas",
   testId = "canvas.frame",
 }: {
@@ -178,6 +188,7 @@ const FrameDocument = ({
   readonly onZoomGesture?: EmailFrameProps["onZoomGesture"];
   readonly canEditText?: EmailFrameProps["canEditText"];
   readonly onEditText?: EmailFrameProps["onEditText"];
+  readonly onEditingText?: EmailFrameProps["onEditingText"];
   readonly title?: string | undefined;
   readonly testId?: string | undefined;
 }): ReactNode => {
@@ -192,6 +203,7 @@ const FrameDocument = ({
     onZoomGesture,
     canEditText,
     onEditText,
+    onEditingText,
   });
   useLayoutEffect(() => {
     handlers.current = {
@@ -201,8 +213,9 @@ const FrameDocument = ({
       onZoomGesture,
       canEditText,
       onEditText,
+      onEditingText,
     };
-  }, [onSelect, onHover, onContextMenu, onZoomGesture, canEditText, onEditText]);
+  }, [onSelect, onHover, onContextMenu, onZoomGesture, canEditText, onEditText, onEditingText]);
 
   // Layout effect (not passive) so the frame is wired and the portal content is
   // committed before the browser paints — otherwise one empty frame flashes.
@@ -292,6 +305,7 @@ const FrameDocument = ({
         element.removeEventListener("keydown", onEditKey);
         element.removeEventListener("blur", finish);
         element.removeAttribute("contenteditable");
+        handlers.current.onEditingText?.(null);
         const text = element.textContent ?? "";
         if (cancelled) element.textContent = original;
         else if (text !== original) commit(path, text);
@@ -308,6 +322,10 @@ const FrameDocument = ({
       };
       element.addEventListener("keydown", onEditKey);
       element.addEventListener("blur", finish);
+      handlers.current.onEditingText?.({
+        changed: () => element.textContent !== original,
+        finish,
+      });
     };
     const onMove = (event: MouseEvent) => {
       if (!onOverlay(event.target)) handlers.current.onHover?.(resolveInstancePath(event.target));
@@ -351,6 +369,8 @@ const FrameDocument = ({
       idoc.removeEventListener("mouseleave", onLeave);
       idoc.removeEventListener("contextmenu", onContext);
       idoc.removeEventListener("wheel", onWheel);
+      // An edit still open goes with the document it was made in.
+      handlers.current.onEditingText?.(null);
     };
 
     // Writing the document is what installs it, and `close()` fires the frame's

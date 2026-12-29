@@ -123,6 +123,7 @@ interface ChangeFrame {
   readonly id: string;
   readonly rev: string;
   readonly channel: string;
+  readonly preview: { readonly status: "current" | "stale" };
   readonly fixture?: string | null | undefined;
   readonly render?: EmailRender | null | undefined;
   readonly authoredSource?: string | undefined;
@@ -391,7 +392,7 @@ describe("samvaEditor vite plugin", () => {
     const result = await new Promise<{ status: number; body: string }>((resolve, reject) => {
       const outgoing = request(
         `${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx`,
-        { method: "POST" },
+        { method: "POST", headers: { Origin: origin } },
         (incoming) => {
           let response = "";
           incoming.setEncoding("utf8");
@@ -448,35 +449,59 @@ describe("samvaEditor vite plugin", () => {
     });
   });
 
-  it("requires a loopback editor origin for privileged source saves", async () => {
-    const endpoint = `${origin}${ROUTE}/api/document?id=templates/welcome.tsx`;
-    const snapshot = (await (await fetch(endpoint)).json()) as { rev: string };
+  it("takes a change from the page it serves and from no other origin", async () => {
+    const { port } = new URL(origin);
+    const document = `${ROUTE}/api/document?id=templates/welcome.tsx`;
+    const snapshot = (await json(origin, document)).body as { rev: string };
     const authoredSource = `${EMAIL}\n// saved through the privileged editor boundary\n`;
-    const body = JSON.stringify({
-      kind: "authoredSource",
-      baseRev: snapshot.rev,
-      authoredSource,
-    });
+    const save = JSON.stringify({ kind: "authoredSource", baseRev: snapshot.rev, authoredSource });
+    const project = `${ROUTE}/api/project?id=templates/welcome.tsx`;
+    const writes: ReadonlyArray<readonly [path: string, body: string]> = [
+      [document, save],
+      [`${ROUTE}/api/fixture?id=templates/welcome.tsx`, JSON.stringify({ fixture: "returning" })],
+      ...["plan", "apply", "undo", "redo"].map(
+        (action) => [project, JSON.stringify({ action })] as const,
+      ),
+      [`${ROUTE}/api/anything-later`, "{}"],
+    ];
+    const send = (path: string, body: string, headers: Record<string, string>, method = "POST") =>
+      new Promise<number>((done, fail) => {
+        const outgoing = request(`${origin}${path}`, { method, headers }, (incoming) => {
+          incoming.resume();
+          incoming.on("end", () => done(incoming.statusCode!));
+        });
+        outgoing.on("error", fail);
+        outgoing.end(body);
+      });
 
     for (const headers of [
-      { "content-type": "application/json" },
-      {
-        "content-type": "application/json",
-        Host: "attacker.example",
-        Origin: "https://attacker.example",
-      },
+      {},
+      { Origin: "null" },
+      { Origin: "not an origin" },
+      { Origin: `${origin}/` },
+      { Origin: `http://127.0.0.1:${Number(port) + 1}` },
+      { Origin: `http://localhost:${port}` },
+      { Origin: `https://127.0.0.1:${port}` },
+      { Origin: "https://attacker.example" },
+      // A name pointed at this machine, and a forwarding header anyone can send.
+      { Host: `attacker.example:${port}`, Origin: `http://attacker.example:${port}` },
+      { "X-Forwarded-Host": "localhost:3000", Origin: "http://localhost:3000" },
     ]) {
-      const response = await fetch(endpoint, { method: "POST", headers, body });
-      expect(response.status).toBe(403);
+      for (const [path, body] of writes) expect(await send(path, body, headers)).toBe(403);
+      expect(await send(document, save, headers, "PUT")).toBe(403);
     }
-
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", Origin: origin },
-      body,
+    const entry = join(root, "templates", "welcome.tsx");
+    expect(await readFile(entry, "utf8")).toBe(EMAIL);
+    expect((await json(origin, document)).body).toMatchObject({
+      rev: snapshot.rev,
+      fixture: "first",
     });
-    expect(response.status).toBe(200);
-    expect(await readFile(join(root, "templates", "welcome.tsx"), "utf8")).toBe(authoredSource);
+
+    // The same server under its other loopback name is that page's own origin.
+    const local = { Host: `localhost:${port}`, Origin: `http://localhost:${port}` };
+    expect(await send(writes[1]![0], writes[1]![1], local)).toBe(200);
+    expect(await send(document, save, { Origin: origin })).toBe(200);
+    expect(await readFile(entry, "utf8")).toBe(authoredSource);
   });
 
   it("answers a stale save with a conflict and the revision on disk", async () => {
@@ -509,7 +534,7 @@ describe("samvaEditor vite plugin", () => {
       `${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=a`,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", Origin: origin },
         body: JSON.stringify({ fixture: "returning" }),
       },
     );
@@ -538,7 +563,7 @@ describe("samvaEditor vite plugin", () => {
       `${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=a`,
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", Origin: origin },
         body: JSON.stringify({ fixture: "returning" }),
       },
     );
@@ -557,7 +582,7 @@ describe("samvaEditor vite plugin", () => {
     const post = (path: string, body: string) =>
       fetch(`${origin}${ROUTE}/api/fixture?${path}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", Origin: origin },
         body,
       });
     expect(
@@ -654,7 +679,7 @@ describe("samvaEditor vite plugin", () => {
     expect(opened.render?.html).toContain("background-color:#4f46e5");
     await fetch(`${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=theme-test`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", Origin: origin },
       body: JSON.stringify({ fixture: "returning" }),
     });
     const changed = await subscribeToChanges(
@@ -677,7 +702,7 @@ describe("samvaEditor vite plugin", () => {
     expect(current.render?.html).toBe(rendered.render?.html);
     await fetch(`${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=theme-test`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", Origin: origin },
       body: JSON.stringify({ fixture: "first" }),
     });
     const first = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
@@ -713,7 +738,7 @@ describe("samvaEditor vite plugin", () => {
     expect((await restored.next()).render?.html).toContain("background-color:#222222");
   });
 
-  it("keeps a document that stops compiling, with a null render and the findings, and recovers", async () => {
+  it("keeps a document that stops compiling on its last render, says so, and recovers", async () => {
     const path = join(root, "templates", "welcome.tsx");
     const broken = await subscribeToChanges(
       `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
@@ -724,7 +749,8 @@ describe("samvaEditor vite plugin", () => {
       "utf8",
     );
     const failed = await broken.next();
-    expect(failed.render).toBeNull();
+    expect(failed.preview.status).toBe("stale");
+    expect(failed.render?.html).toContain("Hello from a dependency, Ada");
     const snapshot = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
       .body as Snapshot;
     expect(snapshot.diagnostics).toContainEqual(expect.objectContaining({ code: "unknown-field" }));

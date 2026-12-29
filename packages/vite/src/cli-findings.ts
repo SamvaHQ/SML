@@ -15,9 +15,6 @@ export interface CliOutput {
   readonly err: (text: string) => void;
 }
 
-/** Stands in for an image address while nothing is sent. */
-export const UNSERVED = "https://assets.invalid";
-
 // ── Findings ────────────────────────────────────────────────────────────────
 
 export interface ReportedFinding {
@@ -71,6 +68,21 @@ export const reported = (item: TemplateDiagnostic, trace?: TemplateTrace): Repor
     ...(item.fixtures === undefined ? {} : { examples: item.fixtures }),
     ...(item.clients === undefined ? {} : { clients: item.clients }),
   };
+};
+
+/** How to move a project off a form an older release took, once for each code that has a recipe. */
+export const upgradesFor = (
+  findings: readonly ReportedFinding[],
+): Readonly<Record<string, string>> => {
+  const known: Readonly<
+    Record<string, { readonly fix: string; readonly upgrade?: string } | undefined>
+  > = DIAGNOSTIC_CODES;
+  return Object.fromEntries(
+    findings.flatMap(({ code }) => {
+      const upgrade = known[code]?.upgrade;
+      return upgrade === undefined ? [] : [[code, upgrade]];
+    }),
+  );
 };
 
 export const printed = (item: ReportedFinding): string =>
@@ -232,6 +244,21 @@ export interface CommandInput {
     readonly port?: string | undefined;
     readonly host?: string | undefined;
     readonly open?: boolean | undefined;
+    readonly replace?: string | undefined;
+    readonly with?: string | undefined;
+    readonly "with-file"?: string | undefined;
+    readonly file?: string | undefined;
+    readonly revision?: string | undefined;
+    readonly patch?: string | undefined;
+    readonly "dry-run"?: boolean | undefined;
+    readonly redo?: boolean | undefined;
+    readonly image?: string | undefined;
+    readonly client?: string | undefined;
+    readonly platform?: string | undefined;
+    readonly viewport?: string | undefined;
+    readonly theme?: string | undefined;
+    readonly images?: string | undefined;
+    readonly kind?: string | undefined;
   };
   readonly io: CliOutput;
 }

@@ -1,5 +1,6 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
+import { useHeldText } from "../state/use-leaving";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -337,6 +338,8 @@ export function ColorField({
     }
     choose({ hex: value });
   };
+
+  useHeldText(open && editingCustom && hex !== (custom ?? ""));
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

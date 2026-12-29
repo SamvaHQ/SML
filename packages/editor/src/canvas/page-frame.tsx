@@ -14,6 +14,8 @@ export interface PageFrameProps {
   readonly emailSelections: ReadonlyArray<EmailElementSelection>;
   readonly width: number;
   readonly epoch?: number | undefined;
+  /** Draw the page for a light or dark device whichever one the editor is on. */
+  readonly forceColorScheme?: "light" | "dark" | undefined;
   /** A click on the page, as the page's own instance path (null outside any element). */
   readonly onSelect: (pagePath: string | null) => void;
   readonly onZoomGesture?: EmailFrameProps["onZoomGesture"];
@@ -21,6 +23,7 @@ export interface PageFrameProps {
   readonly canEditText?: EmailFrameProps["canEditText"];
   /** Text typed into the page element at this path, reported when the author finishes. */
   readonly onEditText?: EmailFrameProps["onEditText"];
+  readonly onEditingText?: EmailFrameProps["onEditingText"];
 }
 
 /**
@@ -36,10 +39,12 @@ export const PageFrame = ({
   emailSelections,
   width,
   epoch,
+  forceColorScheme,
   onSelect,
   onZoomGesture,
   canEditText,
   onEditText,
+  onEditingText,
 }: PageFrameProps): ReactNode => {
   const [hoveredPath, setHoveredPath] = useState<string | null>(null);
   const selectedPath = useMemo(
@@ -56,6 +61,7 @@ export const PageFrame = ({
       html={page.html}
       width={width}
       epoch={epoch}
+      forceColorScheme={forceColorScheme}
       title="Web page canvas"
       testId="canvas.page-frame"
       onSelect={onSelect}
@@ -63,6 +69,7 @@ export const PageFrame = ({
       onZoomGesture={onZoomGesture}
       canEditText={canEditText}
       onEditText={onEditText}
+      onEditingText={onEditingText}
       overlay={
         <SelectionOverlay
           renderRevision={page.revision}

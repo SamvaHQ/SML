@@ -11,6 +11,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useRenderedStyle } from "../canvas/rendered-style";
 import { useEditorStore } from "../state/context";
+import { useHeldText } from "../state/use-leaving";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
 import { NativeSelect, NativeSelectOption } from "../ui/native-select";
@@ -184,6 +185,7 @@ function CommitInput({
   const commit = () => {
     if (draft !== value) onCommit(draft);
   };
+  useHeldText(draft !== value, commit);
   return (
     <Input
       type={type}

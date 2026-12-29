@@ -17,16 +17,17 @@ const open = async (page: Page, size: { width: number; height: number }, url = W
 
 /**
  * Adds a view from the tab row's "+" menu. On a phone, while Preview is the only tab, the row is
- * hidden and the preview bar's menu offers the same rows.
+ * hidden and the preview bar's menu offers the same rows. A touch screen is tapped: Playwright's
+ * Firefox sends a phone's mouse click without the pointer events the menu tells a press by.
  */
-const addTab = async (page: Page, tab: string) => {
+const addTab = async (page: Page, tab: string, press: "click" | "tap" = "click") => {
   const row = page.locator("[data-slot=editor-work-pane-header]");
   await (
     (await row.isVisible())
       ? page.getByTestId("work-pane.add")
       : page.getByTestId("preview-bar.more")
-  ).click();
-  await page.getByTestId(`work-pane.add.${tab}`).click();
+  )[press]();
+  await page.getByTestId(`work-pane.add.${tab}`)[press]();
   await expect(page.getByTestId(`work-pane.tab.${tab}`)).toHaveAttribute("aria-selected", "true");
 };
 
@@ -106,8 +107,13 @@ test("an inactive tab's close control shows on row hover and on keyboard focus",
   await page.mouse.move(700, 600);
   await expect.poll(() => closeOpacity(page, "source")).toBe(0);
 
-  // Arrow keys move focus along the tab list; reaching Source reveals its close control.
+  // Arrow keys move focus along the tab list; reaching Source reveals its close control. The
+  // list is entered with the keyboard: a browser may keep focus from a script hidden, and the
+  // arrows carry that on.
   await page.getByTestId("work-pane.tab.preview").focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("work-pane.tab.preview")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(page.getByTestId("work-pane.tab.source")).toBeFocused();
   await expect.poll(() => closeOpacity(page, "source")).toBe(1);
@@ -126,9 +132,9 @@ test("a touch screen always shows the close control", async ({ browser }, testIn
     const page = await context.newPage();
     await page.goto(WORKSPACE);
     await expect(page.locator("[data-editor-rendered]")).toHaveText("true");
-    await page.getByTestId("agent-workspace.tab.preview").click();
-    await addTab(page, "source");
-    await addTab(page, "checks");
+    await page.getByTestId("agent-workspace.tab.preview").tap();
+    await addTab(page, "source", "tap");
+    await addTab(page, "checks", "tap");
     await page.getByTestId("work-pane.tab.preview").click();
     await expect(page.getByTestId("work-pane.close.source")).toBeVisible();
     await expect.poll(() => closeOpacity(page, "source")).toBe(1);
@@ -267,32 +273,32 @@ test("on a phone every visible editor control has a 44px hit area and Design is 
     await expectHitAreas();
 
     // Preview pane: with Preview alone the tab row is gone and the bar's menu adds views.
-    await page.getByTestId("agent-workspace.tab.preview").click();
+    await page.getByTestId("agent-workspace.tab.preview").tap();
     await expect(page.getByTestId("work-pane")).toBeVisible();
     await expect(page.locator("[data-slot=editor-work-pane-header]")).toBeHidden();
     await expectHitAreas();
-    await page.getByTestId("preview-bar.more").click();
+    await page.getByTestId("preview-bar.more").tap();
     await expect(page.getByTestId("work-pane.add.design")).toBeVisible();
     await expectHitAreas();
     await page.keyboard.press("Escape");
 
-    await addTab(page, "design");
+    await addTab(page, "design", "tap");
     await expect(page.getByTestId("design-panel")).toBeVisible();
     await expectHitAreas();
-    await addTab(page, "source");
+    await addTab(page, "source", "tap");
     await expectHitAreas();
-    await addTab(page, "checks");
+    await addTab(page, "checks", "tap");
     await expectHitAreas();
 
     // The "+" menu's rows and the broken-edit notice's action are controls too.
-    await page.getByTestId("work-pane.add").click();
+    await page.getByTestId("work-pane.add").tap();
     await expect(page.getByTestId("work-pane.add-menu")).toBeVisible();
     await expectHitAreas();
     await page.keyboard.press("Escape");
-    await page.getByTestId("agent-workspace.tab.assistant").click();
-    await page.getByTestId("dev-app.stale-preview").click();
-    await page.getByTestId("agent-workspace.tab.preview").click();
-    await page.getByTestId("work-pane.tab.preview").click();
+    await page.getByTestId("agent-workspace.tab.assistant").tap();
+    await page.getByTestId("dev-app.stale-preview").tap();
+    await page.getByTestId("agent-workspace.tab.preview").tap();
+    await page.getByTestId("work-pane.tab.preview").tap();
     await expect(page.getByTestId("canvas.preview-stale.checks")).toBeVisible();
     await expectHitAreas();
   } finally {

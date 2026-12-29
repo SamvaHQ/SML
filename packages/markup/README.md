@@ -275,7 +275,15 @@ for diagnostics an agent can apply.
 `previewEmail(template, input)` from `@samva/markup/edit` renders a fixture the way `render` does
 and stamps `data-samva-instance` on every element. Its `selections` map each stamped element to the
 line and column of the JSX that produced it, so an editor can select an element on the canvas and
-edit the source at that span. A delivered message never carries the attribute.
+edit the source at that span. A delivered message never carries the attribute. `previewPage` does the
+same for the web page a template renders as.
+
+For an HTML entry, pass the compile's `trace` to both. `elementValues(trace, selection, files)` then
+says what one element shows: each literal, link, image and input value, with the file and range that
+owns it and, in a repeated row, the exact input path of that row. `fieldValues(trace, "subject")` does
+it for a part outside the body. `valueReplacement` writes a literal where its author wrote it, and
+`jsonReplacement(source, "order.items.0.name", text)` changes one value of an example and keeps its
+type. Both return a replacement for `editProject`, or `null` when the value is not one they can write.
 
 Portable validation uses `@cfworker/json-schema` without runtime code generation. The
 2020-12 meta-schema is checked at every supported schema position, and the explicit profile rejects

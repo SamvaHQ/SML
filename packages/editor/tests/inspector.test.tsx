@@ -84,7 +84,7 @@ describe("Inspector document scope", () => {
       "Click any part of the email to change it.",
     );
     // Values come from the fixture the picker selected, not from editable samples.
-    expect(text).toContain("values of the fixture selected above it");
+    expect(text).toContain("values of the example chosen above it");
   });
 
   it("previews with the fixture picker, naming the fixture on screen", async () => {

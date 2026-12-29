@@ -1,5 +1,5 @@
 import { isHtmlEntryPath, type Adaptation, type TemplateTrace } from "@samva/markup/compiler";
-import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 import markupPackage from "@samva/markup/package.json" with { type: "json" };
 import type {
   CompiledTemplate,
@@ -15,9 +15,10 @@ import {
   renderChannelFixture,
   renderEmailFixtures,
   type CompiledEntry,
+  type RenderedFixture,
   type TemplateChannel,
 } from "./compile";
-import { isDeliverableBase } from "./local-assets";
+import { isDeliverableBase, UNSERVED } from "./local-assets";
 import {
   createProjectSession,
   loadProject,
@@ -105,11 +106,9 @@ export interface TemplateBuildSession {
  * A build needs an https base for imported assets and reports one finding when it has none, so a
  * template that imports an asset still compiles and renders and the finding is the only noise.
  */
-const PLACEHOLDER_ORIGIN = "https://assets.invalid";
-
 const withCompileBase = (options: BuildTemplatesOptions): BuildTemplatesOptions => ({
   ...options,
-  assetBase: isDeliverableBase(options.assetBase ?? "") ? options.assetBase : PLACEHOLDER_ORIGIN,
+  assetBase: isDeliverableBase(options.assetBase ?? "") ? options.assetBase : UNSERVED,
 });
 
 const assetFindings = (
@@ -136,6 +135,26 @@ const assetFindings = (
       ];
 };
 
+/** Gmail cuts a message off here and hides the rest, its footer included, behind a link. */
+const GMAIL_CLIP_BYTES = 102 * 1024;
+
+const clipped = (rendered: RenderedFixture | undefined): readonly TemplateDiagnostic[] => {
+  const bytes = Buffer.byteLength(rendered?.rendered?.html ?? "", "utf8");
+  return bytes <= GMAIL_CLIP_BYTES
+    ? []
+    : [
+        {
+          ...finding(
+            "email-clipped",
+            "warning",
+            `This example is ${Math.ceil(bytes / 1024)} KB of HTML, and Gmail hides what follows the first 102 KB.`,
+            { fixtures: [rendered?.fixture ?? ""] },
+          ),
+          fix: "Show fewer rows in the message and link to the full list, or split the message.",
+        },
+      ];
+};
+
 const buildEntry = (entry: CompiledEntry, assetBase: string | undefined): BuildFile => {
   const email = entry.channels.includes("email") ? renderEmailFixtures(entry) : [];
   const fixtures = Object.entries(entry.fixtures).map(([name, input]): FixtureBuild => {
@@ -148,6 +167,7 @@ const buildEntry = (entry: CompiledEntry, assetBase: string | undefined): BuildF
       : undefined;
     const diagnostics = [
       ...(rendered?.diagnostics ?? []),
+      ...clipped(rendered),
       ...[sms, whatsapp].flatMap((result) => (result?.ok === false ? result.diagnostics : [])),
     ];
     return {

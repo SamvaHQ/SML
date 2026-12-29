@@ -1,0 +1,13 @@
+{
+  "order": {
+    "number": "FW-2841",
+    "deliverTo": "Mina Park, Portland",
+    "url": "https://example.com/orders/FW-2841",
+    "items": [
+      { "id": "pack", "name": "Trail pack", "detail": "Pine, 28 L", "price": "$249.00" },
+      { "id": "cover", "name": "Rain cover", "detail": "Fits 24 to 30 L", "price": "$24.00" }
+    ],
+    "delivery": "Free",
+    "total": "$273.00"
+  }
+}

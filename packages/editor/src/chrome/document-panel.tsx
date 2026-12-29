@@ -6,12 +6,14 @@ import { useShallow } from "zustand/react/shallow";
 import { useRenderedStyle } from "../canvas/rendered-style";
 import type { ThemeFontToken } from "../host/types";
 import { useEditorStore } from "../state/context";
+import { undoAvailable } from "../state/project";
 import { DEVICE_WIDTH } from "../state/store";
 import { pendingDesignEdit } from "../state/store";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { ColorField } from "./color-field";
 import { ChevronRight } from "./editor-icons";
+import { MessageFiles } from "./message-files";
 import { FixtureSelect } from "./preview-bar";
 import { FixtureSourceControls } from "./source-controls";
 import { fontFamilyName, renderedScheme, useThemePalette } from "./theme-tokens";
@@ -99,7 +101,7 @@ function BuildFailure() {
             state.doc.diagnostics.find((diagnostic) => diagnostic.severity === "error")?.message ??
             null)
           : null,
-      canUndo: state.sourceEditable && state.undoHistory.length > 0,
+      canUndo: undoAvailable(state),
     })),
   );
   const { undo } = useEditorStore((state) => state.actions);
@@ -341,6 +343,9 @@ function WhereItIsWritten() {
 
 /** The inspector's resting state: the email as a whole, ahead of its variables and checks. */
 export function DocumentPanel() {
+  const message = useEditorStore((state) =>
+    state.projectHistory === null ? undefined : state.doc?.message,
+  );
   const { sampleData, fixture, entryFile } = useEditorStore(
     useShallow((state) => ({
       sampleData:
@@ -351,6 +356,13 @@ export function DocumentPanel() {
       entryFile: state.doc?.origin.file ?? null,
     })),
   );
+  if (message !== undefined)
+    return (
+      <div data-slot="editor-document-panel" data-testid="inspector.document-panel">
+        <BuildFailure />
+        <MessageFiles message={message} />
+      </div>
+    );
   return (
     <div data-slot="editor-document-panel" data-testid="inspector.document-panel">
       <div className="border-border/70 border-b pb-3.5">

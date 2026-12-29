@@ -31,8 +31,7 @@ import {
   LockedChip,
   LockedRegion,
   VariableList,
-  WorkspaceTabs,
-  type WorkspaceView,
+  WorkspacePanel,
 } from "./workspace-ui";
 
 type WhatsAppChange = Parameters<typeof editWhatsAppChannel>[1];
@@ -487,7 +486,7 @@ export function WhatsAppWorkspace() {
   const doc = useEditorStore((state) => state.doc);
   const editable = useEditorStore((state) => state.sourceEditable);
   const refusal = useEditorStore((state) => state.sourceEditError);
-  const [view, setView] = useState<WorkspaceView>("visual");
+  const view = useEditorStore((state) => state.workspaceView);
   const edit = useChannelEdit(editWhatsAppChannel);
   const authoredSource = doc?.origin.authoredSource ?? "";
   const file = doc?.origin.file;
@@ -499,7 +498,7 @@ export function WhatsAppWorkspace() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkspaceTabs value={view} onChange={setView}>
+      <WorkspacePanel>
         {view === "source" ? (
           <SourceWorkspace />
         ) : (
@@ -547,7 +546,7 @@ export function WhatsAppWorkspace() {
             <AssistantRail />
           </div>
         )}
-      </WorkspaceTabs>
+      </WorkspacePanel>
     </div>
   );
 }

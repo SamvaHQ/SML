@@ -10,6 +10,7 @@ import { EditorPreviewBar } from "../src/chrome/preview-bar";
 import { EditorDivider } from "../src/chrome/resize";
 import { EditorRoot, EditorStatusBar, EditorTopBar, EditorWorkspace } from "../src/chrome/shell";
 import { EditorProvider } from "../src/state/provider";
+import { stubFrame } from "./frame";
 import { mockEditor } from "./mock-host";
 
 afterEach(() => {
@@ -18,28 +19,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-
-const stubFrame = (width: number) => {
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-    width,
-    height: 900,
-    top: 0,
-    right: width,
-    bottom: 900,
-    left: 0,
-    x: 0,
-    y: 0,
-    toJSON: () => ({}),
-  });
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-};
 
 describe("chrome parts", () => {
   it("lay out in the host's order inside the root, each under its data-slot", async () => {

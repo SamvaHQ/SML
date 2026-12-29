@@ -53,6 +53,24 @@ const UNLINKED = {
 };
 
 describe("sml check", () => {
+  it("carries the migration recipe of a form an older release took, once for the project", async () => {
+    const moved = (id: string) =>
+      emailTemplate(id).replaceAll('"@samva/markup/email"', '"@samva/markup/email/components"');
+    const root = await tempProject({
+      "templates/a.tsx": moved("a"),
+      "templates/b.tsx": moved("b"),
+    });
+    const { code, findings, templates, upgrades } = await answered(root, "check");
+    expect(code).toBe(1);
+    const all = [...findings, ...templates.flatMap((item: { findings: [] }) => item.findings)];
+    expect(codes(all)).toEqual(["moved-import", "moved-import"]);
+    expect(Object.keys(upgrades)).toEqual(["moved-import"]);
+    expect(upgrades["moved-import"]).toContain("change only the specifier");
+    const text = await run(root, "check");
+    expect(text.out).toContain("past moved-import.");
+    expect((await answered(await tempProject(htmlProject()), "check")).upgrades).toBeUndefined();
+  });
+
   it("names each message, renders its examples and exits 0", async () => {
     const root = await tempProject(htmlProject());
     const result = await run(root, "check", "parcel", "--examples");
@@ -366,10 +384,27 @@ describe("a message in two languages", () => {
     expect(result.templates[0].values[0]).toMatchObject({
       field: "subject",
       translation: "strings.moved",
+      translationFile: "locales/hi.json",
       text: "आपका पार्सल चल पड़ा।",
       source: { written: "{{ strings.moved }}" },
     });
     expect(result.templates[0].files).toContain("locales/hi.json");
+  });
+
+  it("names the fallback file to edit beside the use of a translated string", async () => {
+    const root = await tempProject(
+      htmlProject({
+        ...LOCALES,
+        "locales/hi.json": JSON.stringify({ fallback: "en", strings: {} }),
+      }),
+    );
+    const args = ["inspect", "news/email.hi", "--target", "strings.moved"];
+    const result = await answered(root, ...args);
+    expect(result.templates[0].values[0]).toMatchObject({
+      translationFile: "locales/en.json",
+      source: { file: "templates/news/email.hi.html" },
+    });
+    expect((await run(root, ...args)).out).toContain("from locales/en.json");
   });
 });
 

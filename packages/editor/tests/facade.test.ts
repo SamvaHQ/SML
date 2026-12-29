@@ -7,6 +7,7 @@ import {
   type DocumentError,
   type EditableEmailDocument,
   type EmailRender,
+  type ProjectEdit,
   type ReadonlyEmailDocument,
 } from "@samva/editor/host";
 import {
@@ -453,6 +454,48 @@ describe("toAsyncHost versions", () => {
     await expect(host.versions.api.savedRevision()).resolves.toEqual({
       revision: "rev_2_saved",
       number: 3,
+    });
+  });
+});
+
+describe("toAsyncHost project", () => {
+  it("maps edits, their history and comparisons onto promises, and a failure onto a rejection", async () => {
+    const edit: ProjectEdit = {
+      template: "parcel/email",
+      revision: "rev_1",
+      file: "templates/parcel/email.html",
+      replacements: [{ start: 0, end: 4, before: "Open", after: "See" }],
+    };
+    const made = (rev: string) => ({ ok: true, file: edit.file, templates: [], rev }) as const;
+    const host = toAsyncHost({
+      ...baseHost(),
+      project: {
+        status: "ready",
+        api: {
+          plan: () => Effect.succeed(made("rev_1")),
+          apply: () => Effect.succeed(made("rev_2")),
+          undo: (step) => Effect.succeed(made(step)),
+          redo: () => Effect.fail(new DocumentUnavailable({ reason: "The project is closed." })),
+          history: Effect.succeed({
+            undo: { id: "rev_1", file: edit.file, at: "2026-12-28T09:00:00.000Z" },
+          }),
+          earlier: Effect.succeed([
+            { revision: "rev_1", at: "2026-12-28T09:00:00.000Z", opened: true },
+          ]),
+          compare: ({ revision }) => Effect.succeed({ before: renderAt(revision), changes: [] }),
+        },
+      },
+    });
+    if (host.project?.status !== "ready") throw new Error("expected a project");
+    const { api } = host.project;
+    await expect(api.plan(edit)).resolves.toMatchObject({ rev: "rev_1" });
+    await expect(api.apply(edit)).resolves.toMatchObject({ rev: "rev_2" });
+    await expect(api.undo("rev_1")).resolves.toMatchObject({ rev: "rev_1" });
+    await expect(api.redo("rev_1")).rejects.toMatchObject({ reason: "The project is closed." });
+    await expect(api.history()).resolves.toMatchObject({ undo: { file: edit.file } });
+    await expect(api.earlier()).resolves.toHaveLength(1);
+    await expect(api.compare({ revision: "rev_1", fixture: "usual" })).resolves.toMatchObject({
+      before: { revision: "rev_1" },
     });
   });
 });

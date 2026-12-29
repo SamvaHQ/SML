@@ -30,6 +30,8 @@ export interface SelectionOverlayProps {
   readonly hovered: EmailElementSelection | null;
   /** Name the selected element on a chip. Design shows its toolbar outside the frame instead. */
   readonly chip?: boolean | undefined;
+  /** What a reader would call the selected element; its tag when the owner knows no better. */
+  readonly label?: string | undefined;
   /**
    * Where the selected element and the content around it are laid out, in the frame's
    * coordinates, each time they are measured; null when nothing selected is laid out. The
@@ -63,6 +65,7 @@ export const SelectionOverlay = ({
   selected,
   hovered,
   chip = true,
+  label,
   onSelectedGeometry,
   pins = NO_PINS,
 }: SelectionOverlayProps): ReactNode => {
@@ -173,9 +176,10 @@ export const SelectionOverlay = ({
                 zIndex: 2147483647,
               }}
             >
-              {selected.authored
-                ? selectionLabel(selected)
-                : `${selectionLabel(selected)} · generated`}
+              {label ??
+                (selected.authored
+                  ? selectionLabel(selected)
+                  : `${selectionLabel(selected)} · generated`)}
             </div>
           )}
         </>

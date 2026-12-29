@@ -41,16 +41,18 @@ export function EmailDifferences(props: PartProps<"section", EmailDifferencesSta
           <>
             <div>
               <h3 className="text-foreground text-[13px] font-semibold">Email differences</h3>
-              <p className="text-muted-foreground text-xs">
-                Some parts of this page are simpler in email.
-              </p>
+              {rows.length > 0 && (
+                <p className="text-muted-foreground text-xs">
+                  Some parts of this page are simpler in email.
+                </p>
+              )}
             </div>
             {rows.length === 0 ? (
               <p
                 data-testid="checks.email-differences.empty"
                 className="text-muted-foreground text-xs"
               >
-                This looks the same in email and on the web.
+                The compiler found no differences. Email apps may still render this differently.
               </p>
             ) : (
               <ul className="border-border-subtle divide-border-subtle divide-y rounded-md border">

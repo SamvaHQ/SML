@@ -19,6 +19,10 @@ export const PROJECT_CONFIG = "sml.json";
 /** The folder for files this package generates, relative to the project root. Gitignore it. */
 export const SAMVA_DIR = ".samva";
 
+/** Issue slugs and template ids name messages in separate folders of an export. */
+export const exportFolder = (entry: string): "issues" | "templates" =>
+  entry.endsWith(".md") ? "issues" : "templates";
+
 /** A project's files by root-relative POSIX path: text as strings, imported assets as bytes. */
 export type ProjectFiles = Readonly<Record<string, string | Uint8Array>>;
 

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { ISSUE_PROSE, SAVED_ISSUE_PROSE } from "./issue-fixture-copy";
 
@@ -17,6 +17,17 @@ const sourceTab = async (page: Page) => {
 const showInspector = async (page: Page) => {
   const show = page.getByTestId("shell.show-right");
   if (await show.isVisible()) await show.click();
+};
+
+/**
+ * Clicks into a field of the page after a click in the preview frame. Playwright's Firefox leaves
+ * focus in the frame on the first such click when the page had a focused element before (a bare
+ * page with an iframe does the same), so the click is made twice there.
+ */
+const clickIntoField = async (field: Locator, browserName: string) => {
+  await field.click();
+  if (browserName === "firefox") await field.click();
+  await expect(field).toBeFocused();
 };
 
 test("Source edits the complete Markdown issue including frontmatter and saves both previews", async ({
@@ -51,7 +62,10 @@ test("Source edits the complete Markdown issue including frontmatter and saves b
 });
 
 for (const target of ["email", "web"] as const) {
-  test(`a click edits the issue's own prose from the ${target} preview`, async ({ page }) => {
+  test(`a click edits the issue's own prose from the ${target} preview`, async ({
+    page,
+    browserName,
+  }) => {
     await open(page);
     await page.getByTestId(`preview-bar.target.${target}`).click();
     await page.locator("iframe").contentFrame().getByText(ISSUE_PROSE, { exact: true }).click();
@@ -59,6 +73,7 @@ for (const target of ["email", "web"] as const) {
     const field = page.getByTestId("markdown.text");
     await expect(field).toHaveValue(ISSUE_PROSE);
     const edited = `Updated from the ${target} preview.`;
+    await clickIntoField(field, browserName);
     await field.fill(edited);
     await expect(page.getByTestId("dev-app.issue-source")).toContainText(edited);
     await expect(
@@ -94,6 +109,6 @@ test("switching targets preserves authored source and shows the host's email dif
   await expect(page.getByTestId("checks.report")).toContainText("caniemail/border-radius");
   await page.getByTestId("checks.report.close").click();
   await expect(page.getByTestId("checks.email-differences.empty")).toHaveText(
-    "This looks the same in email and on the web.",
+    "The compiler found no differences. Email apps may still render this differently.",
   );
 });

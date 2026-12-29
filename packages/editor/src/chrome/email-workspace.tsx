@@ -1,7 +1,7 @@
 import { SourceWorkspace } from "../channels/source-workspace";
-import { WorkspaceTabs, type WorkspaceView } from "../channels/workspace-ui";
+import { WorkspacePanel } from "../channels/workspace-ui";
 import { cn } from "../lib/utils";
-import { useEditorStore, useEditorStoreApi } from "../state/context";
+import { useEditorStore } from "../state/context";
 import { EditorAssistantDock } from "./assistant-rail";
 import { CanvasPane } from "./canvas-pane";
 import { useContribution } from "./contributions";
@@ -10,13 +10,12 @@ import { LeftRail } from "./left-rail";
 import { ReadonlyInspector } from "./readonly-inspector";
 import { ResizeHandle } from "./resize";
 import { useShellChrome } from "./shell-context";
-import { SourceHistory } from "./source-controls";
 import { EditorWorkPane } from "./work-pane";
 
 /**
  * The email workspace. With a docked assistant: chat and a tabbed work pane side by side from
  * 1280px of frame width, a Chat | Preview switch below it. Without one: layers, canvas and
- * inspector around the Visual | Source switch.
+ * inspector, or the source, as the top bar's Visual and Source switch says.
  */
 export function EmailWorkspace() {
   const sourceEditable = useEditorStore((state) => state.sourceEditable);
@@ -27,8 +26,6 @@ export function EmailWorkspace() {
   const focusedPane = useEditorStore((state) => state.focusedPane);
   const assistantDocked = useContribution("rail.assistant") !== undefined;
   const view = useEditorStore((state) => state.workspaceView);
-  const store = useEditorStoreApi();
-  const setView = (value: WorkspaceView) => store.setState({ workspaceView: value });
   const { idBase: paneBase } = useShellChrome();
 
   if (assistantDocked) {
@@ -67,8 +64,7 @@ export function EmailWorkspace() {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <SourceHistory />
-      <WorkspaceTabs value={view} onChange={setView}>
+      <WorkspacePanel>
         {view === "source" ? (
           <SourceWorkspace />
         ) : (
@@ -80,7 +76,7 @@ export function EmailWorkspace() {
             {sourceEditable ? <Inspector /> : <ReadonlyInspector />}
           </div>
         )}
-      </WorkspaceTabs>
+      </WorkspacePanel>
     </div>
   );
 }

@@ -81,9 +81,9 @@ test("local host preserves source intent through visual edits, undo, fixtures an
   await expect
     .poll(() => readFile(join(root, "templates/visual-proof.tsx"), "utf8"))
     .toContain("<h1>Changed heading</h1>");
-  await page.getByTestId("source.undo").click();
+  await page.getByTestId("topbar.undo").click();
   await expect(frame.getByText(COPY.heading)).toBeVisible();
-  await page.getByTestId("source.redo").click();
+  await page.getByTestId("topbar.redo").click();
   await expect(frame.getByText(COPY.changedHeading)).toBeVisible();
 
   await page.getByTestId("preview-bar.fixture").selectOption("second");
@@ -103,7 +103,7 @@ test("local host preserves source intent through visual edits, undo, fixtures an
   await page.getByTestId("source.review-insert").click();
   await page.getByTestId("source.apply-structure").click();
   await expect(frame.getByText(COPY.added, { exact: true })).toBeVisible();
-  await page.getByTestId("source.undo").click();
+  await page.getByTestId("topbar.undo").click();
   await expect(frame.getByText(COPY.added, { exact: true })).toHaveCount(0);
   await clickRendered(page, frame.getByText(COPY.movable));
   await page.getByTestId("source.advanced-toggle").click();
@@ -111,7 +111,7 @@ test("local host preserves source intent through visual edits, undo, fixtures an
   await page.getByTestId("source.review-delete").click();
   await page.getByTestId("source.apply-structure").click();
   await expect(frame.getByText(COPY.movable, { exact: true })).toHaveCount(0);
-  await page.getByTestId("source.undo").click();
+  await page.getByTestId("topbar.undo").click();
   await expect(frame.getByText(COPY.movable, { exact: true })).toBeVisible();
   await clickRendered(page, frame.getByText(COPY.movable));
   await page.getByTestId("source.advanced-toggle").click();
@@ -125,12 +125,12 @@ test("local host preserves source intent through visual edits, undo, fixtures an
   await expect
     .poll(() => readFile(join(root, "templates/visual-proof.tsx"), "utf8"))
     .toContain("Destination<p>Movable block</p>");
-  await page.getByTestId("source.undo").click();
+  await page.getByTestId("topbar.undo").click();
   await expect
     .poll(() => readFile(join(root, "templates/visual-proof.tsx"), "utf8"))
     .toContain("<div><p>Movable block</p></div>");
+  // A reload comes back to the message that was open.
   await page.reload();
-  await page.getByTestId("template-card.templates/visual-proof.tsx").click();
   await expect(frame.getByText(COPY.changedHeading)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await clickRendered(page, frame.getByText(COPY.changedHeading));
@@ -173,13 +173,13 @@ test("groups fixture diagnostics and persists a one-click fix through undo and r
   await expect(frame.locator("a")).toHaveAttribute("target", "_blank");
   if (before === 1) await expect(badge).toHaveText(/^(\d+ tips?|No issues found)$/);
   else await expect(badge).toHaveText(`${before - 1} warning${before - 1 === 1 ? "" : "s"}`);
-  await page.getByTestId("source.undo").click();
+  await page.getByTestId("topbar.undo").click();
   await expect.poll(() => readFile(path, "utf8")).toContain('target="_self"');
   await expect(frame.locator("a")).toHaveAttribute("target", "_self");
-  await page.getByTestId("source.redo").click();
+  await page.getByTestId("topbar.redo").click();
   await expect.poll(() => readFile(path, "utf8")).toContain('target="_blank"');
+  // A reload comes back to the message that was open.
   await page.reload();
-  await page.getByTestId("template-card.templates/visual-proof.tsx").click();
   await expect(frame.locator("a")).toHaveAttribute("target", "_blank");
   if (await show.isVisible()) await show.click();
   await page.getByTestId("checks.compatibility-report").click();

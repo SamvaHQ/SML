@@ -5,7 +5,9 @@ import { parseArgs } from "node:util";
 import type { Adaptation, TraceSource, TraceValue } from "@samva/markup/compiler";
 
 import { buildTemplates, COMPILER, type BuildFile, type TemplateBuild } from "./build";
+import { capture, compare } from "./cli-compare";
 import { contract, types } from "./cli-contract";
+import { edit, undo } from "./cli-edit";
 import {
   channelOf,
   emptyReport,
@@ -18,13 +20,14 @@ import {
   reported,
   suggested,
   unknownTemplate,
-  UNSERVED,
+  upgradesFor,
   type CliOutput,
   type CommandInput,
   type ReportedFinding,
 } from "./cli-findings";
 import { hasErrors, type CompiledEntry } from "./compile";
 import { startDevServer } from "./dev";
+import { UNSERVED } from "./local-assets";
 import { exportProject, loadProject, type ProjectFiles } from "./project";
 
 export type { CliOutput, ReportedFinding } from "./cli-findings";
@@ -43,9 +46,20 @@ export const USAGE = `sml <command>
   contract [template…] [--against <file>] [--json]
                                                  Print what each template promises its senders, or
                                                  what changed since a contract saved with --json.
+  edit <template> --replace <text> --with <text> [--file <path>] [--revision <r>] [--dry-run] [--json]
+  edit <template> --file <image> --with-file <path> [--dry-run] [--json]
+  edit --patch <file|-> [--dry-run] [--json]     Make one checked edit, and say what it changes in
+                                                 every message that reads the file.
+  undo [--redo] [--dry-run] [--json]             Take back the last edit, or make it again.
+  compare <export> [<export>] [--out <page>] [--json]
+                                                 Show what changed since an export, or between two.
+  capture <file> --kind <what> --image <picture> --client <name> --platform <name> --viewport <w>x<h>
+                                                 Keep a picture of an exported message beside it.
 
 A template is a message (shipped), one channel of it (shipped/email), one language of that
 (shipped/email.hi), an id or a file.
+--replace is text that stands exactly once in the template's own file, or in --file.
+--revision refuses the edit unless the template is still the one that was read.
 --target is action, subject, preheader, text, or an input path such as order.items.
 --asset-base <url> names the https address that serves the project's images.
 --root <dir> names another project; the current directory by default.
@@ -62,6 +76,21 @@ const OPTIONS = {
   port: { type: "string" },
   host: { type: "string" },
   open: { type: "boolean" },
+  replace: { type: "string" },
+  with: { type: "string" },
+  "with-file": { type: "string" },
+  file: { type: "string" },
+  revision: { type: "string" },
+  patch: { type: "string" },
+  "dry-run": { type: "boolean" },
+  redo: { type: "boolean" },
+  image: { type: "string" },
+  client: { type: "string" },
+  platform: { type: "string" },
+  viewport: { type: "string" },
+  theme: { type: "string" },
+  images: { type: "string" },
+  kind: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -72,6 +101,10 @@ const ACCEPTED: Readonly<Record<string, readonly (keyof typeof OPTIONS)[]>> = {
   build: ["out", "asset-base"],
   types: [],
   contract: ["against", "json"],
+  edit: ["replace", "with", "with-file", "file", "revision", "patch", "dry-run", "json"],
+  undo: ["redo", "dry-run", "json"],
+  compare: ["out", "json"],
+  capture: ["image", "client", "platform", "viewport", "theme", "images", "kind", "json"],
 };
 
 // ── check ───────────────────────────────────────────────────────────────────
@@ -171,6 +204,14 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
   const examples = values.examples === true;
   const templates = wanted.map((file) => checkReport(file, examples));
   const project = result.diagnostics.map((item) => reported(item));
+  const upgrades = upgradesFor([
+    ...project,
+    ...templates.flatMap((template) => [
+      ...template.findings,
+      ...template.examples.flatMap((example) => example.findings),
+    ]),
+  ]);
+  const upgradable = Object.keys(upgrades);
   const ok =
     missing.length === 0 && !hasErrors(result.diagnostics) && wanted.every((file) => file.ok);
   if (values.json === true)
@@ -182,6 +223,7 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
           // Without an address for its images a message can be checked, and not yet sent.
           assetBase: assetBase ?? null,
           findings: [...project, ...missing],
+          ...(upgradable.length === 0 ? {} : { upgrades }),
           templates,
         },
         null,
@@ -189,7 +231,13 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
       ),
     );
   else {
-    const text = [...project.map(printed), ...templates.map((t) => checkText(t, examples))];
+    const text = [
+      ...project.map(printed),
+      ...templates.map((t) => checkText(t, examples)),
+      ...(upgradable.length === 0
+        ? []
+        : [`sml check --json has steps for moving a project past ${upgradable.join(", ")}.`]),
+    ];
     if (text.length > 0) io.out(text.join("\n"));
     if (missing.length > 0) io.err(missing.map(printed).join("\n"));
   }
@@ -212,6 +260,7 @@ const inspected = (value: TraceValue, files: ProjectFiles) => ({
   ...(value.attribute === undefined ? {} : { attribute: value.attribute }),
   ...(value.text === undefined ? {} : { text: value.text }),
   ...(value.translation === undefined ? {} : { translation: value.translation }),
+  ...(value.translationFile === undefined ? {} : { translationFile: value.translationFile }),
   ...(value.input === undefined ? {} : { input: value.input }),
   ...(value.view === undefined ? {} : { view: value.view }),
   ...(value.computed === undefined
@@ -246,6 +295,7 @@ const inspectText = (value: ReturnType<typeof inspected>): string => {
   const read = value.translation ?? value.view ?? value.input;
   const shown = [
     ...(read === undefined ? [] : [`{{ ${read} }}`]),
+    ...(value.translationFile === undefined ? [] : [`from ${value.translationFile}`]),
     ...(value.view !== undefined && value.input !== undefined ? [`from ${value.input}`] : []),
     ...(value.computed === undefined ? [] : [`from ${value.computed.from.join(", ")}`]),
     ...(value.text === undefined ? [] : [JSON.stringify(value.text.trim())]),
@@ -417,10 +467,23 @@ const COMMANDS: Readonly<Record<string, (input: CommandInput) => Promise<number>
   build,
   types,
   contract,
+  edit,
+  undo,
+  compare,
+  capture,
 };
 
 /** The commands that answer with a report, so a project they cannot read is part of the answer. */
-const REPORTING: readonly string[] = ["check", "inspect", "types", "contract"];
+const REPORTING: readonly string[] = [
+  "check",
+  "inspect",
+  "types",
+  "contract",
+  "edit",
+  "undo",
+  "compare",
+  "capture",
+];
 
 const unreadable = (cause: unknown): ReportedFinding =>
   problem(

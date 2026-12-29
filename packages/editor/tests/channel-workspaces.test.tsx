@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react
 
 import { SmsWorkspace } from "../src/channels/sms-workspace";
 import { WhatsAppWorkspace } from "../src/channels/whatsapp-workspace";
+import { EditorRoot } from "../src/shell";
 import { EditorProvider } from "../src/state/provider";
 import { markupEditor, SMS_TSX, WHATSAPP_TSX } from "./markup-host";
 import { useEditorProbe, type EditorProbe } from "./store-probe";
@@ -46,7 +47,9 @@ describe("SMS workspace", () => {
   it("shows the form the authored TSX describes and the counter of the host's render", async () => {
     const view = render(
       <EditorProvider host={markupEditor("sms").host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
 
@@ -66,7 +69,9 @@ describe("SMS workspace", () => {
     const editor = markupEditor("sms");
     const view = render(
       <EditorProvider host={editor.host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     const segment = await waitFor(() => view.getByTestId("sms-workspace.body-segment.3"));
@@ -87,7 +92,9 @@ describe("SMS workspace", () => {
     let probe: EditorProbe | null = null;
     const view = render(
       <EditorProvider host={editor.host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
         <Probe onReady={(ready) => (probe = ready)} />
       </EditorProvider>,
     );
@@ -109,7 +116,9 @@ describe("SMS workspace", () => {
     const editor = markupEditor("sms");
     const view = render(
       <EditorProvider host={editor.host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     openSelect(await waitFor(() => view.getByTestId("sms-workspace.category")));
@@ -132,7 +141,9 @@ describe("SMS workspace", () => {
     const editor = markupEditor("sms");
     const view = render(
       <EditorProvider host={editor.host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     const segment = await waitFor(() => view.getByTestId("sms-workspace.preview-segment.1"));
@@ -151,7 +162,9 @@ describe("SMS workspace", () => {
     const source = SMS_TSX.replace("sms: (input) => (", "sms: (input) => input.body ||\n    (");
     const view = render(
       <EditorProvider host={markupEditor("sms", source).host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     await waitFor(() => expect(view.baseElement.textContent).toContain("edited in Source"));
@@ -162,7 +175,9 @@ describe("WhatsApp workspace", () => {
   it("shows the parts, buttons and fields of the authored TSX", async () => {
     const view = render(
       <EditorProvider host={markupEditor("whatsapp").host}>
-        <WhatsAppWorkspace />
+        <EditorRoot>
+          <WhatsAppWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
 
@@ -179,7 +194,9 @@ describe("WhatsApp workspace", () => {
     const editor = markupEditor("whatsapp");
     const view = render(
       <EditorProvider host={editor.host}>
-        <WhatsAppWorkspace />
+        <EditorRoot>
+          <WhatsAppWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     const body = await waitFor(() => view.getByTestId("whatsapp-workspace.body.3"));
@@ -196,7 +213,9 @@ describe("WhatsApp workspace", () => {
     const editor = markupEditor("whatsapp");
     const view = render(
       <EditorProvider host={editor.host}>
-        <WhatsAppWorkspace />
+        <EditorRoot>
+          <WhatsAppWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     fireEvent.click(await waitFor(() => view.getByTestId("whatsapp-workspace.add-button")));
@@ -216,7 +235,9 @@ describe("WhatsApp workspace", () => {
     const editor = markupEditor("whatsapp");
     const view = render(
       <EditorProvider host={editor.host}>
-        <WhatsAppWorkspace />
+        <EditorRoot>
+          <WhatsAppWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     // The header reads "Order {input.orderId}": clearing its text leaves the expression.
@@ -236,7 +257,9 @@ describe("WhatsApp workspace", () => {
     const editor = markupEditor("whatsapp", source);
     const view = render(
       <EditorProvider host={editor.host}>
-        <WhatsAppWorkspace />
+        <EditorRoot>
+          <WhatsAppWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     const body = await waitFor(() => view.getByTestId("whatsapp-workspace.body.1"));
@@ -259,7 +282,9 @@ describe("the files of an HTML project", () => {
     const editor = markupEditor("sms", source, { file: "templates/shipped/sms.txt", beside });
     const view = render(
       <EditorProvider host={editor.host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     const segment = await waitFor(() => view.getByTestId("sms-workspace.body-segment.3"));
@@ -278,7 +303,9 @@ describe("the files of an HTML project", () => {
     let probe: EditorProbe | null = null;
     const view = render(
       <EditorProvider host={editor.host}>
-        <SmsWorkspace />
+        <EditorRoot>
+          <SmsWorkspace />
+        </EditorRoot>
         <Probe onReady={(next) => (probe = next)} />
       </EditorProvider>,
     );
@@ -300,7 +327,9 @@ describe("the files of an HTML project", () => {
     });
     const view = render(
       <EditorProvider host={editor.host}>
-        <WhatsAppWorkspace />
+        <EditorRoot>
+          <WhatsAppWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     const greeting = await waitFor(() => view.getByTestId("whatsapp-workspace.body.1"));
@@ -333,7 +362,9 @@ describe("the files of an HTML project", () => {
     });
     const view = render(
       <EditorProvider host={editor.host}>
-        <WhatsAppWorkspace />
+        <EditorRoot>
+          <WhatsAppWorkspace />
+        </EditorRoot>
       </EditorProvider>,
     );
     const message = await waitFor(() => view.getByTestId("whatsapp-message"));

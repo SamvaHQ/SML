@@ -10,10 +10,8 @@ import {
   type ProjectLifecycleState,
 } from "@samva/editor/host";
 import { checkCompatibility } from "@samva/markup/compatibility";
-import { previewEmail } from "@samva/markup/edit";
+import { previewEmail, previewPage } from "@samva/markup/edit";
 import { compileIssue } from "@samva/markup/markdown";
-
-import { renderPage } from "./page-render";
 
 // The host compiles the authored Markdown against its separate, host-owned TSX layout.
 
@@ -219,7 +217,11 @@ export const createIssueHost = async (): Promise<{
       const template = compiled.template;
       if (template === undefined) return null;
       if (target === "email") return renderEmail();
-      return renderPage(template, compiled.fixtures.reader, rev());
+      return {
+        kind: "page",
+        revision: rev(),
+        ...previewPage(template, compiled.fixtures.reader),
+      };
     },
   };
   return {

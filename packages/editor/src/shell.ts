@@ -2,10 +2,12 @@
 // layout (chat beside a tabbed work pane, or layers · canvas · inspector), and the inspector.
 // Import the companion stylesheet once in the host: `@samva/editor/styles.css`.
 // The editor's state hooks are deliberately NOT exported: hosts talk to the editor through
-// EditorProvider props and the shell's parts; everything inside reads the instance store.
+// EditorProvider props, the shell's parts and `useEditorLeave`, which guards their own navigation;
+// everything inside reads the instance store.
 export { EditorProvider } from "./state/provider";
 export type { EditorProviderProps } from "./state/provider";
 export type { PreparedPreviewDocument } from "./canvas/preview-document";
+export { useEditorLeave, type EditorLeave } from "./state/use-leaving";
 export type { FocusedPane, UserSelection } from "./state/store";
 export type { CheckItem, CheckSeverity, EditorPin } from "./state/types";
 export {
@@ -22,6 +24,11 @@ export type { EditorRootProps, EditorRootState } from "./chrome/shell";
 export { EditorAssistantDock, type AssistantDockState } from "./chrome/assistant-rail";
 export { EditorCanvas, type CanvasState } from "./chrome/canvas-pane";
 export { EditorDivider, type DividerState } from "./chrome/resize";
+export {
+  EditorMessageSwitch,
+  type EditorMessageSwitchProps,
+  type MessageVariant,
+} from "./chrome/message-switch";
 export { EditorPaneSwitch, type EditorPaneSwitchState } from "./chrome/pane-switch";
 export { EditorPreviewBar, FixtureSelect as EditorFixtureSelect } from "./chrome/preview-bar";
 export type { PreviewBarState } from "./chrome/preview-bar";
@@ -30,6 +37,7 @@ export type { TopBarState } from "./chrome/topbar";
 export { VersionPicker as EditorVersionPicker } from "./chrome/version-picker";
 export { AddViewItems as EditorAddViewItems, EditorWorkPane } from "./chrome/work-pane";
 export type { WorkPaneState } from "./chrome/work-pane";
+export { EditorViewSwitch, type ViewSwitchState } from "./channels/workspace-ui";
 export { EditorZoomControl, type ZoomControlState } from "./chrome/zoom-control";
 export {
   EditorCanvasModeSwitch,

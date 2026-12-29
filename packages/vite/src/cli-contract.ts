@@ -21,12 +21,12 @@ import {
   problem,
   reported,
   unknownTemplate,
-  UNSERVED,
   type CommandInput,
   type ReportedFinding,
 } from "./cli-findings";
 import { hasErrors, type CompiledEntry } from "./compile";
 import { isObject } from "./internal/guards";
+import { UNSERVED } from "./local-assets";
 import { loadProject } from "./project";
 
 // `sml types` and `sml contract`: what a template asks of the code that sends it. Both answer only

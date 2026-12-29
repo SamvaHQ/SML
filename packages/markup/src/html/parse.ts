@@ -15,8 +15,8 @@ export type ValuePart =
       readonly text: string;
       readonly start: number;
       readonly end: number;
-      /** The string of the locale file the text comes from: `strings.reset.title`. */
-      readonly translation?: string | undefined;
+      /** The string and the locale file that supplied it. */
+      readonly translation?: { readonly name: string; readonly file: string } | undefined;
     }
   | { readonly kind: "path"; readonly path: string; readonly start: number; readonly end: number };
 

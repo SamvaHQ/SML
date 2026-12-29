@@ -4,8 +4,6 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { isHtmlEntryPath, readHtmlEntry } from "@samva/markup/compiler";
 import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
-import { previewEmail, type EmailElementSelection } from "@samva/markup/edit";
-import type { RenderedWhatsApp } from "@samva/markup/render";
 
 import {
   emailCompatibility,
@@ -14,11 +12,35 @@ import {
   type CompiledEntry,
   type TemplateChannel,
 } from "./compile";
+import {
+  channelRender,
+  compareBuilds,
+  messageSource,
+  pageRender,
+  previewRender,
+  readersOf,
+  type EarlierBuild,
+  type EditorChannelRender,
+  type EditorComparison,
+  type EditorEmailRender,
+  type EditorMessageSource,
+  type EditorPageRender,
+} from "./editor-message";
+import { noteEdit } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import { isWithin, projectPath, templateDirectories } from "./layout";
-import { compileBase, restoreBase } from "./local-assets";
-import { loadProject, type LoadedProject, type ProjectFiles, type ProjectOptions } from "./project";
+import { loadProject, type LoadedProject, type ProjectOptions } from "./load";
+import { compileBase, sentBytes } from "./local-assets";
+import {
+  editHistory,
+  editProject,
+  redoProjectEdit,
+  undoProjectEdit,
+  type EditHistory,
+  type ProjectEdit,
+  type ProjectEditResult,
+} from "./project-edit";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
 // or HTML file compiled to IR without running it; the store exposes canonical authored
@@ -47,6 +69,9 @@ export interface EditorTemplate {
   readonly name: string;
   readonly channel: TemplateChannel;
   readonly sourceKind: "tsx" | "html";
+  /** The message an HTML entry is one channel of, and the language its file names. */
+  readonly family?: string | undefined;
+  readonly locale?: string | undefined;
 }
 
 export interface EditorCatalogDiagnostic {
@@ -70,24 +95,15 @@ interface EditorVariable {
   readonly required: boolean;
 }
 
-/**
- * One render of one declared fixture. `html` carries `data-samva-instance` on every element,
- * which is what an editor resolves a click through; a delivered message never has it.
- * `revision` is the document revision the render was taken at.
- */
-interface EditorEmailRender {
-  readonly revision: string;
-  readonly subject: string;
-  readonly preheader?: string | undefined;
-  readonly html: string;
-  readonly text: string;
-  readonly selections: ReadonlyArray<EmailElementSelection>;
-}
+/** `stale` shows the last build that rendered, and says why the open source is not on screen. */
+type EditorPreview =
+  | { readonly status: "current" }
+  | { readonly status: "stale"; readonly reason: string };
 
 /** What the email lane shows: one build of the entry, seen through one fixture. */
 interface EditorEmailContent {
   readonly channel: "email";
-  readonly preview: { readonly status: "current" };
+  readonly preview: EditorPreview;
   /** The fixture names the template declares. Empty when the entry did not build. */
   readonly fixtures: ReadonlyArray<string>;
   /** The declared fixture being viewed. Null when the template declares none. */
@@ -97,23 +113,19 @@ interface EditorEmailContent {
   readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
   /** Target-client findings across the declared fixtures. */
   readonly incompatibilities: ReadonlyArray<EmailDiagnostic>;
-  /** The component files an HTML message reads, which an edit of a call is checked against. */
-  readonly components?: Readonly<Record<string, string>> | undefined;
+  /** The source behind the render, for an HTML entry. */
+  readonly message?: EditorMessageSource | undefined;
 }
-
-/** One render of an SMS or WhatsApp channel for the viewed fixture. */
-type EditorChannelRender =
-  | { readonly revision: string; readonly text: string }
-  | ({ readonly revision: string } & RenderedWhatsApp);
 
 /** What an SMS or WhatsApp lane shows. */
 interface EditorChannelContent {
   readonly channel: "sms" | "whatsapp";
-  readonly preview: { readonly status: "current" };
+  readonly preview: EditorPreview;
   readonly fixtures: ReadonlyArray<string>;
   readonly fixture: string | null;
   readonly render: EditorChannelRender | null;
   readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
+  readonly message?: EditorMessageSource | undefined;
 }
 
 type EditorContent = EditorEmailContent | EditorChannelContent;
@@ -167,8 +179,12 @@ interface CachedDocument {
   readonly authoredSource: string;
   readonly rev: string;
   readonly variables: ReadonlyArray<EditorVariable>;
-  /** The compile this document renders from; absent when the entry did not build. */
-  readonly compiled: CompiledEntry | undefined;
+  /** The compile this document renders from. While `broken`, it is the last one that worked. */
+  readonly compiled: CompiledEntry;
+  /** The source `compiled` was read from. */
+  readonly message?: EditorMessageSource | undefined;
+  /** Why the open source has no build of its own. */
+  readonly broken?: readonly EmailDiagnostic[] | undefined;
 }
 
 export interface EditorFileStoreOptions extends ProjectOptions {
@@ -184,9 +200,11 @@ const hashSource = (source: string): string =>
 const sourceKindOf = (path: string): EditorTemplate["sourceKind"] =>
   isHtmlEntryPath(path) ? "html" : "tsx";
 
-const nameOf = ({ family, locale, entryPath }: CompiledEntry): string => {
-  const name = family || entryPath.slice(entryPath.lastIndexOf("/") + 1).replace(/\.\w+$/, "");
-  return locale === undefined ? name : `${name} (${locale})`;
+/** A message's folder in words, `order-confirmed` as `Order confirmed`; a `.tsx` entry's own file name. */
+const nameOf = ({ family, entryPath }: CompiledEntry): string => {
+  if (!family) return entryPath.slice(entryPath.lastIndexOf("/") + 1).replace(/\.\w+$/, "");
+  const words = family.replaceAll(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
 /** The document id for one channel of an entry. Email is the entry's own path. */
@@ -235,61 +253,20 @@ const chooseFixture = (
 ): string | null =>
   wanted !== undefined && fixtures.includes(wanted) ? wanted : (fixtures[0] ?? null);
 
-/** One preview render of the viewed fixture, or null when the renderer refuses it. */
-const previewRender = (
-  entry: CompiledEntry,
-  fixture: string,
-  revision: string,
-  assetBase: string | undefined,
-): EditorEmailRender | null => {
-  // oxlint-disable-next-line samva/no-try-catch-or-throw -- Plain library boundary: the renderer signals a refused render by throwing, and the delivered pass already reported why.
-  try {
-    const preview = previewEmail(entry.compiled, entry.fixtures[fixture], {
-      ...(entry.brandPlugin === undefined ? {} : { brandPlugin: entry.brandPlugin }),
-      trace: entry.trace,
-    });
-    return {
-      revision,
-      subject: preview.subject,
-      ...(preview.preheader === undefined ? {} : { preheader: preview.preheader }),
-      html: restoreBase(preview.html, assetBase),
-      text: preview.text,
-      selections: preview.selections,
-    };
-  } catch {
-    return null;
-  }
-};
-
 interface Built {
   readonly content: (revision: string, fixture: string | undefined) => EditorContent;
   /** What this build is; the revision is its digest with the source. */
   readonly identity: string;
 }
 
-const COMPONENT_FILE = /^components\/[^/]+\.html$/;
-
-/** The sources of the components an HTML message reads, and of no other file. */
-const componentsOf = (
-  entry: CompiledEntry,
-  files: ProjectFiles,
-): Readonly<Record<string, string>> | undefined =>
-  entry.trace === undefined
-    ? undefined
-    : Object.fromEntries(
-        entry.trace.files.flatMap((path) => {
-          const source = files[path];
-          return COMPONENT_FILE.test(path) && typeof source === "string" ? [[path, source]] : [];
-        }),
-      );
-
 /** Everything one channel of one entry shows, computed once per compile. */
 const buildChannel = (
   entry: CompiledEntry,
   channel: TemplateChannel,
   assetBase: string | undefined,
-  files: ProjectFiles,
+  message: EditorMessageSource | undefined,
 ): Built => {
+  const source = message === undefined ? {} : { message };
   const fixtures = Object.keys(entry.fixtures);
   if (channel === "email") {
     // Every declared fixture renders as it will be delivered: that render is what the findings
@@ -300,7 +277,6 @@ const buildChannel = (
       ...delivered.flatMap((result) => result.diagnostics),
     ];
     const incompatibilities = emailCompatibility(entry, delivered);
-    const components = componentsOf(entry, files);
     return {
       identity: JSON.stringify({
         diagnostics,
@@ -315,15 +291,20 @@ const buildChannel = (
       }),
       content: (revision, wanted) => {
         const fixture = chooseFixture(fixtures, wanted);
+        const render = fixture === null ? null : previewRender(entry, fixture, revision, assetBase);
+        const sent = delivered.find((result) => result.fixture === fixture)?.rendered?.html;
         return {
           channel: "email",
           preview: { status: "current" },
           fixtures,
           fixture,
-          render: fixture === null ? null : previewRender(entry, fixture, revision, assetBase),
+          render:
+            render === null || sent === undefined
+              ? render
+              : { ...render, sentBytes: sentBytes(sent, assetBase) },
           diagnostics,
           incompatibilities,
-          ...(components === undefined ? {} : { components }),
+          ...source,
         };
       },
     };
@@ -346,22 +327,41 @@ const buildChannel = (
         preview: { status: "current" },
         fixtures,
         fixture,
-        render:
-          result?.ok !== true
-            ? null
-            : result.channel === "sms"
-              ? { revision, text: result.text }
-              : {
-                  revision,
-                  // Media is served from the local base, as an email's images are.
-                  ...(JSON.parse(
-                    restoreBase(JSON.stringify(result.message), assetBase),
-                  ) as RenderedWhatsApp),
-                },
+        render: result === undefined ? null : channelRender(result, revision, assetBase),
         diagnostics,
+        ...source,
       };
     },
   };
+};
+
+const reasonOf = (diagnostics: readonly EmailDiagnostic[]): string =>
+  diagnostics.find((item) => item.severity === "error")?.message ??
+  "The message could not be shown.";
+
+/** The last build that rendered, marked as not being the open source. */
+const behind = (shown: EditorContent, diagnostics: readonly EmailDiagnostic[]): EditorContent => ({
+  ...shown,
+  preview: { status: "stale", reason: reasonOf(diagnostics) },
+  diagnostics,
+});
+
+/**
+ * The last render of a message whose source compiles and whose example does not show. Its values are
+ * read and edited in the files as they are now. An element of the render is a place in them only
+ * while the source it was rendered from has the same parts in the same places.
+ */
+const outlived = (
+  shown: EditorContent,
+  now: EditorContent,
+  diagnostics: readonly EmailDiagnostic[],
+): EditorContent => {
+  const content = { ...behind(shown, diagnostics), message: now.message };
+  return content.channel !== "email" ||
+    content.render === null ||
+    JSON.stringify(shown.message?.trace.nodes) === JSON.stringify(now.message?.trace.nodes)
+    ? content
+    : { ...content, render: { ...content.render, selections: [] } };
 };
 
 /** Two builds of one document differ when what the editor shows differs. */
@@ -370,6 +370,14 @@ const moved = (before: CachedDocument | undefined, entry: CachedDocument): boole
   if (before.rev !== entry.rev || before.authoredSource !== entry.authoredSource) return true;
   return before.content.fixture !== entry.content.fixture;
 };
+
+interface ServedAsset {
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
+}
+
+/** How many builds of one document are kept: the one it was opened with, and the latest others. */
+const KEPT_BUILDS = 12;
 
 export class EditorFileStore {
   private readonly projectOptions: ProjectOptions;
@@ -390,6 +398,10 @@ export class EditorFileStore {
   private readonly fixtures = new Map<string, string>();
   private readonly listeners = new Set<(change: StoreChange) => void>();
   private readonly catalogListeners = new Set<() => void>();
+  /** The builds of a document this server showed, each once, in the order they were last current. */
+  private readonly builds = new Map<string, readonly EarlierBuild[]>();
+  /** The bytes behind those builds' images, by content address. */
+  private readonly served = new Map<string, ServedAsset>();
 
   constructor(options: EditorFileStoreOptions = {}) {
     this.options = options;
@@ -398,16 +410,9 @@ export class EditorFileStore {
     this.root = resolve(options.root ?? process.cwd());
   }
 
-  /** The bytes of an imported asset from the latest compile, by its content-addressed file name. */
-  asset(
-    fileName: string,
-  ): { readonly contentType: string; readonly bytes: Uint8Array } | undefined {
-    const project = this.project;
-    const entry = project?.catalog.assets.find((asset) => asset.fileName === fileName);
-    const bytes = entry === undefined ? undefined : project?.files[entry.path];
-    return entry === undefined || bytes === undefined || typeof bytes === "string"
-      ? undefined
-      : { contentType: entry.contentType, bytes };
+  /** The bytes of an image or font a build that can still be shown imports. */
+  asset(fileName: string): ServedAsset | undefined {
+    return this.served.get(fileName);
   }
 
   /** The directories the store scans, for a host that watches them. */
@@ -443,21 +448,29 @@ export class EditorFileStore {
     authoredSource: string,
     id: string,
     fixture: string | undefined,
-    files: ProjectFiles,
+    message: EditorMessageSource | undefined,
   ): CachedDocument {
-    const built = buildChannel(entry, channel, this.options.assetBase, files);
+    const built = buildChannel(entry, channel, this.options.assetBase, message);
     // An HTML compile already names the exact files behind it, and a check or a build of the same
     // files names them the same way.
     const rev = entry.trace?.revision ?? hashSource(authoredSource + built.identity);
     const content = built.content(rev, fixture);
     return {
-      template: { id, name: nameOf(entry), channel, sourceKind: sourceKindOf(entry.entryPath) },
+      template: {
+        id,
+        name: nameOf(entry),
+        channel,
+        sourceKind: sourceKindOf(entry.entryPath),
+        ...(entry.family === undefined ? {} : { family: entry.family }),
+        ...(entry.locale === undefined ? {} : { locale: entry.locale }),
+      },
       file: entry.entryPath,
       content,
       authoredSource,
       rev,
       variables: variablesOf(entry.compiled.schema),
       compiled: entry,
+      message,
     };
   }
 
@@ -495,19 +508,46 @@ export class EditorFileStore {
     this.catalogDiagnostics.length = 0;
     this.catalogDiagnostics.push(...project.diagnostics.map((item) => catalogFinding("", item)));
 
+    const readers = readersOf(project.catalog);
     for (const compiled of project.catalog.templates) {
+      const message = messageSource(compiled, project.files, readers);
       const source = project.files[compiled.entryPath];
       const authoredSource = typeof source === "string" ? source : "";
       for (const channel of compiled.channels) {
         const id = documentId(compiled.entryPath, channel);
+        const next = this.build(
+          compiled,
+          channel,
+          authoredSource,
+          id,
+          this.fixtures.get(id),
+          message,
+        );
+        const shown = previous.get(id)?.content;
+        // An example the message can no longer show leaves the last render of it on screen.
+        const { fixtures, fixture, render, diagnostics } = next.content;
+        const refused =
+          render === null &&
+          shown?.render != null &&
+          (fixture === null || fixture === shown.fixture) &&
+          diagnostics.some((item) => item.severity === "error");
         this.entries.set(
           id,
-          this.build(compiled, channel, authoredSource, id, this.fixtures.get(id), project.files),
+          refused
+            ? {
+                ...next,
+                content: {
+                  ...outlived(shown, next.content, diagnostics),
+                  ...(fixture === null ? {} : { fixtures }),
+                },
+              }
+            : next,
         );
+        this.keepBuild(id, next);
       }
     }
-    // An entry that stops building keeps its documents and says why: a null render carrying the
-    // findings, not an old preview. An entry that never built has no document yet, only findings.
+    // An entry that stops building keeps its documents on the last build that worked, marked stale
+    // with the findings that say why. One that never built has no document yet, only findings.
     for (const failed of project.catalog.failures) {
       const source = project.files[failed.entryPath];
       const authoredSource = typeof source === "string" ? source : "";
@@ -518,20 +558,14 @@ export class EditorFileStore {
         if (before.file !== failed.entryPath) continue;
         this.entries.set(id, {
           ...before,
-          content: {
-            ...before.content,
-            fixtures: [],
-            fixture: null,
-            render: null,
-            diagnostics: failed.diagnostics,
-          },
+          content: behind(before.content, failed.diagnostics),
           authoredSource,
           rev: hashSource(authoredSource + JSON.stringify(failed.diagnostics)),
-          variables: [],
-          compiled: undefined,
+          broken: failed.diagnostics,
         });
       }
     }
+    this.serveAssets(project);
     this.loaded = true;
 
     if (emitDocuments) {
@@ -541,6 +575,39 @@ export class EditorFileStore {
     }
     for (const listener of this.catalogListeners) listener();
     return this.catalogSnapshot();
+  }
+
+  private keepBuild(id: string, { rev, compiled }: CachedDocument): void {
+    const kept = this.builds.get(id) ?? [];
+    if (kept.at(-1)?.revision === rev) return;
+    // Undoing comes back to an earlier build, which is then the latest again and still the same one.
+    const opened =
+      kept.length === 0 || kept.some((build) => build.opened && build.revision === rev);
+    const next: readonly EarlierBuild[] = [
+      ...kept.filter((build) => build.revision !== rev),
+      { revision: rev, at: new Date().toISOString(), opened, entry: compiled },
+    ];
+    const extra = next.length > KEPT_BUILDS ? next.find((build) => !build.opened) : undefined;
+    this.builds.set(
+      id,
+      next.filter((build) => build !== extra),
+    );
+  }
+
+  private serveAssets(project: LoadedProject): void {
+    for (const asset of project.catalog.assets) {
+      const bytes = project.files[asset.path];
+      if (bytes !== undefined && typeof bytes !== "string")
+        this.served.set(asset.fileName, { contentType: asset.contentType, bytes });
+    }
+    const reachable = new Set(
+      [
+        project.catalog.assets,
+        ...[...this.entries.values()].map((entry) => entry.compiled.assets),
+        ...[...this.builds.values()].flat().map((build) => build.entry.assets),
+      ].flatMap((assets) => assets.map((asset) => asset.fileName)),
+    );
+    for (const name of this.served.keys()) if (!reachable.has(name)) this.served.delete(name);
   }
 
   async catalog(): Promise<EditorCatalog> {
@@ -672,16 +739,112 @@ export class EditorFileStore {
         actualRev: this.entries.get(id)?.rev ?? entry.rev,
       };
     }
+    await noteEdit(this.root, {
+      file: entry.file,
+      before: disk,
+      after: authoredSource,
+      burst: client,
+    });
+    await this.rebuildFor(id, client);
+    const saved = this.entries.get(id);
+    return saved === undefined
+      ? { ok: false, kind: "missing", error: "The saved entry is no longer discoverable." }
+      : { ok: true, rev: saved.rev };
+  }
+
+  /** Rebuild after a write `client` asked for, whose own document alone hears of it as its own. */
+  private async rebuildFor(id: string, client: string | undefined): Promise<void> {
     const previous = new Map(this.entries);
     await this.rebuild(false);
     for (const [changedId, changed] of this.entries) {
       if (moved(previous.get(changedId), changed))
         this.publishEntry(changedId, changed, changedId === id ? client : undefined);
     }
-    const saved = this.entries.get(id);
-    return saved === undefined
-      ? { ok: false, kind: "missing", error: "The saved entry is no longer discoverable." }
-      : { ok: true, rev: saved.rev };
+  }
+
+  /**
+   * Plan, make, undo or redo one edit of an HTML project for the client editing document `id`.
+   * The result carries the revision that document has afterwards.
+   */
+  async editProject(
+    id: string,
+    request:
+      | {
+          readonly action: "plan" | "apply";
+          readonly edit: ProjectEdit;
+          /** One of a run of quick saves of text somebody is typing. */
+          readonly typing?: boolean | undefined;
+        }
+      | { readonly action: "undo" | "redo"; readonly step?: string | undefined },
+    client?: string,
+  ): Promise<(ProjectEditResult & { readonly rev: string }) | undefined> {
+    await this.ensureLoaded();
+    return this.serialize(async () => {
+      if (!this.entries.has(id)) return undefined;
+      const result = await ("edit" in request
+        ? editProject(this.projectOptions, request.edit, {
+            dryRun: request.action === "plan",
+            burst: request.typing === true ? client : undefined,
+          })
+        : request.action === "undo"
+          ? undoProjectEdit(this.projectOptions, { step: request.step })
+          : redoProjectEdit(this.projectOptions, { step: request.step }));
+      if (result.ok && result.written) await this.rebuildFor(id, client);
+      // The files moved on before the watcher said so. That change is somebody else's, and a client
+      // told otherwise would keep saving over the revision from before it.
+      if (!result.ok && result.kind === "stale") await this.rebuild(true);
+      const entry = this.entries.get(id);
+      return entry === undefined ? undefined : { ...result, rev: entry.rev };
+    });
+  }
+
+  /** What `undo` and `redo` would take back or make again now. */
+  history(): Promise<EditHistory> {
+    return editHistory(this.projectOptions);
+  }
+
+  /** The web page of a document's current build, or null while there is none. */
+  async page(id: string, fixture: string): Promise<EditorPageRender | null> {
+    await this.ensureLoaded();
+    const entry = this.entries.get(id);
+    return entry?.content.channel !== "email" ||
+      entry.content.preview.status === "stale" ||
+      !entry.content.fixtures.includes(fixture)
+      ? null
+      : pageRender(entry.compiled, fixture, entry.rev, this.options.assetBase);
+  }
+
+  /** The earlier builds of a document, newest first. */
+  async earlier(id: string): Promise<ReadonlyArray<Omit<EarlierBuild, "entry">>> {
+    await this.ensureLoaded();
+    const shown = this.entries.get(id)?.content.render?.revision;
+    return (this.builds.get(id) ?? [])
+      .filter((build) => build.revision !== shown)
+      .map(({ revision, at, opened }) => ({ revision, at, opened }))
+      .toReversed();
+  }
+
+  /** An earlier build beside the one on screen, both given the example the current one declares. */
+  async compare(
+    id: string,
+    revision: string,
+    fixture: string,
+  ): Promise<EditorComparison | undefined> {
+    await this.ensureLoaded();
+    const entry = this.entries.get(id);
+    const earlier = this.builds.get(id)?.find((build) => build.revision === revision);
+    if (entry === undefined || earlier === undefined || !entry.content.fixtures.includes(fixture))
+      return undefined;
+    const comparison = compareBuilds(
+      earlier,
+      entry.compiled,
+      entry.template.channel,
+      fixture,
+      this.options.assetBase,
+      this.projectOptions.assetBase,
+    );
+    // While the source does not compile, `compiled` is the last build that did, not what is open.
+    return entry.broken === undefined ? comparison : { ...comparison, changes: null };
   }
 
   /**
@@ -699,21 +862,25 @@ export class EditorFileStore {
     return this.serialize(async () => {
       const entry = this.entries.get(id);
       if (entry === undefined) return { ok: false, kind: "missing", error: "template not found" };
-      if (!entry.content.fixtures.includes(fixture) || entry.compiled === undefined) {
+      if (!entry.content.fixtures.includes(fixture)) {
         return {
           ok: false,
           kind: "refused",
           error: `Template declares no fixture named ${JSON.stringify(fixture)}.`,
         };
       }
-      const next = this.build(
+      const built = this.build(
         entry.compiled,
         entry.template.channel,
         entry.authoredSource,
         id,
         fixture,
-        this.project?.files ?? {},
+        entry.message,
       );
+      const next =
+        entry.broken === undefined
+          ? built
+          : { ...entry, content: behind(built.content, entry.broken) };
       this.fixtures.set(id, fixture);
       this.entries.set(id, next);
       this.publishEntry(id, next, client);

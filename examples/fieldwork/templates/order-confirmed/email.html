@@ -1,0 +1,36 @@
+<title>Order {{ order.number }} is confirmed</title>
+<meta name="preheader" content="We are packing it now" />
+
+<brand-email>
+  <h1>Thanks for your order</h1>
+  <p>
+    We have order {{ order.number }} and will write again when it ships to {{ order.deliverTo }}.
+  </p>
+
+  <table class="items" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tbody>
+      <tr data-each="item in order.items" data-key="item.id">
+        <td class="item-name">
+          {{ item.name }}
+          <span class="item-detail">{{ item.detail }}</span>
+        </td>
+        <td class="item-price" align="right">{{ item.price }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table class="totals" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tbody>
+      <tr>
+        <td>Delivery</td>
+        <td align="right">{{ order.delivery }}</td>
+      </tr>
+      <tr>
+        <td class="total">Total</td>
+        <td class="total" align="right">{{ order.total }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <primary-button data-bind-href="order.url">View your order</primary-button>
+</brand-email>

@@ -6,6 +6,7 @@ import type {
   AsyncEditorHost,
   AsyncFixtureApi,
   AsyncLifecycleApi,
+  AsyncProjectApi,
   AsyncReadonlyEditorHost,
   AsyncThemeApi,
   AsyncVersionsApi,
@@ -16,13 +17,18 @@ import type {
   DocumentError,
   DocumentUnavailable,
   DocumentUpdate,
+  EarlierMessage,
   EditableEditorDocument,
   EditorDocument,
   EditorEvent,
   EmailRender,
   FixtureName,
   FontEntry,
+  MessageComparison,
   PageRender,
+  ProjectEdit,
+  ProjectEditResult,
+  ProjectHistory,
   LifecycleUnavailable,
   ProjectFileExists,
   ProjectLifecycleState,
@@ -162,6 +168,23 @@ export interface ThemeApi {
   readonly tokens: Effect.Effect<ThemeTokens, DocumentUnavailable>;
 }
 
+/** The Effect form of {@link AsyncProjectApi}. */
+export interface ProjectApi {
+  readonly plan: (edit: ProjectEdit) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+  readonly apply: (
+    edit: ProjectEdit,
+    options?: { readonly typing?: boolean | undefined },
+  ) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+  readonly undo: (step: string) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+  readonly redo: (step: string) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+  readonly history: Effect.Effect<ProjectHistory, DocumentUnavailable>;
+  readonly earlier: Effect.Effect<ReadonlyArray<EarlierMessage>, DocumentUnavailable>;
+  readonly compare: (input: {
+    readonly revision: RevisionToken;
+    readonly fixture: FixtureName;
+  }) => Effect.Effect<MessageComparison, DocumentUnavailable>;
+}
+
 /**
  * The Effect-native host contract. `document` is required; every other slice is
  * an optional {@link Capability}. Hosts fully provide their own dependencies
@@ -179,6 +202,7 @@ interface EditorHostCapabilities {
   readonly lifecycle?: Capability<LifecycleApi> | undefined;
   readonly versions?: Capability<VersionsApi> | undefined;
   readonly theme?: Capability<ThemeApi> | undefined;
+  readonly project?: Capability<ProjectApi> | undefined;
   readonly telemetry?: ((event: EditorEvent) => Effect.Effect<void>) | undefined;
   /** Render the open document for one target; see the async contract's `render`. */
   readonly render?:
@@ -312,6 +336,17 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
       host.theme &&
       mapCapability<ThemeApi, AsyncThemeApi>(host.theme, (api) => ({
         tokens: () => Effect.runPromise(api.tokens),
+      })),
+    project:
+      host.project &&
+      mapCapability<ProjectApi, AsyncProjectApi>(host.project, (api) => ({
+        plan: (edit) => Effect.runPromise(api.plan(edit)),
+        apply: (edit, options) => Effect.runPromise(api.apply(edit, options)),
+        undo: (step) => Effect.runPromise(api.undo(step)),
+        redo: (step) => Effect.runPromise(api.redo(step)),
+        history: () => Effect.runPromise(api.history),
+        earlier: () => Effect.runPromise(api.earlier),
+        compare: (input) => Effect.runPromise(api.compare(input)),
       })),
     lifecycle:
       host.lifecycle &&

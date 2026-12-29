@@ -21,8 +21,18 @@ const placeholderBase = (base: string): string =>
 export const compileBase = (base: string | undefined): string | undefined =>
   base === undefined || isDeliverableBase(base) ? base : placeholderBase(base);
 
-/** Swap the placeholder for `base` in rendered output. */
-export const restoreBase = (output: string, base: string | undefined): string =>
+/** Stands in for an image address while nothing is sent. */
+export const UNSERVED = "https://assets.invalid";
+
+const swapPlaceholder = (output: string, base: string | undefined, address: string): string =>
   base === undefined || isDeliverableBase(base)
     ? output
-    : output.replaceAll(placeholderBase(base), base);
+    : output.replaceAll(placeholderBase(base), address);
+
+/** Swap the placeholder for `base` in rendered output. */
+export const restoreBase = (output: string, base: string | undefined): string =>
+  swapPlaceholder(output, base, base ?? "");
+
+/** The bytes a recipient is sent, weighed as `sml check` weighs them, without the local base. */
+export const sentBytes = (delivered: string, base: string | undefined): number =>
+  Buffer.byteLength(swapPlaceholder(delivered, base, UNSERVED), "utf8");
