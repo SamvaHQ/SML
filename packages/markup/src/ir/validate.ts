@@ -2,14 +2,76 @@
 import { emailElement } from "../email/elements";
 import { COMPONENT_DEGRADATIONS } from "./degradations";
 
+const record = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const absent = (value: unknown, valid: (value: unknown) => boolean): boolean =>
+  value === undefined || valid(value);
+const isPixels = (value: unknown): boolean =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000;
+const isCount = (value: unknown): boolean =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 24;
+const oneOf =
+  (...values: readonly unknown[]) =>
+  (value: unknown): boolean =>
+    values.includes(value);
+const isAlign = oneOf("left", "center", "right");
+const isWidth = (value: unknown): boolean =>
+  isPixels(value) || (typeof value === "string" && /^\d{1,3}(?:\.\d{1,6})?%$/.test(value));
+
+const isLayoutBox = (box: unknown): boolean =>
+  record(box) && absent(box.width, isWidth) && absent(box.align, isAlign);
+const isLayoutCell = (cell: unknown): boolean =>
+  record(cell) &&
+  absent(cell.width, isWidth) &&
+  absent(cell.align, isAlign) &&
+  absent(cell.valign, oneOf("top", "middle", "bottom")) &&
+  absent(cell.span, isCount) &&
+  absent(cell.height, isPixels) &&
+  absent(cell.rigid, oneOf(true)) &&
+  absent(cell.joined, oneOf(true)) &&
+  absent(cell.nowrap, oneOf(true)) &&
+  absent(cell.free, oneOf(true)) &&
+  absent(cell.box, isLayoutBox);
+
+const isLayoutFrame = (frame: unknown): boolean =>
+  record(frame) && isPixels(frame.height) && oneOf("top", "middle", "bottom")(frame.valign);
+/** The columns of a layout: each a width, or `null` where content decides. */
+const areTracks = (tracks: unknown): boolean =>
+  Array.isArray(tracks) &&
+  isCount(tracks.length) &&
+  tracks.every((track) => track === null || isWidth(track));
+
+/** Whether a layout holds only the closed set of numbers and words the table is drawn from. */
+const isEmailLayout = (layout: unknown): boolean => {
+  if (!record(layout)) return false;
+  if (layout.kind === "button") return isPixels(layout.paddingX) && isPixels(layout.paddingY);
+  if (!Array.isArray(layout.cells) || !layout.cells.every(isLayoutCell)) return false;
+  if (!absent(layout.frame, isLayoutFrame)) return false;
+  if (layout.kind === "column")
+    return absent(layout.gap, isPixels) && absent(layout.hugs, oneOf(true));
+  return (
+    layout.kind === "row" &&
+    absent(layout.tracks, areTracks) &&
+    absent(layout.apart, oneOf(true)) &&
+    absent(layout.gap, isPixels) &&
+    absent(layout.rowGap, isPixels) &&
+    absent(layout.stackGap, isPixels) &&
+    typeof layout.stack === "boolean" &&
+    absent(layout.between, oneOf(true)) &&
+    absent(layout.trail, oneOf(true)) &&
+    absent(layout.width, isWidth) &&
+    absent(layout.align, isAlign) &&
+    absent(layout.reverse, oneOf("ltr", "rtl"))
+  );
+};
+
 /** Bound the static artifact as well as the renderer's dynamic iteration and expression limits. */
 export const validateEmailIr = (
   body: unknown,
   presentation: unknown,
   reject: (message: string, code?: string) => never,
 ): void => {
-  const record = (value: unknown): value is Readonly<Record<string, unknown>> =>
-    typeof value === "object" && value !== null && !Array.isArray(value);
   let visited = 0;
   const bound = (value: unknown, depth: number): void => {
     // JSON arrays/objects add envelope depth independently of semantic nodes or expressions.
@@ -71,6 +133,8 @@ export const validateEmailIr = (
           reject("Unknown semantic intrinsic.");
         if (value.attrs !== undefined && !record(value.attrs))
           reject("Intrinsic attributes must be an object.");
+        if (value.emailLayout !== undefined && !isEmailLayout(value.emailLayout))
+          reject("Invalid email layout.");
       } else reject("Unknown semantic node kind.");
       if (value.children !== undefined) list(value.children);
     } else if ("each" in value) {
@@ -100,10 +164,12 @@ export const validateEmailIr = (
   for (const [ordinal, entry] of Object.entries(presentation.nodes)) {
     if (!/^(0|[1-9]\d*)$/.test(ordinal) || !record(entry))
       reject("Invalid email presentation ordinal.");
-    if (Object.keys(entry).some((key) => !["attrs", "style", "raw"].includes(key)))
+    if (Object.keys(entry).some((key) => !["attrs", "style", "raw", "silent"].includes(key)))
       reject("A presentation override cannot contain document structure.");
     if (entry.attrs !== undefined && !record(entry.attrs))
       reject("Presentation attributes must be an object.");
+    if (entry.silent !== undefined && entry.silent !== true)
+      reject("Presentation can only mark an element silent.");
     if (entry.raw !== undefined && !Array.isArray(entry.raw))
       reject("Presentation compatibility markup requires a list of parts.");
   }

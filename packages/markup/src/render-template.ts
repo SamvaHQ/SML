@@ -3,6 +3,7 @@
 /* oxlint-disable samva/no-try-catch-or-throw, samva/no-error-constructor -- The send-time renderer is a synchronous security boundary: unsafe IR or data rejects the whole render with one RenderError. */
 import { TaggedError } from "better-result";
 
+import { capabilitiesOf } from "./capabilities";
 import type {
   Target,
   CompiledArithmetic,
@@ -27,7 +28,11 @@ import type {
   RenderedWhatsApp,
   RenderedWhatsAppButton,
 } from "./compiled-template";
-import { COMPILED_TEMPLATE_VERSION } from "./compiled-template";
+import {
+  COMPILED_TEMPLATE_VERSION,
+  EXTENDED_TEMPLATE_VERSION,
+  TEMPLATE_CAPABILITIES,
+} from "./compiled-template";
 import { reservedBrandAttributes, type BrandPlugin } from "./email/brand-plugin";
 import { emailElement, EMAIL_GLOBAL_ATTRIBUTES, type EmailAttributeSpec } from "./email/elements";
 import type { EmailElementSpec, EmailLayout } from "./email/elements";
@@ -38,7 +43,12 @@ import type { WebCssRule } from "./ir/nodes";
 import { validateEmailIr } from "./ir/validate";
 import { lowerEmailNodes } from "./lower/email";
 import { lowerWebNodes, webBaseStyles, webElement, type WebHeadValues } from "./lower/web";
+import { evaluatePreparation, PrepareRefusal, type PrepareOrigins } from "./prepare/evaluate";
+import { VIEW_VARIABLE, type CompiledPreparation, type PrepareNeed } from "./prepare/ir";
 import { smsSegmentInfo } from "./sms-segments";
+import { messageOf } from "./whatsapp/normalize";
+import { renderWhatsAppMessage } from "./whatsapp/render";
+import { URL_LITERAL } from "./whatsapp/rules";
 
 // Rendering a compiled template is a pure function of the template and the input. Untrusted data
 // flows through here into markup, so every value is escaped for its context, every attribute is
@@ -51,6 +61,8 @@ export interface RenderDiagnostic {
   readonly message: string;
   /** The input path the finding is about, with row indexes: `order.items.1.price`. */
   readonly path?: string | undefined;
+  /** The operation of a preparation that was refused, when the template kept its sources. */
+  readonly src?: CompiledSource | undefined;
 }
 
 export class RenderError extends TaggedError("RenderError")<{
@@ -96,6 +108,8 @@ export interface PositionedEmail extends RenderedEmail {
 
 const MAX_ITERATIONS = 10_000;
 const MAX_DEPTH = 64;
+/** How many missing fields one refusal names. */
+const MAX_UNMET = 20;
 
 /** Classic Outlook lays a document out correctly only under a transitional doctype. */
 const EMAIL_DOCTYPE =
@@ -185,6 +199,8 @@ interface CElement {
   readonly src?: CompiledSource | undefined;
   /** The row of each loop around the element, outermost first. */
   readonly rows?: readonly number[] | undefined;
+  /** Hidden by the email's styles, so the text alternative leaves it out. */
+  readonly silent?: true;
 }
 type CNode = CText | CRaw | CElement;
 
@@ -192,6 +208,8 @@ type CNode = CText | CRaw | CElement;
 interface Bound {
   readonly value: unknown;
   readonly path?: string | undefined;
+  /** For a slice of a list, the place of its first item. */
+  readonly from?: number | undefined;
 }
 type Scope = ReadonlyMap<string, Bound>;
 
@@ -207,6 +225,8 @@ interface Ctx {
   readonly schema: unknown;
   /** The row each enclosing loop is on. */
   readonly rows: number[];
+  /** What every expression of the message can read besides the input: the prepared `$view`. */
+  readonly root: Scope;
   iterations: number;
   /** A condition is being tested: it decides what is shown, and shows nothing itself. */
   testing: boolean;
@@ -273,32 +293,101 @@ const inputPath = (scope: Scope, path: string): string | undefined => {
   return base === undefined ? undefined : [base, ...rest].join(".");
 };
 
+/** A schema, or what it names in the `$defs` beside it. */
+const referred = (ctx: Ctx, schema: unknown): unknown => {
+  let next = schema;
+  for (let count = 0; count < MAX_DEPTH && isRecord(next); count += 1) {
+    const { $ref: reference } = next;
+    if (typeof reference !== "string" || !reference.startsWith("#/$defs/")) return next;
+    next = step(step(ctx.schema, "$defs"), reference.slice("#/$defs/".length));
+  }
+  return next;
+};
+
+/** Whether a schema says something of a value, by itself or in each way a union leaves open. */
+const states = (
+  ctx: Ctx,
+  schema: unknown,
+  says: (schema: Readonly<Record<string, unknown>>) => boolean,
+  depth = 0,
+): boolean => {
+  const found = referred(ctx, schema);
+  if (depth > MAX_DEPTH || !isRecord(found)) return false;
+  const inner = (item: unknown): boolean => states(ctx, item, says, depth + 1);
+  const { allOf, anyOf, oneOf } = found;
+  return (
+    says(found) ||
+    (Array.isArray(allOf) && allOf.some(inner)) ||
+    [anyOf, oneOf].some((ways) => Array.isArray(ways) && ways.length > 0 && ways.every(inner))
+  );
+};
+
+const refusesNull = (ctx: Ctx, schema: unknown): boolean =>
+  states(ctx, schema, (found) => {
+    const types = [found.type].flat();
+    return (
+      (found.type !== undefined && !types.includes("null")) ||
+      (Array.isArray(found.enum) && !found.enum.includes(null)) ||
+      (found.const !== undefined && found.const !== null)
+    );
+  });
+
+/** Whether the schema says something of the field at the end of a path in the input. */
+const statesOf = (
+  ctx: Ctx,
+  owner: readonly string[],
+  says: (schema: Readonly<Record<string, unknown>>) => boolean,
+): boolean => {
+  const visit = (schema: unknown, value: unknown, [segment, ...rest]: readonly string[]): boolean =>
+    states(ctx, schema, (found) =>
+      segment === undefined
+        ? says(found)
+        : visit(
+            Array.isArray(value) ? found.items : step(found.properties, segment),
+            step(value, segment),
+            rest,
+          ),
+    );
+  return visit(ctx.schema, ctx.input, owner);
+};
+
+/**
+ * Whether the schema promises a field that the input leaves out or sends as null. A row is promised
+ * by being in its list, so only a null one is refused.
+ */
+const breaksPromise = (
+  ctx: Ctx,
+  path: readonly string[],
+  absent: boolean,
+  required: boolean,
+): boolean => {
+  const owner = path.slice(0, -1);
+  const name = path.at(-1)!;
+  const isRow = Array.isArray(owner.reduce(step, ctx.input));
+  const listed = (): boolean =>
+    statesOf(ctx, owner, (found) => Array.isArray(found.required) && found.required.includes(name));
+  if (absent) return !isRow && listed();
+  return (
+    (isRow || !required || listed()) &&
+    statesOf(ctx, owner, (found) =>
+      refusesNull(ctx, isRow ? found.items : step(found.properties, name)),
+    )
+  );
+};
+
 /**
  * The part of a path the schema promises and the input leaves out. A sender validates its input
  * against that schema, so this only finds an input that skipped the validation: without it, the
  * message would go out with a blank where the field belongs.
  */
 const missingField = (ctx: Ctx, path: string): string | undefined => {
-  let schema: unknown = ctx.schema;
+  const segments = path.split(".");
   let value: unknown = ctx.input;
-  const seen: string[] = [];
-  for (const segment of path.split(".")) {
-    if (!isRecord(schema)) return undefined;
-    seen.push(segment);
-    let required: boolean;
-    if (Array.isArray(value)) {
-      required = false;
-      schema = schema.items;
-    } else {
-      required = Array.isArray(schema.required) && schema.required.includes(segment);
-      schema = isRecord(schema.properties) ? step(schema.properties, segment) : undefined;
-    }
+  for (const [index, segment] of segments.entries()) {
     value = step(value, segment);
-    const types = isRecord(schema) ? schema.type : undefined;
-    const nullable =
-      types === undefined || types === "null" || (Array.isArray(types) && types.includes("null"));
-    if (value === undefined || value === null)
-      return required && (value === undefined || !nullable) ? seen.join(".") : undefined;
+    if (value !== undefined && value !== null) continue;
+    const at = segments.slice(0, index + 1);
+    return breaksPromise(ctx, at, value === undefined, true) ? at.join(".") : undefined;
   }
   return undefined;
 };
@@ -919,6 +1008,7 @@ const evalElement = (
     children,
     src: node.src,
     ...(ctx.rows.length === 0 ? {} : { rows: [...ctx.rows] }),
+    ...(node.silent === true ? { silent: true as const } : {}),
   });
 };
 
@@ -1010,6 +1100,13 @@ const evalEach = (
     items = slices;
   }
   const itemKey = loopKey(String(node.as));
+  const slices = node.slices === true && node.chunk !== undefined ? node.chunk : undefined;
+  // The rows of a slice are rows of the list it was cut from.
+  const cut =
+    typeof node.each === "object" && node.each !== null && "bind" in node.each
+      ? scope.get(node.each.bind)?.from
+      : undefined;
+  const from = cut ?? 0;
   const indexKey = node.index === undefined ? undefined : loopKey(String(node.index));
   for (const [index, item] of items.entries()) {
     if (++ctx.iterations > MAX_ITERATIONS) {
@@ -1018,14 +1115,23 @@ const evalEach = (
     const inner = new Map(scope);
     inner.set(itemKey, {
       value: item,
-      ...(list === undefined ? {} : { path: `${list}.${index}` }),
+      ...(slices === undefined
+        ? list === undefined
+          ? {}
+          : { path: `${list}.${from + index}` }
+        : {
+            from: index * slices,
+            ...(typeof node.each === "object" && node.each !== null && "bind" in node.each
+              ? { path: inputPath(scope, node.each.bind) }
+              : {}),
+          }),
     });
     if (indexKey !== undefined) inner.set(indexKey, { value: index });
-    ctx.rows.push(index);
+    if (slices === undefined) ctx.rows.push(from + index);
     for (const child of asArray(node.children)) {
       evalNode(ctx, inner, child as CompiledNode, depth + 1, out);
     }
-    ctx.rows.pop();
+    if (slices === undefined) ctx.rows.pop();
   }
 };
 
@@ -1216,7 +1322,7 @@ const collect = (
   descend: (tag: string) => boolean,
 ): readonly CElement[] =>
   nodes.flatMap((child) => {
-    if (child.t !== "el") return [];
+    if (child.t !== "el" || child.silent === true) return [];
     if (keep(child.tag)) return [child];
     return descend(child.tag) ? collect(child.children, keep, descend) : [];
   });
@@ -1285,6 +1391,7 @@ const deriveTable = (node: CElement, context: TextContext): string => {
 };
 
 const deriveElement = (node: CElement, context: TextContext): string => {
+  if (node.silent === true) return "";
   switch (node.layout) {
     case "metadata":
       return "";
@@ -1358,22 +1465,120 @@ const normalize = (value: string): string =>
 
 // ── Entry points ──────────────────────────────────────────────────────────────
 
-const createContext = (
+/** Refuse a template this renderer would read differently from the compiler that wrote it. */
+const checkVersion = (template: CompiledTemplate): void => {
+  if (template.sml !== COMPILED_TEMPLATE_VERSION && template.sml !== EXTENDED_TEMPLATE_VERSION)
+    fail(
+      "unsupported-version",
+      `The template was compiled as version ${String(template.sml)}; this renderer reads versions ${COMPILED_TEMPLATE_VERSION} and ${EXTENDED_TEMPLATE_VERSION}.`,
+    );
+  const requires: unknown = template.requires;
+  if (
+    template.sml === COMPILED_TEMPLATE_VERSION ? requires !== undefined : !Array.isArray(requires)
+  )
+    return fail("invalid-ir", "A template names the capabilities it requires in version 3 alone.");
+  const named: readonly unknown[] = Array.isArray(requires) ? requires : [];
+  if (template.sml === EXTENDED_TEMPLATE_VERSION && named.length === 0)
+    fail("invalid-ir", "A version 3 template requires at least one capability.");
+  const unknown = named.find(
+    (name) => !(TEMPLATE_CAPABILITIES as readonly unknown[]).includes(name),
+  );
+  if (unknown !== undefined)
+    fail(
+      "unsupported-capability",
+      `The template requires ${JSON.stringify(unknown)}, which this renderer does not have. Render it with a newer @samva/markup.`,
+    );
+  const undeclared = capabilitiesOf(template).find((name) => !named.includes(name));
+  if (undeclared !== undefined)
+    fail("invalid-ir", `The template uses ${undeclared} and does not require it.`);
+};
+
+/** The fields a preparation needs, the schema promises and the input leaves out or sends as null. */
+const unmetNeeds = (ctx: Ctx, needs: readonly PrepareNeed[]): readonly string[] => {
+  const unmet = new Set<string>();
+  const visit = (
+    value: unknown,
+    path: readonly string[],
+    [segment, ...rest]: readonly string[],
+    defaulted: boolean,
+  ): void => {
+    if (segment === undefined || unmet.size >= MAX_UNMET) return;
+    const rows = segment === "*" && Array.isArray(value) ? [...value.keys()] : undefined;
+    for (const name of rows ?? [segment]) {
+      const at = [...path, String(name)];
+      const item = step(value, String(name));
+      if (item !== undefined && item !== null) visit(item, at, rest, defaulted);
+      // A field on the way to this one is a need of its own, unless a condition covers it.
+      else if (
+        (rest.length === 0 || rows !== undefined) &&
+        !(defaulted && item === undefined) &&
+        breaksPromise(ctx, at, item === undefined, false)
+      )
+        unmet.add(at.join("."));
+    }
+  };
+  for (const { path, defaulted } of needs) visit(ctx.input, [], path, defaulted === true);
+  return [...unmet];
+};
+
+/**
+ * Compute the prepared view. An input without a field the preparation needs is refused by the name
+ * of the field first, rather than by whichever operation met the gap, or by none.
+ */
+const prepareView = (
+  ctx: Ctx,
+  preparation: CompiledPreparation,
+  template: CompiledTemplate,
+  origins?: PrepareOrigins,
+): Readonly<Record<string, unknown>> => {
+  if (!Array.isArray(preparation.needs))
+    return fail("invalid-ir", "A preparation names the fields of the input it needs.");
+  const missing = unmetNeeds(ctx, preparation.needs);
+  if (missing.length > 0)
+    throw new RenderError({
+      diagnostics: missing.map((path) => ({
+        code: "missing-input",
+        message: `The input has no ${path}, which this message needs.`,
+        path,
+      })),
+    });
+  try {
+    return evaluatePreparation(preparation, ctx.input, {
+      format: (name, args) => applyFormat(ctx, name, args),
+      origins,
+    });
+  } catch (error) {
+    if (!(error instanceof PrepareRefusal)) throw error;
+    const { src } = error;
+    const file = src === undefined ? undefined : template.sources?.[src[2] ?? 0];
+    throw new RenderError({
+      diagnostics: [
+        {
+          code: error.code,
+          message:
+            src === undefined || file === undefined
+              ? error.message
+              : `${error.message} (${file}:${src[0]}:${src[1]})`,
+          ...(src === undefined ? {} : { src }),
+        },
+      ],
+    });
+  }
+};
+
+const emptyContext = (
   template: CompiledTemplate,
   input: unknown,
   options: RenderSettings,
   plain: boolean,
 ): Ctx => {
-  if (template.sml !== COMPILED_TEMPLATE_VERSION)
-    fail(
-      "unsupported-version",
-      `The template was compiled as version ${String(template.sml)}; this renderer reads version ${COMPILED_TEMPLATE_VERSION}.`,
-    );
+  checkVersion(template);
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
   return {
+    root: new Map(),
     input,
     locale: options.locale ?? template.locale,
-    timeZone: options.timeZone,
+    timeZone: options.timeZone ?? template.timeZone,
     plain,
     brandPlugin,
     reservedAttributes: reservedBrandAttributes(brandPlugin),
@@ -1387,6 +1592,34 @@ const createContext = (
     markerUsed: false,
   };
 };
+
+const createContext = (
+  template: CompiledTemplate,
+  input: unknown,
+  options: RenderSettings,
+  plain: boolean,
+): Ctx => {
+  const ctx = emptyContext(template, input, options, plain);
+  if (template.prepare === undefined) return ctx;
+  const value = prepareView(ctx, template.prepare, template);
+  return { ...ctx, root: new Map([[VIEW_VARIABLE, { value }]]) };
+};
+
+/** The values a preparation gives, with the input row each record of them came from. */
+export const preparedView = (
+  template: CompiledTemplate,
+  input: unknown,
+  options: RenderSettings,
+  origins: PrepareOrigins,
+): Readonly<Record<string, unknown>> | undefined =>
+  template.prepare === undefined
+    ? undefined
+    : prepareView(
+        emptyContext(template, input, options, true),
+        template.prepare,
+        template,
+        origins,
+      );
 
 const settle = (ctx: Ctx): void => {
   if (ctx.diagnostics.length > 0) throw new RenderError({ diagnostics: ctx.diagnostics });
@@ -1404,14 +1637,14 @@ const renderEmailBody = (
   const ctx = createContext(template, input, options, false);
   const email = template.email;
   if (email === undefined) return fail("missing-channel", "The template has no email channel.");
-  const empty: Scope = new Map();
+  const { root } = ctx;
 
-  const subject = textOf(evalValue(ctx, empty, email.subject, 0));
+  const subject = textOf(evalValue(ctx, root, email.subject, 0));
   if (/[\r\n\u0000]/.test(subject)) {
     fail("invalid-subject", "Invalid email subject: it must be one line of text.");
   }
   if (email.preheader !== undefined) {
-    const value = evalValue(ctx, empty, email.preheader, 0);
+    const value = evalValue(ctx, root, email.preheader, 0);
     if (value !== undefined && value !== null) ctx.preheader = textOf(value);
   }
   const preheader = ctx.preheader;
@@ -1432,7 +1665,7 @@ const renderEmailBody = (
     email.presentation === undefined
       ? expanded
       : applyEmailPresentation(expanded, email.presentation);
-  for (const node of lowered) evalNode(ctx, empty, node, 0, nodes);
+  for (const node of lowered) evalNode(ctx, root, node, 0, nodes);
   tree = nodes;
   if (preheader !== undefined && !ctx.markerUsed) {
     const block = preheaderBlock(ctx, preheader);
@@ -1480,7 +1713,7 @@ const webCss = (
   ctx: Ctx,
   rules: readonly WebCssRule[],
   depth = 0,
-  scope: Scope = new Map(),
+  scope: Scope = ctx.root,
 ): string => {
   checkDepth(depth);
   if (!Array.isArray(rules)) invalid("Web CSS rules must be an array.");
@@ -1573,8 +1806,8 @@ const renderWeb = (
       reservedAttributes: reservedBrandAttributes(plugin),
     };
     const nodes: CNode[] = [];
-    for (const node of lowered.nodes) evalNode(webCtx, new Map(), node, 0, nodes);
-    const title = web.title ?? textOf(evalValue(webCtx, new Map(), email.subject, 0));
+    for (const node of lowered.nodes) evalNode(webCtx, webCtx.root, node, 0, nodes);
+    const title = web.title ?? textOf(evalValue(webCtx, webCtx.root, email.subject, 0));
     const componentLayer = email.web?.componentLayer;
     const specificity = email.web?.inlineSpecificity ?? 1;
     if (
@@ -1628,7 +1861,7 @@ const renderWeb = (
 
 const plainText = (ctx: Ctx, nodes: readonly CompiledNode[]): string => {
   const out: CNode[] = [];
-  for (const node of asArray(nodes)) evalNode(ctx, new Map(), node as CompiledNode, 0, out);
+  for (const node of asArray(nodes)) evalNode(ctx, ctx.root, node as CompiledNode, 0, out);
   return out
     .map((node) => (node.t === "text" ? node.v : node.t === "raw" ? node.text : ""))
     .join("");
@@ -1654,7 +1887,7 @@ const resolveButtons = (
   depth: number,
 ): void => {
   checkDepth(depth);
-  const scope: Scope = new Map();
+  const scope = ctx.root;
   const value = (part: CompiledValue): string => textOf(evalValue(ctx, scope, part, 0));
   for (const node of asArray(nodes) as readonly CompiledWhatsAppButtonNode[]) {
     if ("if" in node) {
@@ -1704,6 +1937,25 @@ const renderWhatsApp = (
   const whatsapp = template.whatsapp;
   if (whatsapp === undefined)
     return fail("missing-channel", "The template has no WhatsApp channel.");
+  // What a preparation computes is known only here, so it is held to the rules of a send here too.
+  const prepared = template.prepare === undefined ? undefined : messageOf(whatsapp);
+  const message = prepared === undefined || "problem" in prepared ? whatsapp.message : prepared;
+  if (message !== undefined) {
+    const { message: read, ...rendered } = renderWhatsAppMessage(message, {
+      text: (nodes) => plainText(ctx, nodes),
+      value: (value) => evalValue(ctx, ctx.root, value, 0),
+      refuse: (text, code) => report(ctx, code ?? "invalid-value", text),
+      safeUrl: isSafeUrl,
+      missing: (value) => unsent(ctx, value),
+    });
+    settle(ctx);
+    return {
+      ...rendered,
+      ...(whatsapp.message === undefined ? {} : { message: read }),
+      language: whatsapp.language,
+      category: whatsapp.category,
+    };
+  }
   const header =
     whatsapp.header === undefined
       ? undefined
@@ -1711,7 +1963,7 @@ const renderWhatsApp = (
   if (
     header !== undefined &&
     header.type !== "text" &&
-    !isSafeUrl(header.text) &&
+    !(isSafeUrl(header.text) && URL_LITERAL.test(header.text)) &&
     !unsent(ctx, header.text)
   )
     invalid("A media header URL must be an absolute https URL.");

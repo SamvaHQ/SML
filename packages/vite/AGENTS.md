@@ -23,9 +23,9 @@ one. Publishing and hosted synchronization are not here: they are ordinary Git p
 - `@samva/vite/project` — the folder-of-templates surface: `loadProject()`, `compileProject()`,
   `createProjectSession()`, `exportProject()`, `editProject()` (revision-guarded source edits in an
   HTML project) and the render helpers over a compiled entry.
-- `sml` (bin) — `dev`, `check`, `inspect` and `build` over the same functions, for a project that has
-  no Samva CLI. `check` and `inspect` take `--json`, which writes one document holding `ok`,
-  `findings` and `templates`, failures included. Exit codes are 0, 1 for findings, 2 for misuse, which
+- `sml` (bin) — `dev`, `check`, `inspect`, `build`, `types` and `contract` over the same functions, for
+  a project that has no Samva CLI. `check`, `inspect` and `contract` take `--json`, which writes one document holding `ok`,
+  `findings` and `templates` (`contracts` for `contract`), failures included. Exit codes are 0, 1 for findings, 2 for misuse, which
   includes any template name or `--target` that matches nothing.
 
 Install `@samva/markup`, `@samva/vite`, and the `vite` peer as dev dependencies of the template
@@ -80,8 +80,8 @@ what pins the compiler version your previews, checks, and builds use.
   plugin through compilation, preview and rendering together; dropping the plugin changes footer
   and unsubscribe behavior. Brand-resolution and editor-plugin tests enforce this boundary.
 
-- **Template entries are `.tsx`, or `email.html`, `whatsapp.html` and `sms.txt` where `sml.json` says
-  `"profile": "html"`; issue documents are `issues/*.md`.** A project has one profile, and only
+- **Template entries are `.tsx`, or `email.html`, `whatsapp.html` and `sms.txt`, each with an optional
+  language (`email.hi.html`), where `sml.json` says `"profile": "html"`; issue documents are `issues/*.md`.** A project has one profile, and only
   `sml.json` chooses it. Issues are discovered by path separately from template registration and
   returned in `catalog.issues`. They use the
   `issueLayout` option (default root `layout.tsx`), an email-only definition with one static

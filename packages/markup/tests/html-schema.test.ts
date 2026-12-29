@@ -604,7 +604,7 @@ describe("checkInput and the renderer", () => {
       entry: "templates/visit/whatsapp.html",
       source: [
         '<wa-template language="en_US" category="utility">',
-        "  <wa-body>Hi {{ owner.name }}, code {{ code }}.{{ extra }}</wa-body>",
+        "  <wa-body>Hi {{ owner.name }}, code {{ code }}.{{ extra }} Bye.</wa-body>",
         "</wa-template>",
       ].join("\n"),
     },

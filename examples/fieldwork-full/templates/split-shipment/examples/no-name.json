@@ -1,0 +1,27 @@
+{
+  "order": {
+    "number": "FW-2842",
+    "trackingId": "b14",
+    "trackingUrl": "https://example.com/t/b14",
+    "items": [
+      {
+        "id": "b1",
+        "shipment": "B",
+        "name": "Trail pack",
+        "price": "$249.00"
+      },
+      {
+        "id": "a1",
+        "shipment": "A",
+        "name": "Trail pack",
+        "price": "$249.00"
+      },
+      {
+        "id": "b2",
+        "shipment": "B",
+        "name": "Rain cover",
+        "price": "$24.00"
+      }
+    ]
+  }
+}

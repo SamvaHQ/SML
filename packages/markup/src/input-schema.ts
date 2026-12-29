@@ -1,4 +1,9 @@
-import { Validator, type OutputUnit, type Schema as JsonSchema } from "@cfworker/json-schema";
+import {
+  Validator,
+  type OutputUnit,
+  type Schema as JsonSchema,
+  type ValidationResult,
+} from "@cfworker/json-schema";
 import type { StandardJSONSchemaV1 } from "@standard-schema/spec";
 
 import { hasProperty, isObject } from "./internal/guards";
@@ -26,6 +31,30 @@ for (const part of [
   validation,
 ])
   meta.addSchema(part as JsonSchema);
+
+const INHERITED = Object.getOwnPropertyNames(Object.prototype);
+
+/** The same JSON value, whose objects have the fields it states and none they inherit. */
+const withoutInherited = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutInherited);
+  if (!isObject(value)) return value;
+  const bare: Record<string, unknown> = Object.create(null);
+  for (const [name, item] of Object.entries(value)) bare[name] = withoutInherited(item);
+  return bare;
+};
+
+/**
+ * A validator of JSON values. The library looks a field up with `in`, so for a schema that names one
+ * such as `constructor`, which every object inherits, it is given objects that inherit nothing.
+ */
+export const jsonValidator = (
+  schema: Readonly<Record<string, unknown>>,
+): ((value: unknown) => ValidationResult) => {
+  const validator = new Validator(schema, "2020-12", false);
+  const written = JSON.stringify(schema);
+  const inherits = INHERITED.some((name) => written.includes(JSON.stringify(name)));
+  return (value) => validator.validate(inherits ? withoutInherited(value) : value);
+};
 
 /** JSON Schema dialect accepted by template publications. */
 export const INPUT_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
@@ -216,9 +245,9 @@ export const inputSchema = <S extends StandardJSONSchemaV1>(
       "Template schemas must preserve JSON input; input/output conversion differs",
     );
   }
-  const validator = new Validator(schema, "2020-12", false);
+  const check = jsonValidator(schema);
   const validate = (value: unknown): value is StandardJSONSchemaV1.InferInput<S> => {
-    const result = validator.validate(value);
+    const result = check(value);
     validate.errors = result.errors;
     return result.valid;
   };

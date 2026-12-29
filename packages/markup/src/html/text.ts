@@ -1,5 +1,8 @@
 import type { CompiledValue } from "../compiled-template";
 
+/** `row in rows`, as `data-each` writes it. */
+export const EACH = /^([A-Za-z_]\w*)\s+in\s+(\S+)$/;
+
 // Authored files are indented for reading. These say what a run of authored text delivers.
 
 /** Trim both ends. A comment splits the text around it, so an end can be several blank pieces. */

@@ -1,0 +1,11 @@
+{
+  "customer": {
+    "firstName": "Mina"
+  },
+  "product": {
+    "name": "Ridge 40",
+    "price": "$249.00",
+    "url": "https://example.com/packs/ridge",
+    "imageUrl": "https://example.com/packs/ridge.jpg"
+  }
+}

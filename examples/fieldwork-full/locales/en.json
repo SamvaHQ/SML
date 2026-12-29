@@ -1,0 +1,23 @@
+{
+  "default": true,
+  "timeZone": "America/Los_Angeles",
+  "strings": {
+    "brand": {
+      "name": "Fieldwork",
+      "questions": "Questions? Reply to this email.",
+      "address": "Fieldwork, 1 Example Street, Portland, OR 97201"
+    },
+    "reset": {
+      "subject": "Reset your Fieldwork password",
+      "title": "Choose a new password",
+      "asked": "Someone asked to reset the password for this address.",
+      "until": "The link works once, until {time}.",
+      "action": "Reset password",
+      "ignore": "Not you? Ignore this message and your password stays as it is.",
+      "tries": {
+        "one": "{n} try left today.",
+        "other": "{n} tries left today."
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "customer": {
+    "firstName": "Noor"
+  },
+  "order": {
+    "number": "FW-2843",
+    "trackingId": "c07",
+    "trackingUrl": "https://example.com/t/c07",
+    "items": []
+  }
+}

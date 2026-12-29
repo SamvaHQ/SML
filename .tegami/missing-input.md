@@ -17,3 +17,7 @@ Input that matches the template's schema renders as before. A condition can stil
 field: `input.name === undefined ? … : …` and `input.name !== "VIP" && …` choose the same branch as
 before when `name` is absent. A field the message shows only sometimes belongs in the schema as
 optional, behind a condition.
+
+A message that reads a `prepare.js` is held to the same: a field the preparation computes with, or
+passes on to be shown, is refused by its own name before anything is computed. A field it covers
+with `??`, `||` or a condition is not asked for.

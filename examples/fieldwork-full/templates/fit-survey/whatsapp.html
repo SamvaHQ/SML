@@ -1,0 +1,9 @@
+<wa-template language="en_US" category="utility">
+  <wa-body
+    >Hi {{ customer.firstName }}, how does the pack from order {{ order.number }} fit?</wa-body
+  >
+  <wa-flow flow="fit-survey" screen="FIT">
+    Tell us
+    <wa-data name="order" value="{{ order.number }}"></wa-data>
+  </wa-flow>
+</wa-template>

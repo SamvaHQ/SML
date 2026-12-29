@@ -55,7 +55,10 @@ Tooling entries are what a host (Vite, the CLI, the editor, the API, the templat
   (README, "HTML and text entries") and compiles to the same compiled template. The result then also
   carries `trace` (`TemplateTrace`): the file, range and component invocations behind each node and
   value, and the `revision` of the files read. `readHtmlEntry` says what an entry's path names;
-  `checkInput(template, trace, input)` reports what an input lacks, at the place that needs it.
+  `checkInput(template, trace, input)` reports what an input lacks, at the place that needs it, and
+  `selectHtmlEntry` finds the entry for a language. `adaptations` says what email shows another way,
+  and `registration` what Meta reviews of a WhatsApp entry. `inputTypes`, `entryContract` and
+  `compareContracts` describe an entry to the code that sends it.
 - `@samva/markup/markdown` — `parseIssue(source, file)` reads typed YAML frontmatter and static
   Markdown/SML component tags into semantic nodes with exact source ranges; `compileIssue` inserts
   them into an email-only TSX layout (default `layout.tsx`) at one `IssueContent` directive imported
@@ -76,7 +79,8 @@ Tooling entries are what a host (Vite, the CLI, the editor, the API, the templat
   which returns the target's output (`RenderedEmail`, `RenderedPage` with body HTML and head hints,
   `RenderedSms` with its segment counts, or `RenderedWhatsApp`) and throws only `RenderError`, including for a template compiled by another
   `COMPILED_TEMPLATE_VERSION`; the `Compiled*` types; the email element table and `escapeText` /
-  `escapeAttribute`; `smsSegmentInfo`. Its import closure excludes the compiler's libraries
+  `escapeAttribute`; `smsSegmentInfo`; and `whatsappSend`, `whatsappBindings` and
+  `whatsappRegistrationRequest`, which project a WhatsApp template to Meta's shapes. Its import closure excludes the compiler's libraries
   (`tests/entry-closure.test.ts`): it is the send-time security boundary and what the API bundles.
 - `@samva/markup/edit` — the code transforms behind visual edits (`inspectSourceElement`,
   `literalReplacement`, `expressionReplacement`, `classNameEdit`, `structuralReplacements`,
@@ -105,7 +109,8 @@ The package ships what an agent needs to author without this repository:
   diagnostic code with its fix. `@samva/markup/reference.md` renders the same contract for reading.
   `bun run codegen:contract` writes both from the modules that own each fact (component and `Fmt`
   interfaces, `PROFILE_FORMS`, `DIAGNOSTIC_CODES`, the element table), and a test fails when they
-  drift.
+  drift. The methods and forms of `prepare.js` come from `src/prepare/language.ts`, and the WhatsApp
+  forms from `src/whatsapp/support.ts` and `src/whatsapp/deferrals.ts`.
 - `skills/sml/SKILL.md` — the `sml` skill: the write, check, render, look, repair loop, the static
   profile and the data rules, for an agent that edits a template project.
 
@@ -161,6 +166,22 @@ Read the contract before authoring. Import only subpaths declared in `package.js
   a portable JSON Schema and validated by that document, not by the library that produced it. A
   refinement that the converter cannot export is refused, and defaults are never inserted or values
   coerced. The README lists the supported keywords.
+- **Running a `prepare.js`.** Nothing evaluates it: `src/prepare/lower.ts` reads it into the closed
+  operations of `src/prepare/ir.ts`, and `src/prepare/evaluate.ts` carries those out in the renderer.
+  A construct gets one operation with JavaScript's own meaning or a finding, never an approximation;
+  `tests/prepare.test.ts` runs each program both ways. Raising `PREPARE_LIMITS` or adding an operation
+  changes what version 3 means to a deployed reader, so it needs a new capability. An operation that
+  reads text or a list charges `scan` for what it reads. A row's input path is true or absent, never
+  a guess. A message carries only the operations its values depend on (`src/prepare/demand.ts`): an
+  operation that reads, changes or leaves early says so in its `Uses`, or the projection drops it.
+- **Adding to the compiled template without telling old readers.** A field an earlier renderer would
+  ignore and so misrender belongs to a capability in `src/capabilities.ts`, which moves the template
+  to version 3. A template that does not use it stays at version 2, byte for byte.
+- **Letting a render example reach a WhatsApp registration.** `examples/*.json` hold values a customer
+  could have; `whatsapp.review.json` holds the samples Meta sees. The registration is built from the
+  second alone.
+- **Stating a Meta rule from memory.** Every WhatsApp limit is in `src/whatsapp/rules.ts`,
+  `support.ts` or `deferrals.ts` with the page it comes from and the date it was read.
 
 ## Rules
 

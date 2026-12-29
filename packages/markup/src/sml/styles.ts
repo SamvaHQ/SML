@@ -10,10 +10,16 @@ import type {
 } from "../compiled-template";
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes and Babel nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
 import { applyStylesheet, DARK_CLASS_PREFIX, renderDarkRules } from "../email/cascade";
+import {
+  CONDITIONAL_CLASS_PREFIX,
+  type ConditionalBlock,
+  type ConditionalRules,
+} from "../email/conditional";
 import type { Stylesheet } from "../email/css";
 import type { TemplateDiagnostic } from "../email/diagnostics";
 import { serializeStyle } from "../email/html";
 import { EmailNode } from "../email/jsx-runtime";
+import type { EmailElementNode } from "../email/selectors";
 import { Tokens, rawParts } from "../ir/tokens";
 import type { JsxSourceLocation } from "../source-locations";
 import { isValueNode } from "./bindings";
@@ -138,21 +144,36 @@ const collect = (nodes: readonly CompiledNode[], into: Item[]): void => {
 interface PassResult {
   readonly styles: (Readonly<Record<string, string>> | undefined)[];
   readonly bgcolors: (string | undefined)[];
-  /** The generated dark-mode class the cascade gave each element, if any. */
-  readonly darkClasses: (string | undefined)[];
+  /** The generated classes the cascade gave each element, if any. */
+  readonly generated: (string | undefined)[];
   readonly raws: string[];
 }
 
 export interface StyleOptions {
   readonly locate: (source: CompiledSource | undefined) => JsxSourceLocation | undefined;
   readonly report: (diagnostic: TemplateDiagnostic) => void;
+  /** Settle conditional and positional rules per element; see `applyStylesheet`. */
+  readonly settle?: boolean | undefined;
 }
 
 export interface StyledTree {
   readonly root: CompiledNode;
   readonly headCss: string;
+  /** The conditional styles of the elements, by generated class, for the head after `headCss`. */
+  readonly conditional: ConditionalRules;
+  /** The rules about an element's place among others that the client still has to apply. */
+  readonly positional: ReadonlyMap<CompiledElement, readonly string[]>;
   readonly fontFaceCss: string;
 }
+
+const elementsIn = (nodes: readonly EmailNode[]): readonly EmailElementNode[] =>
+  nodes.flatMap((node) =>
+    node.type === "Element"
+      ? [node, ...elementsIn(node.children)]
+      : node.type === "Fragment"
+        ? elementsIn(node.children)
+        : [],
+  );
 
 const rawHtml = (tokens: Tokens, parts: readonly CompiledRawPart[]): string =>
   parts
@@ -190,7 +211,13 @@ export const applyStyles = (
         fix: "Split the choice into fewer conditions, or move part of it to a partial.",
         origins: at === undefined ? [] : [at],
       });
-      return { root, headCss: "", fontFaceCss: "" };
+      return {
+        root,
+        headCss: "",
+        conditional: new Map(),
+        positional: new Map(),
+        fontFaceCss: "",
+      };
     }
   }
   const passes = Math.max(1, ...leafCounts);
@@ -244,6 +271,7 @@ export const applyStyles = (
       if ("if" in node)
         return [
           EmailNode.Fragment({
+            varies: "choice",
             children: [
               ...shadow(node.then, pass, cursor),
               ...shadow(node.else ?? [], pass, cursor),
@@ -251,7 +279,9 @@ export const applyStyles = (
           }),
         ];
       if ("each" in node)
-        return [EmailNode.Fragment({ children: shadow(node.children, pass, cursor) })];
+        return [
+          EmailNode.Fragment({ varies: "repeat", children: shadow(node.children, pass, cursor) }),
+        ];
       if ("raw" in node) {
         cursor.next++;
         return [EmailNode.Raw({ html: rawHtml(tokens, node.raw), text: "", origins: [] })];
@@ -265,7 +295,10 @@ export const applyStyles = (
       else if (node.type === "Raw") into.raws.push(node.html);
       else if (node.type === "Element") {
         const classes = typeof node.props.class === "string" ? node.props.class.split(" ") : [];
-        into.darkClasses.push(classes.find((name) => name.startsWith(DARK_CLASS_PREFIX)));
+        const names = classes.filter(
+          (name) => name.startsWith(DARK_CLASS_PREFIX) || name.startsWith(CONDITIONAL_CLASS_PREFIX),
+        );
+        into.generated.push(names.length === 0 ? undefined : names.join(" "));
         into.styles.push(
           node.props.style === undefined
             ? undefined
@@ -281,10 +314,19 @@ export const applyStyles = (
   let headCss = "";
   let fontFaceCss = "";
   const darkRules = new Map<string, string>();
+  const conditional = new Map<string, readonly ConditionalBlock[]>();
+  const positionalAt = new Map<number, readonly string[]>();
   const seen = new Set<string>();
   for (let pass = 0; pass < passes; pass++) {
     const tree = shadow([root], pass, { next: 0 });
-    const applied = applyStylesheet(tree[0] ?? EmailNode.Fragment({ children: [] }), sheet);
+    const base = tree[0] ?? EmailNode.Fragment({ children: [] });
+    const applied = applyStylesheet(base, sheet, { settle: options.settle });
+    for (const [name, blocks] of applied.conditional) conditional.set(name, blocks);
+    if (applied.positional.size > 0)
+      for (const [at, element] of elementsIn([base]).entries()) {
+        const selectors = applied.positional.get(element);
+        if (selectors !== undefined) positionalAt.set(at, selectors);
+      }
     if (pass === 0) {
       headCss = applied.headCss;
       fontFaceCss = applied.fontFaceCss;
@@ -296,7 +338,7 @@ export const applyStyles = (
       seen.add(key);
       options.report(diagnostic);
     }
-    const result: PassResult = { styles: [], bgcolors: [], darkClasses: [], raws: [] };
+    const result: PassResult = { styles: [], bgcolors: [], generated: [], raws: [] };
     read([applied.tree], result);
     results.push(result);
   }
@@ -323,6 +365,7 @@ export const applyStyles = (
   let cursor = 0;
   let elementCursor = 0;
   let rawCursor = 0;
+  const positional = new Map<CompiledElement, readonly string[]>();
   const rebuild = (nodes: readonly CompiledNode[]): CompiledNode[] =>
     nodes.map((node): CompiledNode => {
       if (isValueNode(node)) return node;
@@ -348,7 +391,7 @@ export const applyStyles = (
         const darkClass = withDarkClass(
           node.attrs?.class,
           tree,
-          results.map((result) => result.darkClasses[ordinal]),
+          results.map((result) => result.generated[ordinal]),
         );
         const attrs = darkClass === undefined ? painted : { ...painted, class: darkClass };
         const kids = rebuild(node.children ?? []);
@@ -356,12 +399,15 @@ export const applyStyles = (
         void _authored;
         void _children;
         void _attrs;
-        return {
+        const styled: CompiledElement = {
           ...rest,
           ...(attrs === undefined ? {} : { attrs }),
           ...(style === "" ? {} : { style }),
           ...(kids.length === 0 ? {} : { children: kids }),
         };
+        const selectors = positionalAt.get(ordinal);
+        if (selectors !== undefined) positional.set(styled, selectors);
+        return styled;
       }
       if ("if" in node) {
         const then = rebuild(node.then);
@@ -380,6 +426,8 @@ export const applyStyles = (
   return {
     root: rebuild([root])[0] ?? root,
     headCss: `${renderDarkRules(darkRules)}${headCss}`,
+    conditional,
+    positional,
     fontFaceCss,
   };
 };

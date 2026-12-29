@@ -13,9 +13,22 @@ import { emailElement, isUrlAttribute, type EmailElementSpec } from "../email/el
 import { checkAttribute } from "../email/html";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import type { SemanticIntrinsic } from "../ir/nodes";
+import { VIEW_VARIABLE } from "../prepare/ir";
+import {
+  fieldNames,
+  fieldOf,
+  inputsOf,
+  itemOf,
+  mayBeAbsent,
+  membersOf,
+  present,
+  type Shape,
+} from "../prepare/shape";
 import { didYouMean } from "../sml/suggest";
+import { METADATA_TAGS, SHELL_TAGS } from "./document";
 import { locationOf, type HtmlFindings } from "./findings";
 import {
+  blankNode,
   elementsOf,
   isInputPath,
   literalOf,
@@ -27,11 +40,15 @@ import {
   type ValuePart,
 } from "./parse";
 import { readInlineStyle } from "./style";
+import { EACH } from "./text";
 import type { TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
 
 // Lowers an authored HTML tree to the semantic nodes the TSX front end produces. Components and
 // slots are expanded here, so nothing about them reaches the compiled template: what remains is
 // text, elements, conditions and loops over input paths.
+
+/** A JSON type, as a schema names it. */
+export type InputKind = "string" | "number" | "boolean" | "object" | "array";
 
 /** One read of the input, for the schema an entry's examples and reads imply. */
 export interface InputRead {
@@ -42,7 +59,12 @@ export interface InputRead {
    * A `*` segment is always proven: a loop only runs over rows that exist.
    */
   readonly proven: readonly boolean[];
-  readonly use: "text" | "attribute" | "list" | "condition" | "key";
+  /** `value` is a read by a preparation, which computes with the field instead of showing it. */
+  readonly use: "text" | "attribute" | "list" | "condition" | "key" | "value";
+  /** The types a `value` read works with; any when absent. */
+  readonly needs?: readonly InputKind[];
+  /** The message shows the field through a value of its preparation. */
+  readonly prepared?: true;
   readonly where: TraceSource;
   readonly callers: readonly TraceSource[];
 }
@@ -72,6 +94,16 @@ export const inputSite = (value: {
 interface InputPlace {
   readonly path: string;
   readonly input: readonly string[];
+  /** What a preparation put there, for a place under `view`. */
+  readonly prepared?: Prepared | undefined;
+}
+
+interface Prepared {
+  readonly shape: Shape;
+  /** The authored path: `view.shipments.*.id`. */
+  readonly view: readonly string[];
+  /** How many of the last segments of the path name fields of the input. */
+  readonly fields: number;
 }
 
 type Prop =
@@ -135,18 +167,20 @@ export interface LowerHtmlOptions {
   readonly brandPlugin: BrandPlugin;
   /** The served URL of a project asset, or `undefined` when the project has no such asset. */
   readonly assetUrl: (path: string) => string | undefined;
+  /** The file that stands for an asset in the message's language, `mark.hi.png` for `mark.png`. */
+  readonly localAsset?: ((path: string) => string) | undefined;
+  /** What `prepare.js` returns, when the family has one. Compiled when the message first reads it. */
+  readonly view?: (() => Shape) | undefined;
+  /** Told of each prepared value the message looks into, and of each field it reads of one. */
+  readonly viewed?: ((shape: Shape, field?: string) => void) | undefined;
   /** The caller holds only part of the project: trust a component it cannot see. */
   readonly lenient?: boolean | undefined;
 }
 
 const MAX_DEPTH = 24;
 const PRIVATE_USE = /[\uE000-\uE003]/;
-/** Metadata an entry writes once, outside its content. */
-export const METADATA_TAGS: ReadonlySet<string> = new Set(["title", "meta", "link"]);
-const SHELL_TAGS: ReadonlySet<string> = new Set(["html", "head", "body", "base"]);
 /** Attributes that place an element rather than belong to it. */
 export const STRUCTURAL: ReadonlySet<string> = new Set(["data-if", "data-each", "data-key"]);
-const EACH = /^([A-Za-z_][\w]*)\s+in\s+(\S+)$/;
 /** An address whose site is settled: its host has ended, and no `@` or `\` moves it elsewhere. */
 const URL_WITH_HOST = /^(?:https:\/\/[^/?#\s@\\]+[/?#]|mailto:|tel:)/i;
 /** `https://known.example@elsewhere.example` reads as one site and opens another. */
@@ -195,13 +229,6 @@ const folded = (value: CompiledValue): CompiledValue => {
   return joined(parts);
 };
 
-const isBlank = (nodes: readonly HtmlNode[]): boolean =>
-  nodes.every(
-    (node) =>
-      node.kind === "text" &&
-      node.parts.every((part) => part.kind === "text" && part.text.trim() === ""),
-  );
-
 /** The `props.*` names a component file reads, in the order it reads them. */
 const declaredProps = (document: HtmlDocument): readonly string[] => {
   const names = new Set<string>();
@@ -229,6 +256,47 @@ const declaredProps = (document: HtmlDocument): readonly string[] => {
   };
   visit(document.children);
   return [...names];
+};
+
+/** The root name a message reads its prepared values by. */
+export const VIEW = "view";
+
+const isField = (shape: Shape): boolean =>
+  membersOf(shape).every((item) => item.kind === "input" || item.kind === "absent");
+
+/** The one input path a prepared value is, when it is one field passed through. */
+const passed = (shape: Shape): readonly string[] | undefined => {
+  const members = membersOf(shape).filter((item) => item.kind !== "absent");
+  const [only] = members;
+  return members.length === 1 && only?.kind === "input" ? only.path : undefined;
+};
+
+const preparedPlace = (path: string, prepared: Prepared): InputPlace => ({
+  path,
+  input: passed(prepared.shape) ?? prepared.view,
+  prepared,
+});
+
+/** The place of one row of a list, or `undefined` when a preparation returned something else. */
+const rowOf = (list: InputPlace, variable: string): InputPlace | undefined => {
+  if (list.prepared === undefined) return { path: variable, input: [...list.input, "*"] };
+  const shape = itemOf(list.prepared.shape);
+  return shape === undefined
+    ? undefined
+    : preparedPlace(variable, { shape, view: [...list.prepared.view, "*"], fields: 0 });
+};
+
+/** What a trace says a value reads. */
+const reading = (place: InputPlace): Pick<TraceValue, "input" | "view" | "computed"> => {
+  if (place.prepared === undefined) return { input: place.input.join(".") };
+  const { shape, view } = place.prepared;
+  const input = passed(shape);
+  const computed = membersOf(shape).find((item) => item.kind === "scalar");
+  return {
+    ...(input === undefined ? {} : { input: input.join(".") }),
+    view: view.join("."),
+    ...(computed === undefined ? {} : { computed: { source: computed.at, from: inputsOf(shape) } }),
+  };
 };
 
 export class HtmlLowerer {
@@ -293,11 +361,24 @@ export class HtmlLowerer {
   ): Prop | undefined {
     const [head = "", ...rest] = written.split(".");
     const variable = scope.variables.get(head);
-    const under = (place: InputPlace, segments: readonly string[]): InputPlace => ({
-      path: [place.path, ...segments].join("."),
-      input: [...place.input, ...segments],
-    });
-    if (variable !== undefined) return { kind: "input", place: under(variable, rest), through: [] };
+    const at = (
+      base: InputPlace,
+      segments: readonly string[],
+      through: readonly TraceSource[] = [],
+    ): Prop | undefined => {
+      const place = this.under(scope, base, segments, range);
+      return place === undefined ? undefined : { kind: "input", place, through };
+    };
+    if (variable !== undefined) return at(variable, rest);
+    if (scope.component === undefined && head === VIEW && this.options.view !== undefined)
+      return at(
+        {
+          path: VIEW_VARIABLE,
+          input: [VIEW],
+          prepared: { shape: this.options.view(), view: [VIEW], fields: 0 },
+        },
+        rest,
+      );
     if (scope.component === undefined)
       return {
         kind: "input",
@@ -318,7 +399,7 @@ export class HtmlLowerer {
     const prop = scope.component.props.get(name);
     if (prop === undefined) return undefined;
     if (fields.length === 0) return prop;
-    if (prop.kind === "input") return { ...prop, place: under(prop.place, fields) };
+    if (prop.kind === "input") return at(prop.place, fields, prop.through);
     this.error(
       scope,
       range,
@@ -327,6 +408,96 @@ export class HtmlLowerer {
       `Pass the object with data-bind-${attributeName(name)}, or read props.${name}.`,
     );
     return undefined;
+  }
+
+  /** The place of a field, or a finding when a preparation never sets it. */
+  private under(
+    scope: Scope,
+    base: InputPlace,
+    segments: readonly string[],
+    range: { readonly start: number; readonly end: number },
+  ): InputPlace | undefined {
+    if (base.prepared === undefined)
+      return {
+        path: [base.path, ...segments].join("."),
+        input: [...base.input, ...segments],
+      };
+    let place = base;
+    for (const segment of segments) {
+      const { shape, view, fields } = place.prepared!;
+      const owner = scope.proven.has(place.path) ? present(shape) : shape;
+      const found = fieldOf(owner, segment);
+      if (found === undefined) {
+        const near = didYouMean(segment, fieldNames(owner));
+        this.error(
+          scope,
+          range,
+          "unknown-field",
+          `prepare.js never sets \`${segment}\` on \`${view.join(".")}\`.`,
+          near === undefined
+            ? `Return it from prepare, or read ${
+                fieldNames(owner)
+                  .map((name) => `\`${name}\``)
+                  .join(", ") || "another value"
+              }.`
+            : `Did you mean \`${near}\`?`,
+        );
+        return undefined;
+      }
+      this.options.viewed?.(owner, segment);
+      place = preparedPlace(`${place.path}.${segment}`, {
+        shape: found,
+        view: [...view, segment],
+        fields: isField(owner) ? fields + 1 : 0,
+      });
+    }
+    return place;
+  }
+
+  /** Refuse a prepared value where it cannot be shown or may not be there. */
+  private usable(
+    scope: Scope,
+    place: InputPlace,
+    use: "text" | "list",
+    where: TraceSource,
+    callers: readonly TraceSource[],
+  ): void {
+    if (place.prepared === undefined) return;
+    const { shape, view } = place.prepared;
+    const add = (
+      code: "unguarded-optional" | "invalid-binding-type",
+      message: string,
+      fix: string,
+    ) => this.options.findings.add(where, code, message, fix, { callers });
+    if (mayBeAbsent(shape) && !scope.proven.has(place.path))
+      add(
+        "unguarded-optional",
+        `prepare.js can leave \`${view.join(".")}\` out, and this always shows it.`,
+        `Guard this with data-if, or give it a value in prepare.js with ??.`,
+      );
+    const shown = membersOf(shape).find((item) =>
+      item.kind === "scalar"
+        ? item.type === "boolean"
+        : item.kind === "constant"
+          ? item.value instanceof Object
+          : item.kind !== "input" && item.kind !== "absent",
+    );
+    if (use === "text" && shown !== undefined)
+      add(
+        "invalid-binding-type",
+        `\`${view.join(".")}\` is ${
+          shown.kind === "scalar"
+            ? "true or false"
+            : shown.kind === "record"
+              ? "an object"
+              : "a list"
+        }, and this shows one value.`,
+        shown.kind === "scalar"
+          ? "Use data-if to choose between two elements."
+          : shown.kind === "record"
+            ? `Read one of its fields, such as ${[...view, fieldNames(shape)[0] ?? "name"].join(".")}.`
+            : `Repeat an element with data-each="item in ${view.join(".")}".`,
+      );
   }
 
   /** Whether the scope's component was given the prop a path starts with. */
@@ -348,6 +519,32 @@ export class HtmlLowerer {
     where: TraceSource,
     through: readonly TraceSource[] = [],
   ): void {
+    const site = inputSite({ source: where, callers: scope.callers, through });
+    if (place.prepared !== undefined) {
+      const { shape, fields } = place.prepared;
+      this.options.viewed?.(shape);
+      if (use === "text" || use === "attribute" || use === "list")
+        this.usable(scope, place, use === "list" ? "list" : "text", site.where, site.callers);
+      for (const item of membersOf(shape)) {
+        if (item.kind !== "input") continue;
+        const proven = item.path.map((segment, index) => {
+          if (segment === "*" || item.proven.has(item.path.slice(0, index + 1).join(".")))
+            return true;
+          const after = item.path.length - 1 - index;
+          return (
+            after <= fields &&
+            scope.proven.has(
+              place.path
+                .split(".")
+                .slice(0, after === 0 ? undefined : -after)
+                .join("."),
+            )
+          );
+        });
+        this.reads.push({ input: item.path, proven, use, prepared: true, ...site });
+      }
+      return;
+    }
     const compiled = prefixes(place.path);
     // A loop variable stands for the list's path and its row, so the segments before it are proven.
     const offset = place.input.length - compiled.length;
@@ -360,7 +557,7 @@ export class HtmlLowerer {
       input: place.input,
       proven,
       use,
-      ...inputSite({ source: where, callers: scope.callers, through }),
+      ...site,
     });
   }
 
@@ -398,7 +595,7 @@ export class HtmlLowerer {
         );
         this.record({
           ...traced,
-          input: prop.place.input.join("."),
+          ...reading(prop.place),
           ...(prop.through.length === 0 ? {} : { through: prop.through }),
           ...guards(scope, prop.place),
         });
@@ -449,6 +646,7 @@ export class HtmlLowerer {
           source: scope.document.at(part),
           ...around(scope),
           text,
+          ...(part.translation === undefined ? {} : { translation: part.translation }),
         });
       return [text];
     });
@@ -546,7 +744,7 @@ export class HtmlLowerer {
       attribute: "data-each",
       source: where,
       ...around(scope),
-      input: target.place.input.join("."),
+      ...reading(target.place),
       ...(target.through.length === 0 ? {} : { through: target.through }),
       ...guards(scope, target.place),
     });
@@ -554,7 +752,17 @@ export class HtmlLowerer {
     const count = (this.loopNames.get(name) ?? 0) + 1;
     this.loopNames.set(name, count);
     const variable = count === 1 ? `$${name}` : `$${name}_${count}`;
-    const row: InputPlace = { path: variable, input: [...target.place.input, "*"] };
+    const row = rowOf(target.place, variable);
+    if (row === undefined) {
+      this.error(
+        scope,
+        each,
+        "invalid-binding-type",
+        `\`${list}\` is not a list, and a loop needs one.`,
+        "Return a list from prepare, such as [...groups.values()].",
+      );
+      return [];
+    }
     const inner: Scope = { ...scope, variables: new Map(scope.variables).set(name, row) };
     const keyPath = key === undefined ? undefined : this.directivePath(inner, key);
     let rowKey: string | undefined;
@@ -614,7 +822,7 @@ export class HtmlLowerer {
         attribute: "data-if",
         source: scope.document.at(condition),
         ...around(scope),
-        input: target.place.input.join("."),
+        ...reading(target.place),
         ...(target.through.length === 0 ? {} : { through: target.through }),
       });
       test = { present: target.place.path };
@@ -637,8 +845,8 @@ export class HtmlLowerer {
         scope,
         element,
         "misplaced-metadata",
-        `<${tag}> describes the message, so it sits at the top of email.html and not inside its content.`,
-        `Move <${tag}> to the top level of the entry.`,
+        `<${tag}> describes the message, so it sits in the <head> of email.html and not inside its content.`,
+        `Move <${tag}> to <head>, or to the top level of an entry without one.`,
       );
       return [];
     }
@@ -649,12 +857,14 @@ export class HtmlLowerer {
         { start: element.start, end: element.openEnd },
         "unsupported-element",
         SHELL_TAGS.has(tag)
-          ? `The compiler writes <${tag}>; an entry holds the message only.`
-          : `<${tag}> is not part of the supported email vocabulary.`,
-        SHELL_TAGS.has(tag)
-          ? "Remove it and keep its content."
+          ? `<${tag}> belongs to the document around the message, and this is inside it.`
           : tag === "style"
-            ? 'Move the rules to theme.css, or to a stylesheet named by <link rel="stylesheet" href="./styles.css">.'
+            ? "A stylesheet applies to the whole message, so <style> does not sit inside its content."
+            : `<${tag}> is not part of the supported email vocabulary.`,
+        SHELL_TAGS.has(tag)
+          ? "Remove it and keep its content. Only email.html holds a whole document."
+          : tag === "style"
+            ? "Move it to <head>, or to the top level of this file."
             : `Use an element such as div, p, h1, a, img or table. A component's name has a hyphen, as in components/my-${tag}.html.`,
       );
       return [];
@@ -819,10 +1029,11 @@ export class HtmlLowerer {
       return undefined;
     }
     if (url && !HAS_SCHEME.test(value) && !value.startsWith("#")) {
-      const path = resolveFromDirectory(
+      const named = resolveFromDirectory(
         projectDirectory(author.file),
         value.replace(/[?#].*$/, ""),
       );
+      const path = named === undefined ? undefined : (this.options.localAsset?.(named) ?? named);
       const served = path === undefined ? undefined : this.options.assetUrl(path);
       if (path === undefined || served === undefined) {
         this.error(
@@ -922,7 +1133,7 @@ export class HtmlLowerer {
       );
       return [];
     }
-    return isBlank(component.slot.nodes)
+    return component.slot.nodes.every(blankNode)
       ? this.content(element.children, scope)
       : this.content(component.slot.nodes, {
           ...component.slot.scope,
@@ -992,7 +1203,7 @@ export class HtmlLowerer {
         "This component has two slots, so its caller's content would appear twice.",
         "Keep one <slot></slot>.",
       );
-    if (slots.length === 0 && !isBlank(element.children))
+    if (slots.length === 0 && !element.children.every(blankNode))
       this.error(
         scope,
         element,
@@ -1000,7 +1211,9 @@ export class HtmlLowerer {
         `<${tag}> has no <slot>, so the content written here would disappear.`,
         `Add <slot></slot> to ${path}, or remove the content.`,
       );
-    return this.content(document.children, {
+    // The component's own stylesheet is part of the message's, not of its content.
+    const shown = document.children.filter((node) => node.kind === "text" || node.tag !== "style");
+    return this.content(shown, {
       document,
       component: {
         tag,

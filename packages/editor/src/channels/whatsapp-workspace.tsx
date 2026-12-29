@@ -23,6 +23,7 @@ import {
 } from "./options";
 import { SourceWorkspace } from "./source-workspace";
 import { useChannelEdit } from "./use-channel-edit";
+import { WhatsAppMessage } from "./whatsapp-message";
 import {
   Diagnostics,
   EditRefusal,
@@ -513,9 +514,14 @@ export function WhatsAppWorkspace() {
                   </p>
                 ) : form === undefined ? (
                   <p className="text-muted-foreground text-[12.5px]">
-                    The WhatsApp body is not a{" "}
-                    <code>{doc?.origin.kind === "html" ? "<wa-template>" : "<WhatsApp>"}</code>{" "}
-                    written in place with a body, so it is edited in Source.
+                    {doc?.origin.kind === "html" ? (
+                      "This message has parts the form does not hold, so it is edited in Source."
+                    ) : (
+                      <>
+                        The WhatsApp body is not a <code>{"<WhatsApp>"}</code> written in place with
+                        a body, so it is edited in Source.
+                      </>
+                    )}
                   </p>
                 ) : (
                   <WhatsAppForm
@@ -528,8 +534,14 @@ export function WhatsAppWorkspace() {
               </div>
             </aside>
             <main className="samva-editor-workspace samva-editor-scroll min-w-0 flex-1 overflow-auto p-8">
-              {form !== undefined && (
+              {form !== undefined ? (
                 <WhatsAppPreview form={form} editable={editable} render={render} onEdit={edit} />
+              ) : (
+                render !== null && (
+                  <div className="border-border bg-background mx-auto max-w-[460px] rounded-[28px] border p-5 shadow-[var(--shadow-lg)]">
+                    <WhatsAppMessage render={render} />
+                  </div>
+                )
               )}
             </main>
             <AssistantRail />

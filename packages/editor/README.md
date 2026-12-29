@@ -237,7 +237,9 @@ host's rendered HTML in a same-origin iframe. SMS and WhatsApp read their forms 
 authored source (`@samva/markup/edit`) and preview the host's render; a form change is an
 exact source replacement saved like any other edit. Expressions, conditionals and elements
 inside a body are locked segments, so a form edit cannot rewrite them, and an edit that would
-leave the static profile is refused with its reason.
+leave the static profile is refused with its reason. A `WhatsAppRender` can carry `message`, the
+rendered template in every form Meta has, which the preview draws; without it the preview shows the
+text parts. A message with a part the form cannot hold, such as a carousel, is edited in Source.
 
 A host's primary toolbar action uses the same button style as Publish:
 

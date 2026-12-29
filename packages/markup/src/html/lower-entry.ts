@@ -1,43 +1,66 @@
-import {
-  COMPILED_TEMPLATE_VERSION,
-  type CompiledNode,
-  type CompiledSource,
-  type CompiledTemplate,
-  type CompiledValue,
+import { versioned } from "../capabilities";
+import type {
+  CompiledNode,
+  CompiledSource,
+  CompiledTemplate,
+  CompiledValue,
 } from "../compiled-template";
-import type { DiagnosticCode } from "../diagnostic-codes";
 import { buildLineMap, lineColumn } from "../diagnostic-model";
 import type { TemplateDiagnostic } from "../email/diagnostics";
+import type { ImageSize } from "../email/image-size";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
-import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
+import { projectDirectory } from "../email/theme-imports";
 import type { transformProject, TransformOptions } from "../email/transform";
 import { isObject } from "../internal/guards";
+import type { SemanticProp } from "../ir/nodes";
 import { mapSources } from "../ir/sources";
 import { lowerEmailNodes } from "../lower/email";
+import { lowerPreparation, type LoweredPreparation, type Preparation } from "../prepare/lower";
+import type { Shape } from "../prepare/shape";
+import { preparedView, RenderError } from "../render-template";
 import type { CheckFinding } from "../sml/check";
 import { assembleEmail, reportChecks } from "../sml/email-assembly";
 import { TEMPLATE_ID_PATTERN } from "../template";
-import { lowerSms, lowerWhatsApp } from "./channels";
-import { examplePaths, readHtmlEntry } from "./entry";
+import type { WhatsAppRegistration } from "../whatsapp/registration";
+import { REVIEW_FILE } from "../whatsapp/review";
+import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
+import { componentStyles, readEmailDocument, type EmailMetadata, type ReportAt } from "./document";
+import { planEmailLayout } from "./email-layout";
+import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
+import { FamilySchema, SCHEMA_FILE } from "./family-schema";
 import { HtmlFindings } from "./findings";
-import { entryScope, HtmlLowerer, METADATA_TAGS } from "./lower";
+import { jsonSource, markLength, parseJson, textOf } from "./json";
+import { readEntryLocale, sameLanguage, type EntryLocale } from "./locale";
+import { entryScope, HtmlLowerer } from "./lower";
+import { elementsOf, literalOf, parseHtml, type HtmlAttribute, type HtmlDocument } from "./parse";
+import { projectSchema } from "./project-schema";
 import {
-  elementsOf,
-  literalOf,
-  parseHtml,
-  type HtmlAttribute,
-  type HtmlDocument,
-  type HtmlElement,
-  type HtmlNode,
-} from "./parse";
-import { describeProblem, inferSchema, inputProblems, problemSite } from "./schema";
+  constraintProblems,
+  describeProblem,
+  exampleKind,
+  inferSchema,
+  inputProblems,
+  needsOf,
+  problemSite,
+} from "./schema";
+import { documentStylesheet } from "./shell-css";
+import { readInlineStyle } from "./style";
 import { joinPieces, oneLine } from "./text";
-import type { TemplateTrace, TraceLoop, TraceNode, TraceSource } from "./trace";
+import type {
+  Adaptation,
+  TemplateTrace,
+  TraceLoop,
+  TraceNode,
+  TracePreparation,
+  TraceSource,
+} from "./trace";
 import { collapseWhitespace } from "./whitespace";
 
 // Lowers one channel file of a message family: `email.html`, `whatsapp.html` or `sms.txt`, with the
 // components it uses and the examples beside it. It needs no Tailwind and no asset digests, so it
 // is also the structural check an editor runs on every edit.
+
+export { textOf };
 
 export type ProjectFiles = Readonly<Record<string, string | Uint8Array>>;
 
@@ -59,9 +82,6 @@ const componentPaths = (files: ProjectFiles): ReadonlyMap<string, string> =>
     }),
   );
 
-const decoder = new TextDecoder();
-export const textOf = (file: string | Uint8Array): string =>
-  typeof file === "string" ? file : decoder.decode(file);
 /** The component files a document reaches, parsed, by tag. */
 const reachableComponents = (
   document: HtmlDocument,
@@ -81,123 +101,11 @@ const reachableComponents = (
   return found;
 };
 
-interface Metadata {
-  readonly title: HtmlElement | undefined;
-  readonly preheader: HtmlAttribute | undefined;
-  readonly stylesheets: readonly string[];
-  readonly content: readonly HtmlNode[];
-}
-
-/** Separate what describes an email from what it shows. */
-const readMetadata = (
-  document: HtmlDocument,
-  files: ProjectFiles,
-  findings: HtmlFindings,
-  lenient: boolean,
-): Metadata => {
-  let title: HtmlElement | undefined;
-  let preheader: HtmlAttribute | undefined;
-  const stylesheets: string[] = [];
-  const report = (
-    range: { readonly start: number; readonly end: number },
-    code: DiagnosticCode,
-    message: string,
-    fix: string,
-  ): void => findings.add(document.at(range), code, message, fix);
-  const take = (element: HtmlElement): void => {
-    const attribute = (name: string) => element.attributes.find((item) => item.name === name);
-    const literal = (name: string): string | undefined => {
-      const found = attribute(name);
-      return found === undefined ? undefined : literalOf(found);
-    };
-    const allowed = { title: [], meta: ["name", "content"], link: ["rel", "href"] }[element.tag];
-    for (const item of element.attributes)
-      if (allowed !== undefined && !(allowed as readonly string[]).includes(item.name))
-        report(
-          item,
-          "unsupported-attribute",
-          `<${element.tag}> does not take \`${item.name}\` here.`,
-          "Remove it.",
-        );
-    if (element.tag === "title") {
-      if (title === undefined) title = element;
-      else
-        report(element, "misplaced-metadata", "The email has two subjects.", "Keep one <title>.");
-      return;
-    }
-    if (element.tag === "meta") {
-      if (literal("name") !== "preheader")
-        report(
-          element,
-          "misplaced-metadata",
-          'The compiler writes the document\'s metadata; an entry sets only <meta name="preheader">.',
-          "Remove it.",
-        );
-      else if (preheader !== undefined)
-        report(
-          element,
-          "misplaced-metadata",
-          "The email has two preheaders.",
-          'Keep one <meta name="preheader">.',
-        );
-      else {
-        preheader = attribute("content");
-        if (preheader === undefined)
-          report(
-            element,
-            "missing-attribute",
-            "The preheader has no text.",
-            'Write <meta name="preheader" content="…">.',
-          );
-      }
-      return;
-    }
-    const href = attribute("href");
-    const reference = literal("href");
-    if (literal("rel") !== "stylesheet" || href === undefined || reference === undefined) {
-      report(
-        element,
-        "misplaced-metadata",
-        "A <link> names one of the project's stylesheets.",
-        'Write <link rel="stylesheet" href="./styles.css">.',
-      );
-      return;
-    }
-    const path = resolveFromDirectory(projectDirectory(document.file), reference);
-    if (path?.endsWith(".css") === true && Object.hasOwn(files, path)) stylesheets.push(path);
-    else if (!lenient)
-      report(
-        href,
-        "unresolved-asset",
-        `\`${reference}\` is not a stylesheet in the project.`,
-        "Name a .css file by its path from this file.",
-      );
-  };
-  const content = document.children.filter((node) => {
-    if (node.kind !== "element" || !METADATA_TAGS.has(node.tag)) return true;
-    take(node);
-    return false;
-  });
-  if (title === undefined)
-    report(
-      { start: 0, end: 0 },
-      "missing-subject",
-      "The email has no subject.",
-      "Add <title>Order {{ order.number }} has shipped</title> at the top.",
-    );
-  return { title, preheader, stylesheets, content };
-};
-
 interface Examples {
   readonly paths: ReadonlyMap<string, string>;
   /** Every example that is a JSON object. */
   readonly inputs: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
 }
-
-const jsonErrorAt = (source: string, message: string): number => {
-  const position = /position (\d+)/.exec(message)?.[1];
-  return position === undefined ? 0 : Math.min(Number(position), source.length);
-};
 
 const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings): Examples => {
   const { examples: paths, misnamed } = examplePaths(entry, Object.keys(files));
@@ -216,17 +124,13 @@ const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings
   const inputs = new Map<string, Readonly<Record<string, unknown>>>();
   for (const [name, path] of paths) {
     const source = textOf(files[path]!);
-    let value: unknown;
-    let start = 0;
-    let problem = "holds something other than one JSON object";
-    // oxlint-disable-next-line samva/no-try-catch-or-throw -- JSON.parse is the platform's only synchronous JSON reader; its refusal becomes a located finding.
-    try {
-      value = JSON.parse(source);
-    } catch (error) {
-      const message = String(error).replace(/^SyntaxError: /, "");
-      start = jsonErrorAt(source, message);
-      problem = `is not JSON: ${message}`;
-    }
+    const parsed = parseJson(source);
+    const value = "value" in parsed ? parsed.value : undefined;
+    const start = "problem" in parsed ? parsed.start : 0;
+    const problem =
+      "problem" in parsed
+        ? `is not JSON: ${parsed.problem}`
+        : "holds something other than one JSON object";
     if (isObject(value)) inputs.set(name, value);
     else
       findings.add(
@@ -240,25 +144,156 @@ const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings
   return { paths, inputs };
 };
 
+/** `schema.json` beside an entry, when its family has one. */
+const readFamilySchema = (
+  files: ProjectFiles,
+  entry: string,
+  findings: HtmlFindings,
+): FamilySchema | undefined => {
+  const directory = projectDirectory(entry);
+  const path = directory === "" ? SCHEMA_FILE : `${directory}/${SCHEMA_FILE}`;
+  return Object.hasOwn(files, path)
+    ? new FamilySchema(
+        path,
+        (file) => (Object.hasOwn(files, file) ? textOf(files[file]!) : undefined),
+        findings,
+      )
+    : undefined;
+};
+
 interface LoweredEntry {
   readonly template: CompiledTemplate | undefined;
   readonly lowerer: HtmlLowerer;
   readonly nodes: readonly TraceNode[];
   readonly examples: Examples;
+  readonly preparation: TracePreparation | undefined;
+  readonly registration: WhatsAppRegistration | undefined;
+  readonly adaptations: readonly Adaptation[];
+  /** The review file and the samples a registration was read from. */
+  readonly reviewed: readonly string[];
+  /** The family's input contract, and the files it is written in. */
+  readonly contract: FamilySchema | undefined;
+  readonly locale: EntryLocale | undefined;
 }
 
 /** What the project's stylesheets and assets came to; a structural check has neither. */
 interface EntryInputs {
   readonly assetUrl: (path: string) => string | undefined;
+  readonly imageSize?: ((url: string) => ImageSize | undefined) | undefined;
   readonly transformed: Awaited<ReturnType<typeof transformProject>> | undefined;
   readonly lenient: boolean;
 }
 
 interface ParsedEntry {
+  readonly locale: EntryLocale | undefined;
   readonly document: HtmlDocument;
   readonly components: ReadonlyMap<string, HtmlDocument>;
-  readonly metadata: Metadata | undefined;
+  readonly metadata: EmailMetadata | undefined;
 }
+
+/** `mark.hi.png` beside `mark.png`, when the project has one for the language. */
+const localAsset = (files: ProjectFiles, path: string, locale: string | undefined): string => {
+  const own = path.replace(/(\.[^./]+)$/, `.${locale}$1`);
+  return locale !== undefined && Object.hasOwn(files, own) ? own : path;
+};
+
+/**
+ * How a template formats dates, numbers and plurals. Without a locale file, the language the
+ * message says it is in decides. Only a preparation formats, so without one no reader is asked for a
+ * time zone.
+ */
+const languageOf = (
+  locale: EntryLocale | undefined,
+  metadata: EmailMetadata | undefined,
+  whatsapp: string | undefined,
+  prepares: boolean,
+): Pick<CompiledTemplate, "locale" | "timeZone"> => {
+  if (locale !== undefined && locale.locale !== "")
+    return {
+      locale: locale.locale,
+      ...(locale.timeZone === undefined || !prepares ? {} : { timeZone: locale.timeZone }),
+    };
+  const written =
+    whatsapp?.replaceAll("_", "-") ??
+    (metadata?.lang === undefined ? undefined : literalOf(metadata.lang)?.trim());
+  return prepares && written !== undefined && /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(written)
+    ? { locale: written }
+    : {};
+};
+
+/** What the author set on the document itself, as the props of the element that stands for it. */
+const documentProps = (
+  { lang, dir, body }: EmailMetadata,
+  document: HtmlDocument,
+  findings: HtmlFindings,
+  locale: EntryLocale | undefined,
+): Readonly<Record<string, SemanticProp>> => {
+  const literal = (attribute: HtmlAttribute | undefined): string | undefined => {
+    const value = attribute === undefined ? undefined : literalOf(attribute)?.trim();
+    return value === "" ? undefined : value;
+  };
+  const set = (name: string) => body?.attributes.find((attribute) => attribute.name === name);
+  const styled = set("style");
+  const style =
+    styled === undefined
+      ? undefined
+      : readInlineStyle(literalOf(styled) ?? "", (message) =>
+          findings.add(
+            document.at(styled),
+            "invalid-style",
+            message,
+            "Write property: value pairs.",
+          ),
+        );
+  const written = literal(lang);
+  const own = locale?.locale === "" ? undefined : locale;
+  if (own !== undefined && written !== undefined && !sameLanguage(written, own.locale))
+    findings.add(
+      document.at(lang!),
+      "invalid-locale",
+      `This document says it is in \`${written}\`, and ${document.file} is the message in \`${own.locale}\`.`,
+      `Write lang="${own.locale}", or leave it out.`,
+    );
+  const props = {
+    lang: written ?? own?.locale,
+    dir: literal(dir)?.toLowerCase() ?? (own?.direction === "rtl" ? "rtl" : undefined),
+    className: literal(set("class"))?.replace(/\s+/g, " "),
+    backgroundColor: literal(set("bgcolor")),
+  };
+  return {
+    ...Object.fromEntries(Object.entries(props).filter(([, value]) => value !== undefined)),
+    ...(Array.isArray(style) ? { style: { object: Object.fromEntries(style) } } : {}),
+  };
+};
+
+/**
+ * What a preparation computes from the review file, or nothing when the file lacks what it reads. It
+ * is formatted for the language and time zone a send formats for, so Meta reviews what is sent.
+ */
+const reviewView = (
+  preparation: LoweredPreparation,
+  language: Pick<CompiledTemplate, "locale" | "timeZone">,
+  input: unknown,
+): unknown => {
+  // oxlint-disable-next-line samva/no-try-catch-or-throw -- The evaluator refuses an input with a typed error; each value it leaves unreviewed is reported where it is read.
+  try {
+    return preparedView(
+      versioned({
+        template: "review",
+        ...language,
+        prepare: { ...preparation.compiled, needs: [] },
+        schema: {},
+      }),
+      input,
+      {},
+      new WeakMap(),
+    );
+  } catch (error) {
+    if (error instanceof RenderError) return undefined;
+    // oxlint-disable-next-line samva/no-try-catch-or-throw -- Anything else is a defect of the evaluator.
+    throw error;
+  }
+};
 
 export const lowerHtmlEntry = (
   options: Omit<HtmlCompileOptions, "assetBase"> & { readonly assetBase?: string | undefined },
@@ -266,20 +301,56 @@ export const lowerHtmlEntry = (
   findings: HtmlFindings,
   inputs: EntryInputs,
 ): LoweredEntry => {
-  const { document, components, metadata } = parsed;
+  const { document, components, metadata, locale } = parsed;
   const entry = readHtmlEntry(options.entry);
   const channel = entry?.channel ?? "email";
   const brandPlugin = options.brandPlugin ?? samvaBrandPlugin;
+  const examples = readExamples(options.files, options.entry, findings);
+  const sources: string[] = [options.entry];
+  const preparationFile = preparationPath(options.entry);
+  const written = options.files[preparationFile];
+  const family = readFamilySchema(options.files, options.entry, findings);
+  let whole: Preparation | undefined;
+  /** Compile the family's preparation once, when the message first reads it. */
+  const view = (): Shape => {
+    if (whole !== undefined) return whole.view;
+    whole = lowerPreparation({
+      file: preparationFile,
+      source: textOf(written!),
+      index: sources.push(preparationFile) - 1,
+      ...(locale === undefined
+        ? {}
+        : {
+            locale: locale.locale,
+            dateStyle: locale.dateStyle,
+            ...(locale.hasStrings ? { strings: locale.strings } : {}),
+          }),
+      kindOf: family?.kindOf ?? ((path) => exampleKind(examples.inputs, path)),
+    });
+    return whole.view;
+  };
+  let reviewed: { readonly of: LoweredPreparation; readonly view: unknown } | undefined;
+  /** What the review file gives the values the message reads so far, computed once for them. */
+  const reviewing = (input: unknown, language: string | undefined): unknown => {
+    if (whole === undefined) return undefined;
+    const of = whole.projected();
+    if (reviewed?.of !== of)
+      reviewed = { of, view: reviewView(of, languageOf(locale, undefined, language, true), input) };
+    return reviewed.view;
+  };
   const lowerer = new HtmlLowerer({
+    ...(written === undefined
+      ? {}
+      : { view, viewed: (shape: Shape, field?: string) => whole?.use(shape, field) }),
     components,
     componentTags: [...componentPaths(options.files).keys()],
     findings,
     brandPlugin,
     assetUrl: inputs.assetUrl,
+    localAsset: (path) => localAsset(options.files, path, locale?.locale),
     lenient: inputs.lenient,
   });
   const scope = entryScope(document);
-  const examples = readExamples(options.files, options.entry, findings);
   const id = options.id ?? entry?.id ?? "";
   if (!TEMPLATE_ID_PATTERN.test(id))
     findings.add(
@@ -289,7 +360,6 @@ export const lowerHtmlEntry = (
       "Rename the directory with lowercase letters, digits and single hyphens, or set an id for this path in the project's configuration.",
     );
 
-  const sources: string[] = [options.entry];
   const nodes: TraceNode[] = [];
   /** Give each node its authored line and column, and list the trace in document order. */
   const place = (body: CompiledNode): CompiledNode =>
@@ -312,7 +382,7 @@ export const lowerHtmlEntry = (
   let preheader: CompiledValue | undefined;
   let body: CompiledNode | undefined;
   let sms: CompiledTemplate["sms"];
-  let whatsapp: CompiledTemplate["whatsapp"];
+  let whatsapp: LoweredWhatsApp | undefined;
   if (metadata !== undefined) {
     if (metadata.title !== undefined) {
       const parts = metadata.title.children.flatMap((node) =>
@@ -335,7 +405,7 @@ export const lowerHtmlEntry = (
     }
     const src = lowerer.stamp(
       "document",
-      document.at({ start: 0, end: document.source.length }),
+      document.at(metadata.body ?? { start: 0, end: document.source.length }),
       scope,
     );
     const content = collapseWhitespace(lowerer.content(metadata.content, scope));
@@ -344,24 +414,84 @@ export const lowerHtmlEntry = (
         document.at({ start: 0, end: document.source.length }),
         "missing-body",
         "The email shows nothing.",
-        "Add the content under the metadata.",
+        metadata.body === undefined
+          ? "Add the content under the metadata."
+          : "Add the content to <body>.",
       );
     body = place({
       type: "component",
       name: "Email",
-      props: { ...(subject === undefined ? {} : { title: subject }) },
+      props: {
+        ...(subject === undefined ? {} : { title: subject }),
+        ...documentProps(metadata, document, findings, locale),
+      },
       children: content,
       src,
     });
-  } else if (channel === "sms") sms = lowerSms({ lowerer, findings, scope }, document);
-  else whatsapp = lowerWhatsApp({ lowerer, findings, scope }, document);
+  } else if (channel === "sms") sms = lowerSms({ lowerer, findings, scope, locale }, document);
+  else {
+    const reviewPath = `${projectDirectory(options.entry)}/${REVIEW_FILE}`;
+    const review = options.files[reviewPath];
+    whatsapp = lowerWhatsApp(
+      { lowerer, findings, scope, locale: locale?.locale === "" ? undefined : locale?.locale },
+      document,
+      inputs.lenient
+        ? undefined
+        : {
+            review: {
+              path: reviewPath,
+              text: review === undefined ? undefined : textOf(review),
+              view: reviewing,
+            },
+            has: (path) => Object.hasOwn(options.files, path),
+          },
+    );
+  }
 
-  const schema = inferSchema({
+  // The message is read, so what it takes of the preparation is known.
+  const preparation = whole?.projected();
+  if (preparation !== undefined) {
+    locale?.borrowed(preparation.strings);
+    for (const { where, code, message, fix } of preparation.findings)
+      findings.add(where, code, message, fix);
+  }
+  const prepared: TracePreparation | undefined =
+    preparation === undefined
+      ? undefined
+      : {
+          file: preparationFile,
+          reads: preparation.reads.map((read) => ({
+            input: read.input.join("."),
+            source: read.where,
+          })),
+        };
+  const contract = {
     channel,
-    reads: lowerer.reads,
-    examples: examples.inputs,
+    reads: [...lowerer.reads, ...(preparation?.reads ?? [])],
+    strings: whatsapp?.strings ?? [],
     findings,
-  });
+  };
+  const schema =
+    family === undefined
+      ? inferSchema({ ...contract, examples: examples.inputs })
+      : family.input === undefined
+        ? {}
+        : projectSchema(family, contract);
+  // The family's contract covers what another channel reads, and an example is an input for all.
+  const refused = new Set<string>();
+  if (family?.input !== undefined)
+    for (const [name, input] of examples.inputs)
+      for (const problem of constraintProblems(family.input.schema, input)) {
+        const path = examples.paths.get(name)!;
+        refused.add(name);
+        findings.add(
+          jsonSource({ file: path, source: textOf(options.files[path]!) }, problem.path),
+          "fixture-invalid",
+          `In example "${name}", ${describeProblem(problem, family.path)}.`,
+          `Change it, or change ${family.path}.`,
+          { fixtures: [name] },
+        );
+      }
   if (examples.paths.size === 0 && lowerer.reads.length > 0)
     findings.add(
       document.at({ start: 0, end: 0 }),
@@ -372,8 +502,8 @@ export const lowerHtmlEntry = (
     );
   if (!findings.blocking)
     for (const [name, input] of examples.inputs)
-      for (const problem of inputProblems(schema, input)) {
-        const site = problemSite(problem, lowerer.values);
+      for (const problem of refused.has(name) ? [] : inputProblems(schema, input, channel)) {
+        const site = problemSite(problem, lowerer.values, prepared);
         findings.add(
           site?.where ?? document.at({ start: 0, end: 0 }),
           "fixture-invalid",
@@ -386,6 +516,16 @@ export const lowerHtmlEntry = (
       }
 
   let email: CompiledTemplate["email"];
+  let adaptations: readonly Adaptation[] = [];
+  /** The authored range behind a node of the body, or the start of the entry. */
+  const sourceAt = (src: CompiledSource | undefined): TraceSource =>
+    nodes.find(
+      ({ kind, source }) =>
+        (kind === "element" || kind === "document") &&
+        source.line === src?.[0] &&
+        source.column === src[1] &&
+        source.file === sources[src[2] ?? 0],
+    )?.source ?? document.at({ start: 0, end: 0 });
   if (subject !== undefined && body !== undefined && inputs.transformed !== undefined) {
     const { stylesheets, tailwindSheet } = inputs.transformed;
     const checks: CheckFinding[] = [];
@@ -396,8 +536,22 @@ export const lowerHtmlEntry = (
       expanded: lowerEmailNodes([body], brandPlugin)[0]!,
       sheets: (metadata?.stylesheets ?? []).flatMap((path) => {
         const sheet = stylesheets.get(path);
-        return sheet === undefined ? [] : [sheet];
+        return sheet === undefined ? [] : [documentStylesheet(sheet)];
       }),
+      settle: true,
+      arrange: (resolved) => {
+        const planned = planEmailLayout({
+          ...resolved,
+          imageSize: inputs.imageSize ?? (() => undefined),
+          refuse: (src, code, message, fix, severity) =>
+            findings.add(sourceAt(src), code, message, fix, { severity }),
+        });
+        adaptations = planned.adaptations.map(({ src, ...adaptation }) => ({
+          ...adaptation,
+          source: sourceAt(src),
+        }));
+        return planned;
+      },
       tailwindSheet,
       sources,
       schema: undefined,
@@ -414,16 +568,38 @@ export const lowerHtmlEntry = (
   const template: CompiledTemplate | undefined =
     findings.blocking || (email === undefined && sms === undefined && whatsapp === undefined)
       ? undefined
-      : {
-          sml: COMPILED_TEMPLATE_VERSION,
+      : versioned({
           template: id,
+          ...languageOf(locale, metadata, whatsapp?.channel.language, preparation !== undefined),
           sources,
+          ...(preparation === undefined
+            ? {}
+            : {
+                prepare: {
+                  ...preparation.compiled,
+                  needs: needsOf([
+                    ...lowerer.reads.filter((read) => read.prepared === true),
+                    ...preparation.reads,
+                  ]),
+                },
+              }),
           ...(email === undefined ? {} : { email }),
           ...(sms === undefined ? {} : { sms }),
-          ...(whatsapp === undefined ? {} : { whatsapp }),
+          ...(whatsapp === undefined ? {} : { whatsapp: whatsapp.channel }),
           schema,
-        };
-  return { template, lowerer, nodes, examples };
+        });
+  return {
+    template,
+    lowerer,
+    nodes,
+    examples,
+    preparation: prepared,
+    registration: whatsapp?.registration,
+    adaptations,
+    reviewed: whatsapp?.files ?? [],
+    contract: family,
+    locale,
+  };
 };
 
 export const parseHtmlEntry = (
@@ -434,29 +610,63 @@ export const parseHtmlEntry = (
 ): ParsedEntry | undefined => {
   const raw = files[path];
   if (raw === undefined) return undefined;
-  const channel = readHtmlEntry(path)?.channel;
+  const entry = readHtmlEntry(path);
+  const channel = entry?.channel;
   const source = textOf(raw);
+  const locale =
+    entry === undefined
+      ? undefined
+      : readEntryLocale(entry, (file) => textOf(files[file]!), Object.keys(files), findings);
+  const localize = locale?.localize ?? ((document: HtmlDocument) => document);
   if (channel === "sms") {
     const lines = buildLineMap(source);
+    // An SMS is its file character for character, and a byte order mark is none of its characters.
+    const mark = markLength(raw);
     return {
       document: {
         file: path,
-        source,
+        source: source.slice(mark),
         children: [],
         findings: [],
         damage: [],
-        at: ({ start, end }) => ({ file: path, start, end, ...lineColumn(lines, start) }),
+        at: (range) => {
+          const start = range.start + mark;
+          return { file: path, start, end: range.end + mark, ...lineColumn(lines, start) };
+        },
       },
       components: new Map(),
       metadata: undefined,
+      locale,
     };
   }
-  const document = parseHtml(path, source);
-  findings.document(document);
-  if (channel === "whatsapp") return { document, components: new Map(), metadata: undefined };
-  const components = reachableComponents(document, files);
-  for (const component of components.values()) findings.document(component);
-  return { document, components, metadata: readMetadata(document, files, findings, lenient) };
+  const parsed = parseHtml(path, source);
+  findings.document(parsed, { whole: channel === "email" });
+  const document = localize(parsed);
+  if (channel === "whatsapp")
+    return { document, components: new Map(), metadata: undefined, locale };
+  const written = reachableComponents(document, files);
+  for (const component of written.values()) findings.document(component);
+  const components = new Map([...written].map(([tag, component]) => [tag, localize(component)]));
+  const report: ReportAt = (where, range, code, message, fix, severity) =>
+    findings.add(where.at(range), code, message, fix, { severity });
+  const shared = [...components.values()].flatMap((component) =>
+    componentStyles(component, report),
+  );
+  const metadata = readEmailDocument(
+    document,
+    lenient ? undefined : (name) => Object.hasOwn(files, name),
+    report,
+  );
+  return {
+    document,
+    components,
+    locale,
+    metadata: {
+      ...metadata,
+      blocks: [...shared, ...metadata.blocks],
+      stylesheets: [...shared.map((block) => block.path), ...metadata.stylesheets],
+    },
+  };
 };
 
 /** The structural findings of an entry or a component, without its stylesheets or assets. */
@@ -491,17 +701,19 @@ export const checkInput = (
   input: unknown,
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
-  for (const problem of inputProblems(template.schema, input)) {
-    const site = problemSite(problem, trace.values);
+  for (const problem of inputProblems(template.schema, input, trace.channel)) {
+    const site = problemSite(problem, trace.values, trace.preparation);
     findings.add(
       site?.where ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
       problem.kind === "missing" ? "missing-input" : "invalid-input",
-      `${describeProblem(problem)}.`,
+      `${describeProblem(problem)}.`.replace(/^the /, "The "),
       problem.kind === "missing"
         ? "Send it, or guard this content with data-if."
         : problem.kind === "blank"
           ? "Send the text to show."
-          : "Send the type the examples use.",
+          : problem.kind === "constraint"
+            ? "Send a value the schema allows."
+            : "Send the type the message reads.",
       { callers: site?.callers },
     );
   }

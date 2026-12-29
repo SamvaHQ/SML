@@ -1,0 +1,11 @@
+<wa-template language="en_US" category="utility">
+  <wa-header
+    type="image"
+    src="{{ delivery.photoUrl }}"
+    sample="../../assets/doorstep.png"
+  ></wa-header>
+  <wa-body>Hi {{ customer.firstName }}, order *{{ order.number }}* is at your door.</wa-body>
+  <wa-footer>Fieldwork</wa-footer>
+  <wa-reply payload="missing:{{ order.number }}">I cannot find it</wa-reply>
+  <wa-url href="https://example.com/orders/{{ order.number }}">See the order</wa-url>
+</wa-template>

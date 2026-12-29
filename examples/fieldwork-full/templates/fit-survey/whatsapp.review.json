@@ -1,0 +1,8 @@
+{
+  "customer": {
+    "firstName": "Alex"
+  },
+  "order": {
+    "number": "FW-1001"
+  }
+}

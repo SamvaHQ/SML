@@ -7,13 +7,14 @@ turns into the message for each fixture. Ask questions about the code on
 
 ## Packages
 
-| Package                                            | What it is                                                                      |
-| -------------------------------------------------- | ------------------------------------------------------------------------------- |
-| [`@samva/markup`](packages/markup)                 | Authoring components, the compiler, diagnostics and the renderer                |
-| [`@samva/vite`](packages/vite)                     | The local visual editor, dev server, build, render and export, as a Vite plugin |
-| [`@samva/editor`](packages/editor)                 | The embeddable editor the Vite plugin serves, for hosts that mount their own    |
-| [`examples/email-starter`](examples/email-starter) | A standalone template project pinned to the published packages                  |
-| [`examples/fieldwork`](examples/fieldwork)         | A project written in HTML: one message on email, WhatsApp and SMS               |
+| Package                                              | What it is                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`@samva/markup`](packages/markup)                   | Authoring components, the compiler, diagnostics and the renderer                          |
+| [`@samva/vite`](packages/vite)                       | The local visual editor, dev server, build, render and export, as a Vite plugin           |
+| [`@samva/editor`](packages/editor)                   | The embeddable editor the Vite plugin serves, for hosts that mount their own              |
+| [`examples/email-starter`](examples/email-starter)   | A standalone template project pinned to the published packages                            |
+| [`examples/fieldwork`](examples/fieldwork)           | A project written in HTML: one message on email, WhatsApp and SMS                         |
+| [`examples/fieldwork-full`](examples/fieldwork-full) | The same shop with grouped rows, three languages, whole documents and more WhatsApp forms |
 
 `packages/vite/editor` is the reference composition of `@samva/editor`; its build ships inside
 `@samva/vite`.

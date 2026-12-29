@@ -4,18 +4,19 @@ import { expect, test, type Page } from "@playwright/test";
 import { render, type CompiledTemplate } from "@samva/markup/render";
 import { compileProject, loadProject, type LoadedProject } from "@samva/vite/project";
 
+import { ASSET_ORIGIN, showEmail, sweepWidths } from "./email-layout";
+
 // Where a delivered Fieldwork email stops fitting. Chromium's layout stands in for a client's: this
 // proves the HTML can be laid out at each width, not how an inbox draws it.
 
 const FIELDWORK = resolve(import.meta.dirname, "../../../examples/fieldwork");
-const ORIGIN = "https://assets.example.com";
 const EMAIL = "templates/shipped/email.html";
 /** Both sides of every width the theme changes at, and the widths phones and desktops show. */
 const WIDTHS = [320, 374, 375, 376, 480, 481, 640, 1280];
 
 let project: LoadedProject;
 test.beforeAll(async () => {
-  project = await loadProject({ root: FIELDWORK, assetBase: ORIGIN });
+  project = await loadProject({ root: FIELDWORK, assetBase: ASSET_ORIGIN });
 });
 
 const shipped = (loaded: { readonly templates: LoadedProject["catalog"]["templates"] }) => {
@@ -24,53 +25,9 @@ const shipped = (loaded: { readonly templates: LoadedProject["catalog"]["templat
   return entry!;
 };
 
-const show = async (page: Page, html: string) => {
-  await page.route(`${ORIGIN}/**`, (route) => {
-    const name = new URL(route.request().url()).pathname.slice(1);
-    const asset = project.catalog.assets.find((item) => item.fileName === name);
-    const bytes = asset === undefined ? undefined : project.files[asset.path];
-    return asset === undefined || typeof bytes !== "object"
-      ? route.abort()
-      : route.fulfill({ contentType: asset.contentType, body: Buffer.from(bytes) });
-  });
-  await page.setContent(html, { waitUntil: "load" });
-};
-
-/** Text and images that leave the viewport, or that a container cuts off. */
-const escaping = (page: Page): Promise<readonly string[]> =>
-  page.evaluate(() => {
-    const found: string[] = [];
-    if (document.documentElement.scrollWidth > window.innerWidth)
-      found.push(`page scrolls to ${document.documentElement.scrollWidth}`);
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      const text = node.textContent?.trim() ?? "";
-      const parent = node.parentElement;
-      if (text === "" || parent === null || !parent.checkVisibility()) continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const box of range.getClientRects())
-        if (box.left < 0 || box.right > window.innerWidth + 0.5)
-          found.push(`${text} ends at ${Math.round(box.right)}`);
-      for (let around: Element | null = parent; around !== null; around = around.parentElement)
-        if (
-          getComputedStyle(around).overflowX !== "visible" &&
-          around.scrollWidth > around.clientWidth
-        )
-          found.push(`${text} is cut off by <${around.tagName.toLowerCase()}>`);
-    }
-    return found;
-  });
-
 const sweep = async (page: Page, html: string, widths: readonly number[]) => {
-  await show(page, html);
-  const failing: Record<number, readonly string[]> = {};
-  for (const width of widths) {
-    await page.setViewportSize({ width, height: 900 });
-    const found = await escaping(page);
-    if (found.length > 0) failing[width] = found;
-  }
-  return failing;
+  await showEmail(page, project, html);
+  return sweepWidths(page, widths);
 };
 
 const html = (compiled: CompiledTemplate, input: unknown) =>
@@ -104,7 +61,7 @@ test("the sweep catches spacing that ends one pixel before the widest phone need
   const broken = await compileProject({
     files: project.files,
     entries: [EMAIL],
-    assetBase: ORIGIN,
+    assetBase: ASSET_ORIGIN,
     theme: {
       path: "theme.css",
       css: `${project.files["theme.css"] as string}
@@ -124,7 +81,7 @@ test("the sweep catches spacing that ends one pixel before the widest phone need
 
 test("the logo and the button stay legible in both color schemes", async ({ page }) => {
   const entry = shipped(project.catalog);
-  await show(page, html(entry.compiled, entry.fixtures["standard"]));
+  await showEmail(page, project, html(entry.compiled, entry.fixtures["standard"]));
   for (const [scheme, shown, hidden] of [
     ["light", "mark-light", "mark-dark"],
     ["dark", "mark-dark", "mark-light"],

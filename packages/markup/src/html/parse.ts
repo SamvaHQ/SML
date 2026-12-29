@@ -10,7 +10,14 @@ import type { TraceSource } from "./trace";
 
 /** A run of literal characters, or a `{{ path }}` placeholder. */
 export type ValuePart =
-  | { readonly kind: "text"; readonly text: string; readonly start: number; readonly end: number }
+  | {
+      readonly kind: "text";
+      readonly text: string;
+      readonly start: number;
+      readonly end: number;
+      /** The string of the locale file the text comes from: `strings.reset.title`. */
+      readonly translation?: string | undefined;
+    }
   | { readonly kind: "path"; readonly path: string; readonly start: number; readonly end: number };
 
 export interface HtmlAttribute {
@@ -53,6 +60,8 @@ export interface HtmlFinding {
   readonly code: DiagnosticCode;
   readonly message: string;
   readonly fix: string;
+  /** `error` when absent. */
+  readonly severity?: "warning" | undefined;
   readonly start: number;
   readonly end: number;
 }
@@ -68,6 +77,8 @@ export interface HtmlDamage {
 export interface HtmlDocument {
   readonly file: string;
   readonly source: string;
+  /** The doctype before the content. Only a whole email document takes one. */
+  readonly doctype?: { readonly start: number; readonly end: number } | undefined;
   readonly children: readonly HtmlNode[];
   readonly findings: readonly HtmlFinding[];
   /** Empty when the tree holds everything the file does. An edit refuses any other file. */
@@ -176,6 +187,11 @@ export const readParts = (
   return parts;
 };
 
+/** Whether a node shows nothing: the whitespace that lays a file out. */
+export const blankNode = (node: HtmlNode): boolean =>
+  node.kind === "text" &&
+  node.parts.every((part) => part.kind === "text" && part.text.trim() === "");
+
 interface OpenElement {
   readonly tag: string;
   readonly attributes: readonly HtmlAttribute[];
@@ -184,6 +200,8 @@ interface OpenElement {
   readonly openEnd: number;
 }
 
+/** Outlook reads the inside of one as markup; every other client, and this compiler, as a comment. */
+const CONDITIONAL_COMMENT = /^<!--\[if\b[^\]]*\]>(?!<!-->)/i;
 /** A comment HTML ends where it was written to end. */
 const COMMENT = /^<!--(?!-?>)[\s\S]*-->$/;
 /** An attribute value that ran past the end of its tag and into the next one. */
@@ -224,6 +242,7 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
   let brokenAt: number | undefined;
   let duplicates: HtmlFinding[] = [];
   let unfinished = false;
+  let doctype: { readonly start: number; readonly end: number } | undefined;
   const root: HtmlNode[] = [];
   const open: OpenElement[] = [];
   const container = (): HtmlNode[] => open.at(-1)?.children ?? root;
@@ -233,7 +252,11 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
     if (run === undefined) return;
     const { start, end } = run;
     run = undefined;
-    const parts = readParts(source, start, end, htmlText, report);
+    // CSS holds neither references nor placeholders, and `}}` closes two of its blocks.
+    const parts: readonly ValuePart[] =
+      open.at(-1)?.tag === "style"
+        ? [{ kind: "text", text: newlines(source.slice(start, end)), start, end }]
+        : readParts(source, start, end, htmlText, report);
     if (parts.length > 0) container().push({ kind: "text", parts, start, end });
   };
   const close = (contentEnd: number, end: number): void => {
@@ -344,15 +367,29 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
             "HTML ends this comment earlier than it seems to.",
             "Write the whole comment as <!-- note -->.",
           );
+        else if (CONDITIONAL_COMMENT.test(raw))
+          report({
+            code: "conditional-comment",
+            message:
+              "Only Outlook reads this comment as markup, and the message does not carry it.",
+            fix: "Remove it. The compiler writes the markup Outlook needs around columns and buttons.",
+            severity: "warning",
+            ...range,
+          });
       },
       onDoctype: (token) => {
         flush();
         const range = rangeOf(token);
-        const message = "The compiler writes the doctype and the document around the message.";
-        const fix = "Remove the doctype.";
-        if (source.slice(range.start, range.end).endsWith(">"))
-          report({ code: "html-structure", message, fix, ...range });
-        else damaged(range, message, fix);
+        if (!source.slice(range.start, range.end).endsWith(">"))
+          damaged(range, "This doctype is never finished.", "Write <!doctype html>.");
+        else if (doctype !== undefined || open.length > 0 || !root.every(blankNode))
+          report({
+            code: "html-structure",
+            message: "A doctype comes once, before everything else in the document.",
+            fix: "Remove it, or move it to the first line.",
+            ...range,
+          });
+        else doctype = range;
       },
       onStartTag: (token) => {
         flush();
@@ -506,6 +543,7 @@ export const parseHtml = (file: string, source: string): HtmlDocument => {
   return {
     file,
     source,
+    ...(doctype === undefined ? {} : { doctype }),
     children: root,
     findings,
     damage,

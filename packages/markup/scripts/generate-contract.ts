@@ -17,6 +17,18 @@ import { CONTRAST_THRESHOLDS } from "../src/email/contrast";
 import { EMAIL_ELEMENTS, EMAIL_GLOBAL_ATTRIBUTES } from "../src/email/elements";
 import { PRIMITIVE_CLASSES, STACK_BREAKPOINT_PX } from "../src/email/primitive-css";
 import { FORMATTER_NAMES } from "../src/fmt";
+import { PREPARE_LIMITS } from "../src/prepare/ir";
+import {
+  GLOBALS,
+  LIST_METHODS,
+  MAP_METHODS,
+  MATH,
+  PREPARE_FORMS,
+  PREPARE_REFUSED,
+  REPLACED,
+  SET_METHODS,
+  TEXT_METHODS,
+} from "../src/prepare/language";
 import { PROFILE_FORMS, PROFILE_REJECTED } from "../src/sml/profile";
 import { TEMPLATE_ID_PATTERN } from "../src/template";
 import {
@@ -26,6 +38,11 @@ import {
   THEME_COLORS,
   THEME_TOKENS,
 } from "../src/theme-css";
+import { WHATSAPP_DEFERRALS } from "../src/whatsapp/deferrals";
+import { WHATSAPP_ELEMENTS } from "../src/whatsapp/html/grammar";
+import { REVIEW_FILE } from "../src/whatsapp/review";
+import { WHATSAPP_RULES_SNAPSHOT } from "../src/whatsapp/rules";
+import { WHATSAPP_SUPPORT } from "../src/whatsapp/support";
 
 // `generated/contract.json` and `generated/reference.md` are written from the modules that own
 // each fact: interface declarations for component props and formatters, the profile table, the
@@ -259,12 +276,37 @@ const contract = {
     },
     fonts: "WOFF2 files in the project through @font-face; a stack must end in a generic family.",
   },
+  prepare: {
+    file: "prepare.js",
+    forms: PREPARE_FORMS.map(([form, note]) => ({ form, note })),
+    methods: {
+      list: [...new Set(LIST_METHODS)],
+      Map: MAP_METHODS,
+      Set: SET_METHODS,
+      text: Object.keys(TEXT_METHODS),
+      Math: [...MATH],
+    },
+    refused: [
+      ...PREPARE_REFUSED,
+      ...Object.entries(REPLACED).map(([name, fix]) => [`.${name}()`, fix] as const),
+      ...Object.entries(GLOBALS),
+    ].map(([form, instead]) => ({ form, instead })),
+    limits: PREPARE_LIMITS,
+  },
   channels: {
     sms: { categories: SMS_CATEGORIES, attributes: SMS_ATTRIBUTES },
     whatsapp: {
       categories: WHATSAPP_CATEGORIES,
       attributes: WHATSAPP_ATTRIBUTES,
       headerTypes: WHATSAPP_HEADER_TYPES,
+      html: {
+        entry: "whatsapp.html",
+        reviewFile: REVIEW_FILE,
+        rules: WHATSAPP_RULES_SNAPSHOT,
+        elements: WHATSAPP_ELEMENTS,
+        support: WHATSAPP_SUPPORT,
+        deferrals: WHATSAPP_DEFERRALS,
+      },
     },
   },
   diagnostics,
@@ -284,6 +326,8 @@ const table = (headers: string[], rows: string[][]) =>
     ...rows.map((row) => `| ${row.map((cell) => cell.replaceAll("|", "\\|")).join(" | ")} |`),
   ].join("\n");
 
+/** Prose with the WhatsApp elements it names set as code. */
+const tagged = (text: string): string => text.replace(/<wa-[a-z-]+>/g, "`$&`");
 const code = (value: string) => (value.includes("`") ? `\`\` ${value} \`\`` : `\`${value}\``);
 
 const reference = `# Template authoring reference
@@ -430,6 +474,100 @@ ${Object.entries(EMAIL_ELEMENTS)
 Global attributes: ${Object.keys(EMAIL_GLOBAL_ATTRIBUTES)
   .map((name) => code(name))
   .join(", ")}.
+
+## prepare.js
+
+A message family of an HTML project can hold a \`prepare.js\` with one
+\`export function prepare(input, { strings })\`. The object it returns is \`view\` in every channel of
+that family. It is synchronous JavaScript that is never run: the compiler turns it into
+operations inside the compiled template, and reports what it cannot turn, where it is written. The
+second argument holds the strings of the message's language.
+
+${table(
+  ["Supported", "Notes"],
+  contract.prepare.forms.map((entry) => [code(entry.form), entry.note]),
+)}
+
+${Object.entries(contract.prepare.methods)
+  .map(([owner, names]) => `- ${owner}: ${names.map((name) => code(name)).join(", ")}`)
+  .join("\n")}
+
+\`sort\` and \`reverse\` work on a list the function made itself, such as \`[...items].sort(…)\`.
+\`.replace()\` and \`.replaceAll()\` take text for both arguments.
+
+${table(
+  ["Not supported", "Instead"],
+  contract.prepare.refused.map((entry) => [code(entry.form), entry.instead]),
+)}
+
+One send stops with \`prepare-limit\` after ${contract.prepare.limits.steps.toLocaleString("en-US")} operations, ${contract.prepare.limits.entries.toLocaleString("en-US")} entries in what it builds,
+${contract.prepare.limits.characters.toLocaleString("en-US")} characters of text, or ${contract.prepare.limits.depth} operations inside one another. Searching, trimming and comparing long text or
+lists, and formatting, count as operations in proportion to what they read.
+
+## WhatsApp entries
+
+\`whatsapp.html\` holds one \`<wa-template>\` or one \`<wa-authentication>\`. It is checked against what
+Meta documented on ${WHATSAPP_RULES_SNAPSHOT}. Whether a host or an account can send a form is theirs to say.
+
+- Meta registers the words once, so nothing in them branches. A placeholder reads one input field.
+- \`${REVIEW_FILE}\` beside the entry holds the examples Meta reviews, shaped like the input. It is
+  neither a preview example nor a send, and only an edit to it changes what is submitted. Use
+  invented data.
+- A code and a product id are text: send \`"048291"\`, not \`48291\`.
+- Keep the quick replies together, before or after every other button.
+
+### Elements
+
+${Object.entries(WHATSAPP_ELEMENTS)
+  .map(([tag, spec]) => {
+    const attributes = Object.entries(spec.attributes);
+    return `- ${code(`<${tag}>`)}: ${tagged(spec.summary)} Content: ${tagged(spec.content)}${attributes
+      .map(
+        ([name, attribute]) =>
+          `\n  - ${code(name)}${"required" in attribute ? " (required)" : ""}, ${attribute.kind}: ${tagged(attribute.summary)} ${code(attribute.example)}`,
+      )
+      .join("")}`;
+  })
+  .join("\n")}
+
+### Forms
+
+${table(
+  ["Form", "Category", "Meta's component", "Review payload", "Send", "Preview", "Host"],
+  WHATSAPP_SUPPORT.map((entry) => [
+    `${entry.feature}${entry.action === undefined ? "" : `: ${entry.action}`}`,
+    entry.categories.join(", "),
+    code(entry.component),
+    entry.review,
+    entry.send,
+    entry.preview,
+    entry.host,
+  ]),
+)}
+
+${WHATSAPP_SUPPORT.map(
+  (entry) =>
+    // A formatter would wrap the text of a body, where a line break is part of the message.
+    `${entry.feature}:\n\n<!-- prettier-ignore -->\n\`\`\`html\n${entry.example.trimEnd()}\n\`\`\`${
+      entry.open === undefined ? "" : `\n\nMeta leaves open: ${entry.open}`
+    }`,
+).join("\n\n")}
+
+### Not supported
+
+${table(
+  ["Feature", "Reason", "Meta's page"],
+  WHATSAPP_DEFERRALS.map((entry) => [entry.feature, tagged(entry.reason), entry.source]),
+)}
+
+### WhatsApp findings
+
+${table(
+  ["Code", "Meaning", "Fix"],
+  diagnostics
+    .filter((entry) => entry.code.startsWith("whatsapp-"))
+    .map((entry) => [code(entry.code), entry.summary, entry.fix]),
+)}
 
 ## Diagnostics
 

@@ -8,10 +8,37 @@ import type {
   SemanticIntrinsic,
   WebPresentation,
 } from "./ir/nodes";
+import type { CompiledPreparation } from "./prepare/ir";
 import type { SmsSegmentInfo } from "./sms-segments";
+import type { CompiledWhatsAppMessage, RenderedWhatsAppMessage } from "./whatsapp/message";
 
-/** The version this package writes. A publication pins the version it was built with. */
+/**
+ * The version of a template that needs nothing beyond the base format. A publication pins the
+ * version it was built with.
+ */
 export const COMPILED_TEMPLATE_VERSION = 2;
+
+/**
+ * The version of a template that uses a capability a version 2 reader would ignore and render
+ * wrongly. Its `requires` names them, and a reader refuses one it does not know, so a capability
+ * can be added without a reader ever guessing at it.
+ */
+export const EXTENDED_TEMPLATE_VERSION = 3;
+
+/** What a version 3 template can require. */
+export const TEMPLATE_CAPABILITIES = [
+  /** `prepare` computes the values the message shows. */
+  "preparation",
+  /** An element carries an `emailLayout`, which email draws as a table. */
+  "email-layout",
+  /** The text alternative leaves out what the email's styles hide. */
+  "hidden-text",
+  /** Dates are written in the template's `timeZone`. */
+  "time-zone",
+  /** `whatsapp.message` holds a form version 2 has no place for. */
+  "whatsapp-message",
+] as const;
+export type TemplateCapability = (typeof TEMPLATE_CAPABILITIES)[number];
 
 /**
  * Where a node came from: `[line, column]` in the entry file, or `[line, column, file]` with an
@@ -93,6 +120,8 @@ export interface CompiledElement {
    * then not append.
    */
   readonly reserved?: true;
+  /** The email's styles hide the element, so its text alternative leaves it out. */
+  readonly silent?: true;
   readonly src?: CompiledSource;
 }
 
@@ -119,6 +148,8 @@ export interface CompiledEach {
   readonly index?: string;
   readonly where?: CompiledPredicate;
   readonly chunk?: number;
+  /** The groups are rows of a drawn layout: an item keeps its own place in the list. */
+  readonly slices?: true;
   readonly children: readonly CompiledNode[];
   readonly src?: CompiledSource;
 }
@@ -201,12 +232,24 @@ export interface CompiledWhatsApp {
   readonly body: readonly CompiledNode[];
   readonly footer?: readonly CompiledNode[];
   readonly buttons?: readonly CompiledWhatsAppButtonNode[];
+  /**
+   * A form the fields above cannot hold: named parameters, a location, an authentication preset, an
+   * offer, cards, products, a link whose last value is percent-encoded. It is then the whole message,
+   * and `body` is empty.
+   */
+  readonly message?: CompiledWhatsAppMessage;
 }
 
 export interface CompiledTemplate {
-  readonly sml: typeof COMPILED_TEMPLATE_VERSION;
+  readonly sml: typeof COMPILED_TEMPLATE_VERSION | typeof EXTENDED_TEMPLATE_VERSION;
+  /** Present, and not empty, in version 3 alone. */
+  readonly requires?: readonly TemplateCapability[];
   readonly template: string;
   readonly locale?: string;
+  /** The IANA time zone dates are written in when a send names none. */
+  readonly timeZone?: string;
+  /** Computes `$view` from the input before anything is shown. */
+  readonly prepare?: CompiledPreparation;
   /** Project paths that `CompiledSource` file indexes name; index 0 is the entry. */
   readonly sources?: readonly string[];
   readonly email?: CompiledEmail;
@@ -285,6 +328,8 @@ export interface RenderedWhatsApp {
   readonly body: string;
   readonly footer?: string;
   readonly buttons: readonly RenderedWhatsAppButton[];
+  /** Everything a `message` form shows, for a preview or a send that knows it. */
+  readonly message?: RenderedWhatsAppMessage;
 }
 
 /** What `render` returns for each target. */

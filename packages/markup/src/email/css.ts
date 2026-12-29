@@ -24,6 +24,8 @@ export type Specificity = readonly [number, number, number];
 export interface CssRule {
   /** Exactly one selector; a selector list is split into one rule each. */
   readonly selector: string;
+  /** The selector a web page needs instead, when its document differs from the email's. */
+  readonly webSelector?: string | undefined;
   /** Decoded class identifiers mentioned by this selector, including nested pseudo selectors. */
   readonly classes: readonly string[];
   readonly specificity: Specificity;
@@ -118,6 +120,20 @@ const COMBINATORS: Readonly<Record<string, Combinator>> = {
   "~": "sibling",
 };
 
+/** An attribute selector as plain data. */
+export const attributeTest = (
+  node: Extract<CssNode, { type: "AttributeSelector" }>,
+): AttributeTest => ({
+  name: node.name.name,
+  operator: node.matcher ?? undefined,
+  value:
+    node.value === null || node.value === undefined
+      ? undefined
+      : node.value.type === "String"
+        ? node.value.value
+        : node.value.name,
+});
+
 /** Compile a selector into the plain-data matcher the render lane uses. */
 export const compileSelector = (selector: string): CompiledSelector | undefined => {
   let ast: CssNode;
@@ -157,16 +173,7 @@ export const compileSelector = (selector: string): CompiledSelector | undefined 
         classes.push(ident.decode(node.name));
         break;
       case "AttributeSelector":
-        attributes.push({
-          name: node.name.name,
-          operator: node.matcher ?? undefined,
-          value:
-            node.value === null || node.value === undefined
-              ? undefined
-              : node.value.type === "String"
-                ? node.value.value
-                : node.value.name,
-        });
+        attributes.push(attributeTest(node));
         break;
       case "Combinator":
         flush(COMBINATORS[node.name.trim() === "" ? " " : node.name] ?? "descendant");

@@ -1,9 +1,14 @@
 import type { AssetEntry, BrandPlugin } from "@samva/markup/brand";
 import { checkCompatibility } from "@samva/markup/compatibility";
-import { compileTemplate, type TemplateTrace } from "@samva/markup/compiler";
+import { compileTemplate, type Adaptation, type TemplateTrace } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import { compileIssue, type IssueFrontmatter } from "@samva/markup/markdown";
-import type { CompiledTemplate, RenderedEmail, RenderedWhatsApp } from "@samva/markup/render";
+import type {
+  CompiledTemplate,
+  RenderedEmail,
+  RenderedWhatsApp,
+  WhatsAppRegistration,
+} from "@samva/markup/render";
 import { render } from "@samva/markup/render";
 
 import type { ResolvedBrand } from "./brand";
@@ -47,8 +52,14 @@ export interface CompiledEntry {
   readonly channels: readonly TemplateChannel[];
   /** The message an HTML entry is one channel of: `shipped` for `templates/shipped/email.html`. */
   readonly family?: string | undefined;
+  /** The language an HTML entry's file names: `hi` for `email.hi.html`. */
+  readonly locale?: string | undefined;
   /** Where each part of an HTML entry came from, and the revision of the files it was read from. */
   readonly trace?: TemplateTrace | undefined;
+  /** What email draws another way, or without, in an HTML entry. */
+  readonly adaptations?: readonly Adaptation[] | undefined;
+  /** What Meta reviews before an HTML WhatsApp entry can be sent. */
+  readonly registration?: WhatsAppRegistration | undefined;
   readonly brandPlugin?: BrandPlugin | undefined;
 }
 
@@ -62,6 +73,7 @@ export interface FailedEntry {
   /** Known for an HTML entry, whose path names it whether or not it compiles. */
   readonly id?: string | undefined;
   readonly family?: string | undefined;
+  readonly locale?: string | undefined;
   readonly entryPath: string;
   readonly diagnostics: readonly EmailDiagnostic[];
 }
@@ -131,7 +143,14 @@ const byFixture = (
 
 const compileEntry = async (input: CompileProjectInput, entryPath: string): Promise<Compiled> => {
   const identity = input.identities?.get(entryPath);
-  const named = identity === undefined ? {} : { id: identity.id, family: identity.family };
+  const placed =
+    identity === undefined
+      ? {}
+      : {
+          family: identity.family,
+          ...(identity.locale === undefined ? {} : { locale: identity.locale }),
+        };
+  const named = identity === undefined ? {} : { id: identity.id, ...placed };
   const attempt = await compileTemplate({
     files: input.files,
     entry: entryPath,
@@ -167,7 +186,9 @@ const compileEntry = async (input: CompileProjectInput, entryPath: string): Prom
       ...(compiled.trace === undefined
         ? { diagnostics: compiled.diagnostics }
         : { ...byFixture(compiled.diagnostics, compiled.fixtures), trace: compiled.trace }),
-      ...(identity === undefined ? {} : { family: identity.family }),
+      ...(compiled.adaptations === undefined ? {} : { adaptations: compiled.adaptations }),
+      ...(compiled.registration === undefined ? {} : { registration: compiled.registration }),
+      ...placed,
       channels: channelsOf(template),
       brandPlugin: input.brandPlugin,
     },

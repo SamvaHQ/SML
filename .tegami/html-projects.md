@@ -10,7 +10,8 @@ A project with `{ "profile": "html" }` in `sml.json` holds one directory per mes
 `email.html`, `whatsapp.html` and `sms.txt` for its channels and `examples/*.json` for its inputs.
 The files use `{{ path }}` placeholders, `data-bind-*`, `data-if` and `data-each`, and components
 from `components/*.html`. Nothing in them runs, and they compile to the same compiled template as a
-TSX entry. Projects without `sml.json` are read as before.
+TSX entry. Projects without `sml.json` are read as before. Files saved with a byte order mark
+compile the same, and edits land in the right place.
 
 `@samva/vite` installs an `sml` command with `dev`, `check`, `inspect` and `build`. `check --json`
 reports findings with their file, range and fix, and `inspect` shows where each part of a message is

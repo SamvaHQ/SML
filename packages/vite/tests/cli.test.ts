@@ -1,7 +1,8 @@
-import { cp, mkdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import type { ContractChange as Change } from "@samva/markup/compiler";
 
 import { runCli, USAGE } from "../src/cli";
 import { cleanupProjects, emailTemplate, htmlProject, tempProject } from "./support/project";
@@ -29,6 +30,12 @@ const codes = (findings: readonly { readonly code: string }[]) => findings.map((
 
 const ids = (templates: readonly { readonly id: string }[]) => templates.map((item) => item.id);
 
+interface Named {
+  readonly id: string;
+  readonly locale?: string;
+}
+
+const EMAIL = "templates/parcel/email.html";
 const BROKEN = { "templates/notice/email.html": "<title>Notice</title>\n<shel></shel>\n" };
 
 const fieldwork = async () => {
@@ -326,6 +333,128 @@ describe("sml inspect", () => {
     expect(unknown.err).toContain("parcel-email");
     const tsx = await tempProject({ "templates/old.tsx": emailTemplate("old") });
     expect((await run(tsx, "inspect", "old")).err).toContain("written in TSX");
+  });
+});
+
+describe("a message in two languages", () => {
+  const LOCALES = {
+    "locales/en.json": JSON.stringify({ default: true, strings: { moved: "Your parcel moved." } }),
+    "locales/hi.json": JSON.stringify({ strings: { moved: "आपका पार्सल चल पड़ा।" } }),
+    "templates/news/email.en.html": "<title>{{ strings.moved }}</title><p>{{ code }}</p>\n",
+    "templates/news/email.hi.html": "<title>{{ strings.moved }}</title><p>{{ code }}</p>\n",
+    "templates/news/examples/standard.json": JSON.stringify({ code: "P-1" }),
+  };
+
+  it("is named by its message, its channel or its language", async () => {
+    const root = await tempProject(htmlProject(LOCALES));
+    const both = await answered(root, "check", "news/email");
+    expect(both.templates.map(({ id, locale }: Named) => [id, locale])).toEqual([
+      ["news-email-en", "en"],
+      ["news-email-hi", "hi"],
+    ]);
+    const one = await answered(root, "check", "news/email.hi", "--examples");
+    expect(ids(one.templates)).toEqual(["news-email-hi"]);
+    expect(one.templates[0].examples[0].email.subject).toBe("आपका पार्सल चल पड़ा।");
+    const typo = await answered(root, "check", "news/email.ta");
+    expect(typo.findings[0].fix).toContain("Did you mean news/email.");
+  });
+
+  it("shows where a translated string is used and what it says", async () => {
+    const root = await tempProject(htmlProject(LOCALES));
+    const result = await answered(root, "inspect", "news/email.hi", "--target", "strings.moved");
+    expect(result.templates[0]).toMatchObject({ locale: "hi" });
+    expect(result.templates[0].values[0]).toMatchObject({
+      field: "subject",
+      translation: "strings.moved",
+      text: "आपका पार्सल चल पड़ा।",
+      source: { written: "{{ strings.moved }}" },
+    });
+    expect(result.templates[0].files).toContain("locales/hi.json");
+  });
+});
+
+describe("sml inspect of a prepared message", () => {
+  it("shows which input a prepared value came from", async () => {
+    const root = await tempProject(
+      htmlProject({
+        "templates/count/prepare.js":
+          "export function prepare(input) {\n  return { total: input.lines.length };\n}\n",
+        "templates/count/email.html": "<title>Count</title><p>{{ view.total }} lines</p>\n",
+        "templates/count/examples/standard.json": JSON.stringify({ lines: ["a", "b"] }),
+      }),
+    );
+    const checked = await answered(root, "check", "count", "--examples");
+    expect(checked).toMatchObject({ code: 0, ok: true });
+    expect(checked.templates[0].examples[0].email.text).toContain("2 lines");
+    const { templates } = await answered(root, "inspect", "count", "--target", "lines");
+    expect(templates[0].preparation).toMatchObject({ file: "templates/count/prepare.js" });
+    expect(templates[0].values[0]).toMatchObject({
+      view: "view.total",
+      computed: { from: ["lines"], source: { written: "input.lines.length" } },
+    });
+  });
+});
+
+describe("sml types", () => {
+  it("prints an interface for each template asked for", async () => {
+    const root = await tempProject(htmlProject());
+    const result = await run(root, "types", "parcel/email");
+    expect(result).toMatchObject({ code: 0, err: "" });
+    expect(result.out).toContain("What templates/parcel/email.html reads.");
+    expect(result.out).toMatch(/export (?:interface|type) ParcelEmail/);
+    expect(result.out).not.toContain("ParcelSms");
+  });
+
+  it("prints nothing when a template it needs does not compile", async () => {
+    const root = await tempProject(htmlProject(BROKEN));
+    const result = await run(root, "types");
+    expect(result).toMatchObject({ code: 1, out: "" });
+    expect(result.err).toContain("templates/notice/email.html");
+    expect(await run(root, "types", "nobody")).toMatchObject({ code: 2, out: "" });
+  });
+});
+
+describe("sml contract", () => {
+  const saved = async (root: string): Promise<void> => {
+    const { out } = await run(root, "contract", "--json");
+    await writeFile(join(root, "contracts.json"), out);
+  };
+
+  it("answers with no change for the project it was saved from", async () => {
+    const root = await tempProject(htmlProject());
+    await saved(root);
+    const result = await answered(root, "contract", "--against", "contracts.json");
+    expect(result).toMatchObject({ code: 0, ok: true, changes: [] });
+    expect((await run(root, "contract")).out).toContain("parcel-whatsapp\n  validation ");
+  });
+
+  it("names a new required input, on the channel that needs it and no other", async () => {
+    const root = await tempProject(htmlProject());
+    await saved(root);
+    const email = join(root, EMAIL);
+    await writeFile(email, `${await readFile(email, "utf8")}<p>{{ parcel.depot }}</p>\n`);
+    const example = join(root, "templates/parcel/examples/usual.json");
+    const input = JSON.parse(await readFile(example, "utf8"));
+    await writeFile(
+      example,
+      JSON.stringify({ ...input, parcel: { ...input.parcel, depot: "North" } }),
+    );
+    const result = await answered(root, "contract", "--against", "contracts.json");
+    expect(result).toMatchObject({ code: 1, ok: false });
+    expect(
+      result.changes.map(({ entry, review, breaking }: Change) => [entry, review, breaking]),
+    ).toEqual([["parcel-email", "validation", true]]);
+    const text = await run(root, "contract", "parcel", "--against", "contracts.json");
+    expect(text.out).toContain("What a send must hold\n  breaking parcel-email");
+  });
+
+  it("refuses a file that holds no contracts", async () => {
+    const root = await tempProject(htmlProject({ "torn.json": "{", "other.json": "{}" }));
+    for (const file of ["torn.json", "other.json", "absent.json"]) {
+      const result = await answered(root, "contract", "--against", file);
+      expect(result).toMatchObject({ code: 2, ok: false });
+      expect(codes(result.findings)).toEqual(["invalid-arguments"]);
+    }
   });
 });
 

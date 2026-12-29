@@ -1,0 +1,8 @@
+<section class="shipment" data-each="group in props.groups" data-key="group.id">
+  <h2>Parcel {{ group.id }}</h2>
+  <div class="item" data-each="item in group.visible" data-key="item.id">
+    <span>{{ item.name }}</span>
+    <span class="item-price">{{ item.price }}</span>
+  </div>
+  <p class="more" data-if="group.more">{{ group.more }} more</p>
+</section>

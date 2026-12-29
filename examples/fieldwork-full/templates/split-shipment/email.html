@@ -1,0 +1,12 @@
+<title>Track your order {{ order.number }}</title>
+<meta name="preheader" content="Follow it from here at any time" />
+
+<brand-email>
+  <h1>Track your order</h1>
+  <p data-if="customer.firstName">Thanks, {{ customer.firstName }}.</p>
+  <p>You can follow order {{ order.number }} at any time.</p>
+
+  <shipment-list data-bind-groups="view.shipments"></shipment-list>
+
+  <primary-button data-bind-href="order.trackingUrl">Track order</primary-button>
+</brand-email>

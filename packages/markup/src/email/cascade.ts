@@ -2,6 +2,13 @@ import { generate, lexer, parse } from "css-tree";
 
 import { isObject } from "../internal/guards";
 import type { JsxSourceLocation } from "../source-locations";
+import {
+  classSuffix,
+  conditionalClass,
+  joinBlocks,
+  type ConditionalBlock,
+  type ConditionalRules,
+} from "./conditional";
 import type { CssDeclaration, CssRule, Specificity, Stylesheet } from "./css";
 import { downlevelMediaQuery, finalizeValue, renderHeadCss } from "./css-values";
 import { DARK_SCHEME_MEDIA, withinDarkScheme } from "./dark-scheme";
@@ -9,7 +16,9 @@ import type { EmailDiagnostic } from "./diagnostics";
 import { fontFallbackDiagnostic, fontShorthandFamilies, lacksGenericFallback } from "./font-stacks";
 import { declarationValue, escapeAttribute, kebab } from "./html";
 import { EmailNode } from "./jsx-runtime";
+import { PRIMITIVE_CLASSES } from "./primitive-css";
 import { classListOf, matchesSelector, type Ancestry, type EmailElementNode } from "./selectors";
+import { compileStructural, positionsOf, type Position } from "./structure";
 
 // Declarations are resolved against the semantic tree, not against serialized
 // HTML. The tree is what carries `origins`, so a finding about a declaration can
@@ -223,6 +232,13 @@ export interface AppliedStyles {
    * theme's dark-mode block redefines carries the class.
    */
   readonly darkRules: ReadonlyMap<string, string>;
+  /** The conditional styles settled per element; empty unless asked for with `settle`. */
+  readonly conditional: ConditionalRules;
+  /**
+   * The rules left to the client that ask where an element sits among others, by that element,
+   * which can be one around the element they style. They stop applying where the markup around the element changes.
+   */
+  readonly positional: ReadonlyMap<EmailElementNode, readonly string[]>;
   /** Project `@font-face` rules, for a `<head>` style classic Outlook cannot see. */
   readonly fontFaceCss: string;
   readonly diagnostics: readonly EmailDiagnostic[];
@@ -239,16 +255,6 @@ export const DARK_CLASS_PREFIX = "sml-dark-";
  * of the retained selector.
  */
 const LOCK_CLASS_PREFIX = "sml-lock-";
-
-/** FNV-1a, 32-bit, so equal declaration sets share one class and builds are stable. */
-const classSuffix = (body: string): string => {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < body.length; index++) {
-    hash ^= body.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(36);
-};
 
 /** A class named for its declarations, so equal sets share one rule and builds are stable. */
 const darkClassName = (body: string): string => `${DARK_CLASS_PREFIX}${classSuffix(body)}`;
@@ -300,6 +306,30 @@ const overlaps = (left: string, right: string): boolean => {
     longhand.startsWith(`${shorthand}-`) || (shorthand === "font" && longhand === "line-height");
   return sets(left, right) || sets(right, left);
 };
+
+/** Whether a declaration of `whole` sets everything one of `part` does. */
+const covers = (whole: string, part: string): boolean => {
+  if (whole === part || whole === "all") return true;
+  const wide = borderLonghands(whole);
+  const narrow = borderLonghands(part);
+  if (wide !== undefined || narrow !== undefined)
+    return (
+      wide !== undefined &&
+      narrow !== undefined &&
+      narrow.every((longhand) => wide.includes(longhand))
+    );
+  return part.startsWith(`${whole}-`) || (whole === "font" && part === "line-height");
+};
+
+const { email: _content, ...ADDED_CLASSES } = PRIMITIVE_CLASSES;
+const COMPILER_CLASSES: ReadonlySet<string> = new Set(Object.values(ADDED_CLASSES));
+
+const SIZES = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|flex-basis)$/;
+const NO_SIZE = /^(?:auto|none|0(?:px|%)?|initial|unset|(?:min|max|fit)-content)$/;
+const EDGES = /^(?:padding|border)(?:-|$)/;
+const NO_EDGE = /^(?:none|0(?:px)?(?:\s.*)?|initial|unset)$/;
+/** Elements whose width is a table's to give, or that hold no padding. */
+const OWN_BOX: ReadonlySet<string> = new Set(["table", "td", "th", "tr", "img", "hr"]);
 
 /** Add a class to an element's props, whichever of `class` and `className` it uses. */
 const withClass = (
@@ -523,7 +553,14 @@ export const renderDarkRules = (rules: ReadonlyMap<string, string>): string =>
 export const applyStylesheet = (
   root: EmailNode,
   sheet: Stylesheet,
-  options: { readonly knownClasses?: ReadonlySet<string> } = {},
+  options: {
+    readonly knownClasses?: ReadonlySet<string>;
+    /**
+     * Settle conditional rules and rules about position per element, and size boxes as the web
+     * page does. Without it those rules reach the client as they are written.
+     */
+    readonly settle?: boolean | undefined;
+  } = {},
 ): AppliedStyles => {
   const diagnostics: EmailDiagnostic[] = [...sheet.diagnostics];
   const hasDarkTheme = Object.keys(sheet.darkVariables).length > 0;
@@ -538,11 +575,45 @@ export const applyStylesheet = (
   };
   const inlinable: CssRule[] = [];
   const retained: CssRule[] = [];
+  const settled: CssRule[] = [];
   const styledClasses = new Set<string>();
-  for (const rule of sheet.rules) {
-    (rule.inlinable ? inlinable : retained).push(rule);
-    for (const name of rule.classes) styledClasses.add(name);
+  const reached = new Map<CssRule, ReadonlySet<EmailElementNode>>();
+  const positional = new Map<EmailElementNode, string[]>();
+  const conditional = new Map<string, readonly ConditionalBlock[]>();
+  const positions = options.settle === true ? [...positionsOf(root).values()] : [];
+  for (const written of sheet.rules) {
+    for (const name of written.classes) styledClasses.add(name);
+    const structural =
+      options.settle === true &&
+      // The compiler's own classes also go on markup it writes after this.
+      !written.classes.some((name) => COMPILER_CLASSES.has(name)) &&
+      written.conditions.every((condition) => /^@(?:media|supports)\b/i.test(condition))
+        ? compileStructural(written.selector)
+        : undefined;
+    if (structural === undefined) {
+      (written.inlinable ? inlinable : retained).push(written);
+      continue;
+    }
+    const rule = { ...written, specificity: structural.specificity };
+    const near: Position[] = [];
+    let open = false;
+    const matched = new Set<EmailElementNode>();
+    for (const position of positions) {
+      const match = structural.matches(position);
+      if (match === true) matched.add(position.element);
+      open ||= match === undefined;
+      if (match !== false) near.push(position);
+    }
+    reached.set(rule, matched);
+    if (rule.conditions.length === 0 && matched.size > 0) inlinable.push(rule);
+    if (open) {
+      retained.push(rule);
+      for (const { element } of new Set(near.flatMap(structural.placed)))
+        positional.set(element, [...(positional.get(element) ?? []), rule.selector]);
+    } else if (rule.conditions.length > 0 && matched.size > 0) settled.push(rule);
   }
+  const reaches = (rule: CssRule, ancestry: Ancestry): boolean =>
+    reached.get(rule)?.has(ancestry.element) ?? matchesSelector(rule.matcher, ancestry);
   const locks = new Map<string, readonly LockedDeclaration[]>();
   const lockClassFor = (declarations: readonly LockedDeclaration[]): string | undefined => {
     if (
@@ -560,7 +631,7 @@ export const applyStylesheet = (
   };
   // Only matching elements and their descendants inherit a conditional writing
   // context. An opaque selector cannot safely exclude any element.
-  const conditionalWritingRules = retained.filter((rule) =>
+  const conditionalWritingRules = [...retained, ...settled].filter((rule) =>
     rule.declarations.some(
       (declaration) =>
         declaration.property === "direction" ||
@@ -623,6 +694,102 @@ export const applyStylesheet = (
     return visit(children);
   };
 
+  /** What an element's conditional rules change about it, against the winners it has without them. */
+  const conditionalOf = (
+    ancestry: Ancestry,
+    winners: ReadonlyMap<string, { readonly value: string; readonly key: readonly number[] }>,
+    scope: {
+      readonly light: Readonly<Record<string, string>>;
+      readonly dark: Readonly<Record<string, string>>;
+      readonly lower: (property: string, value: string) => readonly (readonly [string, string])[];
+    },
+  ): {
+    readonly className?: string;
+    readonly declarations: readonly (readonly [string, string])[];
+    readonly overridesImportant: boolean;
+  } => {
+    // Logical padding is written as the sides it means, so it is compared as those too.
+    const sides = (property: string, value: string): readonly (readonly [string, string])[] =>
+      property.startsWith("padding-")
+        ? scope.lower(property, finalizeValue(value, scope.light))
+        : [[property, value]];
+    const always = [...winners]
+      .flatMap(([authored, winner]) =>
+        sides(authored, winner.value).map(([property, value]) => ({
+          property,
+          value,
+          key: winner.key,
+        })),
+      )
+      .toSorted((left, right) => compareRank(left.key, right.key));
+    const candidates = settled
+      .filter((rule) => reaches(rule, ancestry))
+      .flatMap((rule) =>
+        rule.declarations.flatMap((declaration, position) => {
+          const key = rank(
+            declaration.important,
+            false,
+            rule.layer,
+            rule.specificity,
+            rule.order,
+            position,
+          );
+          return declaration.property.startsWith("--")
+            ? []
+            : sides(declaration.property, declaration.value).map(([property, value]) => ({
+                property,
+                value,
+                key,
+                conditions: rule.conditions.map(downlevelMediaQuery),
+              }));
+        }),
+      )
+      .filter(
+        ({ property, key }) =>
+          !always.some(
+            (winner) => covers(winner.property, property) && compareRank(winner.key, key) > 0,
+          ),
+      )
+      .toSorted((left, right) => compareRank(left.key, right.key));
+    if (candidates.length === 0) return { declarations: [], overridesImportant: false };
+    const darkQuery = DARK_SCHEME_MEDIA.replace(": ", ":");
+    const overridesImportant = candidates.some(({ property, key }) =>
+      always.some(
+        (winner) =>
+          winner.key[0] === 1 &&
+          overlaps(winner.property, property) &&
+          compareRank(winner.key, key) < 0,
+      ),
+    );
+    const blocks = candidates.flatMap(({ property, value, key, conditions }) => {
+      // A shorthand resets the stronger longhands beside it, so they are said again after it.
+      const written = [
+        { property, value },
+        ...always.filter(
+          (winner) => overlaps(winner.property, property) && compareRank(winner.key, key) > 0,
+        ),
+      ];
+      const under = (variables: Readonly<Record<string, string>>) =>
+        written.map((item) => [item.property, finalizeValue(item.value, variables)] as const);
+      const dark = under(scope.dark);
+      if (withinDarkScheme(conditions)) return [{ conditions, declarations: dark }];
+      const light = under(scope.light);
+      return JSON.stringify(light) === JSON.stringify(dark)
+        ? [{ conditions, declarations: light }]
+        : [
+            { conditions, declarations: light },
+            { conditions: [...conditions, darkQuery], declarations: dark },
+          ];
+    });
+    const joined = joinBlocks(blocks);
+    const className = conditionalClass(joined);
+    conditional.set(className, joined);
+    const declarations = joined.flatMap((block) => block.declarations);
+    for (const [property, value] of declarations)
+      checkFallback(property, value, ancestry.element.origins.slice(0, 1));
+    return { className, declarations, overridesImportant };
+  };
+
   /**
    * `inherited` is the custom-property scope this element sees from its
    * ancestors, rooted in the sheet's unconditional properties. Custom properties
@@ -660,7 +827,7 @@ export const applyStylesheet = (
         winners.set(declaration.property, { value: declaration.value, key });
     };
     for (const rule of inlinable) {
-      if (!matchesSelector(rule.matcher, ancestry)) continue;
+      if (!reaches(rule, ancestry)) continue;
       for (const [position, declaration] of rule.declarations.entries())
         claim(
           declaration,
@@ -772,6 +939,29 @@ export const applyStylesheet = (
         physical.set(name, important ? `${lowered}!important` : lowered);
       }
     }
+    const waiting = conditionalOf(ancestry, winners, {
+      light: variables,
+      dark: darkScope,
+      lower: (property, value) =>
+        conditionalWriting ? [[property, value]] : physicalPadding(property, value, writing),
+    });
+    // An important inline style cannot be overridden, so one that a condition overrides is written
+    // without its importance, and with it every important one it could then lose to.
+    if (waiting.overridesImportant)
+      for (const [property, value] of physical)
+        physical.set(property, value.replace(/!important$/, ""));
+    if (
+      options.settle === true &&
+      !physical.has("box-sizing") &&
+      !OWN_BOX.has(element.tag) &&
+      [...physical, ...waiting.declarations].some(
+        ([property, value]) => SIZES.test(property) && !NO_SIZE.test(value),
+      ) &&
+      [...physical, ...waiting.declarations].some(
+        ([property, value]) => EDGES.test(property) && !NO_EDGE.test(value),
+      )
+    )
+      physical.set("box-sizing", "border-box");
     const bgcolor = element.props.bgcolor;
     const lightProps =
       typeof bgcolor === "string" && bgcolor.includes("var(")
@@ -817,11 +1007,12 @@ export const applyStylesheet = (
         : darkClassFor(withDecorationFallback(dark, { replaceOnly: true }));
     const lockClass = lockClassFor(locked);
     const themed = darkClass === undefined ? lightProps : withClass(lightProps, darkClass);
-    const props = lockClass === undefined ? themed : withClass(themed, lockClass);
+    const guarded = lockClass === undefined ? themed : withClass(themed, lockClass);
+    const props = waiting.className === undefined ? guarded : withClass(guarded, waiting.className);
     return EmailNode.Element({
       ...element,
       props:
-        emitted.length === 0
+        physical.size === 0
           ? props
           : { ...props, style: Object.fromEntries(withDecorationFallback([...physical])) },
       children: visitChildren(element.children, ancestry, variables, darkScope, writing),
@@ -870,6 +1061,8 @@ export const applyStylesheet = (
     tree,
     headCss: `${renderHeadCss(retained, sheet.headAtRules, sheet.variables, sheet.darkVariables)}${renderLockGuards(locks, retained, sheet.variables, sheet.darkVariables)}`,
     darkRules,
+    conditional,
+    positional,
     fontFaceCss: sheet.fontFaces.map((face) => face.css).join(""),
     diagnostics,
   };

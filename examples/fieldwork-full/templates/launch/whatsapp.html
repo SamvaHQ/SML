@@ -1,0 +1,23 @@
+<wa-template language="en_US" category="marketing">
+  <wa-body>Two packs, one trail. Which one is yours, {{ customer.firstName }}?</wa-body>
+  <wa-carousel>
+    <wa-card>
+      <wa-header
+        type="image"
+        src="{{ product.imageUrl }}"
+        sample="../../assets/ridge.png"
+      ></wa-header>
+      <wa-body>Ridge, forty litres.</wa-body>
+      <wa-url href="https://example.com/packs/ridge">See Ridge</wa-url>
+    </wa-card>
+    <wa-card>
+      <wa-header
+        type="image"
+        src="https://example.com/packs/creek.jpg"
+        sample="../../assets/ridge.png"
+      ></wa-header>
+      <wa-body>Creek, twenty litres.</wa-body>
+      <wa-url href="https://example.com/packs/creek">See Creek</wa-url>
+    </wa-card>
+  </wa-carousel>
+</wa-template>

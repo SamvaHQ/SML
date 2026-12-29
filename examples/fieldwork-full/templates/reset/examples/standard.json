@@ -1,0 +1,7 @@
+{
+  "reset": {
+    "url": "https://example.com/reset/7c1f",
+    "tries": 2,
+    "expiresAt": "2026-03-01T20:30:00Z"
+  }
+}

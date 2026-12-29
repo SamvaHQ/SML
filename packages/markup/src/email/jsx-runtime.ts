@@ -30,6 +30,8 @@ export type EmailNode =
   | {
       readonly type: "Fragment";
       readonly children: readonly EmailNode[];
+      /** The input leaves these children out, or repeats them. Absent when they are always there once. */
+      readonly varies?: "choice" | "repeat" | undefined;
       /** Findings a primitive saw while building this node; see `withEmailDiagnostics`. */
       readonly diagnostics?: readonly EmailDiagnostic[];
     }

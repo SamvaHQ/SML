@@ -8,11 +8,14 @@ import type {
 } from "../compiled-template";
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
 import type { BrandPlugin } from "../email/brand-plugin";
+import { conditionalClass, joinBlocks, renderConditional } from "../email/conditional";
 import type { Stylesheet } from "../email/css";
 import { mergeStylesheets } from "../email/stylesheets";
+import { hiddenOnDesktop } from "../email/viewport";
 import { emailPresentationOverrides } from "../ir/email-presentation";
 import { isValueNode } from "../ir/nodes";
 import { webPresentation } from "../ir/web-presentation";
+import { lowerEmailNodes } from "../lower/email";
 import { checkBindings, checkStructure, type CheckFinding } from "./check";
 import type { Findings } from "./diagnostics";
 import { applyStyles } from "./styles";
@@ -90,6 +93,20 @@ const externalImages = (
   return found;
 };
 
+/** A body with its styles resolved, before email's own markup is final. */
+export interface StyledBody {
+  readonly body: CompiledNode;
+  readonly styled: CompiledNode;
+  readonly sheet: Stylesheet;
+  /** The same elements, resolved against another stylesheet. */
+  readonly resolve: (sheet: Stylesheet) => CompiledNode;
+  /** The generated conditional class without the properties a pattern names, if any is left. */
+  readonly narrow: (className: string, without: RegExp) => string | undefined;
+  /** The rules about an element's place among others that the client still has to apply. */
+  readonly positional: ReadonlyMap<CompiledElement, readonly string[]>;
+}
+export type ArrangedBody = Pick<StyledBody, "body" | "styled">;
+
 export interface EmailAssembly {
   readonly subject: CompiledValue;
   readonly preheader: CompiledValue | undefined;
@@ -108,13 +125,17 @@ export interface EmailAssembly {
   readonly findings: Findings;
   readonly checks: CheckFinding[];
   readonly preheaderWithoutShell: () => void;
+  /** Settle conditional styles per element while compiling, instead of leaving them to the client. */
+  readonly settle?: boolean | undefined;
+  /** Decides, from the resolved styles, how email draws a layout this language leaves to CSS. */
+  readonly arrange?: ((styled: StyledBody) => ArrangedBody) | undefined;
   /** How this authoring language brings an image into the project. */
   readonly externalImageFix: string;
 }
 
 /** Style, check and package one lowered email body. */
 export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
-  const { subject, preheader, body, expanded, findings, checks, sources } = input;
+  const { subject, preheader, findings, checks, sources } = input;
   // Tailwind first, then the project's stylesheets in the order the front end resolved.
   const sheets = [
     ...(input.tailwindSheet === undefined ? [] : [input.tailwindSheet]),
@@ -128,18 +149,49 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
       columnNumber: source[1],
     };
   };
-  const styled = applyStyles(expanded, mergeStylesheets(sheets), {
+  const sheet = mergeStylesheets(sheets);
+  const { settle } = input;
+  const styled = applyStyles(input.expanded, sheet, {
+    settle,
     locate,
     report: (diagnostic) => {
       findings.items.push(diagnostic);
     },
   });
-  let root: CompiledNode = styled.root;
-  if (styled.headCss !== "" || styled.fontFaceCss !== "") {
+  const conditional = new Map(styled.conditional);
+  const arranged = input.arrange?.({
+    body: input.body,
+    styled: styled.root,
+    sheet,
+    resolve: (other) =>
+      applyStyles(input.expanded, other, { settle, locate, report: () => undefined }).root,
+    narrow: (className, without) => {
+      const blocks = conditional.get(className);
+      if (blocks === undefined) return className;
+      const kept = joinBlocks(
+        blocks.map(({ conditions, declarations }) => ({
+          conditions,
+          declarations: declarations.filter(([property]) => !without.test(property)),
+        })),
+      );
+      if (kept.length === 0) return undefined;
+      const name = conditionalClass(kept);
+      conditional.set(name, kept);
+      return name;
+    },
+    positional: styled.positional,
+  }) ?? { body: input.body, styled: styled.root };
+  const { body } = arranged;
+  const expanded =
+    body === input.body ? input.expanded : lowerEmailNodes([body], input.brandPlugin)[0]!;
+  let root: CompiledNode = arranged.styled;
+  const drawn = conditional.size === 0 ? "" : JSON.stringify(root);
+  const headCss = `${styled.headCss}${renderConditional(
+    new Map([...conditional].filter(([name]) => drawn.includes(name))),
+  )}`;
+  if (headCss !== "" || styled.fontFaceCss !== "") {
     const additions: CompiledNode[] = [
-      ...(styled.headCss === ""
-        ? []
-        : [{ el: "style", children: [styled.headCss] } satisfies CompiledElement]),
+      ...(headCss === "" ? [] : [{ el: "style", children: [headCss] } satisfies CompiledElement]),
       ...(styled.fontFaceCss === ""
         ? []
         : [
@@ -198,14 +250,25 @@ export const assembleEmail = (input: EmailAssembly): CompiledEmail => {
         [subject, ...(preheader === undefined ? [] : [preheader])],
       ),
     );
+  const hidden = ({ attrs, style }: CompiledElement): boolean => {
+    const classes = typeof attrs?.class === "string" ? attrs.class.split(/\s+/) : [];
+    return hiddenOnDesktop(
+      style,
+      classes.flatMap((name) => conditional.get(name) ?? []),
+    );
+  };
   return {
     subject,
     ...(preheader === undefined ? {} : { preheader }),
     body,
     web: webPresentation(sheets, input.tailwindSheet, body),
     presentation: {
-      nodes: emailPresentationOverrides(expanded, styled.root),
-      headCss: styled.headCss,
+      nodes: emailPresentationOverrides(
+        expanded,
+        arranged.styled,
+        settle === true ? hidden : undefined,
+      ),
+      headCss,
       fontFaceCss: styled.fontFaceCss,
       brandPlugin: input.brandPlugin,
     },

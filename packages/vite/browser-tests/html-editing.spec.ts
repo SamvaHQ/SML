@@ -282,6 +282,8 @@ test("WhatsApp and SMS files are edited as text around their placeholders", asyn
   await expect
     .poll(() => read("templates/shipped/whatsapp.html"))
     .toBe(whatsapp.replace("Hi {{", "Hello {{"));
+  // Its link ends in a value, so the preview reads the message's whole form.
+  await expect(page.locator(".samva-editor-workspace").getByText("Track order")).toBeVisible();
 });
 
 test("a WhatsApp comment outlives an edit beside it, and a file that loses text is not edited", async ({

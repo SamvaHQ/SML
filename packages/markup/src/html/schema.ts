@@ -1,26 +1,31 @@
+import type { OutputUnit } from "@cfworker/json-schema";
+
 import type { Channel } from "../compiled-template";
+import { jsonValidator } from "../input-schema";
 import { isObject } from "../internal/guards";
+import type { PrepareNeed } from "../prepare/ir";
+import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
 import type { HtmlFindings } from "./findings";
-import { inputSite, type InputRead } from "./lower";
-import type { TraceSource, TraceValue } from "./trace";
+import { inputSite, type InputKind } from "./lower";
+import type { TracePreparation, TraceSource, TraceValue } from "./trace";
 
 // An HTML or text entry declares no schema. The fields it reads say what a delivery must carry, and
 // the examples beside it say what type each field has. This derives the portable JSON Schema both
 // imply, so a send is checked the same way whichever language wrote the template.
 
-type Kind = "string" | "number" | "boolean" | "object" | "array" | "null";
+export type Kind = "string" | "number" | "boolean" | "object" | "array" | "null";
 type InputSchema = Readonly<Record<string, unknown>>;
 
-interface Slot {
+export interface Slot {
   /** The dotted path, with `*` for any row. */
   readonly path: readonly string[];
   readonly children: Map<string, Slot>;
   row: Slot | undefined;
   /** Reads that end here. */
-  readonly reads: InputRead[];
+  readonly reads: PrepareRead[];
   /** Reads that show nothing without this field, here or below. */
-  readonly needed: InputRead[];
+  readonly needed: PrepareRead[];
 }
 
 interface Observation {
@@ -51,7 +56,25 @@ const kindOf = (value: unknown): Kind | undefined => {
   }
 };
 
-const KIND_NAMES: Readonly<Record<Kind, string>> = {
+/** The type the first example that has a field gives it. */
+export const exampleKind = (
+  examples: ReadonlyMap<string, unknown>,
+  path: readonly string[],
+): InputKind | undefined => {
+  let values: readonly unknown[] = [...examples.values()];
+  for (const segment of path)
+    values = values.flatMap((value): readonly unknown[] => {
+      if (segment === "*") return Array.isArray(value) ? value : [];
+      return isObject(value) && Object.hasOwn(value, segment) ? [value[segment]] : [];
+    });
+  for (const value of values) {
+    const kind = kindOf(value);
+    if (kind !== undefined && kind !== "null") return kind;
+  }
+  return undefined;
+};
+
+export const KIND_NAMES: Readonly<Record<Kind, string>> = {
   string: "text",
   number: "a number",
   boolean: "true or false",
@@ -60,16 +83,17 @@ const KIND_NAMES: Readonly<Record<Kind, string>> = {
   null: "null",
 };
 
-const readPath = (path: readonly string[]): string => path.join(".");
+export const readPath = (path: readonly string[]): string => path.join(".");
 
 /** Reads in a subtree, for a finding about a field no example has. */
-const below = (node: Slot): readonly InputRead[] => [
+export const readsBelow = (node: Slot): readonly PrepareRead[] => [
   ...node.reads,
-  ...[...node.children.values()].flatMap(below),
-  ...(node.row === undefined ? [] : below(node.row)),
+  ...[...node.children.values()].flatMap(readsBelow),
+  ...(node.row === undefined ? [] : readsBelow(node.row)),
 ];
 
-const plan = (reads: readonly InputRead[]): Slot => {
+/** The reads of a message as a tree of the input. */
+export const planReads = (reads: readonly PrepareRead[]): Slot => {
   const root = slot([]);
   for (const read of reads) {
     let node = root;
@@ -96,20 +120,37 @@ const plan = (reads: readonly InputRead[]): Slot => {
   return root;
 };
 
+/** The fields these reads need, with nothing standing in for them. */
+export const needsOf = (reads: readonly PrepareRead[]): readonly PrepareNeed[] => {
+  const needs = (node: Slot): readonly PrepareNeed[] => [
+    ...(node.needed.length > 0
+      ? [{ path: node.path }]
+      : node.reads.some((read) => read.defaulted === true)
+        ? [{ path: node.path, defaulted: true as const }]
+        : []),
+    ...[...node.children.values()].flatMap(needs),
+    ...(node.row === undefined ? [] : needs(node.row)),
+  ];
+  return needs(planReads(reads));
+};
+
 export interface InferSchemaOptions {
   readonly channel: Channel;
-  readonly reads: readonly InputRead[];
+  readonly reads: readonly PrepareRead[];
   readonly examples: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   readonly findings: HtmlFindings;
+  /** Fields that hold a code or an id, which a number would shorten: `items.*.sku`. */
+  readonly strings?: readonly string[] | undefined;
 }
 
 /** The input schema an entry's reads and examples imply. */
 export const inferSchema = (options: InferSchemaOptions): InputSchema => {
   const { channel, findings } = options;
   const proven = options.examples.size > 0;
+  const strings = new Set(options.strings);
 
   const wrongKind = (node: Slot, observed: Observation, expected: string, fix: string): void => {
-    const read = node.reads[0] ?? node.needed[0] ?? below(node)[0];
+    const read = node.reads[0] ?? node.needed[0] ?? readsBelow(node)[0];
     if (read === undefined) return;
     findings.add(
       read.where,
@@ -130,7 +171,7 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
         ? `Add ${readPath(node.path)} to an example, or remove this.`
         : `Did you mean \`${readPath([...node.path.slice(0, -1), near])}\`?`;
     const needed = new Set(node.needed);
-    for (const read of below(node)) {
+    for (const read of readsBelow(node)) {
       const always = needed.has(read);
       findings.add(
         read.where,
@@ -161,8 +202,10 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
       const optional = child.needed.length === 0;
       if (!optional) required.push(name);
       const schema = fieldSchema(child, values);
+      // A default stands in for a field that is left out, and not for one that is null.
+      const defaulted = child.reads.some((read) => read.defaulted === true);
       properties[name] =
-        optional && typeof schema.type === "string"
+        optional && !defaulted && typeof schema.type === "string"
           ? { ...schema, type: [schema.type, "null"] }
           : schema;
     }
@@ -224,6 +267,25 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
       );
     }
     const shown = node.reads.find((read) => read.use === "text" || read.use === "attribute");
+    const computed = node.reads.filter((read) => read.use === "value");
+    for (const read of computed) {
+      const { needs } = read;
+      if (first === undefined || needs === undefined || needs.some((kind) => kind === first[0]))
+        continue;
+      findings.add(
+        read.where,
+        "invalid-binding-type",
+        `\`${readPath(node.path)}\` is ${KIND_NAMES[first[0]]} in example "${first[1].example}", and this needs ${needs.map((kind) => KIND_NAMES[kind]).join(" or ")}.`,
+        "Send that type, or compute with another field.",
+        { callers: read.callers },
+      );
+    }
+    if (shown === undefined && computed.length > 0) {
+      const only = computed.flatMap((read) => (read.needs?.length === 1 ? read.needs : []))[0];
+      const type = first?.[0] ?? only;
+      if (type === undefined) return {};
+      return type === "array" ? { type, items: {} } : { type };
+    }
     if (shown === undefined) {
       // Only a condition or a row key reads it.
       if (first?.[0] === "array")
@@ -246,15 +308,23 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
             ? 'Repeat an element with data-each="item in …".'
             : "Send the words to show, or use data-if to choose between two elements.",
       );
-    const type = first?.[0] === "number" ? "number" : "string";
-    // Meta refuses a send whose parameter is blank.
+    const exact = strings.has(readPath(node.path));
+    if (exact && first?.[0] === "number")
+      wrongKind(
+        node,
+        first[1],
+        "text",
+        'A number loses its leading zeros. Write it in quotes, as "048291".',
+      );
+    const type = first?.[0] === "number" && !exact ? "number" : "string";
+    // A WhatsApp message is approved with words in each place, so a blank one is never meant.
     return type === "string" && channel === "whatsapp" && node.needed.length > 0
       ? { type, minLength: 1 }
       : { type };
   };
 
   const root = objectSchema(
-    plan(options.reads),
+    planReads(options.reads),
     [...options.examples].map(([example, value]) => ({ example, value })),
   );
   return { $schema: "https://json-schema.org/draft/2020-12/schema", ...root };
@@ -264,19 +334,148 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
 export interface InputProblem {
   /** Where in the input, with row indexes. */
   readonly path: readonly (string | number)[];
-  readonly kind: "missing" | "type" | "blank";
+  readonly kind: "missing" | "type" | "blank" | "constraint";
   readonly expected: string;
   readonly actual: string;
 }
 
-/** Compare an input with an inferred schema, naming the exact field of every problem. */
+/** Keywords an inferred schema can hold; `structuralProblems` checks all of them itself. */
+const INFERRED: ReadonlySet<string> = new Set([
+  "$schema",
+  "type",
+  "properties",
+  "required",
+  "items",
+]);
+
+const isInferred = (schema: unknown): boolean =>
+  !isObject(schema) ||
+  (Object.keys(schema).every((key) => INFERRED.has(key)) &&
+    ![schema.type].flat().includes("integer") &&
+    isInferred(schema.items) &&
+    (!isObject(schema.properties) || Object.values(schema.properties).every(isInferred)));
+
+/** Compare an input with a channel's schema, naming the exact field of every problem. */
 export const inputProblems = (
   schema: unknown,
   value: unknown,
-  path: readonly (string | number)[] = [],
+  channel: Channel,
+): readonly InputProblem[] => {
+  const problems = structuralProblems(schema, value, [], channel === "whatsapp");
+  return problems.length > 0 || !isObject(schema) || isInferred(schema)
+    ? problems
+    : constraintProblems(schema, value);
+};
+
+const inside = (error: OutputUnit, union: OutputUnit): boolean =>
+  error.keywordLocation.startsWith(`${union.keywordLocation}/`);
+
+const decodePointer = (part: string): string => part.replaceAll("~1", "/").replaceAll("~0", "~");
+
+/** What a schema says at the place a validator names, through its local references. */
+const pointed = (schema: Readonly<Record<string, unknown>>, location: string): unknown => {
+  const follow = (from: unknown, parts: readonly string[]): unknown =>
+    parts.reduce<unknown>((value, part) => {
+      if (Array.isArray(value)) return value[Number(part)] as unknown;
+      if (!isObject(value)) return undefined;
+      const next = value[part];
+      return part === "$ref" && typeof next === "string"
+        ? follow(schema, next.split("/").slice(1).map(decodePointer))
+        : next;
+    }, from);
+  return follow(schema, location.split("/").slice(1).map(decodePointer));
+};
+
+/** Keywords whose failure is the failure of something inside, which is reported on its own. */
+const CONTAINERS: ReadonlySet<string> = new Set([
+  "properties",
+  "patternProperties",
+  "items",
+  "prefixItems",
+  "$ref",
+  "allOf",
+  "then",
+  "else",
+  "if",
+  "dependentSchemas",
+]);
+const UNIONS: ReadonlySet<string> = new Set(["anyOf", "oneOf", "not"]);
+
+const EXPECTATIONS: Readonly<Record<string, (value: unknown) => string>> = {
+  enum: (value) => `one of ${JSON.stringify(value).slice(1, -1).replaceAll(",", ", ")}`,
+  const: (value) => JSON.stringify(value),
+  pattern: (value) => `text matching ${String(value)}`,
+  minLength: (value) => `${String(value)} or more characters`,
+  maxLength: (value) => `${String(value)} or fewer characters`,
+  minimum: (value) => `${String(value)} or more`,
+  maximum: (value) => `${String(value)} or less`,
+  exclusiveMinimum: (value) => `more than ${String(value)}`,
+  exclusiveMaximum: (value) => `less than ${String(value)}`,
+  multipleOf: (value) => `a multiple of ${String(value)}`,
+  minItems: (value) => `${String(value)} or more rows`,
+  maxItems: (value) => `${String(value)} or fewer rows`,
+  uniqueItems: () => "rows that differ from each other",
+  type: (value) => [value].flat().map(String).join(" or "),
+  additionalProperties: () => "no field of this name",
+};
+
+/** What a JSON Schema refuses in a value, at the field each refusal is about. */
+export const constraintProblems = (
+  schema: Readonly<Record<string, unknown>>,
+  value: unknown,
+): readonly InputProblem[] => {
+  const { errors } = jsonValidator(schema)(value);
+  // What a union refuses is the union itself: no one branch is what the author meant.
+  const unions = errors.filter((error) => UNIONS.has(error.keyword));
+  const outside = errors.filter(
+    (error) =>
+      !CONTAINERS.has(error.keyword) &&
+      error.keyword !== "false" &&
+      !unions.some((union) => error !== union && inside(error, union)),
+  );
+  const found = new Map<string, InputProblem>();
+  for (const { instanceLocation, keyword, keywordLocation, error } of outside) {
+    const path = instanceLocation.split("/").slice(1).map(decodePointer);
+    const limit = pointed(schema, keywordLocation);
+    const named = /"((?:[^"\\]|\\.)+)"/.exec(error)?.[1];
+    const missing = keyword === "required" ? named : undefined;
+    if (keyword === "additionalProperties" && named !== undefined) {
+      const owner = pointed(schema, keywordLocation.replace(/\/[^/]*$/, ""));
+      // The validator also counts a declared field whose own value it refused.
+      if (isObject(owner) && isObject(owner.properties) && Object.hasOwn(owner.properties, named))
+        continue;
+      path.push(named);
+    }
+    const problem: InputProblem =
+      missing === undefined
+        ? {
+            path,
+            kind: "constraint",
+            expected:
+              EXPECTATIONS[keyword]?.(limit) ??
+              (keyword === "not"
+                ? "a value the schema does not refuse"
+                : "one of the shapes the schema allows"),
+            actual: "",
+          }
+        : { path: [...path, missing], kind: "missing", expected: "a value", actual: "absent" };
+    const key = JSON.stringify([problem.path, problem.expected]);
+    if (!found.has(key)) found.set(key, problem);
+  }
+  return [...found.values()];
+};
+
+const structuralProblems = (
+  schema: unknown,
+  value: unknown,
+  path: readonly (string | number)[],
+  blank: boolean,
 ): readonly InputProblem[] => {
   if (!isObject(schema)) return [];
-  const types = [schema.type].flat().filter((type): type is Kind => typeof type === "string");
+  const types = [schema.type]
+    .flat()
+    .map((type) => (type === "integer" ? "number" : type))
+    .filter((type): type is Kind => typeof type === "string");
   const kind = kindOf(value);
   if (types.length > 0 && (kind === undefined || !types.includes(kind)))
     return [
@@ -290,11 +489,11 @@ export const inputProblems = (
         actual: kind === undefined ? "not a JSON value" : KIND_NAMES[kind],
       },
     ];
-  if (typeof value === "string" && schema.minLength === 1 && value.trim() === "")
+  if (blank && typeof value === "string" && Number(schema.minLength) > 0 && value.trim() === "")
     return [{ path, kind: "blank", expected: "text", actual: "blank" }];
   if (Array.isArray(value))
     return value.flatMap((item: unknown, index) =>
-      inputProblems(schema.items, item, [...path, index]),
+      structuralProblems(schema.items, item, [...path, index], blank),
     );
   if (!isObject(value) || !isObject(schema.properties)) return [];
   const { properties } = schema;
@@ -305,7 +504,7 @@ export const inputProblems = (
       // An absent object is reported as the fields it should have carried.
       const inner =
         isObject(field) && isObject(field.properties)
-          ? inputProblems(field, {}, [...path, name])
+          ? structuralProblems(field, {}, [...path, name], blank)
           : [];
       return inner.length > 0
         ? inner
@@ -314,7 +513,9 @@ export const inputProblems = (
   return [
     ...missing,
     ...Object.entries(properties).flatMap(([name, field]) =>
-      Object.hasOwn(value, name) ? inputProblems(field, value[name], [...path, name]) : [],
+      Object.hasOwn(value, name)
+        ? structuralProblems(field, value[name], [...path, name], blank)
+        : [],
     ),
   ];
 };
@@ -326,6 +527,7 @@ export const inputProblems = (
 export const problemSite = (
   problem: InputProblem,
   values: readonly TraceValue[],
+  preparation?: TracePreparation,
 ): { readonly where: TraceSource; readonly callers: readonly TraceSource[] } | undefined => {
   const path = problem.path.map((part) => (typeof part === "number" ? "*" : part)).join(".");
   const guarded = (value: TraceValue): number => Number(value.guarded?.includes(path) === true);
@@ -335,18 +537,26 @@ export const problemSite = (
   const found =
     shown.find((value) => value.input === path) ??
     shown.find((value) => value.input!.startsWith(`${path}.`));
-  return found === undefined ? undefined : inputSite(found);
+  if (found !== undefined) return inputSite(found);
+  const read =
+    preparation?.reads.find((item) => item.input === path) ??
+    preparation?.reads.find((item) => item.input.startsWith(`${path}.`));
+  return read === undefined ? undefined : { where: read.source, callers: [] };
 };
 
 /** `order.items.1.price is absent, and this message always shows it.` */
-export const describeProblem = (problem: InputProblem): string => {
-  const path = problem.path.length === 0 ? "The input" : `\`${problem.path.join(".")}\``;
+export const describeProblem = (problem: InputProblem, contract?: string): string => {
+  const path = problem.path.length === 0 ? "the input" : `\`${problem.path.join(".")}\``;
   switch (problem.kind) {
     case "missing":
-      return `${path} is absent, and this message always shows it`;
+      return contract === undefined
+        ? `${path} is absent, and this message always shows it`
+        : `${path} is absent, and ${contract} requires it`;
     case "blank":
-      return `${path} is blank, and WhatsApp refuses a blank value`;
+      return `${path} is blank, and a WhatsApp message shows it`;
     case "type":
       return `${path} is ${problem.actual}, and this message needs ${problem.expected}`;
+    case "constraint":
+      return `${path} does not match the schema, which asks for ${problem.expected}`;
   }
 };

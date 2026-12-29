@@ -650,15 +650,45 @@ describe("whatsapp.html form", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("has no form for a template with a part it would leave out", () => {
+    const added = (markup: string) => BARE.replace("</wa-template>", `${markup}</wa-template>`);
+    for (const source of [
+      BARE.replace("<wa-body>", '<wa-header type="image" src="{{ photo }}"></wa-header><wa-body>'),
+      added('<wa-flow flow="survey">Start</wa-flow>'),
+      added("<wa-carousel></wa-carousel>"),
+    ]) {
+      expect(readWhatsAppChannel(source, WHATSAPP_FILE)).toBeUndefined();
+      expect(
+        editWhatsAppChannel(source, { kind: "buttonAdd", type: "url" }, WHATSAPP_FILE),
+      ).toMatchObject({ ok: false });
+    }
+    expect(
+      form(BARE.replace("<wa-body>", '<wa-header type="text">A</wa-header><wa-body>')),
+    ).toBeDefined();
+  });
+
+  it("keeps a button's kind when another would drop what is written on it", () => {
+    const source = BARE.replace(
+      "</wa-body>",
+      '</wa-body><wa-reply payload="{{ id }}">Cancel</wa-reply>',
+    );
+    expect(
+      reason(
+        editWhatsAppChannel(source, { kind: "buttonType", button: 0, type: "url" }, WHATSAPP_FILE),
+      ),
+    ).toContain("payload");
+  });
+
   it("writes body lines at the body's indentation and encodes what HTML would read", async () => {
-    const next = whatsapp(WHATSAPP, {
+    const source = WHATSAPP.replace("  <wa-reply>Cancel</wa-reply>\r\n", "");
+    const next = whatsapp(source, {
       kind: "text",
       part: "body",
       segment: 2,
       text: ",\nA <b> & {{x}}\nbye.",
     });
     expect(next).toBe(
-      WHATSAPP.replace(
+      source.replace(
         ",\r\n    your table &amp; chairs are ready.",
         ",\r\n    A &lt;b> & &#123;&#123;x&#125;&#125;\r\n    bye.",
       ),
@@ -899,7 +929,10 @@ describe("whatsapp.html form", () => {
   });
 
   it("keeps a label as it is written when the button's type changes", () => {
-    const source = WHATSAPP.replace(">Cancel<", ">Yes &amp;&nbsp;no &#39;ok&#39;<");
+    const source = WHATSAPP.replace(">Cancel<", ">Yes &amp;&nbsp;no &#39;ok&#39;<").replace(
+      "  <wa-copy-code>{{ code }}</wa-copy-code>\r\n",
+      "",
+    );
     expect(whatsapp(source, { kind: "buttonType", button: 1, type: "copy-code" })).toBe(
       source.replace(
         "<wa-reply>Yes &amp;&nbsp;no &#39;ok&#39;</wa-reply>",

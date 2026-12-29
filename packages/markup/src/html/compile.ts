@@ -1,11 +1,12 @@
 import { assetUrl, isAssetPath, type AssetEntry } from "../email/assets";
 import { EmailCompileError } from "../email/diagnostics";
+import { imageSize, type ImageSize } from "../email/image-size";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
 import { resolveThemeImports } from "../email/theme-imports";
 import { transformProject } from "../email/transform";
 import type { CompileResult } from "../sml/lower-project";
 import { readHtmlEntry } from "./entry";
-import { HtmlFindings } from "./findings";
+import { HtmlFindings, locationOf } from "./findings";
 import { lowerHtmlEntry, parseHtmlEntry, textOf, type HtmlCompileOptions } from "./lower-entry";
 import { elementsOf, literalOf, type HtmlDocument } from "./parse";
 import type { TemplateTrace } from "./trace";
@@ -82,11 +83,16 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     // oxlint-disable-next-line samva/no-try-catch-or-throw -- The project transform refuses a theme or brand it cannot resolve with a typed error; its findings become this compile's.
     try {
       transformed = await transformProject(
-        Object.fromEntries(
-          Object.entries(files).filter(
-            ([path]) => path.endsWith(".css") || (isAssetPath(path) && !path.endsWith(".txt")),
+        {
+          ...Object.fromEntries(
+            Object.entries(files).filter(
+              ([path]) => path.endsWith(".css") || (isAssetPath(path) && !path.endsWith(".txt")),
+            ),
           ),
-        ),
+          ...Object.fromEntries(
+            (parsed.metadata?.blocks ?? []).map(({ path, css }) => [path, css]),
+          ),
+        },
         {
           ...options,
           tailwind:
@@ -107,20 +113,51 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
       findings.shared.items.push(...error.diagnostics);
       return failed();
     }
-    findings.shared.items.push(...transformed.diagnostics);
+    for (const diagnostic of transformed.diagnostics) {
+      const block = parsed.metadata?.blocks.find(({ path }) => diagnostic.message.includes(path));
+      if (block === undefined) findings.shared.items.push(diagnostic);
+      // Reading the block reported these where they are written.
+      else if (!["css-import-unresolved", "css-parse-error"].includes(diagnostic.code)) {
+        const { document, element } = block;
+        findings.shared.items.push({
+          ...diagnostic,
+          message: diagnostic.message.replaceAll(block.path, `The <style> in ${document.file}`),
+          origins: [locationOf(document.at(element))],
+          span: { start: element.start, end: element.openEnd },
+        });
+      }
+    }
   }
   const addressed = new Map(
     (transformed?.assets ?? []).map((asset): readonly [string, AssetEntry] => [asset.path, asset]),
+  );
+  const sizes = new Map(
+    [...addressed.values()].flatMap((asset): (readonly [string, ImageSize])[] => {
+      const size = imageSize(bytesOf(files[asset.path]!));
+      return size === undefined ? [] : [[assetUrl(asset, options.assetBase), size]];
+    }),
   );
   const lowered = lowerHtmlEntry(options, parsed, findings, {
     assetUrl: (path) => {
       const asset = addressed.get(path);
       return asset === undefined ? undefined : assetUrl(asset, options.assetBase);
     },
+    imageSize: (url) => sizes.get(url),
     transformed,
     lenient: false,
   });
-  const { template, lowerer, nodes, examples } = lowered;
+  const {
+    template,
+    lowerer,
+    nodes,
+    examples,
+    preparation,
+    registration,
+    adaptations,
+    reviewed,
+    contract,
+    locale,
+  } = lowered;
   const serialized = template === undefined ? "" : JSON.stringify(template);
   const named = [...addressed.values()].filter((asset) => lowerer.assets.has(asset.path));
   // A stylesheet names its assets itself, so those are found by the address it was given.
@@ -151,6 +188,10 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
       ...themeFiles,
       ...assets.map((asset) => asset.path),
       ...examples.paths.values(),
+      ...reviewed,
+      ...(contract?.files ?? []),
+      ...(locale?.files ?? []),
+      ...(preparation === undefined ? [] : [preparation.file]),
     ]),
   ]
     .filter((path) => Object.hasOwn(files, path))
@@ -160,9 +201,11 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     template: options.id ?? readHtmlEntry(options.entry)?.id ?? "",
     channel: readHtmlEntry(options.entry)?.channel ?? "email",
     entry: options.entry,
+    ...(locale === undefined || locale.locale === "" ? {} : { locale: locale.locale }),
     files: covered,
     nodes,
     values: lowerer.values,
+    ...(preparation === undefined ? {} : { preparation }),
   };
   return {
     template,
@@ -170,5 +213,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     assets,
     diagnostics: findings.items,
     trace,
+    ...(adaptations.length === 0 ? {} : { adaptations }),
+    ...(template === undefined || registration === undefined ? {} : { registration }),
   };
 };

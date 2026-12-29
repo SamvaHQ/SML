@@ -1,7 +1,12 @@
-import { isHtmlEntryPath, type TemplateTrace } from "@samva/markup/compiler";
+import { isHtmlEntryPath, type Adaptation, type TemplateTrace } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import markupPackage from "@samva/markup/package.json" with { type: "json" };
-import type { RenderedEmail, RenderedWhatsApp, CompiledTemplate } from "@samva/markup/render";
+import type {
+  CompiledTemplate,
+  RenderedEmail,
+  RenderedWhatsApp,
+  WhatsAppRegistration,
+} from "@samva/markup/render";
 
 import {
   emailCompatibility,
@@ -40,6 +45,10 @@ export interface TemplateBuild {
   readonly template: string;
   /** Where each part of an HTML template came from, and the revision of its files. */
   readonly trace?: TemplateTrace | undefined;
+  /** What email draws another way, or without, in an HTML template. */
+  readonly adaptations?: readonly Adaptation[] | undefined;
+  /** What Meta reviews before an HTML WhatsApp template can be sent. */
+  readonly registration?: WhatsAppRegistration | undefined;
   readonly channels: readonly TemplateChannel[];
   readonly ok: boolean;
   /** Project-relative source of the entry. */
@@ -68,6 +77,8 @@ export interface BuildFile {
   readonly templateId?: string | undefined;
   /** The message an HTML entry is one channel of. */
   readonly family?: string | undefined;
+  /** The language the entry's file names. */
+  readonly locale?: string | undefined;
   readonly ok: boolean;
   readonly template?: TemplateBuild | undefined;
   readonly diagnostics: readonly EmailDiagnostic[];
@@ -167,6 +178,8 @@ const buildEntry = (entry: CompiledEntry, assetBase: string | undefined): BuildF
   const template: TemplateBuild = {
     template: entry.id,
     ...(entry.trace === undefined ? {} : { trace: entry.trace }),
+    ...(entry.adaptations === undefined ? {} : { adaptations: entry.adaptations }),
+    ...(entry.registration === undefined ? {} : { registration: entry.registration }),
     channels: entry.channels,
     ok,
     source: entry.entryPath,
@@ -181,6 +194,7 @@ const buildEntry = (entry: CompiledEntry, assetBase: string | undefined): BuildF
     kind: kindOf(entry.entryPath),
     templateId: entry.id,
     ...(entry.family === undefined ? {} : { family: entry.family }),
+    ...(entry.locale === undefined ? {} : { locale: entry.locale }),
     ok,
     template,
     diagnostics,
@@ -196,6 +210,7 @@ const summarize = (project: LoadedProject, assetBase: string | undefined): Build
     kind: kindOf(entry.entryPath),
     ...(entry.id === undefined ? {} : { templateId: entry.id }),
     ...(entry.family === undefined ? {} : { family: entry.family }),
+    ...(entry.locale === undefined ? {} : { locale: entry.locale }),
     ok: false,
     diagnostics: entry.diagnostics,
   }));

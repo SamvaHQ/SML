@@ -100,9 +100,13 @@ export const DIAGNOSTIC_CODES = codes({
     summary: "A fixture does not match the schema.",
     fix: "Change the fixture, or the schema, so every fixture is a payload a send could carry.",
   },
+  "missing-translation": {
+    summary: "A message reads a string its locale file does not have.",
+    fix: "Add the string to locales/<locale>.json. Another language stands in only where that file names a fallback, and never in a WhatsApp template.",
+  },
   "invalid-locale": {
-    summary: "The template's default locale is not a string literal.",
-    fix: 'Write locale: "en-US".',
+    summary: "A template's language, or a file in locales/, is not written as one.",
+    fix: 'Write locale: "en-US" in a TSX template, and { "strings": { … } } in locales/en.json.',
   },
   "no-channel": {
     summary: "The template declares no channel body.",
@@ -428,8 +432,8 @@ export const DIAGNOSTIC_CODES = codes({
   // HTML and text entries
   "html-structure": {
     summary:
-      "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a doctype.",
-    fix: "Close each element, quote and comment where it ends, and leave out the doctype.",
+      "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a document put together out of order.",
+    fix: "Close each element, quote and comment where it ends. A whole email document is <!doctype html>, then <html> holding one <head> and one <body>.",
   },
   "binding-syntax": {
     summary: "A placeholder or directive holds something other than one input path.",
@@ -440,9 +444,27 @@ export const DIAGNOSTIC_CODES = codes({
       "A data-each, data-key or data-bind directive is not written in a form the compiler reads.",
     fix: 'Write data-each="item in order.items", data-key="item.id" or data-bind-href="order.trackingUrl".',
   },
+  "layout-unsupported": {
+    summary:
+      "A flex or grid layout that email cannot draw as a table, because its order, wrapping or sizes are not settled when the message is compiled.",
+    fix: "Use a row, a column, or a grid with a number of equal columns, written in the order it is read.",
+  },
+  "layout-overlap": {
+    summary: "A style that puts one thing on top of another, which mail clients do not do.",
+    fix: "Place each thing in the flow, in its own row or column, or make what overlaps one image.",
+  },
+  "unsupported-head": {
+    summary:
+      "A document's <head> holds something no mail client honors: a script, a refresh, a remote stylesheet, or metadata of a web page.",
+    fix: 'Remove it. An entry sets <title>, <meta name="preheader">, <link rel="stylesheet"> and <style>; the compiler writes the rest.',
+  },
+  "conditional-comment": {
+    summary: "An Outlook conditional comment, which the compiled message leaves out.",
+    fix: "Remove it; the compiler writes the Outlook markup its layouts and buttons need.",
+  },
   "misplaced-metadata": {
     summary: "A title, meta or link element sits inside the content, or is not one a message uses.",
-    fix: 'Keep <title>, <meta name="preheader"> and <link rel="stylesheet"> at the top level of email.html.',
+    fix: 'Keep <title>, <meta name="preheader">, <link rel="stylesheet"> and <style> in <head>, or at the top level of an email.html without one.',
   },
   "component-scope": {
     summary: "A component reads the input directly; it sees only the props it is given.",
@@ -476,6 +498,11 @@ export const DIAGNOSTIC_CODES = codes({
     summary: "An example file is not a JSON object.",
     fix: "Write one JSON object holding the input a send would carry.",
   },
+  "unchecked-constraint": {
+    summary:
+      "A limit in schema.json counts or compares fields this message does not read, so its deliveries are not held to it.",
+    fix: "State what must be there with required, or check the limit in the code that sends.",
+  },
   "missing-input": {
     summary: "A delivery leaves out a field the message always shows.",
     fix: "Send the field, or show the content that reads it only when the field is there.",
@@ -483,6 +510,25 @@ export const DIAGNOSTIC_CODES = codes({
   "invalid-input": {
     summary: "A delivery sends a field in a type the message cannot show.",
     fix: "Send the type the examples use.",
+  },
+
+  // Preparation
+  "prepare-missing": {
+    summary: "A prepare.js has no `export function prepare`.",
+    fix: "Export one function named prepare that takes the input and returns the values to show.",
+  },
+  "prepare-syntax": {
+    summary: "A prepare.js uses JavaScript that cannot be turned into data operations.",
+    fix: "Use the form the message names, or compute the value before the send and put it in the input.",
+  },
+  "prepare-value": {
+    summary:
+      "A preparation uses a value in a way it does not allow, such as text where it needs a list.",
+    fix: "Check for the value first, or read the field that holds what the operation needs.",
+  },
+  "prepare-limit": {
+    summary: "A preparation did more work, or made more data, than one message may.",
+    fix: "Loop over the rows once, group with a Map, and return only what the message shows.",
   },
 
   // Client compatibility
@@ -564,6 +610,104 @@ export const DIAGNOSTIC_CODES = codes({
   "whatsapp-button-limit": {
     summary: "The conditions can produce more buttons of a kind than Meta allows.",
     fix: "Remove buttons, or split the template.",
+    channelOnly: true,
+  },
+  "whatsapp-button-order": {
+    summary:
+      "The quick replies and the other buttons of a WhatsApp message are not two groups, or an offer's copy code is not first.",
+    fix: "Keep the quick replies together, before or after every other button.",
+    channelOnly: true,
+  },
+  "whatsapp-button-variable": {
+    summary: "A fixed label of a WhatsApp message holds a placeholder, which no send can fill.",
+    fix: "Write the words, and move the placeholder to <wa-body>.",
+    channelOnly: true,
+  },
+  "whatsapp-combination": {
+    summary:
+      "Two parts of a WhatsApp message cannot be registered together, or a form lacks a part it needs.",
+    fix: "Keep the parts the form takes, or write a separate family.",
+    channelOnly: true,
+  },
+  "whatsapp-category": {
+    summary: "Meta accepts this WhatsApp form in another category alone.",
+    fix: "Set the category Meta names, or remove the part.",
+    channelOnly: true,
+  },
+  "whatsapp-variable-edge": {
+    summary: "A WhatsApp body starts or ends with a placeholder, which Meta rejects.",
+    fix: "Write words before the first placeholder and after the last.",
+    channelOnly: true,
+  },
+  "whatsapp-variable-name": {
+    summary: "A <wa-var> does not name one placeholder with one unused name.",
+    fix: 'Write <wa-var name="first_name">{{ customer.firstName }}</wa-var> in a parameters="named" template.',
+    channelOnly: true,
+  },
+  "whatsapp-header-markdown": {
+    summary: "A WhatsApp text header holds a formatting character, which Meta forbids there.",
+    fix: "Remove the character, or move the words to <wa-body>.",
+    channelOnly: true,
+  },
+  "whatsapp-card-shape": {
+    summary: "The cards of a WhatsApp carousel do not all have the same, permitted parts.",
+    fix: "Give every card the same header kind, body and buttons, in the same order.",
+    channelOnly: true,
+  },
+  "whatsapp-card-count": {
+    summary: "A WhatsApp carousel has fewer than 2 or more than 10 cards.",
+    fix: "Write 2 to 10 cards.",
+    channelOnly: true,
+  },
+  "whatsapp-flow": {
+    summary: "A <wa-flow> names a screen and an action that do not go together.",
+    fix: 'Write screen="\u2026" for a navigate flow, and leave it out for data-exchange.',
+    channelOnly: true,
+  },
+  "whatsapp-product": {
+    summary: "A WhatsApp product, section or catalog reference is missing or out of place.",
+    fix: "Name the product's content id with sku and, outside a <wa-section>, its catalog.",
+    channelOnly: true,
+  },
+  "whatsapp-authentication-content": {
+    summary:
+      "A <wa-authentication> holds words or parts of its own; Meta writes the whole message.",
+    fix: "Keep one <wa-otp> in it, and choose the rest with attributes.",
+    channelOnly: true,
+  },
+  "whatsapp-authentication-code": {
+    summary: "The code of a <wa-authentication> is not one placeholder.",
+    fix: 'Write code="{{ code }}", and send the code as text.',
+    channelOnly: true,
+  },
+  "whatsapp-otp-app": {
+    summary: "The apps and terms of a <wa-otp> do not fit its type.",
+    fix: "Add <wa-app> with a package and a signature to a one-tap or zero-tap button, and none to a copy-code one.",
+    channelOnly: true,
+  },
+  "whatsapp-review-file": {
+    summary: "whatsapp.review.json cannot supply the examples Meta reviews.",
+    fix: "Write one JSON object shaped like the input, with codes and ids as text.",
+    channelOnly: true,
+  },
+  "whatsapp-review-example": {
+    summary: "Meta reviews an example of every variable, and the family submits none for this one.",
+    fix: "Add the field to whatsapp.review.json beside the entry.",
+    channelOnly: true,
+  },
+  "whatsapp-review-asset": {
+    summary: "A media header has no review sample, or one that is not a file of its kind.",
+    fix: 'Write sample="./assets/parcel.jpg" with a file of the header\'s type.',
+    channelOnly: true,
+  },
+  "whatsapp-unverified": {
+    summary: "Meta's documentation does not settle whether a template may do this.",
+    fix: "Test it on one account before relying on it, or use a documented form.",
+    channelOnly: true,
+  },
+  "whatsapp-unsupported": {
+    summary: "Meta offers this, and SML cannot yet write it faithfully.",
+    fix: "Use a supported form; the reference lists each deferral with its reason.",
     channelOnly: true,
   },
 });

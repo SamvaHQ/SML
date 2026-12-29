@@ -128,14 +128,20 @@ templates/shipped/email.html
 templates/shipped/whatsapp.html
 templates/shipped/sms.txt
 templates/shipped/examples/standard.json
+templates/shipped/email.hi.html          the same email in Hindi
+templates/shipped/prepare.js             grouping, sorting and formatting
+templates/shipped/schema.json            what a send may hold
+templates/shipped/whatsapp.review.json   the samples Meta reviews
+locales/hi.json                          strings the Hindi messages share
 ```
 
 Each directory under `templates/` is one message, and each file in it is one channel of that
-message. The examples beside them supply the fixtures and the type of every field.
+message, in one language. Only one channel and one example are needed. The examples beside them supply the fixtures and the type of every field.
 [`@samva/markup`](https://www.npmjs.com/package/@samva/markup) documents what the files hold.
 Without `sml.json` a project is read as TSX whatever its folders hold.
 
-A template's id is its message and channel: `shipped-email`, `shipped-sms`. Renaming a directory
+A template's id is its message, channel and language: `shipped-email`, `shipped-sms`,
+`shipped-email-hi`. Renaming a directory
 therefore names new templates. To keep a published id through a rename, pin it to the file's path:
 
 ```json
@@ -157,7 +163,19 @@ sml dev                                          # the editor, with every messag
 sml check shipped --examples --json              # compile, render every example, report findings
 sml inspect shipped/email --target action        # the file and range each part is written in
 sml build --out dist                             # every example as files
+sml types > src/messages.ts                      # the TypeScript of each template's input
+sml contract --json > contract.json              # what each template promises its senders
+sml contract --against contract.json             # what changed since, by kind
 ```
+
+A template is named by its message (`shipped`), one channel (`shipped/email`), one language of that
+(`shipped/email.hi`), its id or its file.
+
+`check` prints where an email leaves something out or depends on the client, and what a WhatsApp
+registration still lacks. `inspect` also lists each layout email shows another way, the string behind
+a translated text and the code behind a computed one. `types` writes nothing to stdout when a
+template it needs does not compile. `contract --against` exits with 1 when a change would break a
+sender; validation, WhatsApp bindings and what Meta reviews are reported separately.
 
 `sml` exits with 0 when clean, 1 when something in the project has to be fixed and 2 when the
 command is misused or names nothing: an unknown command or flag, and for `check` and `inspect` a
@@ -191,7 +209,8 @@ any command line that is refused:
 ```
 
 `check` adds `assetBase`. Its `findings` are about the command and the project as a whole; each
-entry of `templates` carries its own. A finding about a place in a file has `file`, `line` and
+entry of `templates` carries its own, with `locale`, `adaptations` and `registration` where they apply.
+`contract --json` writes `contracts`, and `changes` with `--against`. A finding about a place in a file has `file`, `line` and
 `column` too. Beside the compiler's codes, the command reports `unknown-template`, `unknown-target`,
 `untraced-template`, `no-template`, `unknown-command`, `invalid-arguments` and `project-unreadable`.
 

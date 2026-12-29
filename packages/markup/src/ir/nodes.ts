@@ -32,11 +32,91 @@ export interface SemanticComponent {
   readonly src?: CompiledSource;
 }
 
+/** What one child of a drawn layout takes. The cells follow the children in source order. */
+export interface EmailLayoutCell {
+  /** Pixels, or a percentage of the row. */
+  readonly width?: number | string;
+  /** A width in pixels that what stands beside the cell may not squeeze. */
+  readonly rigid?: true;
+  /** Pixels a cell is tall at least, for a color that fills it. */
+  readonly height?: number;
+  readonly align?: "left" | "center" | "right";
+  readonly valign?: "top" | "middle" | "bottom";
+  /** Columns of a grid the cell covers. */
+  readonly span?: number;
+  /** The text of a narrow cell beside a growing one stays on its line. */
+  readonly nowrap?: true;
+  /** An empty cell before this one takes free space of the row. */
+  readonly free?: true;
+  /** The child stands at a side of the cell in a box as wide as its content, or as `width`. */
+  readonly box?: {
+    readonly width?: number | string;
+    readonly align?: "left" | "center" | "right";
+  };
+  /** The child sits in the cell of the one before it, which shows where this one is hidden. */
+  readonly joined?: true;
+}
+
+/** The space a container keeps around a layout that is smaller, and where in it the layout sits. */
+export interface EmailLayoutFrame {
+  readonly height: number;
+  readonly valign: "top" | "middle" | "bottom";
+}
+
+/** Children side by side, in one row or in rows of columns. */
+export interface EmailRowLayout {
+  readonly kind: "row";
+  readonly cells: readonly EmailLayoutCell[];
+  /** The width of each column, when the cells fill rows of them; `null` when content decides. */
+  readonly tracks?: readonly (number | string | null)[];
+  /** Each row is a table of its own, as its cells cover other columns than the ones above. */
+  readonly apart?: true;
+  /** Pixels between two cells of a row, at least. */
+  readonly gap?: number;
+  /** An empty cell between any two takes free space of the row, beside `gap`. */
+  readonly between?: true;
+  /** An empty cell after the last one takes free space of the row. */
+  readonly trail?: true;
+  /** Pixels between two rows. */
+  readonly rowGap?: number;
+  /** The cells follow each other down the page on a phone. */
+  readonly stack: boolean;
+  /** Pixels between stacked cells, when they are not `gap`. */
+  readonly stackGap?: number;
+  /** The percentage of its container the row takes; otherwise it is as wide as its cells. */
+  readonly width?: string;
+  readonly align?: "left" | "center" | "right";
+  readonly frame?: EmailLayoutFrame;
+  /** The direction of the text, when the row runs against it. */
+  readonly reverse?: "ltr" | "rtl";
+}
+
+/** Children below each other, with space between them. */
+export interface EmailColumnLayout {
+  readonly kind: "column";
+  readonly cells: readonly EmailLayoutCell[];
+  readonly gap?: number;
+  /** It is as wide as what it holds. */
+  readonly hugs?: true;
+  readonly frame?: EmailLayoutFrame;
+}
+
+/** A padded link, whose padding Outlook has to be shown another way. */
+export interface EmailButtonLayout {
+  readonly kind: "button";
+  readonly paddingX: number;
+  readonly paddingY: number;
+}
+
+/** A layout only email draws; a web page keeps the author's CSS. */
+export type EmailLayout = EmailRowLayout | EmailColumnLayout | EmailButtonLayout;
+
 interface SemanticIntrinsicBase {
   readonly tag: string;
   readonly attrs?: Readonly<Record<string, CompiledValue>>;
   readonly style?: CompiledStyle;
   readonly children?: readonly CompiledNode[];
+  readonly emailLayout?: EmailLayout;
   readonly src?: CompiledSource;
 }
 
@@ -58,6 +138,8 @@ export interface EmailPresentationOverride {
   readonly style?: CompiledStyle;
   /** VML/conditional-comment markup after stylesheet token resolution. */
   readonly raw?: readonly CompiledRawPart[];
+  /** Hidden at the width of a desktop in a light theme, so the text alternative leaves it out. */
+  readonly silent?: true;
 }
 
 export interface EmailPresentation {

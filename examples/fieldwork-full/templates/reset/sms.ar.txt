@@ -1,0 +1,1 @@
+{{ strings.reset.subject }}: {{ reset.url }}
