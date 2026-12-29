@@ -136,7 +136,8 @@ templates/shipped/sms.txt
 templates/shipped/examples/standard.json
 templates/shipped/email.hi.html          the same email in Hindi
 templates/shipped/prepare.js             grouping, sorting and formatting
-templates/shipped/schema.json            what a send may hold
+templates/shipped/inputs.json            what senders supply, where the examples cannot say
+templates/shipped/schema.json            or the whole input as JSON Schema, instead of inputs.json
 templates/shipped/whatsapp.review.json   the samples Meta reviews
 locales/hi.json                          strings the Hindi messages share
 ```
@@ -168,6 +169,7 @@ another) and needs no account:
 sml dev                                          # the editor, with every message and example
 sml check shipped --examples --json              # compile, render every example, report findings
 sml inspect shipped/email --target action        # the file and range each part is written in
+sml inspect shipped --inputs                     # what a sender supplies, and the places that need it
 sml build --out dist                             # every example as files
 sml types > src/messages.ts                      # the TypeScript of each template's input
 sml contract --json > contract.json              # what each template promises its senders
@@ -225,6 +227,41 @@ entry of `templates` carries its own, with `locale`, `adaptations` and `registra
 compiler's codes, the command reports `unknown-template`, `unknown-target`,
 `untraced-template`, `no-template`, `unknown-command`, `invalid-arguments` and `project-unreadable`.
 
+### Inputs no example has
+
+Examples hold what someone thought of. After them, `check` tries each HTML message with small changes
+of them: a field left out, null or blank text, long text, a list with no row or with one more than a
+limit in `prepare.js`. An input the message accepts and cannot show is a `case-failed` warning, and the
+command still exits with 0. `--examples` lists every case with its id:
+
+```
+  12 generated cases: 9 rendered, 3 refused, 11 not tried; 2 to look at
+    Without walk.meeting, from standard  renders
+      1:standard:22e336fcd8:omit@walk.meeting
+    walk.day is blank, from standard  renders
+      Nothing guards `walk.day`, so the place that shows it is empty.
+      1:standard:22e336fcd8:blank@walk.day
+```
+
+A refused case is one the message says it does not take. The cases are made in memory: they change no
+file, input type, revision or export, and what an example holds stays out of their names and the log.
+A run tries at most 12 for each message and 96 in all, and counts the rest as not tried.
+
+```sh
+sml check shipped --replay <case>                     # one case again; exits with 1 when it is not shown
+sml check shipped --stress --seed 42                  # many more, several changes at once
+sml edit shipped --keep <case> --as no-tracking       # write the case as a new example
+```
+
+An id names the example, a digest of what it holds and the change, so it finds the same input after an
+edit of the message. Once the example itself changes, the id is refused as `stale-case`. A seed repeats
+the same cases while the message and its examples stay as they are. A failure `--stress` finds is cut
+down to the fewest changes that still show it.
+
+When a case should not happen, say so in `inputs.json`, such as `"minLength": 1` for an address. When
+it should work, mend the message and keep the case, so that every later check renders it. In a TSX
+project `check` renders the declared fixtures only.
+
 ### The local editor
 
 `sml dev` lists the project's messages by folder and opens each with its channels, languages and
@@ -243,6 +280,12 @@ Undo is the project's own history, the one `sml undo` uses, so it survives a rel
 over a change made since. Compare shows an email as it was earlier in the session beside the
 current one. A file that stops compiling leaves the last good preview on screen until it is fixed;
 one that another tool broke outside the open message is fixed there or in that tool.
+
+The example picker lists the inputs `check` tries under **Generated**. One the message refuses is
+explained where the preview would be, and **Keep as example** shows the file before it adds it. When
+an edit asks more of senders, the editor says so before a change is saved and under Checks after it,
+and Compare has a **Sender input** section for the version it is set to. None of this stops you from
+typing or saving.
 
 The preview is this project's compiler output in your browser. It is not a test of any inbox.
 
@@ -288,10 +331,11 @@ from then on. So each message an edit reaches also reports what it asks of its s
     every example renders the same
     sender input
       breaking  `meeting` is now required.
-  warning sender-input-changed  templates/week/email.html:4:6
-    `meeting` is now required. The condition around it checks `view.hasMeeting`, which does not say that `meeting` is there.
-    Fix: Show {{ view.meeting }}, guard this with data-if="meeting", or have every sender send it.
-    Example "standard" without `meeting` was accepted before and is refused now.
+      breaking  `meeting` no longer accepts null.
+  warning sender-input-changed  week-email  templates/week/email.html:4:6
+    Senders must now include `meeting`. It can’t be null.
+    The condition around it checks `view.hasMeeting`. It doesn’t check whether `meeting` was supplied. “Without meeting, from standard” was accepted before and is refused now.
+    Fix: Show `{{ view.meeting }}` here again. It comes from `meeting` and has a value without it.
 ```
 
 The edit is valid, so it can be made and exits with 0. `sml contract --against` is the check that
@@ -303,13 +347,18 @@ entries that compile neither before nor after. In `templates`, `sender.status` i
 `changed`, `added`, `removed`, or `unknown` when one side does not compile. Each of its `changes` is
 one that `sml contract` would report. One that makes a field required has `uses`, the places that
 need it and the conditions around them, and `regression`, the example and the field to leave out of
-it to see the difference. `findings` holds a warning for each field a sender has to act on. A refused edit exits
+it to see the difference. `findings` holds a warning for each field a sender has to act on. Its `case`
+can be given to `--replay` and `--keep`. Its `repair` is there when a change of the message was compiled
+and lets a sender leave the field out again: the earlier prepared value, or a `data-if` around the place.
+`repair.patch` is that change for `sml edit --patch`, and `repair.remaining` what senders would still
+have to do, such as send a number where any value was taken. After a dry run the patch makes your edit
+and the repair together. A refused edit exits
 with 1 and has a `kind`: `stale` means read the source again, `refused` comes with the findings the
 edit would cause.
 
 `sml undo` takes back the last edit that `sml edit`, `editProject` or the local editor made, and
 `sml undo --redo` makes it again. It refuses when the file has changed since. The last 50 edits are
-kept in `.samva/edits/`, which belongs in `.gitignore`.
+kept in `.samva/edits/`, which belongs in `.gitignore`. Undoing `--keep` removes the example it added.
 
 ### Comparing two versions
 
@@ -394,7 +443,9 @@ what each example says differently, and `result.unaffected` the others; otherwis
 `"stale"` (read the source again) or `"refused"`, with diagnostics. A third argument of
 `{ dryRun: true }` answers without writing, and `{ burst: "<who>" }` makes quick edits of one file under
 one name a single step to undo. An edit with `content`, the new bytes, in place of
-`replacements` replaces an image or a font. `undoProjectEdit` and `redoProjectEdit` are `sml undo`,
+`replacements` replaces an image or a font, and one with `case` and `name` in place of `file` and
+`replacements` keeps a generated case as an example. `result.warnings` holds what the edit asks of
+senders. `undoProjectEdit` and `redoProjectEdit` are `sml undo`,
 and `compareExports` is `sml compare`.
 
 Edits and the local editor's saves take turns on one project root, across processes, through

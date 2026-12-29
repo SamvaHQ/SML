@@ -8,11 +8,12 @@ directly for TSX or HTML templates or together with `@samva/vite` for the visual
 - **SML** is the name of this toolkit, not a second syntax. An email is a TSX file that
   default-exports `defineTemplate`, written in the static profile (ordinary JSX, HTML, and Tailwind
   classes read without running). Compiling it produces the **compiled template**, the JSON description that
-  previews and sends render.
+  previews and sends render. In a project whose root holds `sml.json`, a message is HTML and text files
+  instead, one for each channel; see [HTML and text entries](#html-and-text-entries).
 - The package ships the `sml` skill at `skills/sml/SKILL.md`; it routes you through write, check,
   render, look, and repair. `AGENTS.md` and `contract.json` ship alongside it.
-- Run `samva templates check --json` after every edit for diagnostics with `file:line:column` and a
-  fix for each.
+- Run `sml check --json` in an HTML project, or `samva templates check --json` in a TSX one, after
+  every edit for diagnostics with `file:line:column` and a fix for each.
 
 ## Install
 
@@ -267,8 +268,8 @@ a template is TSX in the static profile that compiles to a compiled template, an
 `@samva/markup/contract.json` lists the components with their props, the profile's forms, the
 formatters, the HTML elements and every diagnostic code with its fix; it is generated from the
 compiler, so it matches the version you installed. `skills/sml/SKILL.md` is the `sml` skill: it
-routes an agent through write, check, render, look and repair. Run `samva templates check --json`
-for diagnostics an agent can apply.
+routes an agent through write, check, render, look and repair. Run `sml check --json` in an HTML
+project, or `samva templates check --json` in a TSX one, for diagnostics an agent can apply.
 
 ### Previewing a render
 
@@ -334,7 +335,9 @@ a diagnostic with its range.
 
 A message needs no schema. A field shown without a `data-if` is required, and
 `examples/<name>.json` beside the entry supplies the fixtures and each field's type. An example that
-lacks a required field is an error for that example alone.
+lacks a required field is an error for that example alone. A `data-if` proves only the path it names:
+`data-if="view.hasNote"` does not make a place that shows `order.note` safe. `inputs.json` adds what
+the examples cannot show.
 
 ### Documents, styles and layout
 
@@ -414,6 +417,37 @@ message that reads `view`; any other mistake is reported for the messages that r
 `.keys()`, `.values()` and `.entries()` are for a loop or a spread; write `[...map.values()]` for a
 list. A default such as `{ note = "none" }` stands in for a field left out, not for null; `??`
 covers both.
+
+### inputs.json
+
+`inputs.json` beside the entries states facts about some of the input. Everything it leaves out still
+comes from the message and its examples:
+
+```json
+{
+  "meeting": { "type": "string", "optional": true },
+  "status": { "enum": ["planned", "confirmed"] },
+  "walks": { "items": { "properties": { "distance": { "type": "number", "minimum": 0 } } } }
+}
+```
+
+A key at the top is a field of the input. `properties` holds the fields of an object, and `items`
+describes each row of a list.
+
+| Word                                                                   | Says                                                                                                                                  |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `type`                                                                 | `string`, `number`, `integer`, `boolean`, `object` or `array`                                                                         |
+| `enum`                                                                 | The values a sender may give                                                                                                          |
+| `optional`                                                             | `true` promises that a sender may leave the field out, so a place that shows it with no guard is an error. `false` makes it required. |
+| `nullable`                                                             | Whether null is accepted, which is separate from leaving the field out                                                                |
+| `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems` | Limits on a number, a text or a list                                                                                                  |
+
+A send outside what it says is refused, and nothing is converted to fit. A field that no channel or
+language of the message reads is an `unread-input` warning, with the name it may have meant. A message
+has an `inputs.json` or a `schema.json`; both together are an error.
+
+`explainInputs` lists what a message asks of its sender and the example, file or place each fact comes
+from, and `unreadDeclarations` lists what nothing reads.
 
 ### schema.json
 

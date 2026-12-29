@@ -114,8 +114,8 @@ The package ships what an agent needs to author without this repository:
   interfaces, `PROFILE_FORMS`, `DIAGNOSTIC_CODES`, the element table), and a test fails when they
   drift. The methods and forms of `prepare.js` come from `src/prepare/language.ts`, and the WhatsApp
   forms from `src/whatsapp/support.ts` and `src/whatsapp/deferrals.ts`.
-- `skills/sml/SKILL.md` — the `sml` skill: the write, check, render, look, repair loop, the static
-  profile and the data rules, for an agent that edits a template project.
+- `skills/sml/SKILL.md` — the `sml` skill: HTML projects and their inputs first, then the TSX loop,
+  the static profile and the data rules, for an agent that edits a template project.
 
 Read the contract before authoring. Import only subpaths declared in `package.json` `exports`.
 
@@ -180,6 +180,11 @@ Read the contract before authoring. Import only subpaths declared in `package.js
 - **Adding to the compiled template without telling old readers.** A field an earlier renderer would
   ignore and so misrender belongs to a capability in `src/capabilities.ts`, which moves the template
   to version 3. A template that does not use it stays at version 2, byte for byte.
+- **Treating a condition as proof of another field.** A place is safe only when a condition around it
+  names the path it reads. `inputUses` and `explainInputs` give the conditions and the origin of each
+  fact; do not infer one from what a preparation computes. `inputs.json` narrows or loosens the
+  inferred schema by path and never replaces it, so a new word there needs a rule for the case where
+  the message reads the field differently.
 - **Letting a render example reach a WhatsApp registration.** `examples/*.json` hold values a customer
   could have; `whatsapp.review.json` holds the samples Meta sees. The registration is built from the
   second alone.

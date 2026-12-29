@@ -128,6 +128,20 @@ the canvas: what changed as a list, then both messages at the same example,
 width and appearance. `changes` is null when either message cannot show the example or the open source
 does not compile, and the editor then says that what changed is not known. Comparison covers email.
 
+Two optional capabilities show the message with inputs its examples do not hold. `fixtures.cases`
+returns them, and the picker lists them under Generated; `fixtures.view` takes the `id` of one. The
+document then carries it as `generated`, with `render` null and the reasons in `generated.findings` when
+the message refuses it, while `diagnostics` stay those of the message and its own examples. The editor
+asks for cases once a revision has settled, never for each keystroke. `project.keep` writes one as an
+example of the message; with `{ plan: true }` it returns the file as `content` and writes nothing. Leave
+either out and its controls are absent.
+
+An edit can ask more of the code that sends the message while every example looks the same. A host
+reports that as `warnings` on the result of `plan` and `apply`, and as `sender` on a comparison:
+`compared` with its warnings, or `unknown` with the reason when one version does not compile. The editor
+shows them before Save, under Checks and in Compare, and never holds an edit back for one. A change
+carries `variables` when the inputs of the message are not the ones it was opened with.
+
 While a file the message reads is broken, the host keeps sending the last good render and
 `message` with `preview.status` `"stale"`. The message stays on screen, visual edits wait, and
 Source stays open. When only the example cannot be shown, `message` is the current one, and any of

@@ -40,6 +40,10 @@ boundaries—not compiler transforms—provide render isolation.
   the project files through `inspect`, warn that every template using the partial changes, and
   save through `updateFile`. Without it they are read-only and point at Source. Local undo history
   covers the entry only.
+- A generated input (`doc.generated`) is on show like an example and is none: it is not in `fixtures`,
+  cannot be edited or exported, and gives way to the example once kept. `state/generated-cases.ts`
+  asks for the list after a revision settles, off the typing path. What an edit asks of senders
+  (`SenderWarning`) is a warning wherever it shows, announced politely from the status bar.
 - A visual edit from the inspector or the Design toolbar passes `design` (its label and the
   control that made it) and `target` to `applySourceEdit`. It is an ordinary change on the one
   undo history; its first edit since the last saved version keeps `designBase` for Compare. While

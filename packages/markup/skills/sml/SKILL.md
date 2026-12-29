@@ -5,31 +5,18 @@ description: Author, check, render and repair Samva templates written as static-
 
 # Authoring Samva templates
 
-A template is one `.tsx` file that default-exports `defineTemplate` from `@samva/markup`. It is
-ordinary JSX, HTML and Tailwind written in a static profile: the compiler reads it without running
-it and produces a compiled template: JSON. Every preview and every send renders that template against the input, so
-nothing you write executes at send time.
+Look at the project root first. With an `sml.json`, a message is HTML and text files: follow "HTML
+projects" and use the `sml` command, which needs no account. Without one, a message is a `.tsx` file:
+follow "TSX projects" and the sections after it.
 
-## The loop
-
-Write, check, render, look, repair. Repeat until the check is clean.
-
-```bash
-samva templates check                       # compile every template, print diagnostics with fixes
-samva templates render --fixture no-tracking  # subject, preheader, text and HTML for one fixture
-samva templates snapshot                    # desktop and mobile PNGs, light and dark
-samva templates dev                         # local editor with every fixture rendered
-```
-
-Add `--json` for diagnostics as data: each has a `code`, a location, a severity and a `fix`. Apply
-the fix the diagnostic names rather than rewriting around it. Without the CLI, call
-`compileTemplate` from `@samva/markup/compiler` and `render` from `@samva/markup/render`.
+Either way the compiler reads what you write without running it and produces a compiled template: JSON.
+Every preview and every send renders that template against the input, so nothing you write executes at
+send time.
 
 ## HTML projects
 
-When the project root has an `sml.json`, its messages are HTML and text files and the rest of this
-skill's TSX does not apply. Each `templates/<message>/` holds `email.html`, `whatsapp.html` and
-`sms.txt`, with inputs in `examples/<name>.json`. The forms are `{{ path }}`, `data-bind-<name>`,
+Each `templates/<message>/` holds `email.html`, `whatsapp.html` and `sms.txt`, with inputs in
+`examples/<name>.json`. The TSX sections of this skill do not apply. The forms are `{{ path }}`, `data-bind-<name>`,
 `data-if`, `data-each="item in list"` with `data-key`, and components from
 `components/<two-words>.html` with `props.*` and one `<slot>`. Values are paths only. `README.md`,
 under "HTML and text entries", is the guide, and `generated/reference.md` lists what `prepare.js` and
@@ -39,7 +26,10 @@ under "HTML and text entries", is the guide, and `generated/reference.md` lists 
   is translated, not run, so write plain loops and list methods; no `Date`, `fetch` or patterns.
 - Lay an email out with flex, `gap` and equal grid columns; they become tables. Do not overlap or
   reorder. Read the `adaptations` that `sml inspect` lists.
-- `schema.json` states the input when the examples cannot; share definitions with `$ref`.
+- The message and its examples say what a sender supplies. State what they cannot in `inputs.json`, one
+  field at a time: `{ "order": { "properties": { "note": { "optional": true } } } }`. Where a message
+  has a `schema.json`, the whole input is stated there instead, and shared definitions use `$ref`. A
+  message never has both.
 - `email.hi.html` is a language of `email.html`. Put its shared words in `locales/hi.json` and read
   them as `strings.*`. Never fill in a translation you cannot vouch for: leave the finding.
 - WhatsApp text is fixed once Meta approves it. Samples for the review go in `whatsapp.review.json`,
@@ -48,6 +38,7 @@ under "HTML and text entries", is the guide, and `generated/reference.md` lists 
 ```bash
 sml check shipped --examples --json          # findings with file, range and fix; every example's text
 sml inspect shipped/email --target action    # where a label or address is written
+sml inspect shipped --inputs                 # what a sender supplies, and the places that need it
 sml contract --against before.json           # what an edit changed for senders and for Meta
 sml edit --patch patch.json --dry-run --json # check an edit, and see what every message would say
 ```
@@ -59,12 +50,53 @@ writes it only while the revision holds, and answers with every message it reach
 inspect again; on `refused`, read the findings. Every edit moves the ranges and the revision, so
 inspect again before the next one, and run `sml check <message>` when you are done.
 
+### What senders supply
+
+Examples that render the same do not prove an edit is safe: a field every example holds can become one
+every sender must send. Read `sender-input-changed` in the answer to a dry run.
+
+- If the requirement was not asked for, do not write the edit as it is. `repair.patch`, where there is
+  one, is a change that was compiled and lets a sender leave the field out again; after a dry run it
+  holds your edit too. Tell the user what `repair.remaining` lists. Without a patch, show the prepared
+  value or guard the place with `data-if` on the field itself. A flag from `prepare.js` proves nothing
+  about the field behind it.
+- If the requirement is wanted, keep it and tell the user what senders have to change. Do not invent a
+  default text, or loosen `inputs.json` to quiet a warning.
+
+`sml check` also tries inputs no example has. `--examples` lists them with ids. For a `case-failed`
+warning, or a case that shows an empty heading or label:
+
+```bash
+sml check shipped --replay <case> --json                # the finding, and the place that needs it
+sml edit shipped --keep <case> --as no-tracking         # once it is mended, keep it as an example
+```
+
+Add a limit to `inputs.json` only when the user or the sending code says such an input cannot happen;
+it refuses sends that work today. Before a larger change, run `--stress --seed 1`.
+
 ## Upgrades
 
 When a diagnostic has an `upgrade` field in `@samva/markup/contract.json`, follow that recipe
 for every affected entry while preserving project edits and entry paths. The Upgrades section of
 `generated/reference.md` renders the same recipes. Check every converted entry and render its
 fixtures before saving the project.
+
+## TSX projects
+
+A template is one `.tsx` file that default-exports `defineTemplate` from `@samva/markup`: ordinary JSX,
+HTML and Tailwind in a static profile. Write, check, render, look, repair. Repeat until the check is
+clean.
+
+```bash
+samva templates check                       # compile every template, print diagnostics with fixes
+samva templates render --fixture no-tracking  # subject, preheader, text and HTML for one fixture
+samva templates snapshot                    # desktop and mobile PNGs, light and dark
+samva templates dev                         # local editor with every fixture rendered
+```
+
+Add `--json` for diagnostics as data: each has a `code`, a location, a severity and a `fix`. Apply
+the fix the diagnostic names rather than rewriting around it. Without the CLI, call
+`compileTemplate` from `@samva/markup/compiler` and `render` from `@samva/markup/render`.
 
 ## Shape
 
