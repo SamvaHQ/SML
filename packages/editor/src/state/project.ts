@@ -93,7 +93,8 @@ const doneText = (
   result: Extract<ProjectEditResult, { readonly ok: true }>,
 ): string => {
   const changed = result.templates.filter((entry) => entry.examples.length > 0).length;
-  return `${DONE[kind]} ${result.file}. ${changed === 0 ? "No message reads differently" : `${countOf(changed, "message")} changed`}.`;
+  const sender = (result.warnings ?? []).length === 0 ? "" : " It needs more from its sender now.";
+  return `${DONE[kind]} ${result.file}. ${changed === 0 ? "No message reads differently" : `${countOf(changed, "message")} changed`}.${sender}`;
 };
 
 const refused = (message: string): ProjectEditResult => ({

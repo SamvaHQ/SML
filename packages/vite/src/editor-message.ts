@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { checkInput } from "@samva/markup/compiler";
 import { previewEmail, previewPage, type EmailElementSelection } from "@samva/markup/edit";
 import type { TemplateTrace } from "@samva/markup/edit";
-import { inputSchema, jsonSchema } from "@samva/markup/input-schema";
 import type { RenderedWhatsApp } from "@samva/markup/render";
 
 import { renderChannelFixture, type CompiledEntry, type TemplateChannel } from "./compile";
@@ -17,6 +15,7 @@ import {
   nameImages,
   type MessageChange,
 } from "./message-diff";
+import { accepts } from "./sender-impact";
 
 // What the local editor shows of one message: its renders with instance paths, the source behind
 // an HTML one, and an earlier build of it beside the current one.
@@ -179,12 +178,6 @@ export interface EditorComparison {
   /** Null when either build cannot show the example: that says nothing about what changed. */
   readonly changes: readonly MessageChange[] | null;
 }
-
-/** Whether a build takes an input, by the check that refuses an example its schema does not allow. */
-const accepts = ({ compiled, trace }: CompiledEntry, input: unknown): boolean =>
-  trace === undefined
-    ? inputSchema(jsonSchema(compiled.schema)).validate(input)
-    : checkInput(compiled, trace, input).length === 0;
 
 /** An earlier build and the current one, both given the input the current one is shown with. */
 export const compareBuilds = (

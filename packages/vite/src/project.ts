@@ -41,7 +41,9 @@ export {
   type ProjectEditResult,
   type SourceEdit,
   type StepOptions,
+  type UncomparedEntry,
 } from "./project-edit";
+export type { InputRegression, SenderChange, SenderImpact } from "./sender-impact";
 export {
   compareExports,
   type CaptureComparison,

@@ -8,6 +8,7 @@
 export { compileTemplate, type CompileResult, type CompileTemplateOptions } from "./sml/compile";
 export { checkTemplate, introducedErrors } from "./sml/profile";
 export { checkInput } from "./html/lower-entry";
+export { inputUses } from "./html/schema";
 export {
   DEFAULT_FAMILIES_DIRECTORY,
   isHtmlEntryPath,
@@ -25,8 +26,10 @@ export { inputTypes } from "./html/input-types";
 export { selectHtmlEntry, type EntryRequest, type EntrySelection } from "./html/locale";
 export type {
   Adaptation,
+  InputUse,
   TemplateTrace,
   TraceComputed,
+  TraceCondition,
   TraceField,
   TraceLoop,
   TraceNode,

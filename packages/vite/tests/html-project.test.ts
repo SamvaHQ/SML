@@ -204,9 +204,12 @@ describe("editProject", () => {
               ],
             },
           ],
+          sender: { status: "unchanged" },
         },
       ],
       unaffected: ["notice-email", "parcel-sms", "parcel-whatsapp"],
+      uncompared: [],
+      warnings: [],
     });
     const others = (loaded: LoadedProject) =>
       loaded.catalog.templates.filter((item) => item.entryPath !== EMAIL);

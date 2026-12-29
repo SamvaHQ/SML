@@ -438,7 +438,8 @@ Some keywords speak of a whole object or list, and carry over like this:
   does not read, without a warning. `additionalProperties: false` alone does too, so a channel accepts
   a field only another channel reads.
 
-`inputTypes` prints TypeScript types for the inputs. `entryContract` records what a send must hold, what
+`inputTypes` prints TypeScript types for the inputs. `inputUses(trace, "order.note")` lists the places
+that cannot do without a field, each with the conditions around it. `entryContract` records what a send must hold, what
 fills each WhatsApp placeholder and what Meta reviews; `compareContracts` reports what changed between
 two of them, each of the three on its own. It treats every changed WhatsApp binding as breaking, says
 when it cannot compare an `anyOf`, and does not look inside a formatter or a preparation.

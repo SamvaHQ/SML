@@ -97,7 +97,11 @@ export interface HtmlProjectEditor {
   /** Those of them it said were being typed. */
   readonly typed: ProjectEdit[];
   /** What only the examples show wrong, which the source alone does not say. */
-  readonly rules: { refuses: (text: string) => string | undefined };
+  readonly rules: {
+    refuses: (text: string) => string | undefined;
+    /** What a sender would have to change, for an edit that can still be made. */
+    warns: (text: string) => string | undefined;
+  };
   /** Change a file from outside the editor and tell it. */
   readonly change: (file: string, text: string | Uint8Array) => Promise<void>;
   /** Edit another message with the project's tools, which this message has no reason to hear of. */
@@ -131,7 +135,10 @@ export const htmlProjectEditor = async (
   }
   const applied: ProjectEdit[] = [];
   const typed: ProjectEdit[] = [];
-  const rules: HtmlProjectEditor["rules"] = { refuses: () => undefined };
+  const rules: HtmlProjectEditor["rules"] = {
+    refuses: () => undefined,
+    warns: () => undefined,
+  };
   const undo: Array<{ id: string; file: string; before: string; after: string }> = [];
   let steps = 0;
   const redo: typeof undo = [];
@@ -239,7 +246,20 @@ export const htmlProjectEditor = async (
         }),
       });
     }
-    return { ok: true, file, templates, rev: message?.trace.revision ?? "" };
+    const warning = rules.warns(after);
+    return {
+      ok: true,
+      file,
+      templates,
+      rev: message?.trace.revision ?? "",
+      ...(warning === undefined
+        ? {}
+        : {
+            warnings: [
+              { code: "sender-input-changed", severity: "warning", message: warning, origins: [] },
+            ],
+          }),
+    };
   };
 
   const edited = async (

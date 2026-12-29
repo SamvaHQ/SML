@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { isAssetPath } from "@samva/markup/brand";
 import { introducedErrors } from "@samva/markup/compiler";
-import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 import type { SourceReplacement } from "@samva/markup/edit";
 
 import {
@@ -37,6 +37,7 @@ import {
   nameImages,
   type MessageChange,
 } from "./message-diff";
+import { senderImpact, senderWarnings, type SenderImpact } from "./sender-impact";
 
 // Edits of an HTML project that a tool makes for someone: bound to the revision they were read
 // from, checked by compiling the whole project with them, described by what each message says
@@ -82,6 +83,17 @@ export interface EditedTemplate {
   readonly after?: string | undefined;
   /** The examples that come out differently; the others render the same bytes. */
   readonly examples: readonly EditedExample[];
+  /**
+   * What it asks of the code that sends it that it did not before. Examples that come out the same
+   * do not answer this: each of them can hold a field that only now has to be sent.
+   */
+  readonly sender: SenderImpact;
+}
+
+/** An entry that compiles neither before nor after an edit. */
+export interface UncomparedEntry {
+  readonly id?: string | undefined;
+  readonly entryPath: string;
 }
 
 export type ProjectEditResult =
@@ -94,6 +106,10 @@ export type ProjectEditResult =
       readonly templates: readonly EditedTemplate[];
       /** The ids of the templates and issues it does not reach. */
       readonly unaffected: readonly string[];
+      /** The entries nothing can be said about, because they compile neither before nor after. */
+      readonly uncompared: readonly UncomparedEntry[];
+      /** What a sender has to change before it can send what the edit makes of a message. */
+      readonly warnings: readonly TemplateDiagnostic[];
     }
   | {
       readonly ok: false;
@@ -259,17 +275,26 @@ const withFile = (
     : {}),
 });
 
-/** What every message says before and after one file changes. */
-const describe = (
+type Description = Pick<
+  Extract<ProjectEditResult, { readonly ok: true }>,
+  "templates" | "unaffected" | "uncompared" | "warnings"
+>;
+
+/** What every message says, and asks of its sender, before and after one file changes. */
+const describe = async (
   before: CompiledProject,
   after: CompiledProject,
   assetBase: string,
-): Pick<Extract<ProjectEditResult, { readonly ok: true }>, "templates" | "unaffected"> => {
+): Promise<Description> => {
   const previous = byPath(before);
   const current = byPath(after);
   const paths = [...new Set([...previous.keys(), ...current.keys()])].toSorted();
   const templates: EditedTemplate[] = [];
   const unaffected: string[] = [];
+  const warnings: TemplateDiagnostic[] = [];
+  const failed = (project: CompiledProject, path: string) =>
+    project.failures.find(({ entryPath }) => entryPath === path);
+  // oxlint-disable no-await-in-loop -- Contracts are digested in memory; one at a time keeps the report in path order.
   for (const path of paths) {
     const old = previous.get(path);
     const now = current.get(path);
@@ -289,6 +314,8 @@ const describe = (
       [...(old?.assets ?? []), ...(now?.assets ?? [])],
       compileBase(assetBase),
     );
+    const sender = await senderImpact(old ?? failed(before, path), now ?? failed(after, path));
+    warnings.push(...senderWarnings(old, now, sender));
     const empty = { text: "", links: [], images: [], digest: "" };
     templates.push({
       id: entry.id,
@@ -304,9 +331,16 @@ const describe = (
         const changes = nameImages(compareContent(left ?? empty, right ?? empty), images);
         return changes.length === 0 ? [] : [{ name, changes }];
       }),
+      sender,
     });
   }
-  return { templates, unaffected };
+  // oxlint-enable no-await-in-loop
+  const uncompared = after.failures.flatMap(({ id, entryPath }) =>
+    failed(before, entryPath) === undefined
+      ? []
+      : [{ ...(id === undefined ? {} : { id }), entryPath }],
+  );
+  return { templates, unaffected, uncompared, warnings };
 };
 
 const LOCAL_ASSETS = "/assets";
@@ -361,7 +395,7 @@ const applyEdit = async (
     ok: true,
     written: writer !== undefined,
     file: edit.file,
-    ...describe(before, after, options.assetBase ?? LOCAL_ASSETS),
+    ...(await describe(before, after, options.assetBase ?? LOCAL_ASSETS)),
   };
 };
 
@@ -447,7 +481,7 @@ const step = async (
     ok: true,
     written: writer !== undefined,
     file: entry.file,
-    ...describe(before, after, options.assetBase ?? LOCAL_ASSETS),
+    ...(await describe(before, after, options.assetBase ?? LOCAL_ASSETS)),
   };
 };
 

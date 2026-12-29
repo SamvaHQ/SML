@@ -41,6 +41,7 @@ import {
   type ProjectEdit,
   type ProjectEditResult,
 } from "./project-edit";
+import { senderImpact, senderWarnings } from "./sender-impact";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
 // or HTML file compiled to IR without running it; the store exposes canonical authored
@@ -183,6 +184,8 @@ interface CachedDocument {
   readonly compiled: CompiledEntry;
   /** The source `compiled` was read from. */
   readonly message?: EditorMessageSource | undefined;
+  /** What a sender has to change since the message was opened here. */
+  readonly warnings: readonly EmailDiagnostic[];
   /** Why the open source has no build of its own. */
   readonly broken?: readonly EmailDiagnostic[] | undefined;
 }
@@ -449,12 +452,14 @@ export class EditorFileStore {
     id: string,
     fixture: string | undefined,
     message: EditorMessageSource | undefined,
+    warnings: readonly EmailDiagnostic[],
   ): CachedDocument {
     const built = buildChannel(entry, channel, this.options.assetBase, message);
     // An HTML compile already names the exact files behind it, and a check or a build of the same
     // files names them the same way.
     const rev = entry.trace?.revision ?? hashSource(authoredSource + built.identity);
-    const content = built.content(rev, fixture);
+    const shown = built.content(rev, fixture);
+    const content = { ...shown, diagnostics: [...shown.diagnostics, ...warnings] };
     return {
       template: {
         id,
@@ -471,6 +476,7 @@ export class EditorFileStore {
       variables: variablesOf(entry.compiled.schema),
       compiled: entry,
       message,
+      warnings,
     };
   }
 
@@ -502,6 +508,14 @@ export class EditorFileStore {
   private async rebuild(emitDocuments: boolean): Promise<EditorCatalog> {
     const previous = new Map(this.entries);
     const project = await loadProject(this.projectOptions);
+    // Worked out before the documents are replaced, which nothing may wait in the middle of.
+    const warnings = new Map(
+      await Promise.all(
+        project.catalog.templates.map(
+          async (entry) => [entry.entryPath, await this.warningsSinceOpened(entry)] as const,
+        ),
+      ),
+    );
     this.project = project;
     this.options.onProject?.(project);
     this.entries.clear();
@@ -522,6 +536,7 @@ export class EditorFileStore {
           id,
           this.fixtures.get(id),
           message,
+          warnings.get(compiled.entryPath) ?? [],
         );
         const shown = previous.get(id)?.content;
         // An example the message can no longer show leaves the last render of it on screen.
@@ -575,6 +590,17 @@ export class EditorFileStore {
     }
     for (const listener of this.catalogListeners) listener();
     return this.catalogSnapshot();
+  }
+
+  /**
+   * What an HTML message asks of its sender that it did not when this server first showed it. A
+   * change made anywhere counts, whether in the editor, by a command or in another program.
+   */
+  private async warningsSinceOpened(now: CompiledEntry): Promise<readonly EmailDiagnostic[]> {
+    if (now.trace === undefined) return [];
+    const opened = this.builds.get(now.entryPath)?.find((build) => build.opened);
+    if (opened === undefined || opened.revision === now.trace.revision) return [];
+    return senderWarnings(opened.entry, now, await senderImpact(opened.entry, now));
   }
 
   private keepBuild(id: string, { rev, compiled }: CachedDocument): void {
@@ -876,6 +902,7 @@ export class EditorFileStore {
         id,
         fixture,
         entry.message,
+        entry.warnings,
       );
       const next =
         entry.broken === undefined

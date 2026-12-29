@@ -279,7 +279,31 @@ sml check shipped --examples --json                 # the message on every chann
 }
 ```
 
-With `--json` the answer holds `written`, `file`, `templates` and `unaffected`. A refused edit exits
+Examples that render the same do not mean a sender can stay as it is. When every example holds a
+field, showing it where it was optional before changes no example, and a send without it is refused
+from then on. So each message an edit reaches also reports what it asks of its sender:
+
+```
+  week-email  revision fa66807708fd
+    every example renders the same
+    sender input
+      breaking  `meeting` is now required.
+  warning sender-input-changed  templates/week/email.html:4:6
+    `meeting` is now required. The condition around it checks `view.hasMeeting`, which does not say that `meeting` is there.
+    Fix: Show {{ view.meeting }}, guard this with data-if="meeting", or have every sender send it.
+    Example "standard" without `meeting` was accepted before and is refused now.
+```
+
+The edit is valid, so it can be made and exits with 0. `sml contract --against` is the check that
+fails. A `data-if` proves only the path it names: a flag `prepare.js` worked out does not prove that
+the field behind it was sent.
+
+With `--json` the answer holds `written`, `file`, `templates`, `unaffected` and `uncompared`, the
+entries that compile neither before nor after. In `templates`, `sender.status` is `unchanged`,
+`changed`, `added`, `removed`, or `unknown` when one side does not compile. Each of its `changes` is
+one that `sml contract` would report. One that makes a field required has `uses`, the places that
+need it and the conditions around them, and `regression`, the example and the field to leave out of
+it to see the difference. `findings` holds a warning for each field a sender has to act on. A refused edit exits
 with 1 and has a `kind`: `stale` means read the source again, `refused` comes with the findings the
 edit would cause.
 

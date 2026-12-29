@@ -25,6 +25,7 @@ import {
   type ProjectEdit,
   type ProjectEditResult,
 } from "./project";
+import type { SenderImpact } from "./sender-impact";
 
 // `sml edit` and `sml undo`: the edits the local editor makes, for a person at a terminal and for
 // an agent. Both answer with every message the edit reaches and what each example says differently.
@@ -37,25 +38,47 @@ export const changeText = ({ part, before, after }: MessageChange): string =>
     ? "      appearance  the words, links and images are the same"
     : `      ${part}  ${side(before)} → ${side(after)}`;
 
+/** What a message asks of its sender now, one line for each difference. */
+const senderText = (sender: SenderImpact): readonly string[] => {
+  if (sender.status === "unchanged") return [];
+  if (sender.status === "unknown") return ["    sender input", `      ${sender.reason}`];
+  return [
+    "    sender input",
+    ...sender.changes.map(
+      ({ breaking, message }) => `      ${breaking ? "breaking" : "compatible"}  ${message}`,
+    ),
+  ];
+};
+
 const resultText = (result: Extract<ProjectEditResult, { readonly ok: true }>): string =>
   [
     `${result.written ? "Wrote" : "Would write"} ${result.file}`,
-    ...result.templates.flatMap(({ id, after, examples }) => [
+    ...result.templates.flatMap(({ id, after, examples, sender }) => [
       `  ${id}  ${after === undefined ? "does not compile" : `revision ${after.slice(0, 12)}`}`,
       ...(examples.length === 0 ? ["    every example renders the same"] : []),
       ...examples.flatMap(({ name, changes }) => [`    ${name}`, ...changes.map(changeText)]),
+      ...senderText(sender),
     ]),
     ...(result.unaffected.length === 0 ? [] : [`  Not reached: ${result.unaffected.join(", ")}`]),
+    ...(result.uncompared.length === 0
+      ? []
+      : [
+          `  Not compared, because it does not compile: ${result.uncompared.map(({ id, entryPath }) => id ?? entryPath).join(", ")}`,
+        ]),
+    ...result.warnings.flatMap((item) => [
+      printed(reported(item)),
+      ...(item.notes === undefined ? [] : [`    ${item.notes}`]),
+    ]),
   ].join("\n");
 
 const answer = (
   { io, values }: Pick<CommandInput, "io" | "values">,
   result: ProjectEditResult,
 ): number => {
-  const findings = result.ok ? [] : result.diagnostics.map((item) => reported(item));
+  const findings = (result.ok ? result.warnings : result.diagnostics).map((item) => reported(item));
   if (values.json === true) {
     const { ok, ...body } = result.ok
-      ? result
+      ? { ...result, warnings: undefined }
       : { ok: false, written: false, kind: result.kind, templates: [] };
     io.out(JSON.stringify({ ok, compiler: COMPILER, findings, ...body }, null, 2));
   } else if (result.ok) io.out(resultText(result));

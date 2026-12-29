@@ -202,6 +202,7 @@ const severityOf = (diagnostic: EmailDiagnostic): CheckItem["severity"] =>
 const diagnosticTitle = (code: string): string => {
   if (code === "caniemail/system-ui-ui-serif-ui-sans-serif-ui-rounded-ui-monospace")
     return "System fonts";
+  if (code === "sender-input-changed") return "Sender input changed";
   if (code === "caniemail/media") return "Media queries";
   if (code === "caniemail/color-scheme-meta-tag") return "Color scheme metadata";
   return code.startsWith("caniemail/")

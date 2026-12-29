@@ -604,6 +604,11 @@ export type ProjectEditResult =
       /** The file it changes. */
       readonly file: string;
       readonly templates: ReadonlyArray<EditedMessage>;
+      /**
+       * What the code that sends these messages has to change, for an edit that asks more of it. The
+       * edit can still be made. A host that does not compare what senders must supply leaves it out.
+       */
+      readonly warnings?: ReadonlyArray<EmailDiagnostic> | undefined;
       /** The open document's revision once it is made; the current one for a plan. */
       readonly rev: RevisionToken;
     }

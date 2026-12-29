@@ -8,7 +8,7 @@ import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
 import type { HtmlFindings } from "./findings";
 import { inputSite, type InputKind } from "./lower";
-import type { TracePreparation, TraceSource, TraceValue } from "./trace";
+import type { InputUse, TemplateTrace, TracePreparation, TraceSource, TraceValue } from "./trace";
 
 // An HTML or text entry declares no schema. The fields it reads say what a delivery must carry, and
 // the examples beside it say what type each field has. This derives the portable JSON Schema both
@@ -92,6 +92,17 @@ export const readsBelow = (node: Slot): readonly PrepareRead[] => [
   ...(node.row === undefined ? [] : readsBelow(node.row)),
 ];
 
+/** Whether a read shows nothing without the segment of its path at `index`. */
+const needsSegment = (read: PrepareRead, index: number): boolean =>
+  // A condition hides its content and a row key is never delivered: neither needs the field.
+  read.use !== "condition" && read.use !== "key" && read.proven[index] !== true;
+
+/** The paths of a read, its own and those above it, that it shows nothing without. */
+export const neededPaths = (read: PrepareRead): readonly string[] =>
+  read.input.flatMap((segment, index) =>
+    segment !== "*" && needsSegment(read, index) ? [readPath(read.input.slice(0, index + 1))] : [],
+  );
+
 /** The reads of a message as a tree of the input. */
 export const planReads = (reads: readonly PrepareRead[]): Slot => {
   const root = slot([]);
@@ -109,9 +120,7 @@ export const planReads = (reads: readonly PrepareRead[]): Slot => {
         node.children.set(segment, next);
       }
       node = next;
-      // A condition hides its content and a row key is never delivered: neither needs the field.
-      if (read.use !== "condition" && read.use !== "key" && read.proven[index] !== true)
-        node.needed.push(read);
+      if (needsSegment(read, index)) node.needed.push(read);
     }
     node.reads.push(read);
     // A loop makes a list of what it names, even when its content reads nothing from the row.
@@ -542,6 +551,33 @@ export const problemSite = (
     preparation?.reads.find((item) => item.input === path) ??
     preparation?.reads.find((item) => item.input.startsWith(`${path}.`));
   return read === undefined ? undefined : { where: read.source, callers: [] };
+};
+
+/**
+ * Every place of a message that cannot do without the field at `path`, with `*` for any row, and the
+ * conditions each is shown under. A place that reads a field under it needs it as well, and comes
+ * after those that read the field itself. Empty when the message asks for the field nowhere.
+ */
+export const inputUses = (trace: TemplateTrace, path: string): readonly InputUse[] => {
+  const under = (input: string): boolean => input === path || input.startsWith(`${path}.`);
+  const uses = [
+    ...trace.values.flatMap((value) => {
+      const { input, guarded, conditions = [] } = value;
+      if (input === undefined || value.field === "condition" || !under(input)) return [];
+      if (guarded?.includes(path) === true) return [];
+      const { where, callers } = inputSite(value);
+      return [{ input, use: { source: where, callers, conditions } }];
+    }),
+    ...(trace.preparation?.reads ?? []).flatMap(({ input, source, needs }) =>
+      under(input) && needs?.includes(path) === true
+        ? [{ input, use: { source, callers: [], conditions: [] } }]
+        : [],
+    ),
+  ];
+  return [
+    ...uses.filter(({ input }) => input === path),
+    ...uses.filter(({ input }) => input !== path),
+  ].map(({ use }) => use);
 };
 
 /** `order.items.1.price is absent, and this message always shows it.` */

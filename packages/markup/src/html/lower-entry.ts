@@ -40,6 +40,7 @@ import {
   exampleKind,
   inferSchema,
   inputProblems,
+  neededPaths,
   needsOf,
   problemSite,
 } from "./schema";
@@ -460,10 +461,14 @@ export const lowerHtmlEntry = (
       ? undefined
       : {
           file: preparationFile,
-          reads: preparation.reads.map((read) => ({
-            input: read.input.join("."),
-            source: read.where,
-          })),
+          reads: preparation.reads.map((read) => {
+            const needs = neededPaths(read);
+            return {
+              input: read.input.join("."),
+              source: read.where,
+              ...(needs.length === 0 ? {} : { needs }),
+            };
+          }),
         };
   const contract = {
     channel,

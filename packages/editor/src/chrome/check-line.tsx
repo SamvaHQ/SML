@@ -31,12 +31,23 @@ export function CheckLine({
       </p>
     );
   if (!check.result.ok) return null;
+  const { warnings = [] } = check.result;
   const changed = check.result.templates.filter((entry) => entry.examples.length > 0);
   return (
-    <p role="status" data-testid="message-value.reach" className="text-foreground text-xs">
-      {changed.length === 0
-        ? "No example shows a difference."
-        : `Changes ${changed.length === 1 ? messageName(changed[0]!.id) : `${countOf(changed.length, "message")}: ${changed.map(({ id }) => messageName(id)).join(", ")}`}.`}
-    </p>
+    <div role="status" className="text-foreground grid gap-1 text-xs">
+      <p data-testid="message-value.reach">
+        {changed.length === 0
+          ? "No example shows a difference."
+          : `Changes ${changed.length === 1 ? messageName(changed[0]!.id) : `${countOf(changed.length, "message")}: ${changed.map(({ id }) => messageName(id)).join(", ")}`}.`}
+      </p>
+      {warnings.map(({ message }) => (
+        <p key={message} className="flex min-w-0 items-baseline gap-1.5">
+          <span aria-hidden className="bg-status-warning size-1.5 shrink-0 rounded-full" />
+          <span data-testid="message-value.warning" className="min-w-0 break-words">
+            {message}
+          </span>
+        </p>
+      ))}
+    </div>
   );
 }
