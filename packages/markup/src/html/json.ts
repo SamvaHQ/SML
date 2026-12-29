@@ -127,6 +127,22 @@ export const jsonSource = (
   return { file, start, end, ...lineColumn(buildLineMap(source), start) };
 };
 
+const KEY_BEFORE = /("(?:[^"\\]|\\.)*")\s*:\s*$/;
+
+/** The key a value of an object is under, for a problem with the name and not with the value. */
+export const jsonKeySource = (json: JsonFile, path: readonly string[]): TraceSource => {
+  const value = jsonSource(json, path);
+  const found = KEY_BEFORE.exec(json.source.slice(0, value.start));
+  if (found === null) return value;
+  const [, key = ""] = found;
+  return {
+    file: json.file,
+    start: found.index,
+    end: found.index + key.length,
+    ...lineColumn(buildLineMap(json.source), found.index),
+  };
+};
+
 /** The key a JSON text gives one object twice, at its second place, in a text that parses. */
 export const duplicateKey = ({
   file,

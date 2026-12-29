@@ -233,6 +233,37 @@ describe("inputs.json", () => {
     expect(own[0]).toMatchObject({ file: INPUTS, ...(at === undefined ? {} : { at }) });
   });
 
+  it.each([
+    [
+      { "trip.name": { optional: true } },
+      '"trip.name"',
+      '"trip": { "properties": { "name": { … } } }',
+    ],
+    [
+      { "walks.*.d": { minimum: 1 } },
+      '"walks.*.d"',
+      '"walks": { "items": { "properties": { "d": { … } } } }',
+    ],
+    [
+      { trip: { properties: { "from.city": {} } } },
+      '"from.city"',
+      '"from": { "properties": { "city": { … } } }',
+    ],
+    [{ walks: { items: { properties: { "stops.0": {} } } } }, '"stops.0"', '"stops": { "items": '],
+    [{ walks: { properties: { "*": {} } } }, '"*"', 'each row of a list holds under its "items"'],
+  ])("refuses a path as the name of a field: %j", async (inputs, at, fix) => {
+    const { diagnostics, files } = await compile({
+      body: "<p>{{ trip.name }}</p>",
+      inputs,
+      examples: { standard: { trip: { name: "Pier", from: { city: "Oslo" } }, walks: [] } },
+    });
+    const [own, ...others] = diagnostics.filter(({ code }) => code === "invalid-inputs");
+    expect(others).toEqual([]);
+    expect(own).toMatchObject({ severity: "error", origins: [{ fileName: INPUTS }] });
+    expect(own!.fix).toContain(fix);
+    expect(files[INPUTS]!.slice(own!.span!.start, own!.span!.end)).toBe(at);
+  });
+
   it("suggests the word a misspelled one meant", async () => {
     const { diagnostics } = await compile({
       body: '<p data-if="a">Hi</p>',

@@ -3,7 +3,7 @@ import { INPUT_SCHEMA_DIALECT } from "../input-schema";
 import { isObject } from "../internal/guards";
 import { didYouMean } from "../sml/suggest";
 import { HtmlFindings } from "./findings";
-import { duplicateKey, jsonSource, parseJson } from "./json";
+import { duplicateKey, jsonKeySource, jsonSource, parseJson } from "./json";
 import type { InputKind } from "./lower";
 import { constraintProblems, type InputProblem } from "./schema";
 import type { TemplateTrace, TraceDeclaration, TraceSource } from "./trace";
@@ -71,6 +71,17 @@ const FULL_SCHEMA =
 const isScalar = (value: unknown): value is Scalar =>
   typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 
+/** How the file states what a path such as `walks.*.distance` leads to. */
+const nested = ([name = "", ...rest]: readonly string[]): string => {
+  const inside = ([next, ...others]: readonly string[]): string =>
+    next === undefined
+      ? "{ … }"
+      : next === "*"
+        ? `{ "items": ${inside(others)} }`
+        : `{ "properties": { ${nested([next, ...others])} } }`;
+  return `"${name}": ${inside(rest)}`;
+};
+
 export class DeclaredInputs {
   readonly fields: Fields;
 
@@ -100,10 +111,30 @@ export class DeclaredInputs {
         `${path} states \`${repeated.name}\` twice in one object, and JSON keeps only the last.`,
         "Put both facts in one place.",
       );
-    this.fields =
-      isObject(value) && repeated === undefined
-        ? new Map(Object.keys(value).map((name) => [name, this.read(value[name], [name], [name])]))
-        : NONE;
+    this.fields = isObject(value) && repeated === undefined ? this.readAll(value, [], []) : NONE;
+  }
+
+  /** The fields of one object. A name that is a path would be a field no message can read. */
+  private readAll(
+    value: Readonly<Record<string, unknown>>,
+    path: readonly string[],
+    at: readonly string[],
+  ): Fields {
+    return new Map(
+      Object.keys(value).flatMap((name): [string, DeclaredInput][] => {
+        const pointer = [...at, name];
+        if (!/[.*]/.test(name)) return [[name, this.read(value[name], [...path, name], pointer)]];
+        const parts = name.split(".").map((part) => (/^\d+$/.test(part) ? "*" : part));
+        const clear =
+          parts[0] !== "*" && parts.every((part) => part === "*" || /^[^*]+$/.test(part));
+        this.report(
+          jsonKeySource({ file: this.path, source: this.source }, pointer),
+          `${this.path} names \`${name}\` as one field, and a field’s name has no dots or \`*\`.`,
+          `${clear ? `Write ${nested(parts)}. ` : ""}The fields of an object go under its "properties", and what each row of a list holds under its "items".`,
+        );
+        return [];
+      }),
+    );
   }
 
   /** Where the file states a field: its name and everything said of it. */
@@ -239,14 +270,7 @@ export class DeclaredInputs {
       optional: flag("optional"),
       nullable: flag("nullable"),
       limits,
-      properties: isObject(inner)
-        ? new Map(
-            Object.keys(inner).map((field) => [
-              field,
-              this.read(inner[field], [...path, field], [...at, "properties", field]),
-            ]),
-          )
-        : NONE,
+      properties: isObject(inner) ? this.readAll(inner, path, [...at, "properties"]) : NONE,
       items:
         says["items"] === undefined
           ? undefined
