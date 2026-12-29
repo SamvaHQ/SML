@@ -1,3 +1,384 @@
+## @samva/vite@0.25.0
+
+### Keep a generated input as an example
+
+`sml edit <template> --keep <case> --as <name>` writes an input that `sml check` tried as a new
+example, and `editProject` takes the same edit. It checks every message that reads the example,
+refuses a name that is taken, and can be undone. In the local editor, choose the generated input and
+then Keep as example, which shows the file before it adds it.
+
+### Refuse to render a required field the input leaves out
+
+`render` and `previewEmail` throw a `RenderError` with the diagnostic `missing-input` when the
+message shows a field that its schema requires and the input does not have, or has as `null` where
+the schema does not allow it. This applies across targets to text, attributes, styles,
+subjects, preheaders, buttons and repeated lists. The diagnostic's `path` names the field, as in
+`order.items.1.price`. Previously a missing name could turn “Hi Ada” into “Hi ”.
+
+For a field that can be absent, declare it optional and guard its use with `data-if`. A field
+read by `prepare.js` also needs a value unless the preparation handles its absence with `??`,
+`||` or a condition.
+
+### Write an email as a whole HTML document
+
+`email.html` can be a complete document: a doctype, `<html lang dir>`, `<head>`, `<style>` and
+`<body>`. The message keeps the language, direction, class and styles of the document, and the
+compiler writes the document around it. Fragments work as before. A component can carry its own
+`<style>`. Anything in `<head>` a mail client would ignore or refuse, such as a script or a remote
+font, is reported where it is written.
+
+Styles for phones and dark mode, and rules about an element's place such as `:first-child`, are
+settled against all of the author's CSS while the message compiles, so they hold after the markup
+becomes tables. The text alternative leaves out what the email hides on a desktop in a light theme,
+so a logo with a dark version is named once.
+
+### Ask what an element of an HTML message shows, and change one value
+
+`elementValues` from `@samva/markup/edit` lists the text, links, images and input values of one
+rendered element with the file and range that owns each. In a repeated row it gives the row's own input
+path. `valueReplacement` and `jsonReplacement` write the exact change to a literal or to one value of an
+example. `previewPage` renders the web page with the same element identities as `previewEmail`.
+
+### State a message's input in schema.json
+
+A message family in an HTML project can hold a `schema.json`: JSON Schema 2020-12, with `$ref` to its
+own `$defs` or to other JSON files of the project. The file, not the examples, then says what a send
+may carry. A field a message reads and the schema does not declare is an error, and an example the
+schema refuses is reported at the value.
+
+Each channel is checked against the part of the schema it reads, with the constraints on those
+fields. A field a channel always shows is required for that channel alone. A change to a field only
+the email reads leaves the WhatsApp and SMS contracts as they were. A union keeps what it
+says of the fields a channel reads and asks nothing about the others. A family without `schema.json`
+works as before.
+
+A tuple closed with `"items": false` repeats as a list with a maximum length. `minProperties`,
+`maxProperties` and `uniqueItems` hold for a message that reads all they count or compare. For any
+other message they are left out with an `unchecked-constraint` warning at the keyword.
+
+`@samva/markup/compiler` exports `inputTypes`, which writes TypeScript types for the inputs, and
+`entryContract` and `compareContracts`, which report changes to validation, to what fills each
+WhatsApp placeholder, and to what Meta reviews, each on its own.
+
+### See what changed for the code that sends a message
+
+`sml types` generates TypeScript from each message's input contract. When the contract includes
+both `const` and `enum`, it compares objects by value regardless of key order.
+
+`sml contract --json` prints what each template promises its senders. `sml contract --against <file>`
+compares the project with a saved copy. It reports changes to input validation, WhatsApp placeholders
+and Meta approvals separately. It exits with 1 when a change would break a sender, including a new
+optional field that restricts values the previous schema accepted.
+
+`sml check` and `sml inspect` take one language of a message, such as `shipped/email.hi`, and report
+what email shows another way or leaves out. `inspect` also shows the translation or the computation
+behind a value.
+
+### Edit an HTML message where its words are written
+
+The outline of an HTML message names its header, headings, text, rows, button and images. Select one
+to see each value it shows, the file and line it comes from, and which other messages share it.
+Change the words, a link, an image or an example value there; the editor says what the change
+reaches before you save it, and refuses one that would break a message or show it wrongly. Message
+text and example values you have not saved stay with their fields when the file or the example changes,
+and go once another program has made the same change. If a label now appears in two places and the
+editor cannot tell which one you meant, it asks you to confirm the location before saving, even if
+you keep typing. If a row has no stable key and its example changes, confirm the row before
+saving its draft or copying the change for an agent. The editor asks before you leave a message with
+unsaved changes, whether by its own controls, the browser's Back and Forward, or a reload. An
+image you picked stays while you select something else, and one that changed while you were picking
+its replacement is not overwritten until you choose to.
+
+When a translation comes from a fallback language, editing it changes the file that supplied
+that string. `sml inspect` names the file for each string, with `translationFile` in JSON.
+
+Undo covers every file the message reads and refuses to step over a newer change. Compare shows an
+earlier version beside the current one, under a list of the words, links and images that differ.
+Source opens any file the message reads, with the same check before a shared file is saved.
+
+The editor now has one slim top bar with the channel, language, Visual | Source, save state and undo.
+Appearance, width, example and comparison sit above the message. On a phone the message comes first.
+
+### Replay generated inputs and save useful cases as examples
+
+In HTML projects, `sml check` now tries variations on your examples, including missing fields,
+blank text and lists just beyond a limit in `prepare.js`. Generated rows get distinct keys.
+Cases stay in memory and do not affect inferred types or exports until you save one.
+
+- `sml inspect <template> --inputs` explains where each sender requirement comes from.
+- `sml check --examples` lists case ids, results and gaps in coverage. The default limits are
+  12 cases per message and 96 overall. Use `--stress --seed 42` to try repeatable combinations.
+- A generated input that passes validation but fails to render produces a warning, or an
+  informational finding for a text-only variation. The batch check can still pass.
+- `sml check <template> --replay <case>` exits with 1 on rejection, render failure or an error
+  in the project or a selected message.
+- `sml edit <template> --keep <case> --as <name>` saves a new example. Use `sml undo` to remove it.
+
+In the local editor, select a case under Generated to preview it or see why validation failed.
+Hosts embedding `@samva/editor` can provide `cases` on fixtures and `keep` on the project.
+
+### Give an embedded editor a whole HTML project
+
+`AsyncEditorHost` takes an optional `project` capability (`plan`, `apply`, `undo`, `redo`, `history`,
+`earlier`, `compare`), and a document may carry `message`, the source behind it. Build the host against the
+`contractVersion` exported by `@samva/editor/host`.
+
+The element controls, the style toolbar and the SMS and WhatsApp forms of such a message edit through
+`apply` too, not the host's writer, so an edit the project refuses is not written. `apply` takes
+`{ typing: true }` for text saved as it is typed, and `editProject` takes `burst` to keep such a run as
+one step to undo.
+
+`EditorTopBar` now holds the Visual | Source switch. A host that lays out its own top bar places
+`EditorViewSwitch` in it. `EditorMessageSwitch` offers the channels and languages of one message.
+
+### Write a message as HTML and text files
+
+A project holds one directory per message. Write `email.html`, `whatsapp.html` and `sms.txt`
+for its channels and `examples/*.json` for its inputs. Use `{{ path }}` placeholders, `data-bind-*`,
+`data-if`, `data-each` and components from `components/*.html`. Configuration is optional. Use
+`sml.json` to pin IDs when paths change. Files saved with a byte order mark compile the same,
+and edits land in the right place.
+
+`@samva/vite` installs an `sml` command with `dev`, `check`, `inspect` and `build`. `check --json`
+reports findings with their file, range and fix, and `inspect` shows where each part of a message is
+written. A name that matches no template is a finding too, and exits with 2.
+
+`editProject` from `@samva/vite/project` replaces such a range after checking the project's revision
+and the text it replaces. Edits and the local editor's saves on one project take turns,
+across processes, so two edits read from the same revision cannot both be written.
+
+`@samva/markup/compiler` returns a `trace` beside the compiled template of an HTML or text entry, and
+exports `readHtmlEntry` and `checkInput`.
+
+In the editor, an email, SMS or WhatsApp document can carry
+`origin.kind: "html"`, an email one can carry the `components` it uses so visual edits are checked
+against them, and `selections` of a repeated element can carry `row.key`, which the editor
+follows when the input is reordered. Clicking a message selects an element in Safari as it does
+elsewhere, and a link in it is not followed.
+
+### Say what a message's senders supply, one field at a time
+
+An HTML message can now have an `inputs.json` beside it that states facts about some of its input:
+
+```json
+{
+  "meeting": { "type": "string", "optional": true },
+  "status": { "enum": ["planned", "confirmed"] },
+  "walks": { "items": { "properties": { "distance": { "type": "number", "minimum": 0 } } } }
+}
+```
+
+A key is one name, and a path such as `"walks.*.distance"` is an error that shows how to nest it.
+Everything it leaves out still comes from the message and its examples. `"optional": true` is a
+promise that a sender may leave the field out, so a place that shows it with no guard is an error at
+both the place and the promise. A message has an `inputs.json` or a whole `schema.json`, not both. A
+field that no channel or language of the message reads is a warning, with the name it may have meant.
+
+`"nullable": false` rejects an explicit `null` even when no example establishes a type. An optional
+field can still be omitted.
+
+`explainInputs` in `@samva/markup/compiler` says why a message asks for each field, and
+`unreadDeclarations` lists what nothing reads. An absent field is no longer said to be always shown
+where a condition around it checks another field.
+
+### Edit, undo and compare messages from the command line
+
+`sml edit` replaces text or an image in an HTML project after compiling the whole project with the
+change, and lists every message it reaches with what each example says differently. A shared theme
+change also checks Markdown newsletters and reports which issues look different. `--dry-run`
+answers without writing, and `--patch` takes the ranges `sml inspect --json` reports. `sml undo`
+takes back the last edit made by the command or the local editor, unless the file has changed since.
+
+`sml compare` says what changed between two exports, or since one: words, links and images first.
+`--out` writes a page that shows both side by side. A message an error kept out of either export is
+`failed`, with that error, rather than removed, and an example whose data differs is marked.
+`sml capture` keeps a picture taken in a mail client beside the export it shows, bound to that
+message's digest. Comparisons and captures keep a newsletter issue separate from a template with
+the same name. A capture of another version is refused, and a browser render or synthetic picture
+is always labeled as one.
+
+The `catalog.json` of an export now holds each template's revision, each example's subject and
+preheader, and the digest of every file. `sml check` warns with `email-clipped` when an example is
+longer than the 102 KB Gmail shows.
+
+`sml check --json` adds `upgrades`, the migration recipe of each code that has one, when a project
+still uses a form an older release took.
+
+### Write a message in more than one language
+
+`email.hi.html`, `whatsapp.hi.html` and `sms.hi.txt` are the Hindi message of a family, and
+`locales/hi.json` holds the strings its messages share, with the direction, time zone and date style
+of the language. `{{ strings.reset.title }}` reads one in a message or a component, and `prepare.js`
+receives them as its second argument. `mark.hi.png` stands in for `mark.png`.
+
+A string the language lacks is an error. When the locale file names a `fallback`, the string reads
+in that language with a warning, except in a WhatsApp template, which Meta approves one language at
+a time. `selectHtmlEntry` from `@samva/markup/compiler` finds the entry for a language by the same
+rules and never guesses one.
+
+### Lay an HTML email out with flex and grid
+
+An HTML entry can use flex rows with gaps, columns and equal grids. Email clients that ignore them
+get tables drawn from the resolved styles, with sized images, spacing and a stacked phone view, in
+the order the author wrote. Gaps, fixed and shared widths, wrapping lines, auto margins and heights
+take the space a browser gives them, or are reported. A row whose
+words and pictures do not fit a 320 px phone stacks there. Text widths are estimated from the words
+in the source. A web page keeps the authored CSS. A gradient gets a solid color behind it, and a padded link
+keeps its space in Outlook. A layout that mail clients cannot show, such as an overlap, is reported
+where it is written with a way to write it.
+
+The compile result lists each of these under `adaptations`, as a fallback, a loss, or something a
+client's behavior decides. A template that uses one compiles to version 3, which an older
+`@samva/markup/render` refuses instead of showing the message without its layout.
+
+### Write every WhatsApp template family as HTML
+
+`whatsapp.html` covers media, location and product headers, named variables, authentication
+templates, Flows, calls, contact requests, bookings, limited-time offers, carousels, catalogs and
+product lists. Each form is checked against Meta's documented rules, with a finding where the
+mistake is written. The reference lists every supported form with an example and its sources, and
+every form that is left out with the reason. Whether an account or a host can register a form is
+always reported as unknown.
+
+What Meta reviews is separate from what a send fills. A compile returns a `registration` with the
+fixed text, examples from `whatsapp.review.json` and review samples; render examples never reach it.
+`whatsappSend`, `whatsappBindings` and `whatsappRegistrationRequest` from `@samva/markup/render`
+project a template to a send's parameters, the input behind each of them, and the creation request.
+
+A body that starts or ends with a variable, quick replies that are not together, a second copy-code
+button, and a header, body, footer or button label whose fixed words pass Meta's limit are now
+errors in `whatsapp.html`, because Meta refuses them. So is a fixed value no send could carry, such
+as `latitude="200"` or `expires="tomorrow"`. The limit of a button label is 40 characters, Meta's
+own, instead of 25. A media header's address that is not https, or has a space in it, is refused when it
+is rendered, not only when it is sent.
+
+`whatsappSend` refuses a body, header, card or booking note whose variable is blank or only spaces,
+in every form. Spaces and line breaks inside the value are allowed.
+
+A link in `whatsapp.html` that ends in a value, such as
+`<wa-url href="https://example.com/t/{{ order.id }}">`, shows that value percent-encoded in a preview
+and in the example Meta reviews, as a send carries it. Such a template compiles to version 3, so an
+earlier `@samva/markup` refuses it with `unsupported-version` instead of showing another address. One
+whose links are all fixed still compiles to version 2.
+
+The editor previews every form. A message with a part its visual form cannot hold is edited in
+Source.
+
+### Count SMS segments the way they are sent
+
+`smsSegmentInfo` packs a message into parts of 153 septets or 67 UTF-16 code units, and starts a new
+part where an escaped character or a surrogate pair would straddle two. A message in UCS-2 was
+counted in code points, so 36 parcel emoji, which are 72 code units, were reported as one segment.
+The result also carries `unitCount`, the septets or code units the text occupies.
+
+### Group and sort a message's data in prepare.js
+
+A message family in an HTML project can hold a `prepare.js`: `export function prepare({ order })`
+returns the lists and totals its messages read as `view`. It is ordinary synchronous JavaScript that
+is never run. The compiler translates it to data operations inside the compiled template, checks
+their types against the input, and refuses what it cannot translate, such as `fetch`, `Date`, a
+regular expression or `while`, with the place and a replacement. A send that would do too much work
+stops with an error that names the limit.
+
+Use `[].concat(...groups)` to collect the rows of several lists. Use `rows.push(...groups)`
+to append each group as a separate list. On a list, `.at()` reads the first item and returns
+`undefined` when the list is empty.
+
+Each message takes only the part of the preparation it reads. A total only the email shows asks
+nothing of an SMS, cannot stop its send, and does not change its contract.
+
+A row made from one input row still knows which one it came from, in the trace and in the editor's
+`selections`; a group or a total names none.
+
+A template that needs a newer renderer now says so. It compiles to version 3 and lists what it
+`requires`, and an earlier `@samva/markup` refuses it with `unsupported-version` instead of showing
+a message with parts missing. Every other template still compiles to version 2.
+
+### Breaking change · Move TSX messages to HTML and text
+
+SML no longer compiles TSX templates. Remove `defineTemplate` and the authoring imports for JSX,
+email, SMS, WhatsApp and brand components. Import the compiler and renderer from
+`@samva/markup/compiler` and `@samva/markup/render`. You can still import `fmt` from
+`@samva/markup/fmt` in `prepare.js`.
+
+Give `templates/shipped.tsx` its own directory, `templates/shipped/`. Write an `email.html`,
+`sms.txt` or `whatsapp.html` for each channel you use.
+Give each fixture a JSON file under `templates/shipped/examples/`. Keep shared elements in
+`components/`. Use `<brand-logo></brand-logo>` and `<brand-footer></brand-footer>` for a host’s
+brand. A newsletter uses `layout.html` with a single `<issue-content></issue-content>` slot.
+
+Check the approved WhatsApp name before splitting channels. Only one path in `sml.json` can
+keep the old sender ID. If your host derives the name from that ID, pin it to `whatsapp.html`
+or get the new name approved before switching. Update callers for each ID that changes.
+
+Run `sml check --examples` and compare the results with your saved
+messages. The `legacy-tsx-template` diagnostic includes a migration recipe.
+
+The HTML starter’s welcome email uses the ID `welcome-email`. If your sender uses `welcome`,
+update the ID or pin it in `sml.json`. Supply `membersUrl` for “Invite teammates” alongside
+`ctaUrl` for the main button. Each link takes a complete destination.
+
+### Update a host or integration
+
+- The authoring reference at `@samva/markup/contract.json` now has `contract: 2`. Read
+  `project`, `html`, `issue`, `prepare` and `channels` for the file formats and supported operations.
+  This version describes the reference itself. Renderers still read compiled templates at versions 2 and 3.
+- In `@samva/markup/edit` use `SourceLocation` in place of `JsxSourceLocation`. Remove SMS
+  `category` and WhatsApp `headerType` edit operations. Choose an SMS category when sending.
+- Build editor hosts against `contractVersion` `2026-12-29.1`. The mock welcome message is
+  `NIMBUS_WELCOME_HTML`. The Vite host uses the entry path as the document ID for every channel.
+  Remove `#sms` and `#whatsapp` suffixes.
+- If your brand resolver calls `projectBrandSpecifier`, pass `issueShowsBrand` to distinguish
+  indented Markdown code samples from real brand components. The Vite guide shows how to use
+  `parseIssue` for this check.
+- In `@samva/vite` remove uses of `sourceKind`, `discoverEntries`, `LoadedProject.profile` and
+  `CompiledProject.helpers`. Set `theme: false` to build without the project theme.
+
+The email parity test now uses `templates/receipt/email.html` and the `standard` example.
+The compiled output, HTML and plain-text digests change with the new source. The subject digest
+stays the same. Hosts that run this test should update their fixture and expected digests together.
+
+### Take local edits only from the editor page itself
+
+The dev server changes project files only for a request from this machine whose `Origin` is the
+server's own scheme, host and port. A page on another local port can no longer save over your
+templates. A proxy that changes the scheme, host or port in front of the editor now stops it from
+saving; open the address Vite prints instead.
+
+### Catch new sender requirements before saving an edit
+
+An edit can make a field required even when every example looks identical. `sml edit`, `sml undo`
+and `editProject` now report changes to sender requirements alongside changes to rendered examples.
+For a newly required field, look for the read, the condition around it and an input that used
+to work without it.
+
+When SML can verify a repair, the warning includes a patch for `sml edit --patch` and lists
+any remaining restrictions. A direct `data-if` can hide zero, false and blank text. Check the
+suggestion before applying it. Sender warnings let the edit proceed. Use `sml contract --against`
+to fail a check on a breaking change.
+
+The editor shows warnings before saving and in Checks relative to the version you opened.
+Compare lists sender changes separately and flags entries it could not compare. Open a warning
+to see the read in Source.
+
+For tools built on `@samva/markup/compiler`, `inputUses` locates reads in HTML messages and
+the trace records the conditions around each value.
+
+### Plan, write and undo an edit of an HTML project
+
+`editProject` takes `{ dryRun: true }` to check an edit and describe it without writing. Either way
+the result names every template the edit reaches and what each example says differently: its subject,
+preheader, words, links and images, or only its appearance. `unaffected` names the templates it does
+not reach. An edit can now replace an image or a font by its bytes, as well as text in markup, a
+theme, an example or a language file.
+
+`undoProjectEdit` and `redoProjectEdit` step through the edits this project's tools made, including
+the local editor's saves and from a new process. A step happens only while the file still holds what
+the edit wrote, so a newer change from another program is never lost. The journal lives in
+`.samva/edits/`.
+
+`compareContent` reports the differences between two renders in the same terms.
+
 ## @samva/vite@0.24.0
 
 ### Design mode reads like the email it edits
