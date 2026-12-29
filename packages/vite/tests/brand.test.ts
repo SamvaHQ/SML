@@ -27,7 +27,7 @@ describe("host brand resolution", () => {
       expect.objectContaining({
         code: "brand-unavailable",
         severity: "error",
-        message: expect.stringContaining("brandResolver"),
+        message: expect.stringMatching(/^The project uses a brand, .*brandResolver/),
       }),
     );
   });
@@ -85,7 +85,7 @@ describe("host brand resolution", () => {
     expect(unresolved.diagnostics).toContainEqual(
       expect.objectContaining({
         code: "brand-unavailable",
-        message: expect.stringContaining("brandResolver"),
+        message: expect.stringMatching(/^The project uses a brand, .*brandResolver/),
       }),
     );
   });

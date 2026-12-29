@@ -49,16 +49,16 @@ export const compileIssue = async (options: CompileIssueOptions): Promise<IssueC
   if (frontmatter === undefined || parsed.diagnostics.some((item) => item.severity === "error"))
     return { ...refusedCompile(parsed.diagnostics), frontmatter };
   const written = options.files[layout];
-  if (typeof written === "string" && isLegacyPath(layout))
-    return { ...refusedCompile([legacyTemplateFinding(layout, written)]), frontmatter };
-  if (typeof written !== "string") {
+  if (typeof written !== "string" || isLegacyPath(layout)) {
     // The layout an issue had while layouts were TSX says more than that the new one is missing.
     const former = layout.replace(/\.html$/, ".tsx");
-    const legacy = options.files[former];
+    const legacy = legacyTemplateFinding(former, options.files[former]);
+    const problem =
+      typeof written === "string" ? "is not an HTML email" : "is missing or is not text";
     return {
-      ...(typeof legacy === "string" && former !== layout
-        ? refusedCompile([legacyTemplateFinding(former, legacy)])
-        : missing("issue-layout", layout, `Issue layout ${layout} is missing or is not text.`)),
+      ...(legacy === undefined
+        ? missing("issue-layout", layout, `Issue layout ${layout} ${problem}.`)
+        : refusedCompile([legacy])),
       frontmatter,
     };
   }

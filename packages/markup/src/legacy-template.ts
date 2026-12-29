@@ -107,14 +107,17 @@ const legacySite = (
   }
 };
 
-/** Say that a file is a TSX template, and how to convert it. */
-export const legacyTemplateFinding = (path: string, source: string): TemplateDiagnostic => {
-  const { start, end, line, column } = legacySite(path, source) ?? {
-    start: 0,
-    end: 0,
-    line: 1,
-    column: 1,
-  };
+/**
+ * Say that a file is a TSX template, and how to convert it. `undefined` for a file that is absent or
+ * is no such template: the recipe ends in deleting the file, so it is never given for another one.
+ */
+export const legacyTemplateFinding = (
+  path: string,
+  source: string | Uint8Array | undefined,
+): TemplateDiagnostic | undefined => {
+  const site = typeof source === "string" ? legacySite(path, source) : undefined;
+  if (site === undefined) return undefined;
+  const { start, end, line, column } = site;
   const { fix, upgrade } = DIAGNOSTIC_CODES["legacy-tsx-template"];
   return {
     code: "legacy-tsx-template",
@@ -136,9 +139,4 @@ export const legacyTemplates = (
 ): readonly TemplateDiagnostic[] =>
   Object.keys(files)
     .toSorted()
-    .flatMap((path) => {
-      const source = files[path];
-      return typeof source === "string" && legacySite(path, source) !== undefined
-        ? [legacyTemplateFinding(path, source)]
-        : [];
-    });
+    .flatMap((path) => legacyTemplateFinding(path, files[path]) ?? []);

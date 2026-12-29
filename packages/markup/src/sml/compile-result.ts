@@ -3,6 +3,7 @@ import type { AssetEntry } from "../email/assets";
 import type { TemplateDiagnostic } from "../email/diagnostics";
 import type { Adaptation, TemplateTrace } from "../html/trace";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
+import { Findings } from "./diagnostics";
 
 /** What compiling one entry of a project came to. */
 export interface CompileResult {
@@ -31,3 +32,16 @@ export const refusedCompile = (diagnostics: readonly TemplateDiagnostic[]): Comp
   assets: [],
   diagnostics,
 });
+
+/** The finding for a path asked for as a message that cannot be one. */
+export const noTemplate = (entry: string): readonly TemplateDiagnostic[] => {
+  const findings = new Findings();
+  findings.report({
+    code: "no-template",
+    severity: "error",
+    message: `${entry} is not a message.`,
+    fix: "An entry is email.html, whatsapp.html or sms.txt in its own directory, such as templates/shipped/email.html.",
+    origins: [{ fileName: entry, lineNumber: 1, columnNumber: 1 }],
+  });
+  return findings.items;
+};

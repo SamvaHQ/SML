@@ -3,6 +3,7 @@ import type { TemplateDiagnostic } from "../email/diagnostics";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
 import { checkHtmlSource } from "../html/lower-entry";
 import { isLegacyPath, legacyTemplateFinding } from "../legacy-template";
+import { noTemplate } from "./compile-result";
 
 /**
  * Check the structure of one HTML or text file of a project: an entry, an issue layout or a
@@ -15,10 +16,9 @@ export const checkTemplate = (
   options: { readonly entry: string; readonly brandPlugin?: BrandPlugin | undefined },
 ): readonly TemplateDiagnostic[] => {
   const { entry, brandPlugin = samvaBrandPlugin } = options;
-  const source = files[entry];
-  return isLegacyPath(entry) && typeof source === "string"
-    ? [legacyTemplateFinding(entry, source)]
-    : checkHtmlSource(files, entry, { brandPlugin });
+  if (!isLegacyPath(entry)) return checkHtmlSource(files, entry, { brandPlugin });
+  const legacy = legacyTemplateFinding(entry, files[entry]);
+  return legacy === undefined ? noTemplate(entry) : [legacy];
 };
 
 const key = (item: TemplateDiagnostic): string => `${item.code}\0${item.message}`;

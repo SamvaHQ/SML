@@ -351,6 +351,32 @@ describe("issue layout compilation", () => {
       ]);
     },
   );
+
+  it.each([
+    ["beside the missing layout.html", undefined, "layout.tsx", "layout.html"],
+    ["as the layout", "layout.tsx", "layout.tsx", "layout.tsx"],
+    ["beside a layout of its own", "shell/news.html", "shell/news.tsx", "shell/news.html"],
+    ["as a layout of its own", "src/App.tsx", "src/App.tsx", "src/App.tsx"],
+  ])("never says to convert an app's React file, %s", async (_, given, path, asked) => {
+    const react =
+      "export default function Layout({ children }) { return <main>{children}</main>; }";
+    for (const source of [react, `import type { Brand } from "@samva/markup/brand";\n${react}`]) {
+      const { template, diagnostics } = await compileIssue({
+        files: { "issues/october.md": issue("Hello"), [path]: source },
+        entry: "issues/october.md",
+        layout: given,
+        assetBase: "",
+      });
+      expect(template).toBeUndefined();
+      expect(diagnostics).toEqual([
+        expect.objectContaining({
+          code: "issue-layout",
+          origins: [expect.objectContaining({ fileName: asked })],
+        }),
+      ]);
+      expect(diagnostics[0]).not.toHaveProperty("upgrade");
+    }
+  });
 });
 
 describe("Markdown source replacements", () => {

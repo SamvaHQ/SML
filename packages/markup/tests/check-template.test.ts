@@ -159,6 +159,17 @@ describe("checkTemplate", () => {
     expect(compiled.template).toBeUndefined();
     expect(compiled.diagnostics.map((item) => item.code)).toEqual(["no-template"]);
   });
+
+  it("calls an app's React file no template, and never one to convert", async () => {
+    const entry = "src/App.tsx";
+    const files = { [entry]: "export const App = () => <main>Hello</main>;" };
+    const checked = checkTemplate(files, { entry });
+    expect(checked.map((item) => item.code)).toEqual(["no-template"]);
+    expect(checked[0]).not.toHaveProperty("upgrade");
+    const compiled = await compileTemplate({ files, entry, assetBase: "" });
+    expect(compiled.diagnostics).toEqual(checked);
+    expect(checkTemplate({}, { entry })).toEqual(checked);
+  });
 });
 
 describe("introducedErrors", () => {

@@ -245,6 +245,24 @@ describe("an app's own React files", () => {
     expect(codes(JSON.parse(result.out).findings)).toEqual(["no-template"]);
   });
 
+  it.each([
+    ["layout.tsx", undefined, "layout.html"],
+    ["src/App.tsx", "src/App.tsx", "src/App.tsx"],
+  ])("are no issue layout to convert at %s", async (path, issueLayout, asked) => {
+    const root = await tempProject({
+      [path]: component,
+      "issues/a.md": "---\ntitle: News\nslug: news\ntopic: product\n---\n# News\n",
+    });
+    const built = await buildTemplates({
+      root,
+      ...(issueLayout === undefined ? {} : { issueLayout }),
+    });
+    expect(built.ok).toBe(false);
+    const found = [...built.diagnostics, ...built.files.flatMap((file) => file.diagnostics)];
+    expect(codes(found)).toEqual(["issue-layout"]);
+    expect(found[0]?.message).toContain(asked);
+  });
+
   it("are left alone outside the templates directories whatever they import", async () => {
     const root = await tempProject(htmlProject({ "src/mail.tsx": LEGACY_TEMPLATE }));
     const { diagnostics } = await loadProject({ root });

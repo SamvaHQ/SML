@@ -49,7 +49,8 @@ export const resolveBrand = async (
     ? { ok: true, brand: undefined, source: "none", warnings: [] }
     : {
         ok: false,
-        message: `The project imports ${specifier}, but no brandResolver is configured. Pass a brandResolver to the editor or project options.`,
+        message:
+          "The project uses a brand, but no brandResolver is configured. Pass a brandResolver to the editor or project options.",
       };
 };
 
