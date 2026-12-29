@@ -1,0 +1,352 @@
+import type { Channel } from "../compiled-template";
+import { isObject } from "../internal/guards";
+import { didYouMean } from "../sml/suggest";
+import type { HtmlFindings } from "./findings";
+import { inputSite, type InputRead } from "./lower";
+import type { TraceSource, TraceValue } from "./trace";
+
+// An HTML or text entry declares no schema. The fields it reads say what a delivery must carry, and
+// the examples beside it say what type each field has. This derives the portable JSON Schema both
+// imply, so a send is checked the same way whichever language wrote the template.
+
+type Kind = "string" | "number" | "boolean" | "object" | "array" | "null";
+type InputSchema = Readonly<Record<string, unknown>>;
+
+interface Slot {
+  /** The dotted path, with `*` for any row. */
+  readonly path: readonly string[];
+  readonly children: Map<string, Slot>;
+  row: Slot | undefined;
+  /** Reads that end here. */
+  readonly reads: InputRead[];
+  /** Reads that show nothing without this field, here or below. */
+  readonly needed: InputRead[];
+}
+
+interface Observation {
+  readonly example: string;
+  readonly value: unknown;
+}
+
+const slot = (path: readonly string[]): Slot => ({
+  path,
+  children: new Map(),
+  row: undefined,
+  reads: [],
+  needed: [],
+});
+
+const kindOf = (value: unknown): Kind | undefined => {
+  if (value === undefined) return undefined;
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  switch (typeof value) {
+    case "string":
+    case "number":
+    case "boolean":
+    case "object":
+      return typeof value as Kind;
+    default:
+      return undefined;
+  }
+};
+
+const KIND_NAMES: Readonly<Record<Kind, string>> = {
+  string: "text",
+  number: "a number",
+  boolean: "true or false",
+  object: "an object",
+  array: "a list",
+  null: "null",
+};
+
+const readPath = (path: readonly string[]): string => path.join(".");
+
+/** Reads in a subtree, for a finding about a field no example has. */
+const below = (node: Slot): readonly InputRead[] => [
+  ...node.reads,
+  ...[...node.children.values()].flatMap(below),
+  ...(node.row === undefined ? [] : below(node.row)),
+];
+
+const plan = (reads: readonly InputRead[]): Slot => {
+  const root = slot([]);
+  for (const read of reads) {
+    let node = root;
+    for (const [index, segment] of read.input.entries()) {
+      if (segment === "*") {
+        node.row ??= slot([...node.path, "*"]);
+        node = node.row;
+        continue;
+      }
+      let next = node.children.get(segment);
+      if (next === undefined) {
+        next = slot([...node.path, segment]);
+        node.children.set(segment, next);
+      }
+      node = next;
+      // A condition hides its content and a row key is never delivered: neither needs the field.
+      if (read.use !== "condition" && read.use !== "key" && read.proven[index] !== true)
+        node.needed.push(read);
+    }
+    node.reads.push(read);
+    // A loop makes a list of what it names, even when its content reads nothing from the row.
+    if (read.use === "list") node.row ??= slot([...node.path, "*"]);
+  }
+  return root;
+};
+
+export interface InferSchemaOptions {
+  readonly channel: Channel;
+  readonly reads: readonly InputRead[];
+  readonly examples: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
+  readonly findings: HtmlFindings;
+}
+
+/** The input schema an entry's reads and examples imply. */
+export const inferSchema = (options: InferSchemaOptions): InputSchema => {
+  const { channel, findings } = options;
+  const proven = options.examples.size > 0;
+
+  const wrongKind = (node: Slot, observed: Observation, expected: string, fix: string): void => {
+    const read = node.reads[0] ?? node.needed[0] ?? below(node)[0];
+    if (read === undefined) return;
+    findings.add(
+      read.where,
+      "invalid-binding-type",
+      `\`${readPath(node.path)}\` is ${KIND_NAMES[kindOf(observed.value) ?? "null"]} in example "${observed.example}", and this needs ${expected}.`,
+      fix,
+      { callers: read.callers },
+    );
+  };
+
+  /** No example shows the field: a likely typo when it is always read, an unproven one otherwise. */
+  const unseen = (node: Slot, siblings: readonly string[]): void => {
+    if (!proven) return;
+    const name = node.path.at(-1)!;
+    const near = didYouMean(name, siblings);
+    const suggestion =
+      near === undefined
+        ? `Add ${readPath(node.path)} to an example, or remove this.`
+        : `Did you mean \`${readPath([...node.path.slice(0, -1), near])}\`?`;
+    const needed = new Set(node.needed);
+    for (const read of below(node)) {
+      const always = needed.has(read);
+      findings.add(
+        read.where,
+        always ? "unknown-field" : "unproven-binding",
+        always
+          ? `No example has \`${readPath(node.path)}\`, and this always shows it.`
+          : `No example has \`${readPath(node.path)}\`, so nothing shows this working.`,
+        suggestion,
+        { callers: read.callers, ...(always ? {} : { severity: "warning" as const }) },
+      );
+    }
+  };
+
+  const objectSchema = (node: Slot, observed: readonly Observation[]): InputSchema => {
+    const present = observed.filter((item) => isObject(item.value));
+    const siblings = [
+      ...new Set(present.flatMap((item) => (isObject(item.value) ? Object.keys(item.value) : []))),
+    ];
+    const properties: Record<string, InputSchema> = {};
+    const required: string[] = [];
+    for (const [name, child] of [...node.children].toSorted(([a], [b]) => (a < b ? -1 : 1))) {
+      const values = present.flatMap((item): Observation[] =>
+        isObject(item.value) && Object.hasOwn(item.value, name)
+          ? [{ example: item.example, value: item.value[name] }]
+          : [],
+      );
+      if (values.length === 0 && present.length > 0) unseen(child, siblings);
+      const optional = child.needed.length === 0;
+      if (!optional) required.push(name);
+      const schema = fieldSchema(child, values);
+      properties[name] =
+        optional && typeof schema.type === "string"
+          ? { ...schema, type: [schema.type, "null"] }
+          : schema;
+    }
+    return { type: "object", properties, ...(required.length === 0 ? {} : { required }) };
+  };
+
+  const fieldSchema = (node: Slot, observed: readonly Observation[]): InputSchema => {
+    const values = observed.filter((item) => item.value !== null);
+    if (node.row !== undefined) {
+      const wrong = values.find((item) => !Array.isArray(item.value));
+      if (wrong !== undefined)
+        wrongKind(node, wrong, "a list", "Name a list, or show the value without data-each.");
+      const rows = values.flatMap((item) =>
+        Array.isArray(item.value)
+          ? item.value.map((value: unknown): Observation => ({ example: item.example, value }))
+          : [],
+      );
+      const list = node.reads.find((read) => read.use === "list");
+      if (proven && values.length > 0 && wrong === undefined && rows.length === 0 && list)
+        findings.add(
+          list.where,
+          "unproven-binding",
+          `\`${readPath(node.path)}\` is empty in every example, so no row has been checked.`,
+          "Add a row to one example.",
+          { callers: list.callers, severity: "warning" },
+        );
+      return { type: "array", items: fieldSchema(node.row, rows) };
+    }
+    if (node.children.size > 0) {
+      const wrong = values.find((item) => !isObject(item.value));
+      const reading = node.reads.find((read) => read.use === "text" || read.use === "attribute");
+      if (wrong !== undefined) wrongKind(node, wrong, "an object", "Read a field the example has.");
+      else if (reading !== undefined)
+        findings.add(
+          reading.where,
+          "invalid-binding-type",
+          `\`${readPath(node.path)}\` is an object, and this shows one value.`,
+          `Read one of its fields, such as ${readPath(node.path)}.${[...node.children.keys()][0]!}.`,
+          { callers: reading.callers },
+        );
+      return objectSchema(node, observed);
+    }
+    // A loop that shows nothing of its row asks nothing of it, whatever the examples hold.
+    if (node.reads.length === 0) return {};
+    const kinds = new Map<Kind, Observation>();
+    for (const item of values) {
+      const kind = kindOf(item.value);
+      if (kind !== undefined && !kinds.has(kind)) kinds.set(kind, item);
+    }
+    const [first, second] = [...kinds];
+    if (first !== undefined && second !== undefined) {
+      const read = node.reads[0]!;
+      findings.add(
+        read.where,
+        "example-type-conflict",
+        `\`${readPath(node.path)}\` is ${KIND_NAMES[first[0]]} in example "${first[1].example}" and ${KIND_NAMES[second[0]]} in "${second[1].example}".`,
+        "Use one type in every example; it is the type a delivery must send.",
+        { callers: read.callers },
+      );
+    }
+    const shown = node.reads.find((read) => read.use === "text" || read.use === "attribute");
+    if (shown === undefined) {
+      // Only a condition or a row key reads it.
+      if (first?.[0] === "array")
+        wrongKind(
+          node,
+          first[1],
+          "a value that is off when it is absent, empty text, 0 or false",
+          "An empty list still counts as present. Send true or false instead.",
+        );
+      return first === undefined ? {} : { type: first[0] };
+    }
+    if (first !== undefined && first[0] !== "string" && first[0] !== "number")
+      wrongKind(
+        node,
+        first[1],
+        "text or a number",
+        first[0] === "object"
+          ? "Read one of its fields."
+          : first[0] === "array"
+            ? 'Repeat an element with data-each="item in …".'
+            : "Send the words to show, or use data-if to choose between two elements.",
+      );
+    const type = first?.[0] === "number" ? "number" : "string";
+    // Meta refuses a send whose parameter is blank.
+    return type === "string" && channel === "whatsapp" && node.needed.length > 0
+      ? { type, minLength: 1 }
+      : { type };
+  };
+
+  const root = objectSchema(
+    plan(options.reads),
+    [...options.examples].map(([example, value]) => ({ example, value })),
+  );
+  return { $schema: "https://json-schema.org/draft/2020-12/schema", ...root };
+};
+
+/** One way an input does not match an inferred schema. */
+export interface InputProblem {
+  /** Where in the input, with row indexes. */
+  readonly path: readonly (string | number)[];
+  readonly kind: "missing" | "type" | "blank";
+  readonly expected: string;
+  readonly actual: string;
+}
+
+/** Compare an input with an inferred schema, naming the exact field of every problem. */
+export const inputProblems = (
+  schema: unknown,
+  value: unknown,
+  path: readonly (string | number)[] = [],
+): readonly InputProblem[] => {
+  if (!isObject(schema)) return [];
+  const types = [schema.type].flat().filter((type): type is Kind => typeof type === "string");
+  const kind = kindOf(value);
+  if (types.length > 0 && (kind === undefined || !types.includes(kind)))
+    return [
+      {
+        path,
+        kind: "type",
+        expected: types
+          .filter((type) => type !== "null")
+          .map((type) => KIND_NAMES[type])
+          .join(" or "),
+        actual: kind === undefined ? "not a JSON value" : KIND_NAMES[kind],
+      },
+    ];
+  if (typeof value === "string" && schema.minLength === 1 && value.trim() === "")
+    return [{ path, kind: "blank", expected: "text", actual: "blank" }];
+  if (Array.isArray(value))
+    return value.flatMap((item: unknown, index) =>
+      inputProblems(schema.items, item, [...path, index]),
+    );
+  if (!isObject(value) || !isObject(schema.properties)) return [];
+  const { properties } = schema;
+  const missing = (Array.isArray(schema.required) ? schema.required : [])
+    .filter((name): name is string => typeof name === "string" && !Object.hasOwn(value, name))
+    .flatMap((name): readonly InputProblem[] => {
+      const field = properties[name];
+      // An absent object is reported as the fields it should have carried.
+      const inner =
+        isObject(field) && isObject(field.properties)
+          ? inputProblems(field, {}, [...path, name])
+          : [];
+      return inner.length > 0
+        ? inner
+        : [{ path: [...path, name], kind: "missing", expected: "a value", actual: "absent" }];
+    });
+  return [
+    ...missing,
+    ...Object.entries(properties).flatMap(([name, field]) =>
+      Object.hasOwn(value, name) ? inputProblems(field, value[name], [...path, name]) : [],
+    ),
+  ];
+};
+
+/**
+ * The first place that shows the field a problem is about, or one of the fields under it. A place
+ * that shows it only when it is present comes after every place that needs it.
+ */
+export const problemSite = (
+  problem: InputProblem,
+  values: readonly TraceValue[],
+): { readonly where: TraceSource; readonly callers: readonly TraceSource[] } | undefined => {
+  const path = problem.path.map((part) => (typeof part === "number" ? "*" : part)).join(".");
+  const guarded = (value: TraceValue): number => Number(value.guarded?.includes(path) === true);
+  const shown = values
+    .filter((value) => value.input !== undefined && value.field !== "condition")
+    .toSorted((left, right) => guarded(left) - guarded(right));
+  const found =
+    shown.find((value) => value.input === path) ??
+    shown.find((value) => value.input!.startsWith(`${path}.`));
+  return found === undefined ? undefined : inputSite(found);
+};
+
+/** `order.items.1.price is absent, and this message always shows it.` */
+export const describeProblem = (problem: InputProblem): string => {
+  const path = problem.path.length === 0 ? "The input" : `\`${problem.path.join(".")}\``;
+  switch (problem.kind) {
+    case "missing":
+      return `${path} is absent, and this message always shows it`;
+    case "blank":
+      return `${path} is blank, and WhatsApp refuses a blank value`;
+    case "type":
+      return `${path} is ${problem.actual}, and this message needs ${problem.expected}`;
+  }
+};

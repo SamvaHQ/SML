@@ -19,6 +19,8 @@ interface LifecycleEvent {
 
 declare global {
   interface Window {
+    /** A message a test wants the host to send in place of the fixture's own. */
+    hostMessage?: string;
     previewLifecycle: { events: LifecycleEvent[]; live: number; duplicates: number };
   }
 }
@@ -28,8 +30,9 @@ const live = new Set<Document>();
 const documentIds = new WeakMap<Document, number>();
 let nextDocumentId = 0;
 
+// The policy names the origin itself: in a written document, Firefox does not match it to 'self'.
 const fixtureHtml = (revision: string) => `<!doctype html><html><head>
-<meta http-equiv="Content-Security-Policy" content="font-src 'none'; style-src 'unsafe-inline' 'self'">
+<meta http-equiv="Content-Security-Policy" content="font-src 'none'; style-src 'unsafe-inline' ${location.origin}">
 <style data-test-fonts>
 @import url('/preview-font-import.css');
 @font-face {font-family: ParserFont; src: url('/preview-font.woff2')}
@@ -41,7 +44,7 @@ body {font-family: ParserFont}
 <!-- ${revision} --></body></html>`;
 
 const withFixture = (render: EmailRender | null): EmailRender | null =>
-  render === null ? null : { ...render, html: fixtureHtml(render.revision) };
+  render === null ? null : { ...render, html: window.hostMessage ?? fixtureHtml(render.revision) };
 
 const createHost = (): AsyncEditableEditorHost => {
   const host = createPromiseHost();

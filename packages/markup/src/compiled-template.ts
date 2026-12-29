@@ -228,6 +228,8 @@ export interface RenderedPosition {
   readonly end: number;
   readonly tag: string;
   readonly src?: CompiledSource;
+  /** The zero-based row of each loop around the element, outermost first. */
+  readonly rows?: readonly number[];
 }
 
 /** Values for a host-owned page shell. Styles are CSS text, never HTML. */

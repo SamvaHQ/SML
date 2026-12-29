@@ -1,6 +1,15 @@
 import { parse } from "@babel/parser";
 
 import { buildLineMap } from "./diagnostic-model";
+import {
+  attributeReplacement,
+  encodeAttribute,
+  encodeText,
+  damageIn,
+  inspectHtmlElement,
+  isMarkupFile,
+  unseenUse,
+} from "./html/edit";
 import { isObject } from "./internal/guards";
 import { parseIssue } from "./markdown/index";
 import { checkTemplate, introducedErrors } from "./sml/profile";
@@ -29,7 +38,13 @@ export interface SourceProperty {
     | "value"
     | "markdown"
     | "markdown-attribute"
-    | "markdown-boolean";
+    | "markdown-boolean"
+    /** Text between HTML tags. */
+    | "html-text"
+    /** The inside of an HTML attribute's quotes. */
+    | "html-attribute"
+    /** The input path a `data-bind-*` attribute holds. */
+    | "html-binding";
 }
 export interface SourceElement {
   readonly start: number;
@@ -44,6 +59,8 @@ export interface SourceElement {
   /** The JSX element sibling directly before / after this one, when both share a JSX parent. */
   readonly previous: SourceRange | null;
   readonly next: SourceRange | null;
+  /** Set when the element is written in HTML; TSX otherwise. */
+  readonly language?: "html" | undefined;
 }
 export interface SourceRange {
   readonly start: number;
@@ -171,6 +188,7 @@ export const inspectSourceElement = (
   file: string,
   origin: JsxSourceLocation,
 ): SourceElement | null => {
+  if (isMarkupFile(file)) return inspectHtmlElement(source, file, origin);
   if (file !== origin.fileName) return null;
   const tree = parsed(source);
   if (tree === null) return null;
@@ -351,6 +369,14 @@ export const literalReplacement = (
   value: string,
 ): SourceReplacement | null => {
   if (field.kind !== "literal") return null;
+  if (field.syntax === "html-attribute") return attributeReplacement(source, field, value);
+  if (field.syntax === "html-text")
+    return {
+      start: field.start,
+      end: field.end,
+      before: source.slice(field.start, field.end),
+      after: encodeText(value),
+    };
   if (field.literalType === "number" && (value.trim() === "" || !Number.isFinite(Number(value))))
     return null;
   if (field.literalType === "boolean" && value !== "true" && value !== "false") return null;
@@ -419,7 +445,12 @@ export const expressionReplacement = (
   start: field.start,
   end: field.end,
   before: source.slice(field.start, field.end),
-  after: field.syntax === "value" ? expression : `{${expression}}`,
+  after:
+    field.syntax === "value" || field.syntax === "html-binding"
+      ? expression
+      : field.syntax === "html-text" || field.syntax === "html-attribute"
+        ? `{{ ${expression} }}`
+        : `{${expression}}`,
 });
 
 /**
@@ -432,7 +463,10 @@ export interface ProfileGuard {
   readonly entry: string;
   /** The file the edit changes; the entry when omitted. A partial names itself here. */
   readonly file?: string | undefined;
-  /** The project's other files, when the edited file is not the entry. */
+  /**
+   * The project's other files, as many as the caller holds. An HTML edit that depends on a
+   * component missing here is refused, since only its file says what it accepts.
+   */
   readonly files?: Readonly<Record<string, string>> | undefined;
 }
 export interface ApplyOptions {
@@ -443,15 +477,19 @@ export interface ApplyOptions {
 
 const profileRefusal = (source: string, result: string, guard: ProfileGuard): string | null => {
   const file = guard.file ?? guard.entry;
+  // An HTML file is checked as itself, with the components at hand; the project compile that
+  // follows a save checks everything together.
+  const entry = isMarkupFile(file) ? file : guard.entry;
   const project = (content: string) => ({ ...guard.files, [file]: content });
   const introduced = introducedErrors(
-    checkTemplate(project(source), { entry: guard.entry }),
-    checkTemplate(project(result), { entry: guard.entry }),
+    checkTemplate(project(source), { entry }),
+    checkTemplate(project(result), { entry }),
   );
   const first = introduced[0];
-  if (first === undefined) return null;
+  if (first === undefined)
+    return isMarkupFile(file) ? (unseenUse(source, result, file, guard.files ?? {}) ?? null) : null;
   const more = introduced.length > 1 ? ` (and ${introduced.length - 1} more)` : "";
-  return `This change leaves the static profile: ${first.message}${first.fix === undefined ? "" : ` ${first.fix}`}${more}`;
+  return `${isMarkupFile(file) ? "This change does not compile" : "This change leaves the static profile"}: ${first.message}${first.fix === undefined ? "" : ` ${first.fix}`}${more}`;
 };
 
 /** Apply exact, nonoverlapping edits and refuse syntax damage without changing the original. */
@@ -486,11 +524,15 @@ export const applySourceReplacements = (
       ? { ok: true, source: result }
       : { ok: false, reason: `This change is not valid SML Markdown: ${finding.message}` };
   }
-  if (parsed(result) === null)
+  const file = options.profile?.file ?? options.profile?.entry;
+  if (!isMarkupFile(file) && parsed(result) === null)
     return { ok: false, reason: "This change is not valid TSX. Review it in Source." };
   if (options.profile !== undefined && result !== source) {
     const refusal = profileRefusal(source, result, options.profile);
     if (refusal !== null) return { ok: false, reason: refusal };
+    const damage = isMarkupFile(file) ? damageIn(result, file) : undefined;
+    if (damage !== undefined)
+      return { ok: false, reason: `This file is edited in Source until it is repaired: ${damage}` };
   }
   return { ok: true, source: result };
 };
@@ -540,12 +582,13 @@ export const structuralReplacements = (
   const text = source.slice(element.start, element.end);
   if (operation.kind === "duplicate") {
     const indent = indentation(source, element.start);
+    const newline = source.includes("\r\n") ? "\r\n" : "\n";
     return [
       {
         start: element.end,
         end: element.end,
         before: "",
-        after: indent === null ? text : `\n${indent}${text}`,
+        after: indent === null ? text : `${newline}${indent}${text}`,
       },
     ];
   }
@@ -667,13 +710,18 @@ export type ClassNameOperation =
   | { readonly kind: "add"; readonly tokens: string }
   | { readonly kind: "remove"; readonly tokens: string };
 
+/** An HTML component's call. It takes only the props its own file reads, which is not at hand here. */
+const isComponentCall = (element: SourceElement): boolean =>
+  element.language === "html" && element.tag.includes("-");
+
 const tokens = (value: string): readonly string[] =>
   value.split(/\s+/).filter((item) => item !== "");
 
 /**
  * Edit an element's class list where it is written. A literal `className` is replaced, extended or
  * trimmed in place; a missing one is added; one that is a condition or any other expression is
- * refused, because rewriting it would discard the choice the author encoded.
+ * refused, because rewriting it would discard the choice the author encoded. An HTML component's
+ * call is styled in the component's file, so a list is not added there either.
  */
 export const classNameEdit = (
   source: string,
@@ -698,6 +746,11 @@ export const classNameEdit = (
     if (operation.kind === "remove") return { ok: true, edits: [] };
     const value = next([]);
     if (value === "") return { ok: true, edits: [] };
+    if (isComponentCall(element))
+      return {
+        ok: false,
+        reason: `<${element.tag}> is a component, so its styles are written in components/${element.tag}.html. Add classes there.`,
+      };
     return {
       ok: true,
       edits: [
@@ -705,7 +758,10 @@ export const classNameEdit = (
           start: element.attributeInsertion,
           end: element.attributeInsertion,
           before: "",
-          after: ` className=${JSON.stringify(value)}`,
+          after:
+            element.language === "html"
+              ? ` class="${encodeAttribute(value, '"')}"`
+              : ` className=${JSON.stringify(value)}`,
         },
       ],
     };
@@ -716,6 +772,8 @@ export const classNameEdit = (
       reason: `className is ${field.kind === "binding" ? "bound to" : "computed from"} \`${field.value}\`, so editing it would discard that choice. Change the literal classes inside it in Source.`,
     };
   const value = next(tokens(field.value));
+  if (field.syntax === "html-attribute")
+    return { ok: true, edits: [attributeReplacement(source, field, value)] };
   return {
     ok: true,
     edits: [

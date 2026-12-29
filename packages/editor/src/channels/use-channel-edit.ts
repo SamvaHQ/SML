@@ -10,7 +10,7 @@ import { useEditorStore, useEditorStoreApi } from "../state/context";
  * of one field into a single save and undo step.
  */
 export function useChannelEdit<TEdit>(
-  edit: (source: string, change: TEdit) => ChannelEditResult,
+  edit: (source: string, change: TEdit, file: string) => ChannelEditResult,
 ): (change: TEdit, key?: string) => void {
   const store = useEditorStoreApi();
   const { applySourceEdit } = useEditorStore((state) => state.actions);
@@ -19,7 +19,7 @@ export function useChannelEdit<TEdit>(
       const { doc } = store.getState();
       if (doc === null) return;
       const source = doc.origin.authoredSource;
-      const result = edit(source, change);
+      const result = edit(source, change, doc.origin.file);
       if (!result.ok) {
         store.setState({ sourceEditError: result.reason });
         return;

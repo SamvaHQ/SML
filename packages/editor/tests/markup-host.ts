@@ -67,10 +67,21 @@ export default defineTemplate({
 
 type MarkupChannel = "sms" | "whatsapp";
 
-const build = async (channel: MarkupChannel, source: string, revision: string) => {
+/** An entry of an HTML project, whose examples are files beside it. */
+export interface HtmlEntryFiles {
+  readonly file: string;
+  readonly beside?: Readonly<Record<string, string>>;
+}
+
+const build = async (
+  channel: MarkupChannel,
+  source: string,
+  revision: string,
+  { file, beside }: HtmlEntryFiles,
+) => {
   const compiled = await compileTemplate({
-    files: { [FILE]: source },
-    entry: FILE,
+    files: { ...beside, [file]: source },
+    entry: file,
     assetBase: "https://assets.example",
   });
   const fixtures = Object.keys(compiled.fixtures);
@@ -99,7 +110,11 @@ export interface MarkupEditor {
   readonly saves: string[];
 }
 
-export const markupEditor = (channel: MarkupChannel, initial?: string): MarkupEditor => {
+export const markupEditor = (
+  channel: MarkupChannel,
+  initial?: string,
+  entry: HtmlEntryFiles = { file: FILE },
+): MarkupEditor => {
   let source = initial ?? (channel === "sms" ? SMS_TSX : WHATSAPP_TSX);
   let counter = 1;
   let publish: ((change: never) => void) | null = null;
@@ -112,12 +127,16 @@ export const markupEditor = (channel: MarkupChannel, initial?: string): MarkupEd
     document: {
       open: async (onChange) => {
         publish = onChange as (change: never) => void;
-        const content = await build(channel, source, rev());
+        const content = await build(channel, source, rev(), entry);
         const initialDocument = {
           id: `tpl_${channel}`,
           name: channel === "sms" ? "Verification code" : "Order update",
           rev: rev(),
-          origin: { kind: "tsx", file: FILE, authoredSource: source },
+          origin: {
+            kind: entry.file.endsWith(".tsx") ? "tsx" : "html",
+            file: entry.file,
+            authoredSource: source,
+          },
           access: { kind: "editable" },
           variables: [],
           metadata: {},
@@ -132,7 +151,7 @@ export const markupEditor = (channel: MarkupChannel, initial?: string): MarkupEd
         source = update.authoredSource;
         counter += 1;
         saves.push(source);
-        const content = await build(channel, source, rev());
+        const content = await build(channel, source, rev(), entry);
         // oxlint-disable-next-line samva/no-unsafe-type-assertion -- The double stands in for the host's change stream, which the test feeds a partial change.
         publish?.({ rev: rev(), origin: "self", authoredSource: source, ...content } as never);
         return { rev: rev() };

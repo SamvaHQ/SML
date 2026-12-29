@@ -1398,3 +1398,128 @@ describe("each with where, chunk and count", () => {
     ).toThrow(RenderError);
   });
 });
+
+describe("a required field the input leaves out", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      name: { type: "string" },
+      url: { type: "string" },
+      nick: { type: "string" },
+      note: { type: ["string", "null"] },
+      total: { type: "number" },
+      items: {
+        type: "array",
+        items: { type: "object", properties: { sku: { type: "string" } }, required: ["sku"] },
+      },
+    },
+    required: ["name", "url", "note", "total", "items"],
+  };
+  const NAME = bind("name");
+  const absent: CompiledPredicate = { cmp: "eq", args: [NAME, null] };
+  const notVip: CompiledPredicate = { cmp: "ne", args: [NAME, "VIP"] };
+  const refusals = (
+    body: CompiledNode,
+    input: unknown = {},
+    email: Partial<CompiledEmail> = {},
+  ) => {
+    const run = (target: "email" | "web") => {
+      try {
+        render(tpl(body, email, { schema }), input, { target });
+      } catch (error) {
+        if (error instanceof RenderError)
+          return error.diagnostics.map((item) => [item.code, item.path]);
+        throw error;
+      }
+      return [];
+    };
+    const found = run("email");
+    expect(run("web")).toEqual(found);
+    return found;
+  };
+  const missing = (path: string) => [["missing-input", path]];
+
+  it("may be asked about by a condition", () => {
+    const shows = (body: CompiledNode, words: string) => {
+      expect(refusals(body)).toEqual([]);
+      expect(render(tpl(body, {}, { schema }), {}, { target: "email" }).text).toBe(words);
+    };
+    shows({ if: absent, then: ["stranger"], else: [NAME] }, "stranger");
+    shows(el("p", {}, { if: absent, then: "stranger", else: NAME }), "stranger");
+    shows({ if: notVip, then: ["regular"] }, "regular");
+    shows({ if: { truthy: NAME }, then: ["yes"], else: ["no"] }, "no");
+    shows({ if: { and: [{ not: absent }, notVip] }, then: ["yes"], else: ["no"] }, "no");
+    shows({ if: { cmp: "gt", args: [bind("total"), 3] }, then: ["many"], else: ["few"] }, "few");
+    // A conditional value a condition reads is part of the condition, both branches included.
+    shows(
+      { if: { truthy: { if: absent, then: NAME, else: "x" } }, then: ["yes"], else: ["no"] },
+      "no",
+    );
+  });
+
+  it("may be asked about by a style, a filter and a count", () => {
+    const styled: CompiledElement = {
+      el: "p",
+      style: { if: absent, then: "color:red", else: "color:blue" },
+      children: ["x"],
+    };
+    expect(refusals(styled)).toEqual([]);
+    const items = [{}, { sku: "A" }];
+    const where: CompiledPredicate = { cmp: "ne", args: [bind("$item.sku"), "A"] };
+    expect(
+      refusals({ each: bind("items"), as: "item", where, children: ["row"] }, { items }),
+    ).toEqual([]);
+    expect(refusals({ count: bind("items"), as: "item", where }, { items })).toEqual([]);
+  });
+
+  it("is refused where the message shows it, by its path", () => {
+    expect(refusals(NAME)).toEqual(missing("name"));
+    expect(refusals(NAME, { name: null })).toEqual(missing("name"));
+    expect(refusals({ concat: ["Hi ", NAME, NAME] })).toEqual(missing("name"));
+    expect(refusals(el("a", { href: bind("url") }, "x"))).toEqual(missing("url"));
+    expect(refusals({ el: "p", style: [["color", NAME]], children: ["x"] })).toEqual(
+      missing("name"),
+    );
+    expect(refusals("x", {}, { subject: NAME })).toEqual(missing("name"));
+    expect(refusals({ format: "money", args: [bind("total"), "USD"] })).toEqual(missing("total"));
+    expect(refusals({ op: "+", args: [bind("total"), 1] })).toEqual(missing("total"));
+    const sms = { sml: 2, template: "t", schema, sms: { body: [NAME] } } as const;
+    expect(codes(() => render(sms, {}, { target: "sms" }))).toEqual(["missing-input"]);
+  });
+
+  it("is refused in every part of a WhatsApp message", () => {
+    const whatsapp = {
+      language: "en_US",
+      category: "utility",
+      header: { type: "image", content: [bind("url")] },
+      body: ["Hi"],
+      buttons: [{ type: "url", text: NAME, url: bind("url") }],
+    } as const;
+    expect(
+      codes(() => render({ sml: 2, template: "t", schema, whatsapp }, {}, { target: "whatsapp" })),
+    ).toEqual(["missing-input", "missing-input"]);
+  });
+
+  it("is refused in the branch a condition takes, and nowhere else", () => {
+    expect(refusals({ if: absent, then: [NAME] })).toEqual(missing("name"));
+    expect(refusals(el("p", {}, { if: absent, then: NAME, else: "x" }))).toEqual(missing("name"));
+    expect(refusals({ if: notVip, then: [bind("url")] })).toEqual(missing("url"));
+    expect(refusals({ if: { not: absent }, then: [NAME] })).toEqual([]);
+  });
+
+  it("is refused as a list that repeats, a row's field, and a count that is shown", () => {
+    const rows = { each: bind("items"), as: "item", children: [bind("$item.sku")] };
+    expect(refusals(rows)).toEqual(missing("items"));
+    expect(refusals(rows, { items: [{ sku: "A" }, {}] })).toEqual(missing("items.1.sku"));
+    expect(refusals({ length: bind("items") })).toEqual(missing("items"));
+    expect(refusals({ count: bind("items"), as: "item", where: { present: "$item.sku" } })).toEqual(
+      missing("items"),
+    );
+  });
+
+  it("shows nothing for a field the schema lets be absent", () => {
+    expect(refusals(bind("nick"))).toEqual([]);
+    expect(refusals(bind("note"), { note: null })).toEqual([]);
+    expect(refusals(bind("note"))).toEqual(missing("note"));
+  });
+});

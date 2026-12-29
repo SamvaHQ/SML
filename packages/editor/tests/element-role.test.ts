@@ -54,6 +54,14 @@ describe("elementRole", () => {
     expect(roleOf(source, "<Heading", "h1")).toEqual({ label: "Heading", named: false });
   });
 
+  it("names an HTML component by its tag", () => {
+    const source = "<brand-email>\n  <primary-button>Go</primary-button>\n</brand-email>";
+    expect(roleOf(source, "<primary-button", "a")).toEqual({
+      label: "Primary button",
+      named: true,
+    });
+  });
+
   it("prefers a comment the author wrote right before the element", () => {
     const source = `<Email>\n  {/* Order summary */}\n  <Section className="bg-card rounded-lg">x</Section>\n</Email>`;
     expect(roleOf(source, "<Section")).toEqual({ label: "Order summary", named: true });

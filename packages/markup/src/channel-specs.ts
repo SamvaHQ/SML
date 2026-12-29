@@ -17,3 +17,16 @@ export type SmsCategory = (typeof SMS_CATEGORIES)[number];
 export type WhatsAppCategory = (typeof WHATSAPP_CATEGORIES)[number];
 /** The header kinds `<WhatsApp.Header type>` accepts. */
 export type WhatsAppHeaderType = (typeof WHATSAPP_HEADER_TYPES)[number];
+
+/** Meta's published limits for a WhatsApp template. */
+export const WHATSAPP_LIMITS = {
+  header: 60,
+  body: 1024,
+  footer: 60,
+  buttonText: 25,
+  urlButtons: 2,
+  phoneButtons: 1,
+  quickReplies: 10,
+  flowButtons: 1,
+  buttons: 10,
+} as const;

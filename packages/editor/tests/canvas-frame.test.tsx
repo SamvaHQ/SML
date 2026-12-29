@@ -8,6 +8,10 @@ import { INSTANCE_PATH_ATTRIBUTE } from "@samva/markup/edit";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { EmailFrame } from "../src/canvas/email-frame";
+import { inertDocument } from "../src/canvas/inert-document";
+
+const EMAIL_DOCTYPE =
+  '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">';
 import {
   firstVisibleRect,
   isCanvasActivationTarget,
@@ -98,6 +102,58 @@ describe("resolving a click to a rendered instance", () => {
     expect(fireEvent.click(link, { metaKey: true })).toBe(true);
     expect(fireEvent.click(link, { button: 1 })).toBe(true);
     expect(onSelect).toHaveBeenLastCalledWith("0.0.0");
+  });
+
+  it("lets the editor listen in the frame while the message itself can neither run nor leave", () => {
+    const view = render(<EmailFrame html={FRAME_HTML} width={600} />);
+    expect(
+      frameDocument(view.container).querySelector("meta[http-equiv=Content-Security-Policy]"),
+    ).not.toBeNull();
+    // Only the document written here was given the permission; whatever replaced it would have none.
+    expect(view.container.querySelector("iframe")?.getAttribute("sandbox")).toBe(
+      "allow-same-origin",
+    );
+
+    const policy = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'">`;
+    for (const doctype of ["<!DOCTYPE html>", "\n<!doctype html >", EMAIL_DOCTYPE])
+      expect(inertDocument(`${doctype}<html><p>Hi</p>`)).toBe(`${doctype}${policy}<html><p>Hi</p>`);
+    // Nothing else goes first, whether or not a doctype follows it.
+    for (const start of [
+      "",
+      "<!-- a -->",
+      "<!-->",
+      "\uFEFF",
+      "\u00A0",
+      '<!doctype html public ">">',
+    ])
+      expect(inertDocument(`${start}<!doctype html><p>Hi</p>`).startsWith(policy)).toBe(
+        start !== "",
+      );
+  });
+
+  it("keeps a timed refresh from counting, however the message spells it", () => {
+    const refreshOf = (html: string) =>
+      new DOMParser()
+        .parseFromString(inertDocument(html), "text/html")
+        .querySelector("meta[content^='0;']")
+        ?.getAttribute("http-equiv");
+    const content = 'content="0;url=https://example.com/?a>b"';
+    for (const tag of [
+      `<meta ${content} http-equiv="Refresh">`,
+      `<META/http-equiv=refresh ${content}>`,
+      `<meta http-equiv = '&#114;efr&#x65;sh' ${content}>`,
+      `<meta http-equiv=&#0082efresh ${content}>`,
+      `<meta " http-equiv=refresh ${content}>`,
+    ])
+      expect([tag, refreshOf(tag)]).toEqual([tag, "x-refresh"]);
+    // Metadata that only looks alike stays as written.
+    for (const tag of [
+      `<meta http-equiv="Content-Type" ${content}>`,
+      `<meta name="refresh" ${content}>`,
+      `<meta data-note="http-equiv=refresh" ${content}>`,
+      `<metadata http-equiv="refresh"></metadata>`,
+    ])
+      expect(inertDocument(tag).endsWith(tag)).toBe(true);
   });
 
   it("reports the instance a hover is over, and null when the pointer leaves", () => {

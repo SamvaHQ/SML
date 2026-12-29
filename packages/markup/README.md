@@ -1,7 +1,7 @@
 # @samva/markup
 
 Type-safe authoring and compilation primitives for Samva email, SMS, and WhatsApp templates. Use it
-directly for TSX templates or together with `@samva/vite` for the visual editor and project build.
+directly for TSX or HTML templates or together with `@samva/vite` for the visual editor and project build.
 
 ## For coding agents
 
@@ -282,6 +282,56 @@ Portable validation uses `@cfworker/json-schema` without runtime code generation
 keywords outside its contract before interpretation. The dialect ships inside the package as the
 vendored files under `src/json-schema/2020-12`, so no validator generator is invoked in a loaded
 template.
+
+## HTML and text entries
+
+`compileTemplate` also reads a message written without TSX. An entry named `email.html`,
+`whatsapp.html` or `sms.txt` is one channel, and compiles to the same compiled template a TSX entry
+does:
+
+```html
+<title>Order {{ order.number }} has shipped</title>
+<meta name="preheader" content="Follow your delivery" />
+
+<brand-email>
+  <p data-if="customer.firstName">Thanks, {{ customer.firstName }}.</p>
+  <table>
+    <tbody>
+      <tr data-each="item in order.items" data-key="item.id">
+        <td>{{ item.name }}</td>
+        <td>{{ item.price }}</td>
+      </tr>
+    </tbody>
+  </table>
+  <primary-button data-bind-href="order.trackingUrl">Track order</primary-button>
+</brand-email>
+```
+
+| Form                                 | Meaning                                                            |
+| ------------------------------------ | ------------------------------------------------------------------ |
+| `{{ order.number }}`                 | A value of the input, escaped where it is written                  |
+| `data-bind-href="order.trackingUrl"` | A whole attribute, or a component's prop, read from the input      |
+| `data-if="customer.firstName"`       | The element is there only when the field has a value               |
+| `data-each="item in order.items"`    | The element once per row, in the order of the input                |
+| `data-key="item.id"`                 | The field that tells rows apart when the input is reordered        |
+| `<primary-button>`                   | `components/primary-button.html`; the name always has a hyphen     |
+| `props.href`                         | What the caller of a component passed; a component reads only that |
+| `<slot></slot>`                      | Where a component shows the content its caller wrote               |
+
+A path is all an expression can be: a price, a date or a plural arrives as the text to show. A script,
+an event handler, or any element or attribute an email cannot carry is a diagnostic with its range.
+
+`sms.txt` is the message itself with placeholders. `whatsapp.html` holds one `<wa-template>`, whose
+`language` and `category` are required, around `<wa-header>`, `<wa-body>`, `<wa-footer>`, `<wa-url>`,
+`<wa-reply>`, `<wa-phone>` and `<wa-copy-code>`.
+
+There is no schema to write. A field shown without a `data-if` is required, and
+`examples/<name>.json` beside the entry supplies the fixtures and each field's type. An example that
+lacks a required field is an error for that example alone.
+
+The result's `trace` names the file, the range and the component invocations behind each part of the
+message, and the `revision` of the files it was read from. It is beside the compiled template, never
+inside it.
 
 ## Markdown newsletter issues
 

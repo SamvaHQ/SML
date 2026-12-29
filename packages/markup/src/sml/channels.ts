@@ -4,6 +4,7 @@ import {
   WHATSAPP_ATTRIBUTES,
   WHATSAPP_CATEGORIES,
   WHATSAPP_HEADER_TYPES,
+  WHATSAPP_LIMITS,
 } from "../channel-specs";
 // oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes and Babel nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
 import type {
@@ -24,6 +25,7 @@ import type { ChannelLowering } from "./components";
 import type { Findings } from "./diagnostics";
 import { joinValues, type Ctx, type Lowerer } from "./lower";
 import type { ProjectModule } from "./project";
+import { staticLength } from "./static-length";
 
 /**
  * The SMS and WhatsApp roots are read by `channelBodies` from the channel field, never lowered
@@ -41,16 +43,6 @@ export interface ChannelInput {
   readonly schema: Readonly<Record<string, unknown>> | undefined;
 }
 
-// Meta's published limits for a template.
-const HEADER_LIMIT = 60;
-const FOOTER_LIMIT = 60;
-const BODY_LIMIT = 1024;
-const BUTTON_TEXT_LIMIT = 25;
-const URL_BUTTON_LIMIT = 2;
-const PHONE_BUTTON_LIMIT = 1;
-const QUICK_REPLY_LIMIT = 10;
-const FLOW_BUTTON_LIMIT = 1;
-const BUTTON_LIMIT = 10;
 const FLOW_HANDLE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FLOW_HANDLE_LIMIT = 64;
 const FLOW_SCREEN_PATTERN = /^[A-Za-z_]{1,100}$/;
@@ -244,14 +236,6 @@ const smsChannel = (input: ChannelInput, field: Node): CompiledSms | undefined =
 };
 
 // ── WhatsApp ─────────────────────────────────────────────────────────────────
-
-const staticLength = (value: CompiledValue): number => {
-  if (typeof value === "string") return value.length;
-  if (typeof value === "number") return String(value).length;
-  if (typeof value === "object" && value !== null && "concat" in value)
-    return value.concat.reduce((total: number, part) => total + staticLength(part), 0);
-  return 0;
-};
 
 interface ButtonCounts {
   readonly url: number;
@@ -460,7 +444,11 @@ const whatsappChannel = (input: ChannelInput, field: Node): CompiledWhatsApp | u
       );
     else {
       const type = typeValue as NonNullable<CompiledWhatsApp["header"]>["type"];
-      const content = textPart("header", headerNode, type === "text" ? HEADER_LIMIT : Infinity);
+      const content = textPart(
+        "header",
+        headerNode,
+        type === "text" ? WHATSAPP_LIMITS.header : Infinity,
+      );
       if (content !== undefined) {
         if (type === "text") {
           if (whatsappTemplate(content).params.length > 1)
@@ -495,7 +483,7 @@ const whatsappChannel = (input: ChannelInput, field: Node): CompiledWhatsApp | u
       "Add <WhatsApp.Body>…</WhatsApp.Body>.",
     );
   else {
-    const lowered = textPart("body", bodyNode, BODY_LIMIT);
+    const lowered = textPart("body", bodyNode, WHATSAPP_LIMITS.body);
     body = lowered ?? [];
     if (lowered !== undefined && lowered.length === 0)
       lowerer.error(
@@ -509,7 +497,7 @@ const whatsappChannel = (input: ChannelInput, field: Node): CompiledWhatsApp | u
 
   const footerNode = parts.get("Footer");
   const footer =
-    footerNode === undefined ? undefined : textPart("footer", footerNode, FOOTER_LIMIT);
+    footerNode === undefined ? undefined : textPart("footer", footerNode, WHATSAPP_LIMITS.footer);
 
   const buttonPart = parts.get("Buttons");
   const buttons =
@@ -526,11 +514,11 @@ const whatsappChannel = (input: ChannelInput, field: Node): CompiledWhatsApp | u
           `Remove ${count - limit}, or split the template.`,
         );
     };
-    over("URL buttons", counts.url, URL_BUTTON_LIMIT);
-    over("phone buttons", counts.phone, PHONE_BUTTON_LIMIT);
-    over("quick-reply buttons", counts.quickReply, QUICK_REPLY_LIMIT);
-    over("flow buttons", counts.flow, FLOW_BUTTON_LIMIT);
-    over("buttons in all", counts.total, BUTTON_LIMIT);
+    over("URL buttons", counts.url, WHATSAPP_LIMITS.urlButtons);
+    over("phone buttons", counts.phone, WHATSAPP_LIMITS.phoneButtons);
+    over("quick-reply buttons", counts.quickReply, WHATSAPP_LIMITS.quickReplies);
+    over("flow buttons", counts.flow, WHATSAPP_LIMITS.flowButtons);
+    over("buttons in all", counts.total, WHATSAPP_LIMITS.buttons);
     roots.push(...buttonNodes(buttons));
   }
 
@@ -576,12 +564,12 @@ const buttonList = (
       return undefined;
     }
     const value = joinValues(nodes);
-    if (what === "label" && staticLength(value) > BUTTON_TEXT_LIMIT)
+    if (what === "label" && staticLength(value) > WHATSAPP_LIMITS.buttonText)
       lowerer.findings.add(
         ctx.module.parsed,
         element,
         "whatsapp-length",
-        `The button label is at least ${staticLength(value)} characters, and Meta allows ${BUTTON_TEXT_LIMIT}.`,
+        `The button label is at least ${staticLength(value)} characters, and Meta allows ${WHATSAPP_LIMITS.buttonText}.`,
         "Shorten the label.",
         "warning",
       );

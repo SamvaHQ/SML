@@ -38,7 +38,13 @@ function SourcePanel({
   );
 }
 
-/** The canonical authored entry, for every channel: TSX, or the Markdown issue and its frontmatter. */
+const SOURCE_LABELS = {
+  tsx: "Authored TSX",
+  html: "Authored HTML",
+  markdown: "Authored Markdown",
+} as const;
+
+/** The canonical authored entry: TSX or HTML, a text message, or a Markdown issue and its frontmatter. */
 export function SourceWorkspace() {
   const doc = useEditorStore((state) => state.doc);
   const sourceEditable = useEditorStore((state) => state.sourceEditable);
@@ -51,14 +57,10 @@ export function SourceWorkspace() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <SourcePanel
-        label={`${doc.origin.kind === "markdown" ? "Authored Markdown" : "Authored TSX"} · ${doc.origin.file}`}
+        label={`${doc.origin.file.endsWith(".txt") ? "Authored text" : SOURCE_LABELS[doc.origin.kind]} · ${doc.origin.file}`}
         source={doc.origin.authoredSource}
         editable={sourceEditable}
-        testId={
-          doc.origin.kind === "markdown"
-            ? "source-workspace.authored-markdown"
-            : "source-workspace.authored-tsx"
-        }
+        testId={`source-workspace.authored-${doc.origin.kind}`}
         onChange={sourceEditable ? replaceAuthoredSource : undefined}
       />
     </div>

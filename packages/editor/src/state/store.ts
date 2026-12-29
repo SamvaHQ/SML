@@ -39,6 +39,7 @@ import {
   type SizeSource,
   deriveDocumentState,
   documentChecks,
+  entryGuard,
   resolveSelection,
   withDocumentChange,
   withAuthoredSource,
@@ -1309,7 +1310,7 @@ export const createEditorBundle = (
           input.edits,
           state.doc.origin.kind === "markdown"
             ? { markdown: { file: state.doc.origin.file } }
-            : { profile: { entry: state.doc.origin.file } },
+            : { profile: entryGuard(state.doc) },
         );
         if (!result.ok) {
           set({ sourceEditError: result.reason });

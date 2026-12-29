@@ -248,3 +248,65 @@ describe("WhatsApp workspace", () => {
     expect(value(body)).toBe("Hello");
   });
 });
+
+describe("the files of an HTML project", () => {
+  const beside = {
+    "templates/shipped/examples/standard.json": JSON.stringify({ name: "Ada", code: "P-1" }),
+  };
+
+  it("edits an SMS file around its placeholders and offers nothing the file cannot say", async () => {
+    const source = "Hi {{ name }}, parcel {{ code }} moved.\n";
+    const editor = markupEditor("sms", source, { file: "templates/shipped/sms.txt", beside });
+    const view = render(
+      <EditorProvider host={editor.host}>
+        <SmsWorkspace />
+      </EditorProvider>,
+    );
+    const segment = await waitFor(() => view.getByTestId("sms-workspace.body-segment.3"));
+    expect(value(segment)).toBe(", parcel ");
+    expect(view.queryByTestId("sms-workspace.category")).toBeNull();
+
+    fireEvent.change(segment, { target: { value: ", your parcel " } });
+    await waitFor(() => expect(editor.saves).toHaveLength(1));
+    expect(lastSave(editor.saves)).toBe(source.replace(", parcel ", ", your parcel "));
+    await waitFor(() => expect(view.getByTestId("sms-counter").textContent).toContain("GSM7"));
+  });
+
+  it("refuses text that would read as a placeholder", async () => {
+    const source = "Hi {{ name }}.\n";
+    const editor = markupEditor("sms", source, { file: "templates/shipped/sms.txt", beside });
+    let probe: EditorProbe | null = null;
+    const view = render(
+      <EditorProvider host={editor.host}>
+        <SmsWorkspace />
+        <Probe onReady={(next) => (probe = next)} />
+      </EditorProvider>,
+    );
+    const segment = await waitFor(() => view.getByTestId("sms-workspace.body-segment.1"));
+    fireEvent.change(segment, { target: { value: "Hi {{ order }} " } });
+    await waitFor(() => expect(probe!.sourceEditError).toBeTruthy());
+    expect(editor.saves).toHaveLength(0);
+  });
+
+  it("edits a WhatsApp file's parts in place", async () => {
+    const source = `<wa-template language="en_US" category="utility">
+  <wa-header>Update</wa-header>
+  <wa-body>Hi {{ name }}, parcel {{ code }} moved.</wa-body>
+</wa-template>
+`;
+    const editor = markupEditor("whatsapp", source, {
+      file: "templates/shipped/whatsapp.html",
+      beside,
+    });
+    const view = render(
+      <EditorProvider host={editor.host}>
+        <WhatsAppWorkspace />
+      </EditorProvider>,
+    );
+    const greeting = await waitFor(() => view.getByTestId("whatsapp-workspace.body.1"));
+    expect(value(greeting)).toBe("Hi ");
+    fireEvent.change(greeting, { target: { value: "Hello " } });
+    await waitFor(() => expect(editor.saves).toHaveLength(1));
+    expect(lastSave(editor.saves)).toBe(source.replace("Hi {{", "Hello {{"));
+  });
+});

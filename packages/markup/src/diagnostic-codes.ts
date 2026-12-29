@@ -425,6 +425,66 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Import one brand specifier everywhere.",
   },
 
+  // HTML and text entries
+  "html-structure": {
+    summary:
+      "An HTML file has a tag, quote or comment that is not closed, a closing tag with nothing to close, or a doctype.",
+    fix: "Close each element, quote and comment where it ends, and leave out the doctype.",
+  },
+  "binding-syntax": {
+    summary: "A placeholder or directive holds something other than one input path.",
+    fix: 'Write one dotted path, such as {{ order.number }} or data-bind-href="order.trackingUrl".',
+  },
+  "invalid-directive": {
+    summary:
+      "A data-each, data-key or data-bind directive is not written in a form the compiler reads.",
+    fix: 'Write data-each="item in order.items", data-key="item.id" or data-bind-href="order.trackingUrl".',
+  },
+  "misplaced-metadata": {
+    summary: "A title, meta or link element sits inside the content, or is not one a message uses.",
+    fix: 'Keep <title>, <meta name="preheader"> and <link rel="stylesheet"> at the top level of email.html.',
+  },
+  "component-scope": {
+    summary: "A component reads the input directly; it sees only the props it is given.",
+    fix: "Read props.name in the component and pass data-bind-name where it is used.",
+  },
+  "unknown-prop": {
+    summary: "A component is given an attribute it never reads.",
+    fix: "Remove the attribute, correct its name, or read it as a prop in the component.",
+  },
+  "missing-prop": {
+    summary: "A component is used without a prop it reads.",
+    fix: "Add the attribute where the component is used.",
+  },
+  "invalid-slot": {
+    summary: "A slot is missing, repeated, named, or written outside a component.",
+    fix: "Keep one <slot></slot> in the component that takes content.",
+  },
+  "unresolved-asset": {
+    summary: "A relative URL names no asset in the project.",
+    fix: "Correct the path; it resolves from the file that writes it.",
+  },
+  "unproven-binding": {
+    summary: "No example shows the value a binding reads, so its type is assumed to be text.",
+    fix: "Add the field to an example.",
+  },
+  "example-type-conflict": {
+    summary: "Two examples give one field values of different types.",
+    fix: "Use one type for the field in every example.",
+  },
+  "invalid-example": {
+    summary: "An example file is not a JSON object.",
+    fix: "Write one JSON object holding the input a send would carry.",
+  },
+  "missing-input": {
+    summary: "A delivery leaves out a field the message always shows.",
+    fix: "Send the field, or show the content that reads it only when the field is there.",
+  },
+  "invalid-input": {
+    summary: "A delivery sends a field in a type the message cannot show.",
+    fix: "Send the type the examples use.",
+  },
+
   // Client compatibility
   "email-component-degradation": {
     summary: "A component loses content or behavior when lowered to email.",
@@ -489,6 +549,11 @@ export const DIAGNOSTIC_CODES = codes({
   "whatsapp-length": {
     summary: "A WhatsApp part exceeds Meta's length limit.",
     fix: "Shorten the text.",
+    channelOnly: true,
+  },
+  "whatsapp-url-variable": {
+    summary: "A WhatsApp button URL has a variable anywhere but at its end.",
+    fix: 'Write the site literally and end with one variable: href="https://example.com/t/{{ order.trackingId }}".',
     channelOnly: true,
   },
   "whatsapp-button-text": {

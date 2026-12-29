@@ -49,6 +49,8 @@ import { smsSegmentInfo } from "./sms-segments";
 export interface RenderDiagnostic {
   readonly code: string;
   readonly message: string;
+  /** The input path the finding is about, with row indexes: `order.items.1.price`. */
+  readonly path?: string | undefined;
 }
 
 export class RenderError extends TaggedError("RenderError")<{
@@ -181,10 +183,17 @@ interface CElement {
   readonly props: ReadonlyMap<string, unknown>;
   readonly children: readonly CNode[];
   readonly src?: CompiledSource | undefined;
+  /** The row of each loop around the element, outermost first. */
+  readonly rows?: readonly number[] | undefined;
 }
 type CNode = CText | CRaw | CElement;
 
-type Scope = ReadonlyMap<string, unknown>;
+/** A loop variable: its value, and its place in the input when that is one place. */
+interface Bound {
+  readonly value: unknown;
+  readonly path?: string | undefined;
+}
+type Scope = ReadonlyMap<string, Bound>;
 
 interface Ctx {
   readonly input: unknown;
@@ -195,7 +204,12 @@ interface Ctx {
   /** The attributes only the elements `BrandFooter` wrote may carry. */
   readonly reservedAttributes: ReadonlySet<string>;
   readonly diagnostics: RenderDiagnostic[];
+  readonly schema: unknown;
+  /** The row each enclosing loop is on. */
+  readonly rows: number[];
   iterations: number;
+  /** A condition is being tested: it decides what is shown, and shows nothing itself. */
+  testing: boolean;
   fmt: Fmt | undefined;
   /** The channel's rendered preheader, consumed by the first `{preheader:true}` marker. */
   preheader: string | undefined;
@@ -213,8 +227,8 @@ interface Ctx {
   };
 }
 
-const report = (ctx: Ctx, code: string, message: string): void => {
-  ctx.diagnostics.push({ code, message });
+const report = (ctx: Ctx, code: string, message: string, path?: string): void => {
+  ctx.diagnostics.push({ code, message, ...(path === undefined ? {} : { path }) });
 };
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -243,13 +257,71 @@ const resolvePath = (ctx: Ctx, scope: Scope, path: unknown): unknown => {
   if (typeof path !== "string" || path === "") return undefined;
   const [first = "", ...rest] = path.split(".");
   if (FORBIDDEN_SEGMENTS.has(first)) return undefined;
-  let current: unknown = first.startsWith("$") ? scope.get(first) : step(ctx.input, first);
+  let current: unknown = first.startsWith("$") ? scope.get(first)?.value : step(ctx.input, first);
   for (const segment of rest) {
     if (current === undefined || current === null) return undefined;
     current = step(current, segment);
   }
   return current;
 };
+
+/** Where a compiled path points in the input, or `undefined` for a loop over a derived list. */
+const inputPath = (scope: Scope, path: string): string | undefined => {
+  if (!path.startsWith("$")) return path;
+  const [first = "", ...rest] = path.split(".");
+  const base = scope.get(first)?.path;
+  return base === undefined ? undefined : [base, ...rest].join(".");
+};
+
+/**
+ * The part of a path the schema promises and the input leaves out. A sender validates its input
+ * against that schema, so this only finds an input that skipped the validation: without it, the
+ * message would go out with a blank where the field belongs.
+ */
+const missingField = (ctx: Ctx, path: string): string | undefined => {
+  let schema: unknown = ctx.schema;
+  let value: unknown = ctx.input;
+  const seen: string[] = [];
+  for (const segment of path.split(".")) {
+    if (!isRecord(schema)) return undefined;
+    seen.push(segment);
+    let required: boolean;
+    if (Array.isArray(value)) {
+      required = false;
+      schema = schema.items;
+    } else {
+      required = Array.isArray(schema.required) && schema.required.includes(segment);
+      schema = isRecord(schema.properties) ? step(schema.properties, segment) : undefined;
+    }
+    value = step(value, segment);
+    const types = isRecord(schema) ? schema.type : undefined;
+    const nullable =
+      types === undefined || types === "null" || (Array.isArray(types) && types.includes("null"));
+    if (value === undefined || value === null)
+      return required && (value === undefined || !nullable) ? seen.join(".") : undefined;
+  }
+  return undefined;
+};
+
+/**
+ * Read a bound path. One read to be shown refuses an input that lacks a field the schema requires;
+ * a condition may ask about any field.
+ */
+const readBound = (ctx: Ctx, scope: Scope, bind: unknown): unknown => {
+  const value = resolvePath(ctx, scope, bind);
+  if (ctx.testing || (value !== undefined && value !== null) || typeof bind !== "string")
+    return value;
+  const path = inputPath(scope, bind);
+  const missing = path === undefined ? undefined : missingField(ctx, path);
+  if (missing !== undefined && !ctx.diagnostics.some((item) => item.path === missing))
+    report(ctx, "missing-input", `The input has no ${missing}, which this message shows.`, missing);
+  return value;
+};
+
+/** Whether a value is empty because of a field already reported missing, rather than malformed. */
+const unsent = (ctx: Ctx, value: unknown): boolean =>
+  (value === undefined || value === null || value === "") &&
+  ctx.diagnostics.some((item) => item.code === "missing-input");
 
 // ── Values ────────────────────────────────────────────────────────────────────
 
@@ -350,13 +422,15 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return invalid("Unknown value node.");
   const node: Readonly<Record<string, unknown>> = value;
-  if (has(node, "bind")) return resolvePath(ctx, scope, node.bind);
+  if (has(node, "bind")) return readBound(ctx, scope, node.bind);
   if (has(node, "lit")) return node.lit;
   if (has(node, "concat")) {
     return evalArgs(ctx, scope, node.concat, depth).map(textOf).join("");
   }
   if (has(node, "format")) {
-    return applyFormat(ctx, node.format, evalArgs(ctx, scope, node.args, depth));
+    const args = evalArgs(ctx, scope, node.args, depth);
+    if (args.some((arg) => unsent(ctx, arg))) return undefined;
+    return applyFormat(ctx, node.format, args);
   }
   if (has(node, "if")) {
     return evalPredicate(ctx, scope, node.if as CompiledPredicate, depth + 1)
@@ -365,6 +439,7 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
   }
   if (has(node, "op")) {
     const [left, right] = evalArgs(ctx, scope, node.args, depth);
+    if (unsent(ctx, left) || unsent(ctx, right)) return undefined;
     return arithmetic(
       node.op as CompiledArithmetic,
       finiteNumber(left, "An arithmetic operand"),
@@ -373,12 +448,14 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
   }
   if (has(node, "count")) {
     const items = evalValue(ctx, scope, node.count as CompiledValue, depth + 1);
+    if (unsent(ctx, items)) return undefined;
     if (!Array.isArray(items)) return invalid("count applies to an array.");
     return selectItems(ctx, scope, items, String(node.as), node.where as CompiledPredicate, depth)
       .length;
   }
   if (has(node, "length")) {
     const measured = evalValue(ctx, scope, node.length as CompiledValue, depth + 1);
+    if (unsent(ctx, measured)) return undefined;
     return typeof measured === "string" || Array.isArray(measured)
       ? measured.length
       : invalid("length applies to a string or an array.");
@@ -387,6 +464,19 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
 };
 
 const evalPredicate = (
+  ctx: Ctx,
+  scope: Scope,
+  predicate: CompiledPredicate,
+  depth: number,
+): boolean => {
+  const { testing } = ctx;
+  ctx.testing = true;
+  const holds = testPredicate(ctx, scope, predicate, depth);
+  ctx.testing = testing;
+  return holds;
+};
+
+const testPredicate = (
   ctx: Ctx,
   scope: Scope,
   predicate: CompiledPredicate,
@@ -828,6 +918,7 @@ const evalElement = (
     props,
     children,
     src: node.src,
+    ...(ctx.rows.length === 0 ? {} : { rows: [...ctx.rows] }),
   });
 };
 
@@ -876,7 +967,7 @@ const selectItems = (
       fail("render-limit", `A render iterates at most ${MAX_ITERATIONS} times.`);
     }
     const inner = new Map(scope);
-    inner.set(key, item);
+    inner.set(key, { value: item });
     return evalPredicate(ctx, inner, where, depth + 1);
   });
 };
@@ -889,7 +980,19 @@ const evalEach = (
   out: CNode[],
 ): void => {
   const source = evalValue(ctx, scope, node.each, depth + 1);
-  if (!Array.isArray(source)) invalid("each needs an array.");
+  if (!Array.isArray(source)) {
+    if (unsent(ctx, source)) return;
+    invalid("each needs an array.");
+  }
+  // A filtered or grouped row is not at the index the loop counts.
+  const list =
+    node.where === undefined &&
+    node.chunk === undefined &&
+    typeof node.each === "object" &&
+    node.each !== null &&
+    "bind" in node.each
+      ? inputPath(scope, node.each.bind)
+      : undefined;
   const selected = selectItems(
     ctx,
     scope,
@@ -913,11 +1016,16 @@ const evalEach = (
       fail("render-limit", `A render iterates at most ${MAX_ITERATIONS} times.`);
     }
     const inner = new Map(scope);
-    inner.set(itemKey, item);
-    if (indexKey !== undefined) inner.set(indexKey, index);
+    inner.set(itemKey, {
+      value: item,
+      ...(list === undefined ? {} : { path: `${list}.${index}` }),
+    });
+    if (indexKey !== undefined) inner.set(indexKey, { value: index });
+    ctx.rows.push(index);
     for (const child of asArray(node.children)) {
       evalNode(ctx, inner, child as CompiledNode, depth + 1, out);
     }
+    ctx.rows.pop();
   }
 };
 
@@ -1072,6 +1180,7 @@ const serializeWithPositions = (
           end: written,
           tag: node.tag,
           ...(node.src === undefined ? {} : { src: node.src }),
+          ...(node.rows === undefined ? {} : { rows: node.rows }),
         });
         return out;
       }
@@ -1269,7 +1378,10 @@ const createContext = (
     brandPlugin,
     reservedAttributes: reservedBrandAttributes(brandPlugin),
     diagnostics: [],
+    schema: template.schema,
+    rows: [],
     iterations: 0,
+    testing: false,
     fmt: undefined,
     preheader: undefined,
     markerUsed: false,
@@ -1556,7 +1668,8 @@ const resolveButtons = (
         break;
       case "url": {
         const url = value(node.url);
-        if (!isSafeUrl(url)) invalid("A button URL must be an absolute https URL.");
+        if (!isSafeUrl(url) && !unsent(ctx, url))
+          invalid("A button URL must be an absolute https URL.");
         out.push({ type: "url", text: value(node.text), url });
         break;
       }
@@ -1595,7 +1708,12 @@ const renderWhatsApp = (
     whatsapp.header === undefined
       ? undefined
       : { type: whatsapp.header.type, text: plainText(ctx, whatsapp.header.content) };
-  if (header !== undefined && header.type !== "text" && !isSafeUrl(header.text))
+  if (
+    header !== undefined &&
+    header.type !== "text" &&
+    !isSafeUrl(header.text) &&
+    !unsent(ctx, header.text)
+  )
     invalid("A media header URL must be an absolute https URL.");
   const body = plainText(ctx, whatsapp.body);
   const footer = whatsapp.footer === undefined ? undefined : plainText(ctx, whatsapp.footer);

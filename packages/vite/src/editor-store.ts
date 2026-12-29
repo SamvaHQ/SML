@@ -1,7 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
-import { open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
+import { isHtmlEntryPath, readHtmlEntry } from "@samva/markup/compiler";
 import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 import { previewEmail, type EmailElementSelection } from "@samva/markup/edit";
 import type { RenderedWhatsApp } from "@samva/markup/render";
@@ -14,12 +15,13 @@ import {
   type TemplateChannel,
 } from "./compile";
 import { isObject } from "./internal/guards";
+import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
 import { isWithin, projectPath, templateDirectories } from "./layout";
 import { compileBase, restoreBase } from "./local-assets";
-import { loadProject, type LoadedProject, type ProjectOptions } from "./project";
+import { loadProject, type LoadedProject, type ProjectFiles, type ProjectOptions } from "./project";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
-// file compiled to IR without running it; the store exposes canonical authored
+// or HTML file compiled to IR without running it; the store exposes canonical authored
 // code beside what each channel of the template shows. Email is one render of a
 // declared fixture, stamped with instance paths so a click in the canvas
 // resolves to the element of the source that produced it. A template that
@@ -38,12 +40,13 @@ export const EDITOR_SOURCE_TOO_LARGE_MESSAGE = `Authored source exceeds the ${
 export interface EditorTemplate {
   /**
    * The document identity: the project-relative path of the TSX entry, with `#sms` or `#whatsapp`
-   * appended for those channels of a template that declares them.
+   * appended for those channels of a template that declares them. An HTML entry is one channel, so
+   * its path alone names it.
    */
   readonly id: string;
   readonly name: string;
   readonly channel: TemplateChannel;
-  readonly sourceKind: "tsx";
+  readonly sourceKind: "tsx" | "html";
 }
 
 export interface EditorCatalogDiagnostic {
@@ -94,6 +97,8 @@ interface EditorEmailContent {
   readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
   /** Target-client findings across the declared fixtures. */
   readonly incompatibilities: ReadonlyArray<EmailDiagnostic>;
+  /** The component files an HTML message reads, which an edit of a call is checked against. */
+  readonly components?: Readonly<Record<string, string>> | undefined;
 }
 
 /** One render of an SMS or WhatsApp channel for the viewed fixture. */
@@ -124,7 +129,7 @@ interface DocumentFields {
 export type EditorSnapshot = DocumentFields &
   EditorContent & {
     readonly origin: {
-      readonly kind: "tsx";
+      readonly kind: "tsx" | "html";
       readonly file: string;
       readonly authoredSource: string;
     };
@@ -144,9 +149,19 @@ export type FixtureOutcome =
   | { readonly ok: true }
   | { readonly ok: false; readonly kind: "missing" | "refused"; readonly error: string };
 
+/** `conflict` is a source that moved on; `refused` is a save that was never tried. */
+type SaveOutcome =
+  | { readonly ok: true; readonly rev: string }
+  | {
+      readonly ok: false;
+      readonly kind: "missing" | "refused" | "conflict";
+      readonly error: string;
+      readonly actualRev?: string;
+    };
+
 interface CachedDocument {
   readonly template: EditorTemplate;
-  /** Project-relative path of the TSX entry the document is a view of. */
+  /** Project-relative path of the entry the document is a view of. */
   readonly file: string;
   readonly content: EditorContent;
   readonly authoredSource: string;
@@ -161,15 +176,20 @@ export interface EditorFileStoreOptions extends ProjectOptions {
   readonly onProject?: ((project: LoadedProject) => void) | undefined;
 }
 
+const isEntryPath = (path: string): boolean => path.endsWith(".tsx") || isHtmlEntryPath(path);
+
 const hashSource = (source: string): string =>
   createHash("sha256").update(source, "utf8").digest("hex").slice(0, 16);
 
-const deriveName = (path: string): string =>
-  path.slice(path.lastIndexOf("/") + 1).replace(/\.tsx$/, "");
+const sourceKindOf = (path: string): EditorTemplate["sourceKind"] =>
+  isHtmlEntryPath(path) ? "html" : "tsx";
+
+const nameOf = ({ family, entryPath }: CompiledEntry): string =>
+  family || entryPath.slice(entryPath.lastIndexOf("/") + 1).replace(/\.\w+$/, "");
 
 /** The document id for one channel of an entry. Email is the entry's own path. */
 export const documentId = (entryPath: string, channel: TemplateChannel): string =>
-  channel === "email" ? entryPath : `${entryPath}#${channel}`;
+  channel === "email" || isHtmlEntryPath(entryPath) ? entryPath : `${entryPath}#${channel}`;
 
 /** The entry path and channel a document id names. */
 export const parseDocumentId = (
@@ -179,7 +199,7 @@ export const parseDocumentId = (
   const channel = cut === -1 ? undefined : id.slice(cut + 1);
   return channel === "sms" || channel === "whatsapp"
     ? { file: id.slice(0, cut), channel }
-    : { file: id, channel: "email" };
+    : { file: id, channel: readHtmlEntry(id)?.channel ?? "email" };
 };
 
 const catalogFinding = (file: string, item: TemplateDiagnostic): EditorCatalogDiagnostic => ({
@@ -222,11 +242,10 @@ const previewRender = (
 ): EditorEmailRender | null => {
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- Plain library boundary: the renderer signals a refused render by throwing, and the delivered pass already reported why.
   try {
-    const preview = previewEmail(
-      entry.compiled,
-      entry.fixtures[fixture],
-      entry.brandPlugin === undefined ? {} : { brandPlugin: entry.brandPlugin },
-    );
+    const preview = previewEmail(entry.compiled, entry.fixtures[fixture], {
+      ...(entry.brandPlugin === undefined ? {} : { brandPlugin: entry.brandPlugin }),
+      trace: entry.trace,
+    });
     return {
       revision,
       subject: preview.subject,
@@ -246,11 +265,28 @@ interface Built {
   readonly identity: string;
 }
 
+const COMPONENT_FILE = /^components\/[^/]+\.html$/;
+
+/** The sources of the components an HTML message reads, and of no other file. */
+const componentsOf = (
+  entry: CompiledEntry,
+  files: ProjectFiles,
+): Readonly<Record<string, string>> | undefined =>
+  entry.trace === undefined
+    ? undefined
+    : Object.fromEntries(
+        entry.trace.files.flatMap((path) => {
+          const source = files[path];
+          return COMPONENT_FILE.test(path) && typeof source === "string" ? [[path, source]] : [];
+        }),
+      );
+
 /** Everything one channel of one entry shows, computed once per compile. */
 const buildChannel = (
   entry: CompiledEntry,
   channel: TemplateChannel,
   assetBase: string | undefined,
+  files: ProjectFiles,
 ): Built => {
   const fixtures = Object.keys(entry.fixtures);
   if (channel === "email") {
@@ -262,6 +298,7 @@ const buildChannel = (
       ...delivered.flatMap((result) => result.diagnostics),
     ];
     const incompatibilities = emailCompatibility(entry, delivered);
+    const components = componentsOf(entry, files);
     return {
       identity: JSON.stringify({
         diagnostics,
@@ -284,6 +321,7 @@ const buildChannel = (
           render: fixture === null ? null : previewRender(entry, fixture, revision, assetBase),
           diagnostics,
           incompatibilities,
+          ...(components === undefined ? {} : { components }),
         };
       },
     };
@@ -370,7 +408,7 @@ export class EditorFileStore {
   }
 
   private async resolvePath(entryPath: string): Promise<string | undefined> {
-    if (!entryPath.endsWith(".tsx") || entryPath.includes("\0")) return undefined;
+    if (!isEntryPath(entryPath) || entryPath.includes("\0")) return undefined;
     const full = resolve(this.root, entryPath);
     const dirs = await this.directories();
     if (!dirs.some((dir) => isWithin(full, dir))) return undefined;
@@ -384,7 +422,7 @@ export class EditorFileStore {
   entryPathFor(path: string): string | undefined {
     const full = isAbsolute(path) ? path : join(this.root, path);
     const relative = projectPath(this.root, full);
-    if (!relative.endsWith(".tsx") || relative.startsWith("..")) return undefined;
+    if (!isEntryPath(relative) || relative.startsWith("..")) return undefined;
     return this.project?.catalog.templates.some((entry) => entry.entryPath === relative) === true ||
       this.project?.catalog.failures.some((entry) => entry.entryPath === relative) === true
       ? relative
@@ -397,12 +435,15 @@ export class EditorFileStore {
     authoredSource: string,
     id: string,
     fixture: string | undefined,
+    files: ProjectFiles,
   ): CachedDocument {
-    const built = buildChannel(entry, channel, this.options.assetBase);
-    const rev = hashSource(authoredSource + built.identity);
+    const built = buildChannel(entry, channel, this.options.assetBase, files);
+    // An HTML compile already names the exact files behind it, and a check or a build of the same
+    // files names them the same way.
+    const rev = entry.trace?.revision ?? hashSource(authoredSource + built.identity);
     const content = built.content(rev, fixture);
     return {
-      template: { id, name: deriveName(entry.entryPath), channel, sourceKind: "tsx" },
+      template: { id, name: nameOf(entry), channel, sourceKind: sourceKindOf(entry.entryPath) },
       file: entry.entryPath,
       content,
       authoredSource,
@@ -453,7 +494,7 @@ export class EditorFileStore {
         const id = documentId(compiled.entryPath, channel);
         this.entries.set(
           id,
-          this.build(compiled, channel, authoredSource, id, this.fixtures.get(id)),
+          this.build(compiled, channel, authoredSource, id, this.fixtures.get(id), project.files),
         );
       }
     }
@@ -558,81 +599,81 @@ export class EditorFileStore {
       variables: entry.variables,
       metadata: {},
       ...entry.content,
-      origin: { kind: "tsx", file: entry.file, authoredSource: entry.authoredSource },
+      origin: {
+        kind: entry.template.sourceKind,
+        file: entry.file,
+        authoredSource: entry.authoredSource,
+      },
       access: { kind: "editable" },
     };
   }
 
   /**
-   * Serialize editor saves and atomically replace the complete entry after a fresh disk check.
-   * Arbitrary external writers do not participate in this queue: the final check and rename
-   * are not a filesystem compare-and-swap, so authors must resolve overlapping saves externally.
+   * Atomically replace the complete entry after a fresh disk check, one save at a time with every
+   * other editor and `editProject` call on this project root, in any process. Arbitrary external
+   * writers do not participate: the final check and rename are not a filesystem compare-and-swap,
+   * so authors must resolve overlapping saves externally.
    */
   async saveSource(
     id: string,
     baseRev: string,
     authoredSource: string,
     client?: string,
-  ): Promise<
-    | { readonly ok: true; readonly rev: string }
-    | {
-        readonly ok: false;
-        readonly kind: "missing" | "refused" | "conflict";
-        readonly error: string;
-        readonly actualRev?: string;
-      }
-  > {
+  ): Promise<SaveOutcome> {
     if (Buffer.byteLength(authoredSource, "utf8") > EDITOR_MAX_SOURCE_BYTES)
       return { ok: false, kind: "refused", error: EDITOR_SOURCE_TOO_LARGE_MESSAGE };
     await this.ensureLoaded();
     return this.serialize(async () => {
-      const entry = this.entries.get(id);
-      const path = entry === undefined ? undefined : await this.resolvePath(entry.file);
-      if (entry === undefined || path === undefined)
-        return { ok: false, kind: "missing", error: "Template not found." };
-      const disk = await readFile(path, "utf8");
-      if (entry.rev !== baseRev || disk !== entry.authoredSource) {
-        await this.rebuild(true);
-        return {
-          ok: false,
-          kind: "conflict",
-          error: "Source changed on disk. Reload before saving.",
-          actualRev: this.entries.get(id)?.rev ?? entry.rev,
-        };
-      }
-      const temporary = `${path}.${randomUUID()}.tmp`;
-      const mode = (await stat(path)).mode;
-      const file = await open(temporary, "wx", mode);
-      // oxlint-disable-next-line samva/no-try-catch-or-throw -- filesystem resource cleanup boundary
-      try {
-        await file.writeFile(authoredSource, "utf8");
-        await file.chmod(mode);
-        await file.sync();
-        await file.close();
-        if ((await readFile(path, "utf8")) !== disk) {
-          await this.rebuild(true);
-          return {
-            ok: false,
-            kind: "conflict",
-            error: "Source changed on disk. Reload before saving.",
-            actualRev: this.entries.get(id)?.rev ?? entry.rev,
-          };
-        }
-        await rename(temporary, path);
-      } finally {
-        await file.close().finally(() => rm(temporary, { force: true }));
-      }
-      const previous = new Map(this.entries);
-      await this.rebuild(false);
-      for (const [changedId, changed] of this.entries) {
-        if (moved(previous.get(changedId), changed))
-          this.publishEntry(changedId, changed, changedId === id ? client : undefined);
-      }
-      const saved = this.entries.get(id);
-      return saved === undefined
-        ? { ok: false, kind: "missing", error: "The saved entry is no longer discoverable." }
-        : { ok: true, rev: saved.rev };
+      const done = await withProjectWriter(this.root, (writer) =>
+        this.replaceSource(writer, id, baseRev, authoredSource, client),
+      );
+      return done?.value ?? { ok: false, kind: "refused", error: EDIT_LOCK_BUSY };
     });
+  }
+
+  private async replaceSource(
+    writer: ProjectWriter,
+    id: string,
+    baseRev: string,
+    authoredSource: string,
+    client: string | undefined,
+  ): Promise<SaveOutcome> {
+    // An HTML document's revision covers every file it reads, and one of the others can have
+    // changed a moment before the watcher says so.
+    if (this.entries.get(id)?.template.sourceKind === "html") await this.rebuild(true);
+    const entry = this.entries.get(id);
+    const path = entry === undefined ? undefined : await this.resolvePath(entry.file);
+    if (entry === undefined || path === undefined)
+      return { ok: false, kind: "missing", error: "Template not found." };
+    const disk = await readFile(path, "utf8");
+    if (entry.rev !== baseRev || disk !== entry.authoredSource) {
+      await this.rebuild(true);
+      return {
+        ok: false,
+        kind: "conflict",
+        error: "Source changed on disk. Reload before saving.",
+        actualRev: this.entries.get(id)?.rev ?? entry.rev,
+      };
+    }
+    if (!(await writer.replace(path, disk, authoredSource))) {
+      await this.rebuild(true);
+      return {
+        ok: false,
+        kind: "conflict",
+        error: "Source changed on disk. Reload before saving.",
+        actualRev: this.entries.get(id)?.rev ?? entry.rev,
+      };
+    }
+    const previous = new Map(this.entries);
+    await this.rebuild(false);
+    for (const [changedId, changed] of this.entries) {
+      if (moved(previous.get(changedId), changed))
+        this.publishEntry(changedId, changed, changedId === id ? client : undefined);
+    }
+    const saved = this.entries.get(id);
+    return saved === undefined
+      ? { ok: false, kind: "missing", error: "The saved entry is no longer discoverable." }
+      : { ok: true, rev: saved.rev };
   }
 
   /**
@@ -663,6 +704,7 @@ export class EditorFileStore {
         entry.authoredSource,
         id,
         fixture,
+        this.project?.files ?? {},
       );
       this.fixtures.set(id, fixture);
       this.entries.set(id, next);

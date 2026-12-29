@@ -1,0 +1,88 @@
+import type { Channel } from "../compiled-template";
+
+// The development trace: where every node and value of a compiled template came from. It is
+// returned beside the compiled template and never inside it, so a published artifact carries no
+// authoring paths beyond the ones its format already has, and an older reader sees nothing new.
+
+/** An authored range. `start` and `end` are JavaScript string offsets into `file`. */
+export interface TraceSource {
+  /** Project-relative path of the file that holds the range. */
+  readonly file: string;
+  readonly start: number;
+  readonly end: number;
+  /** 1-based position of `start`. */
+  readonly line: number;
+  readonly column: number;
+}
+
+/** A loop around a node, as the compiled template reads it. */
+export interface TraceLoop {
+  /** The loop variable the compiled template binds, `$item`. */
+  readonly variable: string;
+  /** The compiled path of the list: `order.items`, or `$item.parts` inside another loop. */
+  readonly list: string;
+  /** The compiled path of the field that identifies a row, when the author wrote `data-key`. */
+  readonly key?: string | undefined;
+}
+
+/** One authored node of the compiled email body. */
+export interface TraceNode {
+  readonly kind: "document" | "element" | "condition" | "loop";
+  readonly source: TraceSource;
+  /** The component invocations the node was expanded through, innermost first. */
+  readonly callers: readonly TraceSource[];
+  /** The component invocations whose slot the content was written in, innermost first. */
+  readonly slots?: readonly TraceSource[] | undefined;
+  /** The loops the node repeats in, outermost first. */
+  readonly loops?: readonly TraceLoop[] | undefined;
+}
+
+/** The part of the message a value belongs to. */
+export type TraceField =
+  | "subject"
+  | "preheader"
+  | "body"
+  | "header"
+  | "footer"
+  | "button"
+  | "condition";
+
+/** One authored piece of a message: literal text, or a place where the input is read. */
+export interface TraceValue {
+  readonly field: TraceField;
+  /** The attribute the value is written to; absent for text. */
+  readonly attribute?: string | undefined;
+  readonly source: TraceSource;
+  readonly callers: readonly TraceSource[];
+  /** The component invocations whose slot the content was written in, innermost first. */
+  readonly slots?: readonly TraceSource[] | undefined;
+  /** The literal text, when the value is literal. */
+  readonly text?: string | undefined;
+  /** The input path the value reads, with `*` for any row: `order.items.*.price`. */
+  readonly input?: string | undefined;
+  /** The invocation attributes a prop was passed through, innermost first. */
+  readonly through?: readonly TraceSource[] | undefined;
+  /** `input` and the paths above it that a condition around the value already found present. */
+  readonly guarded?: readonly string[] | undefined;
+  /**
+   * Which link or button of the message the value belongs to, counted from 0. A link's address and
+   * its label share the number, wherever each was written.
+   */
+  readonly action?: number | undefined;
+}
+
+export interface TemplateTrace {
+  /**
+   * SHA-256 of every project file this compile read, by path and content. Two hosts that hold the
+   * same files compute the same revision; changing any of the files changes it.
+   */
+  readonly revision: string;
+  readonly template: string;
+  readonly channel: Channel;
+  readonly entry: string;
+  /** The project files the revision covers, sorted. */
+  readonly files: readonly string[];
+  /** The nodes of the compiled email body that carry a source, in document (preorder) order. */
+  readonly nodes: readonly TraceNode[];
+  readonly values: readonly TraceValue[];
+}

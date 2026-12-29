@@ -12,6 +12,13 @@ import {
   type SmsCategory,
   type WhatsAppHeaderType,
 } from "./channel-specs";
+import {
+  editHtmlWhatsApp,
+  editTextSms,
+  isMarkupFile,
+  readHtmlWhatsApp,
+  readTextSms,
+} from "./html/edit";
 import { isObject } from "./internal/guards";
 import type { SourceReplacement } from "./source-edit";
 
@@ -26,7 +33,7 @@ export interface TextSegment {
   readonly end: number;
 }
 
-/** An expression, conditional or element the form does not edit, kept as authored. */
+/** An expression, conditional, element or HTML comment the form does not edit, kept as authored. */
 export interface LockedSegment {
   readonly kind: "locked";
   /** The authored source, shortened for display. */
@@ -62,7 +69,7 @@ export type WhatsAppButtonRow =
       readonly phone: AttributeState;
     }
   | {
-      /** A conditional, or a button whose label reads the input. */
+      /** A conditional, or a button whose label holds more than text. */
       readonly kind: "locked";
       readonly summary: string;
     };
@@ -577,8 +584,12 @@ const smsChannel = (source: string): SmsChannel | null => {
   return { ...channel, tree };
 };
 
-/** The form model of the template's SMS body, or undefined when it is not a `<Sms>` written in place. */
-export const readSmsChannel = (source: string): SmsChannelForm | undefined => {
+/**
+ * The form model of the template's SMS body, or undefined when it is not a `<Sms>` written in
+ * place. `file` names the source's path; an `sms.txt` is read as text, and anything else as TSX.
+ */
+export const readSmsChannel = (source: string, file?: string): SmsChannelForm | undefined => {
+  if (isMarkupFile(file)) return readTextSms(source);
   const channel = smsChannel(source);
   if (channel === null) return undefined;
   return {
@@ -589,7 +600,8 @@ export const readSmsChannel = (source: string): SmsChannelForm | undefined => {
 };
 
 /** The source replacements that apply one form change to the SMS body. */
-export const editSmsChannel = (source: string, edit: SmsEdit): ChannelEditResult => {
+export const editSmsChannel = (source: string, edit: SmsEdit, file?: string): ChannelEditResult => {
+  if (isMarkupFile(file)) return editTextSms(source, edit);
   const channel = smsChannel(source);
   if (channel === null) return { ok: false, reason: "The SMS body is not editable here." };
   if (edit.kind === "category") {
@@ -689,8 +701,15 @@ const buttonRows = (
   return rows;
 };
 
-/** The form model of the template's WhatsApp body, or undefined when it is not a `<WhatsApp>` written in place. */
-export const readWhatsAppChannel = (source: string): WhatsAppChannelForm | undefined => {
+/**
+ * The form model of the template's WhatsApp body, or undefined when it is not a `<WhatsApp>`
+ * written in place. `file` names the source's path; a `whatsapp.html` is read as HTML.
+ */
+export const readWhatsAppChannel = (
+  source: string,
+  file?: string,
+): WhatsAppChannelForm | undefined => {
+  if (isMarkupFile(file)) return readHtmlWhatsApp(source, file);
   const channel = whatsappChannel(source);
   if (channel === null || channel.body === null) return undefined;
   const { root } = channel;
@@ -757,7 +776,12 @@ const editPart = (
 };
 
 /** The source replacements that apply one form change to the WhatsApp body. */
-export const editWhatsAppChannel = (source: string, edit: WhatsAppEdit): ChannelEditResult => {
+export const editWhatsAppChannel = (
+  source: string,
+  edit: WhatsAppEdit,
+  file?: string,
+): ChannelEditResult => {
+  if (isMarkupFile(file)) return editHtmlWhatsApp(source, edit, file);
   const channel = whatsappChannel(source);
   if (channel === null || channel.body === null)
     return { ok: false, reason: "The WhatsApp body is not editable here." };

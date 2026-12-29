@@ -1,0 +1,20 @@
+{
+  "customer": { "firstName": "Lina & Jo" },
+  "order": {
+    "number": "FW-3087",
+    "trackingId": "p76",
+    "trackingUrl": "https://example.com/t/p76",
+    "items": [
+      {
+        "id": "pack",
+        "shipment": "A",
+        "name": "Ultralight pack & belt",
+        "price": "CHF 1’234’567.89"
+      },
+      { "id": "cover", "shipment": "B", "name": "Rain cover", "price": "CHF 24.00" },
+      { "id": "strap", "shipment": "A", "name": "Spare strap", "price": "CHF 8.00" },
+      { "id": "map", "shipment": "A", "name": "Trail map", "price": "CHF 12.00" },
+      { "id": "clip", "shipment": "A", "name": "Light clip", "price": "CHF 6.00" }
+    ]
+  }
+}

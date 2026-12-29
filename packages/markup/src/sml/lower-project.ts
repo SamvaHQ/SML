@@ -1,9 +1,6 @@
 import {
   COMPILED_TEMPLATE_VERSION,
-  type CompiledElement,
   type CompiledNode,
-  type CompiledRaw,
-  type CompiledSource,
   type CompiledValue,
   type CompiledTemplate,
 } from "../compiled-template";
@@ -15,21 +12,19 @@ import type { BrandPlugin } from "../email/brand-plugin";
 import type { Stylesheet } from "../email/css";
 import type { TemplateDiagnostic } from "../email/diagnostics";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
-import { mergeStylesheets } from "../email/stylesheets";
+import type { TemplateTrace } from "../html/trace";
 import { inputSchema, jsonSchema } from "../input-schema";
-import { emailPresentationOverrides } from "../ir/email-presentation";
-import { webPresentation } from "../ir/web-presentation";
 import { lowerEmailNodes } from "../lower/email";
 import { TEMPLATE_ID_PATTERN, TEMPLATE_NAME_PATTERN } from "../template";
 import { child, children, text, unwrap, type Node } from "./ast";
-import { isValueNode, type Binding } from "./bindings";
+import type { Binding } from "./bindings";
 import { channelBodies, channelLowering } from "./channels";
-import { checkBindings, checkStructure, type CheckFinding } from "./check";
-import { Findings } from "./diagnostics";
+import type { CheckFinding } from "./check";
+import type { Findings } from "./diagnostics";
+import { assembleEmail, reportChecks } from "./email-assembly";
 import { issueNodes, replaceIssueSlots, type IssueContentInput } from "./issue-content";
 import { Lowerer, type Ctx } from "./lower";
 import type { Project, ProjectModule } from "./project";
-import { applyStyles } from "./styles";
 import { propertyKey, readStatic, type StaticContext } from "./values";
 
 // The lowering half of the static compile: a loaded project in, a compiled template and findings
@@ -43,6 +38,11 @@ export interface CompileResult {
   readonly assets: readonly AssetEntry[];
   /** Errors block the template; warnings ride along. */
   readonly diagnostics: readonly TemplateDiagnostic[];
+  /**
+   * Where each part of an HTML or text entry was written and what it reads, for an editor or an
+   * agent. It is never part of the compiled template. A TSX entry has none.
+   */
+  readonly trace?: TemplateTrace | undefined;
 }
 
 const ENTRY_CALL = "defineTemplate";
@@ -158,41 +158,6 @@ const stylesheetOrder = (project: Project): readonly string[] => {
   return order;
 };
 
-/** Rebuild a tree with `edit` applied to the first element it matches. */
-const editFirst = (
-  nodes: readonly CompiledNode[],
-  matches: (element: CompiledElement) => boolean,
-  edit: (element: CompiledElement) => CompiledElement,
-): { readonly nodes: CompiledNode[]; readonly done: boolean } => {
-  let done = false;
-  const walk = (list: readonly CompiledNode[]): CompiledNode[] =>
-    list.map((node): CompiledNode => {
-      if (done || isValueNode(node)) return node;
-      if ("el" in node) {
-        if (matches(node)) {
-          done = true;
-          return edit(node);
-        }
-        return {
-          ...node,
-          ...(node.children === undefined ? {} : { children: walk(node.children) }),
-        };
-      }
-      if ("if" in node) {
-        const then = walk(node.then);
-        const otherwise = walk(node.else ?? []);
-        return { ...node, then, ...(node.else === undefined ? {} : { else: otherwise }) };
-      }
-      if ("each" in node) return { ...node, children: walk(node.children) };
-      return node;
-    });
-  const result = walk(nodes);
-  return { nodes: result, done };
-};
-
-const HEAD_COMMENT_OPEN: CompiledRaw = { raw: ["<!--[if !mso]><!-->"] };
-const HEAD_COMMENT_CLOSE: CompiledRaw = { raw: ["<!--<![endif]-->"] };
-
 /** What the compile needs from the project transform: the assets and the stylesheets it built. */
 export interface ResolvedInputs {
   readonly assets: readonly AssetEntry[];
@@ -211,40 +176,6 @@ export interface LowerOptions {
   /** Where project assets are served from; an image URL under it is a project asset. */
   readonly assetBase?: string | undefined;
 }
-
-interface ExternalImage {
-  readonly url: string;
-  readonly host: string;
-  readonly src: CompiledSource | undefined;
-}
-
-/** Literal absolute http(s) image sources outside the project's asset base. */
-const externalImages = (
-  root: CompiledNode,
-  assetBase: string | undefined,
-): readonly ExternalImage[] => {
-  const found: ExternalImage[] = [];
-  const base = assetBase === undefined ? undefined : assetBase.replace(/\/+$/, "") + "/";
-  const visit = (node: CompiledNode): void => {
-    if (typeof node !== "object" || node === null) return;
-    if ("el" in node) {
-      const url = node.el === "img" ? node.attrs?.src : undefined;
-      if (typeof url === "string" && /^https?:\/\//i.test(url)) {
-        const host = /^https?:\/\/([^/?#]+)/i.exec(url)?.[1] ?? url;
-        if (base === undefined || !url.toLowerCase().startsWith(base.toLowerCase()))
-          found.push({ url, host, src: node.src });
-      }
-    }
-    const nested = "el" in node || "each" in node ? node.children : undefined;
-    for (const item of nested ?? []) visit(item);
-    if ("if" in node && "then" in node && Array.isArray(node.then)) {
-      for (const item of node.then) visit(item);
-      if (Array.isArray(node.else)) for (const item of node.else) visit(item);
-    }
-  };
-  visit(root);
-  return found;
-};
 
 export const completed = (
   findings: Findings,
@@ -587,111 +518,33 @@ export const lowerProject = (
       }
     }
     if (subject !== undefined && body !== undefined && expanded !== undefined) {
-      // Styles: Tailwind first, then the project's stylesheets in import order.
-      const sheets: Stylesheet[] = [];
-      if (inputs.tailwindSheet !== undefined) sheets.push(inputs.tailwindSheet);
-      for (const path of stylesheetOrder(project)) {
-        const sheet = inputs.stylesheets.get(path);
-        if (sheet !== undefined) sheets.push(sheet);
-      }
-      const sources = [options.entry, ...lowerer.sources];
-      const locate = (source: CompiledSource | undefined) => {
-        if (source === undefined) return undefined;
-        return {
-          fileName: sources[source[2] ?? 0] ?? options.entry,
-          lineNumber: source[0],
-          columnNumber: source[1],
-        };
-      };
-      const styled = applyStyles(expanded, mergeStylesheets(sheets), {
-        locate,
-        report: (diagnostic) => {
-          findings.items.push(diagnostic);
-        },
-      });
-      let root: CompiledNode = styled.root;
-      if (styled.headCss !== "" || styled.fontFaceCss !== "") {
-        const additions: CompiledNode[] = [
-          ...(styled.headCss === ""
-            ? []
-            : [{ el: "style", children: [styled.headCss] } satisfies CompiledElement]),
-          ...(styled.fontFaceCss === ""
-            ? []
-            : [
-                HEAD_COMMENT_OPEN,
-                { el: "style", children: [styled.fontFaceCss] } satisfies CompiledElement,
-                HEAD_COMMENT_CLOSE,
-              ]),
-        ];
-        const edited = editFirst(
-          [root],
-          (element) => element.el === "head",
-          (head) => ({
-            ...head,
-            children: [...(head.children ?? []), ...additions],
-          }),
-        );
-        if (!edited.done)
-          findings.report({
-            code: "missing-head",
-            severity: "error",
-            message:
-              "Styles that cannot be inlined — media queries, dark-scheme rules and pseudo-selectors — need a <head> to live in.",
-            fix: "Wrap the message in <Email>, or write those declarations as inline styles.",
-            origins: [],
-          });
-        else root = edited.nodes[0] ?? root;
-      }
-      if (preheader !== undefined) {
-        const edited = editFirst(
-          [root],
-          (element) => element.el === "body",
-          (bodyElement) => ({
-            ...bodyElement,
-            children: [{ preheader: true as const }, ...(bodyElement.children ?? [])],
-          }),
-        );
-        if (!edited.done)
+      emailIr = assembleEmail({
+        subject,
+        preheader,
+        body,
+        expanded,
+        sheets: stylesheetOrder(project).flatMap((path) => {
+          const sheet = inputs.stylesheets.get(path);
+          return sheet === undefined ? [] : [sheet];
+        }),
+        tailwindSheet: inputs.tailwindSheet,
+        sources: [options.entry, ...lowerer.sources],
+        schema: schemaJson,
+        assetBase: options.assetBase,
+        brandPlugin: staticPart.brandPlugin,
+        findings,
+        checks,
+        preheaderWithoutShell: () =>
           findings.add(
             module.parsed,
             at("email"),
             "preheader-without-shell",
             "A preheader is the hidden inbox preview inside <body>, and this body has no <Email> shell.",
             "Wrap the body in <Email>.",
-          );
-        else root = edited.nodes[0] ?? root;
-      }
-      checkStructure([root], (finding) => checks.push(finding));
-      for (const external of externalImages(root, options.assetBase)) {
-        const where = locate(external.src);
-        findings.report({
-          code: "email-external-asset",
-          severity: "warning",
-          message: `The image ${JSON.stringify(external.url)} is hosted on ${external.host}, outside the project. A hotlinked image can disappear, be blocked by the client, track recipients or slow the message.`,
-          fix: "Add the image to the project's files and import it (import logo from './logo.png'), then use the import as the src.",
-          origins: where === undefined ? [] : [where],
-        });
-      }
-      if (schemaJson !== undefined)
-        checks.push(
-          ...checkBindings(
-            schemaJson,
-            [root],
-            [subject, ...(preheader === undefined ? [] : [preheader])],
           ),
-        );
-      emailIr = {
-        subject,
-        ...(preheader === undefined ? {} : { preheader }),
-        body,
-        web: webPresentation(sheets, inputs.tailwindSheet, body),
-        presentation: {
-          nodes: emailPresentationOverrides(expanded, styled.root),
-          headCss: styled.headCss,
-          fontFaceCss: styled.fontFaceCss,
-          brandPlugin: staticPart.brandPlugin,
-        },
-      };
+        externalImageFix:
+          "Add the image to the project's files and import it (import logo from './logo.png'), then use the import as the src.",
+      });
     }
   }
   const channelIr = channelBodies({
@@ -705,20 +558,7 @@ export const lowerProject = (
   });
 
   const sources = [options.entry, ...lowerer.sources];
-  for (const finding of checks) {
-    const source = finding.src;
-    const file = sources[source?.[2] ?? 0] ?? options.entry;
-    findings.report({
-      code: finding.code,
-      severity: "error",
-      message: finding.message,
-      ...(finding.fix === undefined ? {} : { fix: finding.fix }),
-      origins:
-        source === undefined
-          ? [{ fileName: options.entry, lineNumber: 1, columnNumber: 1 }]
-          : [{ fileName: file, lineNumber: source[0], columnNumber: source[1] }],
-    });
-  }
+  reportChecks(findings, checks, sources);
 
   if (
     schemaJson !== undefined &&

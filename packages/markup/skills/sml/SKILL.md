@@ -1,6 +1,6 @@
 ---
 name: sml
-description: Author, check, render and repair Samva email templates written as static-profile TSX (defineTemplate). Use when creating or editing a file under templates/ or emails/, fixing template diagnostics, or previewing a template.
+description: Author, check, render and repair Samva templates written as static-profile TSX (defineTemplate) or as HTML and text files (email.html, whatsapp.html, sms.txt). Use when creating or editing a file under templates/ or emails/, fixing template diagnostics, or previewing a template.
 ---
 
 # Authoring Samva templates
@@ -24,6 +24,24 @@ samva templates dev                         # local editor with every fixture re
 Add `--json` for diagnostics as data: each has a `code`, a location, a severity and a `fix`. Apply
 the fix the diagnostic names rather than rewriting around it. Without the CLI, call
 `compileTemplate` from `@samva/markup/compiler` and `render` from `@samva/markup/render`.
+
+## HTML projects
+
+When the project root has an `sml.json`, its messages are HTML and text files and the rest of this
+skill's TSX does not apply. Each `templates/<message>/` holds `email.html`, `whatsapp.html` and
+`sms.txt`, with inputs in `examples/<name>.json`. The forms are `{{ path }}`, `data-bind-<name>`,
+`data-if`, `data-each="item in list"` with `data-key`, and components from
+`components/<two-words>.html` with `props.*` and one `<slot>`. Values are paths only: send text that
+is ready to show. `README.md`, under "HTML and text entries", is the reference.
+
+```bash
+sml check shipped --examples --json          # findings with file, range and fix; every example's text
+sml inspect shipped/email --target action    # where a label or address is written
+```
+
+Change words where `inspect` says they are written: a button's label belongs to the message that
+uses the button, not to the shared component. Run the check again after each edit, since every edit
+moves the ranges and the revision.
 
 ## Upgrades
 

@@ -92,7 +92,8 @@ const customComponent = (
   for (const origin of selection.origins) {
     if (origin.fileName !== authored.file) continue;
     const written = tagAt(authored.source, origin)?.split(".").at(-1);
-    if (written !== undefined && /^[A-Z]/.test(written) && !BUILT_IN_COMPONENTS.has(written))
+    // JSX names a component with a capital, and HTML with a hyphen.
+    if (written !== undefined && /^[A-Z]|-/.test(written) && !BUILT_IN_COMPONENTS.has(written))
       return humanizeName(written);
   }
   return undefined;

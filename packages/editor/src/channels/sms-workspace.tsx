@@ -85,10 +85,13 @@ function SmsPreviewEditor({
 
 function SmsForm({
   form,
+  categorized,
   editable,
   onEdit,
 }: {
   readonly form: SmsChannelForm;
+  /** Whether the source has a place for the category; a text file holds the message only. */
+  readonly categorized: boolean;
   readonly editable: boolean;
   readonly onEdit: (change: SmsChange, key?: string) => void;
 }) {
@@ -96,47 +99,49 @@ function SmsForm({
   const category = form.category.kind === "literal" ? form.category.value : undefined;
   return (
     <div className="grid gap-4">
-      <Field label="Category">
-        <Select.Root
-          value={category ?? CATEGORY_NONE}
-          disabled={!editable || form.category.kind === "expression"}
-          onValueChange={(value) =>
-            onEdit({
-              kind: "category",
-              value: SMS_CATEGORY_OPTIONS.find((option) => option.value === value)?.value as
-                | SmsCategory
-                | undefined,
-            })
-          }
-        >
-          <Select.Trigger data-testid="sms-workspace.category" className={fieldClass}>
-            <Select.Value />
-          </Select.Trigger>
-          <Select.Portal container={portalContainer}>
-            <Select.Positioner sideOffset={4} className="z-[120]">
-              <Select.Popup className="samva-editor-shell border-border bg-surface-elevated min-w-[var(--anchor-width)] rounded-lg border p-1 shadow-[var(--shadow-lg)]">
-                <Select.Item
-                  value={CATEGORY_NONE}
-                  data-testid="sms-workspace.category-option.none"
-                  className="data-highlighted:bg-muted rounded-md px-2.5 py-1.5 text-[13px] outline-none"
-                >
-                  <Select.ItemText>Not set</Select.ItemText>
-                </Select.Item>
-                {SMS_CATEGORY_OPTIONS.map((option) => (
+      {categorized && (
+        <Field label="Category">
+          <Select.Root
+            value={category ?? CATEGORY_NONE}
+            disabled={!editable || form.category.kind === "expression"}
+            onValueChange={(value) =>
+              onEdit({
+                kind: "category",
+                value: SMS_CATEGORY_OPTIONS.find((option) => option.value === value)?.value as
+                  | SmsCategory
+                  | undefined,
+              })
+            }
+          >
+            <Select.Trigger data-testid="sms-workspace.category" className={fieldClass}>
+              <Select.Value />
+            </Select.Trigger>
+            <Select.Portal container={portalContainer}>
+              <Select.Positioner sideOffset={4} className="z-[120]">
+                <Select.Popup className="samva-editor-shell border-border bg-surface-elevated min-w-[var(--anchor-width)] rounded-lg border p-1 shadow-[var(--shadow-lg)]">
                   <Select.Item
-                    key={option.value}
-                    value={option.value}
-                    data-testid={`sms-workspace.category-option.${option.value}`}
+                    value={CATEGORY_NONE}
+                    data-testid="sms-workspace.category-option.none"
                     className="data-highlighted:bg-muted rounded-md px-2.5 py-1.5 text-[13px] outline-none"
                   >
-                    <Select.ItemText>{option.label}</Select.ItemText>
+                    <Select.ItemText>Not set</Select.ItemText>
                   </Select.Item>
-                ))}
-              </Select.Popup>
-            </Select.Positioner>
-          </Select.Portal>
-        </Select.Root>
-      </Field>
+                  {SMS_CATEGORY_OPTIONS.map((option) => (
+                    <Select.Item
+                      key={option.value}
+                      value={option.value}
+                      data-testid={`sms-workspace.category-option.${option.value}`}
+                      className="data-highlighted:bg-muted rounded-md px-2.5 py-1.5 text-[13px] outline-none"
+                    >
+                      <Select.ItemText>{option.label}</Select.ItemText>
+                    </Select.Item>
+                  ))}
+                </Select.Popup>
+              </Select.Positioner>
+            </Select.Portal>
+          </Select.Root>
+        </Field>
+      )}
       <div className="grid gap-2">
         <span className="text-[12.5px] font-medium">Message body</span>
         {form.segments.map((segment, index) =>
@@ -171,7 +176,8 @@ export function SmsWorkspace() {
   const [view, setView] = useState<WorkspaceView>("visual");
   const edit = useChannelEdit(editSmsChannel);
   const authoredSource = doc?.origin.authoredSource ?? "";
-  const form = useMemo(() => readSmsChannel(authoredSource), [authoredSource]);
+  const file = doc?.origin.file;
+  const form = useMemo(() => readSmsChannel(authoredSource, file), [authoredSource, file]);
   const render = doc?.channel === "sms" ? doc.render : null;
 
   return (
@@ -191,7 +197,12 @@ export function SmsWorkspace() {
                     in Source.
                   </p>
                 ) : (
-                  <SmsForm form={form} editable={editable} onEdit={edit} />
+                  <SmsForm
+                    form={form}
+                    categorized={doc?.origin.kind !== "html"}
+                    editable={editable}
+                    onEdit={edit}
+                  />
                 )}
               </div>
             </aside>
