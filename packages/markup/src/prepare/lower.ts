@@ -2646,6 +2646,20 @@ class PrepareLowerer {
     };
   }
 
+  /** concat and flatMap take one level off lists and keep other values as they are. */
+  private flattened(shape: Shape, spread?: Node): Shape {
+    return join(
+      ...membersOf(shape).map((part) => {
+        if (part.kind === "input") {
+          if (this.kindOf(part) !== "list") return part;
+          // concat reads this list even if the message only counts the result.
+          if (spread !== undefined) this.read(part, "list", spread);
+        }
+        return itemOf(part) ?? part;
+      }),
+    );
+  }
+
   private listMethod(
     node: Node,
     object: Node,
@@ -2664,7 +2678,10 @@ class PrepareLowerer {
     });
     if (name === "push" || name === "concat") {
       const parts = written.map((part): readonly [PrepareValue | PrepareSpread, Shape] => {
-        if (part.type === "SpreadElement") return this.spread(part, scope);
+        if (part.type === "SpreadElement") {
+          const [spread, argument] = this.spread(part, scope);
+          return [spread, name === "concat" ? this.flattened(argument, part) : argument];
+        }
         const value = this.value(part, scope);
         if (name === "push") return [value.ir, value.shape];
         const list = this.items(value, part);
@@ -2779,19 +2796,7 @@ class PrepareLowerer {
       }
       case "flatMap": {
         const { ir, lambda } = each("flatMap", [item, position]);
-        return {
-          ir,
-          shape: this.listOf(
-            node,
-            join(
-              ...membersOf(lambda.shape).map((part) =>
-                part.kind === "input" && this.kindOf(part) !== "list"
-                  ? part
-                  : (itemOf(part) ?? part),
-              ),
-            ),
-          ),
-        };
+        return { ir, shape: this.listOf(node, this.flattened(lambda.shape)) };
       }
       case "filter":
       case "find": {

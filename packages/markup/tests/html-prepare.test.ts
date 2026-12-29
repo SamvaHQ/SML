@@ -62,6 +62,42 @@ const lines = (template: CompiledTemplate, input: unknown) =>
   render(template, input, { target: "email" }).text.split(/\n+/);
 
 describe("an email that shows a preparation", () => {
+  it("requires the same list when concat receives it through a spread and only counts rows", async () => {
+    const count = (args: string) =>
+      usable({
+        [`${DIR}/prepare.js`]: `export function prepare({ order }) {
+          return { count: [].concat(${args}).length };
+        }`,
+        [`${DIR}/email.html`]: "<title>Order</title><p>{{ view.count }}</p>",
+      });
+    const direct = await count("order.items");
+    const spread = await count("...[order.items]");
+    expect(spread.template.schema).toEqual(direct.template.schema);
+    for (const { template, trace } of [direct, spread])
+      expect(checkInput(template, trace, { order: {} }).map((issue) => issue.code)).toEqual([
+        "missing-input",
+      ]);
+  });
+
+  it("traces rows through concat of spread lists and takes the first with at()", async () => {
+    const { template, trace } = await usable({
+      [`${DIR}/prepare.js`]: `export function prepare({ order }) {
+        const rows = [].concat(...[order.items]);
+        return { rows, first: rows.at()?.id ?? "none" };
+      }`,
+      [`${DIR}/email.html`]: `<title>{{ view.first }}</title>
+        <p data-each="row in view.rows">{{ row.id }}</p>`,
+    });
+    expect(trace.values.find((value) => value.view === "view.rows.*.id")?.input).toBe(
+      "order.items.*.id",
+    );
+    expect(template.schema).toMatchObject({
+      properties: { order: { properties: { items: { items: { required: ["id"] } } } } },
+    });
+    expect(render(template, SPLIT, { target: "email" }).subject).toBe("a1");
+    expect(render(template, { order: { items: [] } }, { target: "email" }).subject).toBe("none");
+  });
+
   it("groups, bounds and counts its rows, in email, text and web", async () => {
     const { template } = await usable();
     expect(template).toMatchObject({ sml: 3, requires: ["preparation"] });

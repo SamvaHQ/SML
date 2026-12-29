@@ -300,6 +300,20 @@ const PROGRAMS: Readonly<Record<string, string>> = {
   "a stored value that may be missing": body(`
     const notes = new Map(order.items.map((item) => [item.id, item.note ?? null]));
     return { has: notes.has("a1"), note: (notes.has("a1") ? notes.get("a1") : null)?.trim() ?? "-" };`),
+  "at without an index takes the first item": body(`
+    const xs = [1, 2];
+    return { value: xs.at(), empty: [].at() ?? 0, first: order.items.at()?.id ?? "-" };`),
+  "concat flattens spread lists once and push keeps each list": body(`
+    const lists = [[1], [2]];
+    const kept = [];
+    kept.push(...lists);
+    return {
+      rows: [].concat(...lists).map(x => x + 1),
+      mixed: [].concat(...[1, [2]], [3]).map(x => x + 1),
+      nested: [].concat(...[[[4]]]).map(row => row.length),
+      sizes: kept.map(row => row.length),
+      ids: [].concat(...[order.items]).map(row => row.id),
+    };`),
   "list positions outside a tuple or a mapped list": body(`
     const pair = [1, 2];
     const ids = order.items.map(item => item.id);

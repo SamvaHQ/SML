@@ -844,7 +844,7 @@ class Evaluation {
         case "slice":
           return this.list(list.slice(optionalNumber(rest[0]), optionalNumber(rest[1])));
         case "at":
-          return typeof rest[0] === "number" ? list.at(rest[0]) : unfit();
+          return list.at(optionalNumber(rest[0]) ?? 0);
         case "includes":
           return this.position(list, rest[0], optionalNumber(rest[1])) >= 0;
         case "indexOf":
