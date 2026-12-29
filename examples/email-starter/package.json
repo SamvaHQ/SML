@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "check": "bun run typecheck",
+    "verify": "bun run typecheck && bun run build",
     "typecheck": "tsc --noEmit",
     "build": "vite build"
   },

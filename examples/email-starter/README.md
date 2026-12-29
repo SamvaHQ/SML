@@ -90,12 +90,11 @@ Bun lockfile and verifies package integrity.
 Type-check the source project and run a Vite smoke build locally:
 
 ```bash
-bun run check
-bun run build
+bun run verify
 ```
 
-The check is the no-write TypeScript gate. The Vite build checks the starter's browser entry;
-it does not compile templates into message artifacts. For template compilation, use
+`bun run verify` runs `bun run typecheck` followed by `bun run build`. The build writes to
+`dist/` and checks the browser entry. For template compilation, use
 `samva templates build` or the programmatic [`buildTemplates` API](../../packages/vite/README.md).
 `samva templates check` also compiles every template and renders its declared fixtures. The browser canvas is a structural preview,
 not an exact Gmail, Outlook, Apple Mail, or Yahoo renderer. Generated HTML and delivery artifacts are not source files in this starter.
@@ -107,7 +106,7 @@ Git for the project history and synchronization:
 samva templates init --name "Welcome email" --dir welcome-email
 cd welcome-email
 bun install --frozen-lockfile
-bun run check
+bun run verify
 git add .
 git commit -m "feat: update welcome email"
 git push origin main
@@ -119,8 +118,7 @@ the fetched default branch. It does not push or rewrite history. A CLI-created c
 repository-local Samva credential helper; ordinary `git fetch`, `git pull`, and `git push` invoke
 it as needed, without storing the Artifact credential in Git config or the remote URL.
 
-If you only copy this starter for local experimentation, `bun run dev`, `bun run check`, and
-`bun run build` are the complete local loop. Connect it to a Samva-managed project before using
+For local work, use `bun run dev` and `bun run verify`. Connect it to a Samva-managed project before using
 the publish command.
 
 Use external HTTPS image URLs or import project assets. Delivery builds with imported assets need an
