@@ -124,7 +124,7 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Flatten the components.",
   },
 
-  // Static profile
+  // HTML and text
   "reserved-character": {
     summary: "Text contains a private-use character the compiler reserves.",
     fix: "Remove the characters U+E000 to U+E003.",
