@@ -104,15 +104,6 @@ export const exampleFile = (message: MessageSource, example: string | null): str
     ? undefined
     : message.trace.files.find((file) => file.endsWith(`/examples/${example}.json`));
 
-const localeFile = ({ trace }: MessageSource): string | undefined => {
-  const files = trace.files.filter((file) => /(?:^|\/)locales\/[^/]+\.json$/.test(file));
-  return trace.locale === undefined
-    ? files.length === 1
-      ? files[0]
-      : files.find((file) => file.endsWith("/en.json"))
-    : files.find((file) => file.endsWith(`/${trace.locale}.json`));
-};
-
 /** An edit of one value of a JSON file the message reads. */
 const jsonEdit = (
   { files }: MessageSource,
@@ -212,7 +203,7 @@ const messageValue = (
     };
   if (value.translation !== undefined) {
     // The name is also where the string is in its file, which holds `strings` beside the rest.
-    const edit = jsonEdit(message, localeFile(message), value.translation);
+    const edit = jsonEdit(message, value.translationFile, value.translation);
     const shown = edit?.text ?? value.text;
     return { ...at, kind: "translated", name: value.translation, shown, edit };
   }

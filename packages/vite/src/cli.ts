@@ -260,6 +260,7 @@ const inspected = (value: TraceValue, files: ProjectFiles) => ({
   ...(value.attribute === undefined ? {} : { attribute: value.attribute }),
   ...(value.text === undefined ? {} : { text: value.text }),
   ...(value.translation === undefined ? {} : { translation: value.translation }),
+  ...(value.translationFile === undefined ? {} : { translationFile: value.translationFile }),
   ...(value.input === undefined ? {} : { input: value.input }),
   ...(value.view === undefined ? {} : { view: value.view }),
   ...(value.computed === undefined
@@ -294,6 +295,7 @@ const inspectText = (value: ReturnType<typeof inspected>): string => {
   const read = value.translation ?? value.view ?? value.input;
   const shown = [
     ...(read === undefined ? [] : [`{{ ${read} }}`]),
+    ...(value.translationFile === undefined ? [] : [`from ${value.translationFile}`]),
     ...(value.view !== undefined && value.input !== undefined ? [`from ${value.input}`] : []),
     ...(value.computed === undefined ? [] : [`from ${value.computed.from.join(", ")}`]),
     ...(value.text === undefined ? [] : [JSON.stringify(value.text.trim())]),

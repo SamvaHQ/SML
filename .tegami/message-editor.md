@@ -18,6 +18,9 @@ unsaved changes, whether by its own controls, the browser's Back and Forward, or
 image you picked stays while you select something else, and one that changed while you were picking
 its replacement is not overwritten until you choose to.
 
+When a translation comes from a fallback language, editing it changes the file that supplied
+that string. `sml inspect` names the file for each string, with `translationFile` in JSON.
+
 Undo covers every file the message reads and refuses to step over a newer change. Compare shows an
 earlier version beside the current one, under a list of the words, links and images that differ.
 Source opens any file the message reads, with the same check before a shared file is saved.

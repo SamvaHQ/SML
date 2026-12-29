@@ -646,7 +646,9 @@ export class HtmlLowerer {
           source: scope.document.at(part),
           ...around(scope),
           text,
-          ...(part.translation === undefined ? {} : { translation: part.translation }),
+          ...(part.translation === undefined
+            ? {}
+            : { translation: part.translation.name, translationFile: part.translation.file }),
         });
       return [text];
     });

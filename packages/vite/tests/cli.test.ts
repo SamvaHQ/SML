@@ -384,10 +384,27 @@ describe("a message in two languages", () => {
     expect(result.templates[0].values[0]).toMatchObject({
       field: "subject",
       translation: "strings.moved",
+      translationFile: "locales/hi.json",
       text: "आपका पार्सल चल पड़ा।",
       source: { written: "{{ strings.moved }}" },
     });
     expect(result.templates[0].files).toContain("locales/hi.json");
+  });
+
+  it("names the fallback file to edit beside the use of a translated string", async () => {
+    const root = await tempProject(
+      htmlProject({
+        ...LOCALES,
+        "locales/hi.json": JSON.stringify({ fallback: "en", strings: {} }),
+      }),
+    );
+    const args = ["inspect", "news/email.hi", "--target", "strings.moved"];
+    const result = await answered(root, ...args);
+    expect(result.templates[0].values[0]).toMatchObject({
+      translationFile: "locales/en.json",
+      source: { file: "templates/news/email.hi.html" },
+    });
+    expect((await run(root, ...args)).out).toContain("from locales/en.json");
   });
 });
 

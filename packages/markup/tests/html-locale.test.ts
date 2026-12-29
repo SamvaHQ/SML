@@ -311,7 +311,17 @@ describe("a string a language lacks", () => {
         ],
       ]
     `);
-    const { template } = await compile("email.hi.html", files);
+    const { template, trace } = await compile("email.hi.html", files);
+    expect(
+      trace!.values.find((value) => value.translation === "strings.reset.title"),
+    ).toMatchObject({
+      translationFile: "locales/en.json",
+    });
+    expect(
+      trace!.values.find((value) => value.translation === "strings.reset.greeting"),
+    ).toMatchObject({
+      translationFile: "locales/hi.json",
+    });
     expect(render(template!, EXAMPLE, { target: "email" }).subject).toBe("Reset your password");
   });
 

@@ -889,6 +889,36 @@ describe("editing an HTML message where it is written", () => {
       expect(view.queryByTestId("message-value.moved")).toBeNull();
     });
 
+    it("edits each string in the language that supplied it, even across two fallbacks", async () => {
+      const { editor, state, select, input, type, save } = await translated();
+      const FR = "locales/fr.json";
+      editor.files[FR] = strings({ title: "Disponible" }, { fallback: "en" });
+      editor.files[EN] = strings({ title: "It is ready", open: "Open it" });
+      await act(() =>
+        editor.change(
+          HI,
+          strings({ for: "Ready for {{ customer }} now" }, { default: true, fallback: "fr" }),
+        ),
+      );
+      await waitFor(() => expect(has(state(), "Disponible")).toBe(true));
+      const before = { ...editor.files };
+      select("Disponible");
+      expect(input().value).toBe("Disponible");
+      type("Prêt");
+      expect([...state().valueDrafts.keys()]).toEqual([`${FR}|strings.parcel.title`]);
+      select("Open it");
+      type("View it");
+      await save();
+      await waitFor(() => expect(has(state(), "View it")).toBe(true));
+      expect(editor.files).toEqual({ ...before, [EN]: before[EN]!.replace("Open it", "View it") });
+      select("Disponible");
+      expect(input().value).toBe("Prêt");
+      await save();
+      await waitFor(() => expect(has(state(), "Prêt")).toBe(true));
+      expect(editor.files[FR]).toBe(before[FR]!.replace("Disponible", "Prêt"));
+      expect(editor.files[HI]).toBe(before[HI]);
+    });
+
     it("offers a string with a placeholder once, as the whole string", async () => {
       const { editor, state, view, select, input, type, save } = await translated();
       const { label } = [...state().messageOutline!.index.values()].find(({ node }) =>

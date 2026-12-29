@@ -313,7 +313,7 @@ export const readEntryLocale = (
     next = file.fallback;
   }
 
-  const lookup = (name: string, where: TraceSource): string | undefined => {
+  const lookup = (name: string, where: TraceSource): { text: string; file: string } | undefined => {
     const path = name.split(".").slice(1);
     if (locale !== undefined && files.has(locale) && own === undefined) return undefined;
     const holder = chain.find((file) => at(file.strings, path) !== undefined);
@@ -352,7 +352,7 @@ export const readEntryLocale = (
       return undefined;
     }
     if (holder !== own) borrow(path, holder, where);
-    return value;
+    return { text: value, file: holder.file };
   };
   const borrow = (path: readonly string[], holder: LocaleFile, where: TraceSource): void =>
     findings.add(
@@ -380,9 +380,10 @@ export const readEntryLocale = (
       if (found === undefined) return [];
       const report = (finding: HtmlFinding): void =>
         findings.add(where, finding.code, `In \`${key}\`: ${finding.message}`, finding.fix);
-      return readParts(found, 0, found.length, plain, report).flatMap(
+      const translation = { name: key, file: found.file };
+      return readParts(found.text, 0, found.text.length, plain, report).flatMap(
         (inner): readonly ValuePart[] => {
-          if (inner.kind === "text") return [{ ...inner, start, end, translation: key }];
+          if (inner.kind === "text") return [{ ...inner, start, end, translation }];
           if (!isString(inner.path)) return [{ ...inner, start, end }];
           findings.add(
             where,

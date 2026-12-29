@@ -63,6 +63,8 @@ export interface TraceValue {
   readonly text?: string | undefined;
   /** The string of the locale file the text comes from: `strings.reset.title`. */
   readonly translation?: string | undefined;
+  /** The locale file that supplied this string, including through a fallback. */
+  readonly translationFile?: string | undefined;
   /** The input path the value reads, with `*` for any row: `order.items.*.price`. */
   readonly input?: string | undefined;
   /** The prepared value it reads, with `*` for any row: `view.shipments.*.more`. */
