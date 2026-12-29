@@ -60,7 +60,7 @@ const classesOf = (documents: Iterable<HtmlDocument>): readonly string[] => [
 export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<CompileResult> => {
   const findings = new HtmlFindings();
   const failed = (): CompileResult => refusedCompile(findings.items);
-  const parsed = parseHtmlEntry(options.files, options.entry, findings, false);
+  const parsed = parseHtmlEntry(options, findings, false);
   if (parsed === undefined) {
     findings.add(
       { file: options.entry, start: 0, end: 0, line: 1, column: 1 },

@@ -97,6 +97,26 @@ describe("issue layout compilation", () => {
     );
   });
 
+  it("requires a title in email.html only when it is a standalone email", async () => {
+    const path = "newsletter/email.html";
+    const entry = "issues/october.md";
+    const files = { [entry]: issue("First story"), [path]: layout() };
+    const result = await compileIssue({ files, entry, layout: path, assetBase: "" });
+    expect(errors(result)).toEqual([]);
+    const email = render(result.template!, {}, { target: "email" });
+    expect(email.subject).toBe("October news");
+    expect(email.preheader).toBe("This month");
+    expect(email.html).toContain("First story");
+
+    const standalone = { ...files, [path]: "<p>First story</p>" };
+    const compiled = await compileTemplate({ files: standalone, entry: path, assetBase: "" });
+    expect(compiled.template).toBeUndefined();
+    expect(compiled.diagnostics.map(({ code }) => code)).toContain("missing-subject");
+    expect(checkTemplate(standalone, { entry: path }).map(({ code }) => code)).toContain(
+      "missing-subject",
+    );
+  });
+
   it("names the issue by its frontmatter, whatever the layout calls itself", async () => {
     const shell = layout().replace(
       '<html lang="en">',

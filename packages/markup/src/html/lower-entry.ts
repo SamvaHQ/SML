@@ -679,8 +679,7 @@ export const lowerHtmlEntry = (
 };
 
 export const parseHtmlEntry = (
-  files: ProjectFiles,
-  path: string,
+  { files, entry: path, issue }: Pick<HtmlCompileOptions, "files" | "entry" | "issue">,
   findings: HtmlFindings,
   lenient: boolean,
 ): ParsedEntry | undefined => {
@@ -716,7 +715,6 @@ export const parseHtmlEntry = (
     };
   }
   const parsed = parseHtml(path, source);
-  // What is no channel's file is the layout of an issue, a whole email document itself.
   findings.document(parsed, { whole: channel !== "whatsapp" });
   const document = localize(parsed);
   if (channel === "whatsapp")
@@ -733,7 +731,7 @@ export const parseHtmlEntry = (
     document,
     lenient ? undefined : (name) => Object.hasOwn(files, name),
     report,
-    { named: entry === undefined },
+    { named: issue !== undefined },
   );
   return {
     document,
@@ -778,9 +776,10 @@ export const checkHtmlSource = (
     }
     issue = SAMPLE_ISSUE;
   }
-  const parsed = parseHtmlEntry(files, path, findings, true);
+  const context = { files, entry: path, issue, ...options };
+  const parsed = parseHtmlEntry(context, findings, true);
   if (parsed !== undefined)
-    lowerHtmlEntry({ files, entry: path, issue, ...options }, parsed, findings, {
+    lowerHtmlEntry(context, parsed, findings, {
       assetUrl: (asset) => `https://assets.invalid/${asset}`,
       transformed: undefined,
       lenient: true,

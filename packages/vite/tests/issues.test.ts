@@ -108,7 +108,7 @@ describe("Markdown issue projects", () => {
       const layoutPath = `${directory}/newsletter/email.html`;
       const ordinaryPath = `${directory}/ordinary/email.html`;
       const root = await tempProject({
-        [layoutPath]: layout,
+        [layoutPath]: "<section><issue-content></issue-content></section>",
         [ordinaryPath]: ORDINARY,
         [`${otherDirectory}/newsletter/email.html`]: ORDINARY,
         "issues/first.md": issue("first", "First story"),
@@ -149,7 +149,10 @@ describe("Markdown issue projects", () => {
         fixture: "standard",
       });
       expect(renderedIssue.ok).toBe(true);
-      if (renderedIssue.ok) expect(renderedIssue.html).toContain("First story");
+      if (renderedIssue.ok) {
+        expect(renderedIssue.subject).toBe("first news");
+        expect(renderedIssue.html).toContain("First story");
+      }
       const renderedTemplate = await renderTemplate({
         ...options,
         template: ordinaryPath,
