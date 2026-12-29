@@ -96,6 +96,20 @@ const RECEIPT = {
     '{ "user": { "name": "Sam" }, "items": ["Tea", "Coffee"] }\n',
 };
 
+/** The fields of the welcome email that a sender cannot leave empty, by the check a send makes. */
+const REFUSED_WHEN_EMPTY = `
+  import { checkInput } from "@samva/markup/compiler";
+  import { loadProject } from "@samva/vite/project";
+  const { catalog } = await loadProject({ root: "." });
+  const { compiled, trace, fixtures } = catalog.templates.find(({ id }) => id === "welcome-email");
+  const refused = (input) => checkInput(compiled, trace, input).map(({ code }) => code);
+  for (const [name, input] of Object.entries(fixtures))
+    if (refused(input).length > 0) throw new Error(name + " is refused: " + refused(input));
+  const { standard } = fixtures;
+  const fields = Object.keys(standard).filter((key) => refused({ ...standard, [key]: "" }).length > 0);
+  console.log(fields.sort().join());
+`;
+
 const BUILD = `
   import { createHash } from "node:crypto";
   import { buildTemplates } from "@samva/vite/build";
@@ -170,6 +184,9 @@ test("the complete starter installs and checks outside the repository", async ()
       'import { prepare } from "./templates/welcome/prepare.js"; console.log(prepare({ trialEndsAt: "2026-11-02" }).trialEnds);',
     );
     assert.equal(prepared.trim(), "November 2, 2026");
+
+    const refused = await runBun(destination, "-e", REFUSED_WHEN_EMPTY);
+    assert.equal(refused.trim(), "ctaUrl,membersUrl,trialEndsAt");
 
     // A second message, with a component, a list, a preparation and two examples of its own.
     await Promise.all(

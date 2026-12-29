@@ -51,7 +51,8 @@ under `dist/templates/welcome-email/` and compare their matching `.txt` files. M
 The template ID is `welcome-email`. Run `bunx --no-install sml inspect welcome --inputs` to
 see what the sender supplies. Start from one of the JSON examples and replace the example data.
 Use `workspaceUrl` for the displayed address and pass complete HTTPS destinations for `ctaUrl`
-and `membersUrl`.
+and `membersUrl`. Pass a date such as `2026-11-02` for `trialEndsAt`. The starter’s `inputs.json`
+rejects empty strings for both links and the date.
 
 To add another message, create a sibling such as `templates/reset/email.html` with its own
 `templates/reset/examples/standard.json`. Reuse `<page-header>`, `<message-card>` and
