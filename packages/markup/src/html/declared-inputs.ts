@@ -5,7 +5,7 @@ import { didYouMean } from "../sml/suggest";
 import { HtmlFindings } from "./findings";
 import { duplicateKey, jsonKeySource, jsonSource, parseJson } from "./json";
 import type { InputKind } from "./lower";
-import { constraintProblems, type InputProblem } from "./schema";
+import { constraintProblems, withNullability, type InputProblem } from "./schema";
 import type { TemplateTrace, TraceDeclaration, TraceSource } from "./trace";
 
 // `inputs.json` beside a message states a few facts about the fields its senders supply: a type no
@@ -336,20 +336,22 @@ const valueAt = (input: unknown, path: readonly (string | number)[]): unknown =>
 
 const stated = (item: DeclaredInput): Readonly<Record<string, unknown>> => {
   const type = item.integer ? "integer" : item.kind;
-  const open = item.nullable === true;
-  return {
-    ...(type === undefined ? {} : { type: open ? [type, "null"] : type }),
-    ...item.limits,
-    ...(item.values === undefined ? {} : { enum: open ? [...item.values, null] : item.values }),
-    ...(item.properties.size === 0
-      ? {}
-      : {
-          properties: Object.fromEntries(
-            [...item.properties].map(([name, field]) => [name, stated(field)]),
-          ),
-        }),
-    ...(item.items === undefined ? {} : { items: stated(item.items) }),
-  };
+  return withNullability(
+    {
+      ...(type === undefined ? {} : { type }),
+      ...item.limits,
+      ...(item.values === undefined ? {} : { enum: item.values }),
+      ...(item.properties.size === 0
+        ? {}
+        : {
+            properties: Object.fromEntries(
+              [...item.properties].map(([name, field]) => [name, stated(field)]),
+            ),
+          }),
+      ...(item.items === undefined ? {} : { items: stated(item.items) }),
+    },
+    item.nullable,
+  );
 };
 
 /**

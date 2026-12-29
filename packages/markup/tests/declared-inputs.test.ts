@@ -124,6 +124,30 @@ describe("inputs.json", () => {
     ]);
   });
 
+  it("excludes null without inventing a type for a condition", async () => {
+    const body = '<p data-if="gate">Hello</p>';
+    const inputs = { gate: { nullable: false } };
+    const { template, trace, fixtures, check } = await usable({
+      body,
+      inputs,
+      examples: { standard: {} },
+    });
+    expect(check({})).toEqual([]);
+    expect(check({ gate: null })).toHaveLength(1);
+    for (const gate of [false, 0, "", {}, []]) expect(check({ gate })).toEqual([]);
+    expect(explainInputs(template, trace, fixtures)).toContainEqual(
+      expect.objectContaining({ path: "gate", nullable: false, presence: "optional" }),
+    );
+
+    const examples = { standard: { gate: null } };
+    const inferred = await usable({ body, examples });
+    expect(inferred.check({ gate: null })).toEqual([]);
+    const { errors } = await compile({ body, inputs, examples });
+    expect(errors).toMatchObject([
+      { code: "fixture-invalid", file: `${DIR}/examples/standard.json`, at: "null" },
+    ]);
+  });
+
   it("refuses an edit that needs a field a sender may leave out", async () => {
     const examples = { standard: { meeting: "Mill Lane" } };
     const inputs = { meeting: { type: "string", optional: true } };

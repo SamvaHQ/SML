@@ -22,6 +22,9 @@ promise that a sender may leave the field out, so a place that shows it with no 
 both the place and the promise. A message has an `inputs.json` or a whole `schema.json`, not both. A
 field that no channel or language of the message reads is a warning, with the name it may have meant.
 
+`"nullable": false` rejects an explicit `null` even when no example establishes a type. An optional
+field can still be omitted.
+
 `explainInputs` in `@samva/markup/compiler` says why a message asks for each field, and
 `unreadDeclarations` lists what nothing reads. An absent field is no longer said to be always shown
 where a condition around it checks another field.

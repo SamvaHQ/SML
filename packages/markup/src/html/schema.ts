@@ -91,6 +91,23 @@ export const KIND_NAMES: Readonly<Record<Kind, string>> = {
   null: "null",
 };
 
+/** Apply the same declaration to shared examples and to each channel's inferred schema. */
+export const withNullability = (
+  schema: InputSchema,
+  declared: boolean | undefined,
+  inferred = false,
+): InputSchema => {
+  // An untyped field accepts every JSON value, including null, unless explicitly restricted.
+  if (schema.type === undefined && declared === false)
+    return { ...schema, type: Object.keys(KIND_NAMES).filter((kind) => kind !== "null") };
+  if (!(declared ?? inferred) || typeof schema.type !== "string") return schema;
+  return {
+    ...schema,
+    type: [schema.type, "null"],
+    ...(Array.isArray(schema.enum) ? { enum: [...schema.enum, null] } : {}),
+  };
+};
+
 export const readPath = (path: readonly string[]): string => path.join(".");
 
 /** Reads in a subtree, for a finding about a field no example has. */
@@ -294,15 +311,7 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
             ? "Write ?? where the value is used, which covers null as well as a field left out."
             : `Show it under data-if="${readPath(child.path)}", or show a prepared value that replaces null.`,
         );
-      const nullable = said?.nullable ?? (optional && defaults.length === 0);
-      properties[name] =
-        nullable && typeof schema.type === "string"
-          ? {
-              ...schema,
-              type: [schema.type, "null"],
-              ...(Array.isArray(schema.enum) ? { enum: [...schema.enum, null] } : {}),
-            }
-          : schema;
+      properties[name] = withNullability(schema, said?.nullable, optional && defaults.length === 0);
     }
     return { type: "object", properties, ...(required.length === 0 ? {} : { required }) };
   };
