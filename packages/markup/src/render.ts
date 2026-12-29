@@ -46,8 +46,6 @@ export {
   isUrlAttribute,
   type EmailAttributeSpec,
   type EmailElementSpec,
-  type EmailGlobalProps,
-  type EmailIntrinsicElements,
   type EmailLayout,
   type EmailStyle,
   type EmailTag,

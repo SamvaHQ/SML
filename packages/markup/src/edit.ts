@@ -2,7 +2,7 @@
 // and the preview an editor shows, with the identity of every rendered element.
 export * from "./source-edit";
 export * from "./channel-edit";
-export * from "./source-locations";
+export type { SourceLocation } from "./source-locations";
 export {
   elementValues,
   fieldValues,

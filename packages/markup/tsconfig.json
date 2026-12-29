@@ -28,5 +28,7 @@
       "@samva/markup/*": ["./src/*.ts"]
     }
   },
-  "include": ["src", "tests", "scripts", "vitest.config.ts"]
+  "include": ["src", "tests", "scripts", "vitest.config.ts"],
+  // Checked by its own config, against the built declarations.
+  "exclude": ["tests/consumer"]
 }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { compileTemplate, legacyTemplates } from "../src/compiler";
+import { DIAGNOSTIC_CODES } from "../src/diagnostic-codes";
+import { compileIssue } from "../src/issue";
+import { GLOBALS, REPLACED } from "../src/prepare/language";
+import { render } from "../src/render";
 
 const found = (source: string, path = "templates/welcome.tsx") =>
   legacyTemplates({ [path]: source });
@@ -118,5 +122,68 @@ describe("TSX templates among a project's files", () => {
     const sms = await compileTemplate({ files, entry: "templates/shipped/sms.txt", assetBase: "" });
     expect(sms.diagnostics).toEqual([]);
     expect(sms.template).toBeDefined();
+  });
+});
+
+describe("the recipe that moves one", () => {
+  const recipe = DIAGNOSTIC_CODES["legacy-tsx-template"].upgrade;
+
+  it("sends no work to prepare.js that prepare.js refuses", () => {
+    const refused = [...Object.keys(GLOBALS), ...Object.keys(REPLACED)];
+    expect(refused).toEqual(expect.arrayContaining(["Intl", "toLocaleString"]));
+    const step = recipe.split("\n\n").find((part) => part.includes("prepare.js"));
+    expect(step).toBeDefined();
+    for (const name of refused) expect(step).not.toMatch(new RegExp(`\\b${name}\\b`));
+  });
+
+  it("compiles what it says to write", async () => {
+    const forms = [
+      "{{ order.number }}",
+      'data-bind-href="order.trackingUrl"',
+      '<p data-if="note">',
+      'data-each="item in order.items"',
+      'data-key="item.id"',
+      'import { fmt } from "@samva/markup/fmt"',
+    ];
+    for (const form of forms) expect(recipe).toContain(form);
+    const compiled = await compileTemplate({
+      files: {
+        "templates/order/email.html":
+          '<title>{{ order.number }}</title><p data-if="note">{{ note }}</p>' +
+          '<ul><li data-each="item in order.items" data-key="item.id">{{ item.name }}</li></ul>' +
+          '<p>{{ view.total }}</p><a data-bind-href="order.trackingUrl">Track</a>',
+        "templates/order/prepare.js":
+          'import { fmt } from "@samva/markup/fmt";\n\n' +
+          'export function prepare({ order }) {\n  return { total: fmt.money(order.total, "EUR") };\n}\n',
+        "templates/order/examples/standard.json": JSON.stringify({
+          order: {
+            number: "A-1",
+            total: 12.5,
+            trackingUrl: "https://example.com/a-1",
+            items: [{ id: "1", name: "Tea" }],
+          },
+          note: "By the door",
+        }),
+      },
+      entry: "templates/order/email.html",
+      assetBase: "",
+    });
+    expect(compiled.diagnostics).toEqual([]);
+    const { text } = render(compiled.template!, compiled.fixtures["standard"], { target: "email" });
+    for (const shown of ["By the door", "Tea", "€12.50"]) expect(text).toContain(shown);
+
+    const issue = await compileIssue({
+      files: {
+        "issues/may.md":
+          "---\ntitle: May\nslug: may\ntopic: news\ndate: 2026-05-01\n---\n\nHello.\n",
+        "layout.html":
+          "<!doctype html><html><body><h1><issue-title></issue-title></h1>" +
+          '<issue-date format="long"></issue-date><issue-content></issue-content></body></html>',
+      },
+      entry: "issues/may.md",
+      assetBase: "",
+    });
+    expect(issue.diagnostics).toEqual([]);
+    expect(render(issue.template!, {}, { target: "email" }).text).toContain("May 1, 2026");
   });
 });

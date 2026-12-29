@@ -401,7 +401,9 @@ origin: {
 }
 ```
 
-Use the `contractVersion` exported by `@samva/editor/host`. Handle both email origins. For
+Use the `contractVersion` exported by `@samva/editor/host`. If your host follows the Vite
+project layout, use the project-relative entry path for each document ID. For example, open
+`templates/shipped/whatsapp.html` directly, without a channel suffix. Handle both email origins. For
 a Markdown issue, the writer saves the prose and frontmatter to the open issue. Its layout
 stays read-only. `render(entry, fixture, target)` receives the open issue path and the host
 renders it against the declared layout.

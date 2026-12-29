@@ -206,4 +206,23 @@ describe("the brand a project imports", () => {
     ])
       expect(projectBrandSpecifier(files)).toBe("samva:brand");
   });
+
+  it("asks for no brand when the project draws its own or only mentions the tag", () => {
+    const uses = { "templates/a/email.html": "<brand-logo></brand-logo>" };
+    expect(
+      projectBrandSpecifier({ ...uses, "components/brand-logo.html": "<b>Fieldwork</b>" }),
+    ).toBeUndefined();
+    expect(
+      projectBrandSpecifier({
+        "components/page-end.html": "<!-- or\n<brand-footer></brand-footer> -->",
+      }),
+    ).toBeUndefined();
+    // One component of its own does not stand in for the other.
+    expect(
+      projectBrandSpecifier({
+        "templates/a/email.html": "<brand-logo></brand-logo><brand-footer></brand-footer>",
+        "components/brand-logo.html": "<b>Fieldwork</b>",
+      }),
+    ).toBe("samva:brand");
+  });
 });

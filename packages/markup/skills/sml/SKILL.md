@@ -52,7 +52,9 @@ Check that the label and destination survive the edit.
 See “HTML and text entries” in the package README and the generated reference for supported forms.
 
 - Group, sort, count or format in `templates/<message>/prepare.js` and read the result as `view.*`. It
-  is compiled to bounded operations. Use plain loops and list methods. Avoid `Date`, `fetch` or patterns.
+  is compiled to bounded operations. Use plain loops and list methods.
+  For dates, money and plurals, use `import { fmt } from "@samva/markup/fmt"`.
+  Avoid `Date`, `fetch` and regular expressions.
 - Lay an email out with flex, `gap` and equal grid columns; they become tables. Do not overlap or
   reorder. Read the `adaptations` that `sml inspect` lists.
 - The message and its examples say what a sender supplies. State what they cannot in `inputs.json`, one

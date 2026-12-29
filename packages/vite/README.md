@@ -103,12 +103,14 @@ therefore names new templates. To keep a published id through a rename, pin it t
 
 ```json
 {
-  "profile": "html",
   "ids": { "templates/dispatched/email.html": "shipped-email" }
 }
 ```
 
 Two files that arrive at one id are an error, and so is a pin whose file is gone.
+
+In Studio the document ID is the project-relative file path, such as `templates/shipped/sms.txt`.
+A pin changes the ID a sender uses. The editor still opens the document by its path.
 
 ### The `sml` command
 

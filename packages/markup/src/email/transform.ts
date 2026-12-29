@@ -109,12 +109,14 @@ interface ResolvedTheme {
   readonly brandPlugin: BrandPlugin;
 }
 
-const BRAND_MARKUP = /<(?:brand-logo|brand-footer|BrandLogo|BrandFooter)[\s/>]/;
+const BRAND_MARKUP = /<(brand-logo|brand-footer|BrandLogo|BrandFooter)(?=[\s/>])/g;
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
 
 /**
  * The brand specifier a project asks for, so a host can fetch that brand before it compiles: the
  * one its theme imports, or the plugin's own when a file only shows the brand with
- * `<brand-logo>` or `<brand-footer>`. `undefined` when the project uses no brand. A project that
+ * `<brand-logo>` or `<brand-footer>`. `undefined` when the project uses no brand, which includes
+ * one that has its own component of that name or only mentions the tag in a comment. A project that
  * names two brands gets the first here and a refusal from the compile.
  */
 export const projectBrandSpecifier = (
@@ -132,12 +134,15 @@ export const projectBrandSpecifier = (
       ? resolveThemeImports(themePath, theme, files, brandPlugin).brandSpecifiers
       : [];
   if (imported !== undefined) return imported;
-  return Object.entries(files).some(
+  const shown = Object.entries(files).some(
     ([path, source]) =>
-      /\.(?:html|md)$/.test(path) && typeof source === "string" && BRAND_MARKUP.test(source),
-  )
-    ? brandPlugin.specifier
-    : undefined;
+      /\.(?:html|md)$/.test(path) &&
+      typeof source === "string" &&
+      [...source.replaceAll(HTML_COMMENT, "").matchAll(BRAND_MARKUP)].some(
+        ([, tag]) => files[`components/${tag}.html`] === undefined,
+      ),
+  );
+  return shown ? brandPlugin.specifier : undefined;
 };
 
 /**

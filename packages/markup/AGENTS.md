@@ -16,6 +16,8 @@ executable with its adjacent JSON block.
   path. `selectHtmlEntry` applies the language selection rules. `checkInput` reports problems at
   each use. `inputTypes`, `entryContract` and `compareContracts` describe the sender contract.
   Keep compilation usable in browsers and Workers. Do not import Vite or Node builtins.
+- `@samva/markup/fmt` supplies the formatters allowed in `prepare.js`. Keep the formatters
+  accepted by the compiler in sync with the renderer and the generated reference.
 - `@samva/markup/markdown` parses issue frontmatter and prose with source ranges. `compileIssue`
   places the issue in the single unconditional `<issue-content>` of `layout.html`. Preserve both
   origins when applying CSS. Use `<issue-title>` and `<issue-date>` for metadata.

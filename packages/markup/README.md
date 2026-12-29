@@ -40,7 +40,7 @@ can start with `skills/sml/SKILL.md`. The package also ships `contract.json` and
 ## Move from TSX
 
 Before upgrading, record each template ID, examples, sender schema, links and rendered messages.
-Keep a copy of the original project outside the new template directories while you convert it.
+Keep a copy of the original project outside the new project root while you convert it.
 
 | Previous source                  | Where it goes                                                                                 |
 | -------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -63,7 +63,7 @@ that uses `shipped` working, pin the email in `sml.json` and update callers of t
 to their own IDs. Two entries cannot share a pin.
 
 ```json
-{ "profile": "html", "ids": { "templates/shipped/email.html": "shipped" } }
+{ "ids": { "templates/shipped/email.html": "shipped" } }
 ```
 
 Run `sml check --examples` and `sml inspect shipped --inputs`. Compare subjects, URLs, visible
@@ -188,6 +188,17 @@ it cannot translate is an error at that place. `reference.md`, under "prepare.js
 supported form and what to write instead of the others. A row made from one input row keeps its
 identity: `row.input` of a selection in `previewEmail` names that row, wherever the preparation
 moved it. A group, a total or a row made from several has none.
+
+For locale-aware formatting, import `fmt` from `@samva/markup/fmt` in `prepare.js`. For example,
+an email can display `{{ view.arrival }}` using a date supplied by the sender.
+
+```js
+import { fmt } from "@samva/markup/fmt";
+
+export function prepare({ delivery }) {
+  return { arrival: fmt.date(delivery.date, "long") };
+}
+```
 
 Each message carries only the part of the preparation it reads. When the SMS shows `view.count` and
 only the email shows `view.total`, what `total` reads is not asked of an SMS, its formatting cannot

@@ -32,6 +32,25 @@ describe("published package surface", () => {
     expect(manifest).not.toHaveProperty("peerDependencies");
   });
 
+  it("installs nothing in a template project beyond rendering and checking", () => {
+    expect(Object.keys(manifest.dependencies).sort()).toEqual([
+      "@babel/parser",
+      "@cfworker/json-schema",
+      "@standard-schema/spec",
+      "better-result",
+      "caniemail",
+      "css-tree",
+      "mdast-util-from-markdown",
+      "mdast-util-mdx-expression",
+      "mdast-util-mdx-jsx",
+      "micromark-extension-mdx-expression",
+      "micromark-extension-mdx-jsx",
+      "parse5",
+      "tailwindcss",
+      "yaml",
+    ]);
+  });
+
   it("exports exactly the public entries", () => {
     expect(Object.keys(manifest.exports).sort()).toEqual(PUBLIC_ENTRIES);
   });

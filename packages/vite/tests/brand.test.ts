@@ -38,6 +38,17 @@ describe("host brand resolution", () => {
     expect(result.ok).toBe(true);
     expect(result.diagnostics).toEqual([]);
   });
+
+  it("compiles a project's own logo and footer without a resolver", async () => {
+    const root = await tempProject({
+      ...emailMessage("templates/welcome", "Hello", { body: FOOTER }),
+      "components/brand-footer.html": "<p>Studio, 1 Example Street</p>\n",
+    });
+    const result = await buildTemplates({ root });
+    expect(result.diagnostics).toEqual([]);
+    expect(result.files[0]?.template?.fixtures[0]?.email?.html).toContain("1 Example Street");
+  });
+
   it.each([
     ["an HTML email", emailMessage("templates/welcome", "Hello", { body: FOOTER })],
     [
