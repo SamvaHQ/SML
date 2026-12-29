@@ -28,7 +28,7 @@ import {
   type EditorMessageSource,
   type EditorPageRender,
 } from "./editor-message";
-import { caseFromId } from "./input-cases";
+import { caseFromId, factsOf } from "./input-cases";
 import { noteEdit } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
@@ -44,6 +44,7 @@ import {
   type ProjectEdit,
   type ProjectEditResult,
 } from "./project-edit";
+import { familyOf, rowKeysOf } from "./row-keys";
 import { senderImpact, senderWarnings, type SenderWarning } from "./sender-impact";
 
 // Node-side repository backing the Vite editor surface. A template is one TSX
@@ -291,12 +292,16 @@ interface Chosen {
  * What a document shows: a declared example, or a generated case made from one. A case whose example
  * has changed since is no case any more, and the example it was made from stands in for it.
  */
-const choose = (entry: CompiledEntry, wanted: string | undefined): Chosen => {
+const choose = (
+  entry: CompiledEntry,
+  family: readonly CompiledEntry[],
+  wanted: string | undefined,
+): Chosen => {
   const fixtures = Object.keys(entry.fixtures);
   if (wanted === undefined || fixtures.includes(wanted) || entry.trace === undefined)
     return { entry, fixture: chooseFixture(fixtures, wanted) };
   const runner = new CaseRunner(entry);
-  const made = caseFromId(entry, wanted, runner.facts);
+  const made = caseFromId(entry, wanted, runner.facts, family);
   if (!made.ok) return { entry, fixture: chooseFixture(fixtures, made.example) };
   const { diagnostics, ...result } = runner.run(made.case, made.input);
   return {
@@ -333,6 +338,7 @@ interface Built {
 /** Everything one channel of one entry shows, computed once per compile. */
 const buildChannel = (
   entry: CompiledEntry,
+  family: readonly CompiledEntry[],
   channel: TemplateChannel,
   assetBase: string | undefined,
   message: EditorMessageSource | undefined,
@@ -361,7 +367,7 @@ const buildChannel = (
         })),
       }),
       content: (revision, wanted) => {
-        const chosen = choose(entry, wanted);
+        const chosen = choose(entry, family, wanted);
         const { fixture, generated } = chosen;
         const render =
           fixture === null || !shows(chosen)
@@ -403,7 +409,7 @@ const buildChannel = (
   return {
     identity: JSON.stringify({ diagnostics, rendered }),
     content: (revision, wanted) => {
-      const chosen = choose(entry, wanted);
+      const chosen = choose(entry, family, wanted);
       const { fixture, generated } = chosen;
       const result =
         generated === undefined || fixture === null
@@ -550,7 +556,7 @@ export class EditorFileStore {
     message: EditorMessageSource | undefined,
     warnings: readonly EmailDiagnostic[],
   ): CachedDocument {
-    const built = buildChannel(entry, channel, this.options.assetBase, message);
+    const built = buildChannel(entry, this.family(entry), channel, this.options.assetBase, message);
     // An HTML compile already names the exact files behind it, and a check or a build of the same
     // files names them the same way.
     const rev = entry.trace?.revision ?? hashSource(authoredSource + built.identity);
@@ -954,12 +960,17 @@ export class EditorFileStore {
     return editHistory(this.projectOptions);
   }
 
+  /** The channels and languages of the message an entry is of, as the project has them now. */
+  private family(entry: CompiledEntry): readonly CompiledEntry[] {
+    return familyOf(entry, this.project?.catalog.templates ?? []);
+  }
+
   /** The web page of a document's current build, or null while there is none. */
   async page(id: string, fixture: string): Promise<EditorPageRender | null> {
     await this.ensureLoaded();
     const entry = this.entries.get(id);
     if (entry?.content.channel !== "email" || entry.content.preview.status === "stale") return null;
-    const chosen = choose(entry.compiled, fixture);
+    const chosen = choose(entry.compiled, this.family(entry.compiled), fixture);
     return chosen.fixture === fixture && shows(chosen)
       ? pageRender(chosen.entry, fixture, entry.rev, this.options.assetBase)
       : null;
@@ -985,7 +996,7 @@ export class EditorFileStore {
     const entry = this.entries.get(id);
     const earlier = this.builds.get(id)?.find((build) => build.revision === revision);
     if (entry === undefined || earlier === undefined) return undefined;
-    const chosen = choose(entry.compiled, fixture);
+    const chosen = choose(entry.compiled, this.family(entry.compiled), fixture);
     if (chosen.fixture !== fixture) return undefined;
     const { input } = this;
     const comparison = compareBuilds(
@@ -1029,7 +1040,10 @@ export class EditorFileStore {
     const { compiled, rev } = entry;
     const known = this.tried.get(compiled);
     if (known !== undefined || compiled.trace === undefined) return { rev, cases: known ?? [] };
-    const { results } = new CaseRunner(compiled).cover({ limit: CASE_LIMITS.entry });
+    const rowKeys = rowKeysOf([compiled, ...this.family(compiled)]);
+    const { results } = new CaseRunner(compiled, factsOf(compiled), rowKeys).cover({
+      limit: CASE_LIMITS.entry,
+    });
     const cases = results.map(listedCase);
     this.tried.set(compiled, cases);
     return { rev, cases };
@@ -1052,7 +1066,7 @@ export class EditorFileStore {
       if (entry === undefined) return { ok: false, kind: "missing", error: "template not found" };
       if (
         !entry.content.fixtures.includes(fixture) &&
-        choose(entry.compiled, fixture).fixture !== fixture
+        choose(entry.compiled, this.family(entry.compiled), fixture).fixture !== fixture
       )
         return {
           ok: false,

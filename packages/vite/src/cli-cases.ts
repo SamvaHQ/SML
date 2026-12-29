@@ -1,4 +1,4 @@
-import { INPUTS_FILE, type InputFact } from "@samva/markup/compiler";
+import type { InputFact } from "@samva/markup/compiler";
 import type { TemplateDiagnostic } from "@samva/markup/diagnostics";
 
 import {
@@ -11,14 +11,16 @@ import {
 } from "./case-run";
 import { printed, reported, shownBy, type ReportedFinding } from "./cli-findings";
 import { finding, type CompiledEntry } from "./compile";
-import { caseFromId, type MadeCase } from "./input-cases";
+import { caseFromId, contractFile, factsOf, type MadeCase } from "./input-cases";
+import { familyOf, rowKeysOf } from "./row-keys";
 
 // What `sml check` says of inputs no example holds. An input is named by its case and never
 // printed, so a log holds none of the values an example was given.
 
-/** Run the generated cases of each entry, sharing one limit between all of them. */
+/** Run the generated cases of each entry of `project`, sharing one limit between all of them. */
 export const coverEntries = (
   entries: readonly CompiledEntry[],
+  project: readonly CompiledEntry[],
   seed: number | undefined,
 ): ReadonlyMap<string, CaseCoverage> => {
   const traced = entries.filter(({ trace }) => trace !== undefined);
@@ -26,14 +28,13 @@ export const coverEntries = (
   return new Map(
     traced.map((entry, index) => [
       entry.entryPath,
-      new CaseRunner(entry).cover({ limit: limits[index]!, seed }),
+      new CaseRunner(entry, factsOf(entry), rowKeysOf(familyOf(entry, project))).cover({
+        limit: limits[index]!,
+        seed,
+      }),
     ]),
   );
 };
-
-/** The file that can say more of what a message's senders supply. */
-const contractFile = ({ trace }: CompiledEntry): string =>
-  trace?.declared?.kind === "schema" ? trace.declared.file : INPUTS_FILE;
 
 /** Why a case that a message takes cannot be shown, at the place that stops it. */
 const failure = (
@@ -144,7 +145,7 @@ export const caseText = (report: CaseReport): readonly string[] => {
     results,
     seed,
   } = report;
-  if (tried === 0 && gaps.length === 0) return [];
+  if (tried === 0 && notTried === 0 && gaps.length === 0) return [];
   const counts = [
     ...(rendered === 0 ? [] : [`${rendered} rendered`]),
     ...(refused === 0 ? [] : [`${refused} refused`]),
@@ -193,6 +194,7 @@ const refusal = (entry: CompiledEntry, result: CaseResult): readonly ReportedFin
 /** Give each entry that has the case's example the same input again. */
 export const replayCase = (
   entries: readonly CompiledEntry[],
+  project: readonly CompiledEntry[],
   id: string,
   withContent: boolean,
 ): Replay => {
@@ -200,7 +202,7 @@ export const replayCase = (
     .filter(({ trace }) => trace !== undefined)
     .map((entry) => {
       const runner = new CaseRunner(entry);
-      return { entry, runner, made: caseFromId(entry, id, runner.facts) };
+      return { entry, runner, made: caseFromId(entry, id, runner.facts, familyOf(entry, project)) };
     });
   const replayed = made.flatMap(({ entry, runner, made: again }): Replayed[] => {
     if (!again.ok) return [];

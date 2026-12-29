@@ -38,6 +38,7 @@ import {
   nameImages,
   type MessageChange,
 } from "./message-diff";
+import { familyOf, repeatedKey, rowKeysOf } from "./row-keys";
 import {
   senderImpact,
   senderWarnings,
@@ -316,6 +317,7 @@ interface FileChange {
 const newExample = (
   edit: ExampleEdit,
   entry: CompiledEntry,
+  { templates }: CompiledProject,
   files: ProjectFiles,
 ): FileChange | Refusal => {
   if (!TEMPLATE_NAME_PATTERN.test(edit.name))
@@ -329,18 +331,26 @@ const newExample = (
   const taken = Object.keys(files).find((path) => path.toLowerCase() === file.toLowerCase());
   if (taken !== undefined)
     return refusal(taken, "refused", `${taken} is there already. Give the example another name.`);
-  const made = caseFromId(entry, edit.case);
-  return made.ok
+  const family = familyOf(entry, templates);
+  const made = caseFromId(entry, edit.case, undefined, family);
+  if (!made.ok) return refusal(undefined, made.kind === "stale" ? "stale" : "refused", made.reason);
+  const key = repeatedKey(rowKeysOf(family), entry.fixtures[made.case.example], made.input);
+  return key === undefined
     ? { file, next: `${JSON.stringify(made.input, null, 2)}\n` }
-    : refusal(undefined, made.kind === "stale" ? "stale" : "refused", made.reason);
+    : refusal(
+        undefined,
+        "stale",
+        `Two rows of that case have the same ${key}, which tells rows apart now. Run sml check to make its cases again.`,
+      );
 };
 
 const changeOf = (
   edit: ProjectEdit,
   entry: CompiledEntry,
+  project: CompiledProject,
   files: ProjectFiles,
 ): FileChange | Refusal => {
-  if ("case" in edit) return newExample(edit, entry, files);
+  if ("case" in edit) return newExample(edit, entry, project, files);
   const { file } = edit;
   const source = files[file];
   if (source === undefined || entry.trace?.files.includes(file) !== true)
@@ -516,7 +526,7 @@ const applyEdit = async (
       "stale",
       `${edit.template} is at revision ${target.trace.revision}, and this edit was read from ${edit.revision}. Read the source again.`,
     );
-  const change = changeOf(edit, target, input.files);
+  const change = changeOf(edit, target, before, input.files);
   if ("ok" in change) return change;
   const { file, source, next: content } = change;
   const next = withFile(input, file, content);

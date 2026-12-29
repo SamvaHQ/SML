@@ -256,8 +256,9 @@ const replay = (
   id: string,
   wanted: readonly BuildFile[],
   entries: readonly CompiledEntry[],
+  project: readonly CompiledEntry[],
 ): number => {
-  const answer = replayCase(entries, id, values.examples === true);
+  const answer = replayCase(entries, project, id, values.examples === true);
   if (!answer.ok) {
     const { kind, reason } = answer;
     const refused = problem(
@@ -320,9 +321,9 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
     wanted.some((file) => file.id === entry.entryPath),
   );
   if (values.replay !== undefined && missing.length === 0 && compiled.length > 0)
-    return replay({ values, io }, values.replay, wanted, compiled);
+    return replay({ values, io }, values.replay, wanted, compiled, project.catalog.templates);
   const examples = values.examples === true;
-  const covered = coverEntries(compiled, asked.seed);
+  const covered = coverEntries(compiled, project.catalog.templates, asked.seed);
   const generated = new Map(
     compiled.flatMap((entry): [string, Generated][] => {
       const coverage = covered.get(entry.entryPath);

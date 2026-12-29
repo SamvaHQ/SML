@@ -13,13 +13,14 @@ import {
   factsOf,
   madeCase,
   planCases,
-  planStress,
   type CaseEdit,
   type CaseGap,
   type InputCase,
+  type MadeInput,
 } from "./input-cases";
 import { digestOf } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
+import { repeatedKey, rowKeysOf, type RowKeys } from "./row-keys";
 
 // What a message does with a case: the check a send makes first, and the render only of what it
 // lets through. A refusal is an answer, not a failure. Whether the words are right is for a person.
@@ -56,7 +57,7 @@ export interface CaseCoverage {
   readonly results: readonly CaseResult[];
   /** What no case was made for. */
   readonly gaps: readonly CaseGap[];
-  /** How many more single changes the limit left out. */
+  /** How many more single changes the limit left out. Combinations have no end to count to. */
   readonly omitted: number;
 }
 
@@ -126,6 +127,8 @@ export class CaseRunner {
   constructor(
     private readonly entry: CompiledEntry,
     readonly facts: readonly InputFact[] = factsOf(entry),
+    /** What tells rows apart in every channel and language that shares the entry's examples. */
+    private readonly rowKeys: RowKeys = rowKeysOf([entry]),
   ) {}
 
   private base(example: string): string | undefined {
@@ -165,6 +168,10 @@ export class CaseRunner {
     };
   }
 
+  private repeats(input: unknown, example: string): boolean {
+    return repeatedKey(this.rowKeys, this.entry.fixtures[example], input) !== undefined;
+  }
+
   /** The fewest of a case's edits that fail the same way. */
   private shrunk(result: CaseResult): CaseResult {
     const signature = ({ outcome, diagnostics }: CaseResult): string =>
@@ -173,7 +180,10 @@ export class CaseRunner {
     for (let index = 0; smallest.edits.length > 1 && index < smallest.edits.length;) {
       const edits: readonly CaseEdit[] = smallest.edits.toSpliced(index, 1);
       const made = madeCase(this.entry, result.example, edits, this.facts);
-      const next = made === undefined ? undefined : this.run(made.case, made.input);
+      const next =
+        made === undefined || this.repeats(made.input, result.example)
+          ? undefined
+          : this.run(made.case, made.input);
       if (next !== undefined && signature(next) === signature(result)) smallest = next;
       else index += 1;
     }
@@ -188,19 +198,10 @@ export class CaseRunner {
     readonly limit: number;
     readonly seed?: number | undefined;
   }): CaseCoverage {
-    const plan =
-      seed === undefined
-        ? planCases(this.entry, this.facts)
-        : planStress(this.entry, this.facts, seed);
+    const plan = planCases(this.entry, this.facts, this.rowKeys, seed);
     const results = new Map<string, CaseResult>();
     const barred = new Map<string, CaseGap>();
-    let omitted = 0;
-    for (const { case: item, input } of plan.cases) {
-      if (results.size >= limit) {
-        if (seed !== undefined) break;
-        omitted += 1;
-        continue;
-      }
+    const attempt = ({ case: item, input }: MadeInput): void => {
       const result = this.run(item, input);
       // A value the contract rules out says nothing of the message, and no other was tried in its
       // place.
@@ -209,11 +210,20 @@ export class CaseRunner {
           path: item.path,
           reason: `The contract takes none of the other values that were tried: ${item.label}.`,
         });
-        continue;
+        return;
       }
       const kept = result.outcome === "failed" ? this.shrunk(result) : result;
       results.set(kept.id, kept);
-    }
+    };
+    let omitted = 0;
+    for (const single of plan.singles)
+      if (results.size < limit) attempt(single);
+      else omitted += 1;
+    if (results.size < limit)
+      for (const several of plan.combined) {
+        attempt(several);
+        if (results.size >= limit) break;
+      }
     const tried = new Set([...results.values()].map(({ path }) => path));
     return {
       version: CASES_VERSION,

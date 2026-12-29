@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -6,11 +6,13 @@ import { checkInput } from "@samva/markup/compiler";
 
 import { CaseRunner, shares, type CaseResult } from "../src/case-run";
 import { runCli } from "../src/cli";
+import { caseReport, caseText } from "../src/cli-cases";
 import type { CompiledEntry } from "../src/compile";
-import { caseFromId, factsOf, madeCase, planCases, planStress } from "../src/input-cases";
+import { caseFromId, factsOf, madeCase, planCases, type CasePlan } from "../src/input-cases";
 import { exportProject, loadProject } from "../src/project";
+import { rowKeysOf } from "../src/row-keys";
 import { cleanupProjects, tempProject } from "./support/project";
-import { EXAMPLES, PREPARED, RAW, walkingClub, WEEK } from "./support/walking-club";
+import { EXAMPLES, NOTICE, PREPARED, RAW, walkingClub, WEEK } from "./support/walking-club";
 
 afterEach(cleanupProjects);
 
@@ -49,7 +51,10 @@ const labelled = (results: readonly CaseResult[], label: string): CaseResult => 
   return found!;
 };
 
-const planned = (entry: CompiledEntry) => [...planCases(entry, factsOf(entry)).cases];
+const planOf = (entry: CompiledEntry, seed?: number): CasePlan =>
+  planCases(entry, factsOf(entry), rowKeysOf([entry]), seed);
+
+const planned = (entry: CompiledEntry) => planOf(entry).singles;
 
 const run = async (root: string, ...argv: readonly string[]) => {
   const out: string[] = [];
@@ -180,11 +185,30 @@ describe("generated cases", () => {
 
   it("depend on the seed and on nothing else under stress", async () => {
     const entry = await entryOf(await project());
-    const ids = (seed: number) =>
-      [...planStress(entry, factsOf(entry), seed).cases].slice(0, 300).map((item) => item.case.id);
+    const ids = (seed: number) => {
+      const { singles, combined } = planOf(entry, seed);
+      return [...singles, ...combined].slice(0, 300).map((item) => item.case.id);
+    };
     expect(ids(42)).toEqual(ids(42));
     expect(ids(42)).not.toEqual(ids(43));
     expect(ids(42).some((id) => id.includes("+"))).toBe(true);
+  });
+
+  it("say how many single changes a limit left out, whether or not a seed adds more", async () => {
+    const entry = await entryOf(await project());
+    const { length } = planned(entry);
+    for (const seed of [undefined, 42])
+      for (const limit of [0, 1, 12]) {
+        const { results, omitted } = new CaseRunner(entry).cover({ limit, seed });
+        expect(results.length, `${seed} ${limit}`).toBe(limit);
+        expect(omitted, `${seed} ${limit}`).toBe(length - limit);
+      }
+    const none = caseReport(entry, new CaseRunner(entry).cover({ limit: 0, seed: 42 }), false);
+    expect(none).toMatchObject({ tried: 0, notTried: length });
+    expect(caseText(none)).toEqual([`  0 generated cases with seed 42: ${length} not tried`]);
+    // Past the single changes there is no end to count to.
+    const { omitted } = new CaseRunner(entry).cover({ limit: length + 5, seed: 42 });
+    expect(omitted).toBe(0);
   });
 
   it("share one limit between every message", () => {
@@ -300,7 +324,7 @@ describe("sml check", () => {
     expect(after.trace!.revision).toBe(before.trace!.revision);
     const week = JSON.parse(out).templates.find((item: { id: string }) => item.id === "week-email");
     expect(week.examples).toHaveLength(Object.keys(EXAMPLES).length);
-    expect(week.cases).toMatchObject({ version: 1, seed: 42 });
+    expect(week.cases).toMatchObject({ version: 2, seed: 42 });
     const receipt = await exportProject({ root, out: join(root, "dist") });
     expect(
       receipt.templates
@@ -357,7 +381,6 @@ describe("sml check", () => {
   });
 
   const patched = async (root: string, patch: unknown) => {
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(join(root, "patch.json"), JSON.stringify(patch));
     return run(root, "edit", "--patch", "patch.json", "--json");
   };
@@ -385,6 +408,72 @@ describe("sml check", () => {
     const { code, err } = await run(await project(), "check", ...flags);
     expect(code).toBe(2);
     expect(err).toContain(reason);
+  });
+
+  /** Only the SMS reads `status`, and only the email reads the walks. */
+  const parted = (files: Readonly<Record<string, string>> = {}) =>
+    project({
+      [NOTICE]: "{{ club }}: this week is {{ status }}.\n",
+      "templates/week/inputs.json": '{ "status": { "enum": ["planned", "changed"] } }',
+      ...Object.fromEntries(
+        Object.entries(EXAMPLES).map(([name, input]) => [
+          `templates/week/examples/${name}.json`,
+          JSON.stringify({ ...input, status: "planned" }),
+        ]),
+      ),
+      ...files,
+    });
+
+  const caseIn = async (root: string, template: string, label: string): Promise<string> => {
+    const { out } = await run(root, "check", template, "--examples", "--json");
+    return JSON.parse(out).templates[0].cases.results.find(
+      (item: { label: string }) => item.label === label,
+    ).id;
+  };
+
+  it("gives a case of one channel to every channel that shares its example", async () => {
+    const root = await parted();
+    const id = await caseIn(root, "week/sms", "Another value of status");
+    expect(id).toMatch(/:enum\.\w+@status$/);
+    const both = await run(root, "check", "week", "--replay", id, "--json");
+    expect(both.code).toBe(0);
+    const { templates, skipped } = JSON.parse(both.out);
+    expect(skipped).toBeUndefined();
+    expect(
+      templates.map(({ id: name, replay }: { id: string; replay: { outcome: string } }) => [
+        name,
+        replay.outcome,
+      ]),
+    ).toEqual([
+      ["week-email", "rendered"],
+      ["week-sms", "rendered"],
+    ]);
+    // The email alone can be given it too, though nothing in it reads the field.
+    expect(await run(root, "check", "week/email", "--replay", id)).toMatchObject({ code: 0 });
+    const kept = await run(root, "edit", "week", "--keep", id, "--as", "changed", "--json");
+    expect(kept.code).toBe(0);
+    expect(
+      JSON.parse(await readFile(join(root, "templates/week/examples/changed.json"), "utf8")),
+    ).toMatchObject({ status: "changed" });
+  });
+
+  it("still finds such a case stale for another message, a gone example or a changed one", async () => {
+    const root = await parted();
+    const id = await caseIn(root, "week/sms", "Another value of status");
+    expect(await run(root, "check", "parcel/whatsapp", "--replay", id)).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("stale-case"),
+    });
+    const [, example = ""] = id.split(":");
+    const file = join(root, `templates/week/examples/${example}.json`);
+    const source = await readFile(file, "utf8");
+    await writeFile(file, source.replace("Noor", "Ines"));
+    for (const argv of [
+      ["check", "week", "--replay", id],
+      ["edit", "week", "--keep", id, "--as", "changed"],
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- Two commands over one project.
+      expect(await run(root, ...argv), argv[0]).toMatchObject({ code: 1 });
   });
 
   it("does not repeat what an input holds when it cannot be shown", async () => {

@@ -1,18 +1,30 @@
-import { explainInputs, literalLimits, type InputFact } from "@samva/markup/compiler";
+import {
+  checkInput,
+  explainInputs,
+  INPUTS_FILE,
+  literalLimits,
+  type InputFact,
+} from "@samva/markup/compiler";
 
 import type { CompiledEntry } from "./compile";
+import { isIndex, patternOf, replaced, valueAt, valuesAt, type Path } from "./input-paths";
 import { digestOf, digestOfJson } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
+import { grown, repeatedKey, type KeyPath, type RowKeys } from "./row-keys";
 
 // Inputs a message was not written with, made from the examples it was. Each differs from one
 // example by a named change, such as a field left out or a fourth row, so a failure says what caused
 // it. They are made in memory for one check and never reach a file, the inferred schema, a revision
 // or an export.
 
-/** Part of every case's id. It moves when the same edits would make another input. */
-export const CASES_VERSION = 1;
+/** The version of the cases a check makes now. It moves when edits come to mean something new. */
+export const CASES_VERSION = 2;
 
-type Path = readonly (string | number)[];
+/**
+ * Part of a case's id: the first version whose edits make this input. An id made before keeps its
+ * meaning, and one whose edits would now make another input is refused as stale.
+ */
+type Version = 1 | typeof CASES_VERSION;
 
 /** One change of an example, named so that it can be made again without storing a value. */
 export interface CaseEdit {
@@ -59,51 +71,50 @@ const DATE = /^\d{4}-\d{2}(?:-\d{2})?(?:[T ][\d:.]+(?:Z|[+-][\d:]+)?)?$/;
 /** More rows than this are a load test, which a case id must not be able to ask for. */
 const MOST_ROWS = 200;
 
-const isIndex = (part: string | number): part is number => typeof part === "number";
-
-const valueAt = (input: unknown, path: Path): unknown =>
-  path.reduce<unknown>(
-    (value, part) =>
-      Array.isArray(value) && isIndex(part)
-        ? value[part]
-        : isObject(value) && Object.hasOwn(value, part)
-          ? value[part]
-          : undefined,
-    input,
-  );
-
-/** The input with the value at a path replaced, or left out; `undefined` when its owner is absent. */
-const replaced = (
-  input: unknown,
-  [part, ...rest]: Path,
-  change: { readonly to: unknown } | "omit",
-): unknown => {
-  if (part === undefined) return change === "omit" ? undefined : change.to;
-  if (Array.isArray(input) && isIndex(part)) {
-    const row = replaced(input[part], rest, change);
-    return part < input.length && row !== undefined ? input.with(part, row) : undefined;
-  }
-  if (!isObject(input) || isIndex(part)) return undefined;
-  if (rest.length === 0 && change === "omit") {
-    if (!Object.hasOwn(input, part)) return undefined;
-    const { [part]: _, ...others } = input;
-    return others;
-  }
-  const inner = replaced(input[part], rest, change);
-  return inner === undefined ? undefined : { ...input, [part]: inner };
-};
-
-/** `rows` made into `count` of them. Added ones repeat those there, each with an id of its own. */
-const resized = (rows: readonly unknown[], count: number, key: string | undefined) =>
-  Array.from({ length: count }, (_, index) => {
-    if (index < rows.length) return rows[index];
-    const row = rows[index % rows.length];
-    if (key === undefined || !isObject(row)) return row;
-    const id = row[key];
-    return { ...row, [key]: typeof id === "number" ? id + 1000 * index : `${String(id)}-${index}` };
-  });
-
 const valueDigest = (value: unknown): string => digestOf(JSON.stringify(value) ?? "").slice(0, 6);
+
+const WHOLE_ROW = "*";
+
+/** The keys of added rows as an edit names them: `sku`, `info.sku`, or `*` for the row itself. */
+const keysWritten = (keys: readonly KeyPath[]): string =>
+  keys.map((path) => (path.length === 0 ? WHOLE_ROW : path.join("."))).join(",");
+
+const keysRead = (written: string): readonly KeyPath[] =>
+  written.split(",").map((path) => (path === WHOLE_ROW ? [] : path.split(".")));
+
+interface Made {
+  readonly input: unknown;
+  readonly version: Version;
+}
+
+/** `rows.3.sku`: the first rows of a list, or those there and more, each with a key of its own. */
+const resized = (input: unknown, { do: how, at }: CaseEdit): Made | undefined => {
+  const [, first = "", ...rest] = how.split(".");
+  const now = valueAt(input, at);
+  const count = Number(first);
+  if (
+    !Array.isArray(now) ||
+    (now.length === 0 && count !== 0) ||
+    !Number.isInteger(count) ||
+    count < 0 ||
+    count > MOST_ROWS
+  )
+    return undefined;
+  const others = valuesAt(input, [...patternOf(at).split("."), "*"]);
+  const made =
+    rest.length === 0 || count <= now.length
+      ? {
+          rows: Array.from({ length: count }, (_, index) => now[index % now.length]),
+          plain: true,
+        }
+      : grown(now, count, keysRead(rest.join(".")), others);
+  return (
+    made && {
+      input: replaced(input, at, { to: made.rows }),
+      version: made.plain ? 1 : CASES_VERSION,
+    }
+  );
+};
 
 /** An input with one edit made, or `undefined` when the example has no such place any more. */
 const edited = (
@@ -141,15 +152,6 @@ const edited = (
       return typeof now === "string"
         ? to(`${now}${now.includes("?") ? "&" : "?"}${QUERY}`)
         : undefined;
-    case "rows": {
-      const count = Number(first);
-      return Array.isArray(now) &&
-        (now.length > 0 || count === 0) &&
-        Number.isInteger(count) &&
-        count <= MOST_ROWS
-        ? to(resized(now, count, rest.length === 0 ? undefined : rest.join(".")))
-        : undefined;
-    }
     case "twice":
       return Array.isArray(now) && now.length > 0 ? to([...now, now[0]]) : undefined;
     case "mixed":
@@ -160,9 +162,6 @@ const edited = (
       return Object.hasOwn(TEXTS, name) ? to(TEXTS[name]) : undefined;
   }
 };
-
-const patternOf = (path: Path): string =>
-  path.map((part) => (isIndex(part) ? "*" : part)).join(".");
 
 const nameOf = (path: Path): string => path.join(".");
 
@@ -205,9 +204,14 @@ const exampleDigest = (input: unknown): string => {
   return digest;
 };
 
-const idOf = (example: string, input: unknown, edits: readonly CaseEdit[]): string =>
+const idOf = (
+  example: string,
+  input: unknown,
+  edits: readonly CaseEdit[],
+  version: Version,
+): string =>
   [
-    CASES_VERSION,
+    version,
     example,
     exampleDigest(input),
     edits
@@ -222,12 +226,13 @@ const caseOf = (
   example: string,
   input: unknown,
   edits: readonly CaseEdit[],
+  version: Version,
 ): InputCase | undefined => {
   const [first] = edits;
   return first === undefined
     ? undefined
     : {
-        id: idOf(example, input, edits),
+        id: idOf(example, input, edits, version),
         label: edits.map(labelOf).join(", "),
         example,
         edits,
@@ -291,18 +296,39 @@ export type MadeCase =
       readonly reason: string;
     };
 
-const make = (input: unknown, edits: readonly CaseEdit[], facts: readonly InputFact[]): unknown =>
-  edits.reduce<unknown>((value, edit) => edited(value, edit, facts), input);
+const make = (
+  example: unknown,
+  edits: readonly CaseEdit[],
+  facts: readonly InputFact[],
+): Made | undefined => {
+  let made: Made = { input: example, version: 1 };
+  for (const edit of edits) {
+    const next = edit.do.startsWith("rows.")
+      ? resized(made.input, edit)
+      : { input: edited(made.input, edit, facts), version: made.version };
+    if (next?.input === undefined) return undefined;
+    made = { input: next.input, version: next.version === 1 ? made.version : next.version };
+  }
+  return made;
+};
 
 /** Every fact of an entry, for an HTML one; other entries say nothing of where a field comes from. */
 export const factsOf = ({ compiled, trace, fixtures }: CompiledEntry): readonly InputFact[] =>
   trace === undefined ? [] : explainInputs(compiled, trace, fixtures);
 
-/** Make a case again from its id, for the example as it is now. */
+/** The file that can say more of what a message's senders supply. */
+export const contractFile = ({ trace }: CompiledEntry): string =>
+  trace?.declared?.kind === "schema" ? trace.declared.file : INPUTS_FILE;
+
+/**
+ * Make a case again from its id, for the example as it is now. `family` is the other channels and
+ * languages that share the example: a value only one of them reads is still the same input to all.
+ */
 export const caseFromId = (
   entry: CompiledEntry,
   id: string,
   facts: readonly InputFact[] = factsOf(entry),
+  family: readonly CompiledEntry[] = [],
 ): MadeCase => {
   const name = readId(id);
   if (name === undefined)
@@ -314,19 +340,28 @@ export const caseFromId = (
     changed,
     reason,
   });
-  if (name.version !== CASES_VERSION)
-    return stale("The case was made by another version of @samva/vite.");
+  const elsewhere = "The case was made by another version of @samva/vite.";
+  if (name.version > CASES_VERSION) return stale(elsewhere);
   if (!Object.hasOwn(entry.fixtures, name.example))
     return stale(`${entry.id} has no example ${name.example} now.`);
   const base = entry.fixtures[name.example];
   if (exampleDigest(base) !== name.digest)
     return stale(`Example ${name.example} changed since the case was made.`, true);
-  const input = make(base, name.edits, facts);
-  const found = caseOf(name.example, base, name.edits);
-  return input === undefined || found === undefined
-    ? stale(`Example ${name.example} no longer allows that change.`)
-    : { ok: true, case: found, input };
+  let made = make(base, name.edits, facts);
+  for (const sibling of family)
+    if (sibling !== entry) made ??= make(base, name.edits, factsOf(sibling));
+  const found = made && caseOf(name.example, base, name.edits, made.version);
+  if (made === undefined || found === undefined)
+    return stale(`Example ${name.example} no longer allows that change.`);
+  return made.version === name.version
+    ? { ok: true, case: found, input: made.input }
+    : stale(elsewhere);
 };
+
+export interface MadeInput {
+  readonly case: InputCase;
+  readonly input: unknown;
+}
 
 /** A case of an example, made from edits; `undefined` when the example has no place for one. */
 export const madeCase = (
@@ -334,11 +369,11 @@ export const madeCase = (
   example: string,
   edits: readonly CaseEdit[],
   facts: readonly InputFact[],
-): { readonly case: InputCase; readonly input: unknown } | undefined => {
+): MadeInput | undefined => {
   const base = entry.fixtures[example];
-  const input = make(base, edits, facts);
-  const found = caseOf(example, base, edits);
-  return input === undefined || found === undefined ? undefined : { case: found, input };
+  const made = make(base, edits, facts);
+  const found = made && caseOf(example, base, edits, made.version);
+  return made === undefined || found === undefined ? undefined : { case: found, input: made.input };
 };
 
 // ── Planning ────────────────────────────────────────────────────────────────
@@ -382,6 +417,7 @@ const interleaved = <Item>(lists: readonly (readonly Item[])[]): readonly Item[]
 const candidatesOf = (
   entry: CompiledEntry,
   facts: readonly InputFact[],
+  rowKeys: RowKeys,
 ): { readonly found: readonly Candidate[]; readonly gaps: readonly CaseGap[] } => {
   const { trace, fixtures, compiled } = entry;
   if (trace === undefined) return { found: [], gaps: [] };
@@ -409,12 +445,34 @@ const candidatesOf = (
       input !== undefined && (attribute === "href" || attribute === "url") ? [input] : [],
     ),
   );
-  const keys = new Map(
-    trace.nodes.flatMap(({ loops = [] }) =>
-      loops.flatMap(({ list, key }) => (key === undefined ? [] : [[list, key.split(".").at(-1)!]])),
-    ),
-  );
   const limits = literalLimits(compiled);
+  /** Why no row can be added to a list, when its rows would not be told apart. */
+  const unkeyed = (
+    list: string,
+    {
+      example,
+      at,
+      value,
+    }: { readonly example: string; readonly at: Path; readonly value: unknown },
+    prepared: boolean,
+    more: string,
+  ): string | undefined => {
+    if (prepared) return "prepare.js works out what tells its rows apart, so no case adds one.";
+    if (more === "") return undefined;
+    const base = fixtures[example];
+    const { length } = [value].flat();
+    const grow = (how: string) => make(base, [{ do: `rows.${length + 1}${how}`, at }], facts);
+    const [added, repeated] = [grow(more), grow("")];
+    const takes = (made: Made | undefined): boolean =>
+      made !== undefined && checkInput(compiled, trace, made.input).length === 0;
+    return (added === undefined && repeated !== undefined) || (!takes(added) && takes(repeated))
+      ? `No case adds a row, because no other value the message takes was found for ${keysRead(
+          more.slice(1),
+        )
+          .map((path) => [list, WHOLE_ROW, ...path].join("."))
+          .join(" and ")}, which tells its rows apart.`
+      : undefined;
+  };
   // What decides which part of a message shows is tried before what is only shown.
   const ordered = facts.toSorted(
     (left, right) => Number(conditions.has(right.path)) - Number(conditions.has(left.path)),
@@ -491,13 +549,25 @@ const candidatesOf = (
         length + 1,
       ]);
       const tried = new Set(held.map(({ value }) => [value].flat().length));
-      const key = keys.get(fact.path) ?? "id";
-      const keyed = isObject(sample) && Object.hasOwn(sample, key) ? `.${key}` : "";
+      const named = rowKeys.get(fact.path);
+      // Rows nobody gave a key are told apart by an `id` when they have one.
+      const keys =
+        named?.keys.map(({ path: key }) => key) ??
+        (isObject(sample) && Object.hasOwn(sample, "id") ? [["id"]] : []);
+      const more = keys.length === 0 ? "" : `.${keysWritten(keys)}`;
+      const reason =
+        length === 0 ? undefined : unkeyed(fact.path, longest, named?.prepared === true, more);
+      if (reason !== undefined) gaps.push({ path: fact.path, reason });
       for (const count of counts)
-        if (count >= 0 && !tried.has(count) && (length > 0 || count === 0))
-          rows.push(change(`rows.${count}${count > length ? keyed : ""}`, longest));
+        if (
+          count >= 0 &&
+          !tried.has(count) &&
+          (length > 0 || count === 0) &&
+          (count <= length || reason === undefined)
+        )
+          rows.push(change(`rows.${count}${count > length ? more : ""}`, longest));
       if (length > 2) rows.push(change("mixed", longest));
-      if (length > 0 && keyed === "") rows.push(change("twice", longest));
+      if (length > 0 && more === "" && reason === undefined) rows.push(change("twice", longest));
       continue;
     }
     if (type === "boolean") others.push(change("flip"));
@@ -541,31 +611,14 @@ const candidatesOf = (
   };
 };
 
-type MadeInput = { readonly case: InputCase; readonly input: unknown };
-
-/** The changes to try on an entry's examples, made one at a time as they are asked for. */
+/** The changes to try on an entry's examples. */
 export interface CasePlan {
   readonly gaps: readonly CaseGap[];
-  readonly cases: Iterable<MadeInput>;
+  /** Every single change worth trying, in the order that covers the most with the first few. */
+  readonly singles: readonly MadeInput[];
+  /** Two or three at once that a seed chooses, made as they are asked for. */
+  readonly combined: Iterable<MadeInput>;
 }
-
-function* once(made: Iterable<MadeInput | undefined>): Iterable<MadeInput> {
-  const seen = new Set<string>();
-  for (const item of made) {
-    if (item === undefined || seen.has(item.case.id)) continue;
-    seen.add(item.case.id);
-    yield item;
-  }
-}
-
-/** Every single change worth trying, in the order that covers the most with the first few. */
-export const planCases = (entry: CompiledEntry, facts: readonly InputFact[]): CasePlan => {
-  const { found, gaps } = candidatesOf(entry, facts);
-  const made = function* () {
-    for (const { example, edit } of found) yield madeCase(entry, example, [edit], facts);
-  };
-  return { gaps, cases: once(made()) };
-};
 
 /** Numbers in [0, 1) that depend on nothing but the seed (mulberry32). */
 const randomFrom = (seed: number): (() => number) => {
@@ -584,17 +637,35 @@ const overlaps = (left: Path, right: Path): boolean =>
 /** How many combinations are drawn before a project with few fields counts as used up. */
 const MOST_DRAWS = 4_000;
 
-/** Every single change, then two or three at once that the seed chooses. */
-export const planStress = (
+/** Plan the changes to try, with combinations of them when there is a `seed` to choose by. */
+export const planCases = (
   entry: CompiledEntry,
   facts: readonly InputFact[],
-  seed: number,
+  rowKeys: RowKeys,
+  seed?: number,
 ): CasePlan => {
-  const { found, gaps } = candidatesOf(entry, facts);
-  const made = function* () {
-    for (const { example, edit } of found) yield madeCase(entry, example, [edit], facts);
-    const random = randomFrom(seed);
-    const taken = found.filter((item) => item.refused !== true);
+  const { found, gaps: unplanned } = candidatesOf(entry, facts, rowKeys);
+  const gaps = new Map(unplanned.map((gap) => [gap.path, gap]));
+  const singles = new Map<string, MadeInput>();
+  const taken: Candidate[] = [];
+  for (const candidate of found) {
+    const { example, edit, refused } = candidate;
+    const made = madeCase(entry, example, [edit], facts);
+    const key = made && repeatedKey(rowKeys, entry.fixtures[example], made.input);
+    if (made !== undefined && key !== undefined) {
+      const { label, path } = made.case;
+      if (!gaps.has(path))
+        gaps.set(path, {
+          path,
+          reason: `“${label}” was not tried, because two rows would have the same ${key}.`,
+        });
+      continue;
+    }
+    if (made !== undefined) singles.set(made.case.id, made);
+    if (refused !== true) taken.push(candidate);
+  }
+  const combined = function* (random: () => number): Iterable<MadeInput> {
+    const seen = new Set<string>();
     for (let draw = 0; draw < MOST_DRAWS && taken.length > 1; draw += 1) {
       const { example } = taken[Math.floor(random() * taken.length)]!;
       const same = taken.filter((item) => item.example === example);
@@ -604,8 +675,20 @@ export const planStress = (
         const { edit } = same[Math.floor(random() * same.length)]!;
         if (!edits.some(({ at }) => overlaps(at, edit.at))) edits.push(edit);
       }
-      yield edits.length < 2 ? undefined : madeCase(entry, example, edits, facts);
+      const made = edits.length < 2 ? undefined : madeCase(entry, example, edits, facts);
+      if (
+        made === undefined ||
+        seen.has(made.case.id) ||
+        repeatedKey(rowKeys, entry.fixtures[example], made.input) !== undefined
+      )
+        continue;
+      seen.add(made.case.id);
+      yield made;
     }
   };
-  return { gaps, cases: once(made()) };
+  return {
+    gaps: [...gaps.values()],
+    singles: [...singles.values()],
+    combined: seed === undefined ? [] : combined(randomFrom(seed)),
+  };
 };
