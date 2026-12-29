@@ -38,6 +38,9 @@ update the ID or pin it in `sml.json`. Supply `membersUrl` for “Invite teammat
 - Build editor hosts against `contractVersion` `2026-12-29.1`. The mock welcome message is
   `NIMBUS_WELCOME_HTML`. The Vite host uses the entry path as the document ID for every channel.
   Remove `#sms` and `#whatsapp` suffixes.
+- If your brand resolver calls `projectBrandSpecifier`, pass `issueShowsBrand` to distinguish
+  indented Markdown code samples from real brand components. The Vite guide shows how to use
+  `parseIssue` for this check.
 - In `@samva/vite` remove uses of `sourceKind`, `discoverEntries`, `LoadedProject.profile` and
   `CompiledProject.helpers`. Set `theme: false` to build without the project theme.
 

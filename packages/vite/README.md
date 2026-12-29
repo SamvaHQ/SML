@@ -63,7 +63,7 @@ the editor shows messages and refuses to save them.
 | `projectRoot`       | `string`            | the Vite root              | The folder holding `theme.css`, shared imports and `.samva/`, relative to the Vite root. Contains `templatesDir`. |
 | `route`             | `string`            | `"/"`                      | Absolute editor UI route; API and assets are mounted beneath it.                                                  |
 | `theme`             | `string \| false`   | `"theme.css"`              | Project theme file relative to the project root, or `false` to compile without one.                               |
-| `brandResolver`     | `BrandResolver`     | unset                      | Host-owned brand lookup; required when a project imports a brand.                                                 |
+| `brandResolver`     | `BrandResolver`     | unset                      | Supplies the brand used by the theme, HTML tags or newsletter components.                                         |
 | `brandPlugin`       | `BrandPlugin`       | markup default             | Brand import specifier, footer and unsubscribe behavior.                                                          |
 | `authenticated`     | `boolean`           | `false`                    | Whether the host supplies authenticated editor capabilities.                                                      |
 | `editorAffordances` | `EditorAffordances` | unset                      | Host-owned publishing instructions and authentication text.                                                       |
@@ -501,11 +501,15 @@ await server.close();
 ## Brand resolution
 
 `samvaEditor()`, `startDevServer()`, and the project, build, render and export APIs accept
-`brandResolver` and `brandPlugin`. The resolver supplies an `EmailBrand`; the plugin defines the
-brand import, footer and unsubscribe behavior. A project with no brand import runs without a
-resolver or credentials. A brand import without a resolver reports `brand-unavailable`.
+`brandResolver` and `brandPlugin`. The resolver supplies an `EmailBrand`. The plugin defines
+the brand import, footer and unsubscribe behavior.
 
-For example, supply a brand from your own configuration:
+Provide a resolver when the theme imports a brand or a message uses a built-in brand component.
+For example, `<brand-logo>` in HTML and `<BrandFooter />` in a newsletter both need a brand,
+even without a theme import. A missing resolver produces `brand-unavailable`. You can use your
+own HTML components named `brand-logo` and `brand-footer` without a resolver.
+
+This example supplies a brand from local configuration.
 
 ```ts
 import { samvaBrandPlugin } from "@samva/markup/brand";
@@ -520,6 +524,25 @@ samvaEditor({
       source: "configuration",
       warnings: [],
     }),
+  },
+});
+```
+
+If your resolver looks up a brand only when needed, call `projectBrandSpecifier` with the
+project files and theme path. Its default scan skips fenced and inline code but can mistake
+an indented Markdown example for a real component. Pass `issueShowsBrand` to check the parsed
+components, as Vite does when no custom resolver is configured.
+
+```ts
+import { projectBrandSpecifier } from "@samva/markup/compiler";
+import { parseIssue } from "@samva/markup/markdown";
+
+const specifier = projectBrandSpecifier(files, {
+  themePath,
+  issueShowsBrand(source, path) {
+    return parseIssue(source, path).sourceNodes.some(
+      ({ kind, tag }) => kind === "component" && (tag === "BrandLogo" || tag === "BrandFooter"),
+    );
   },
 });
 ```
