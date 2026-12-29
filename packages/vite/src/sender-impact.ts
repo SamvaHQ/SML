@@ -13,7 +13,7 @@ import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnost
 import { accepts, renderInput } from "./case-run";
 import { finding, type CompiledEntry, type CompileProjectInput, type FailedEntry } from "./compile";
 import { factsOf, madeCase, placeOf, type InputCase } from "./input-cases";
-import { findRepair, type SenderRepair } from "./sender-repair";
+import { asks, findRepair, type SenderRepair } from "./sender-repair";
 
 // What a change of a message means for the code that sends it. Examples that render the same do not
 // answer that: a field every example holds can become one that every send must hold. The contracts
@@ -56,7 +56,7 @@ export interface SenderWarning extends TemplateDiagnostic {
   readonly path: string;
   /** An input that was accepted before and is refused now. */
   readonly regression?: InputRegression | undefined;
-  /** A change that was compiled and compared, and takes the new requirement away. */
+  /** A change that was compiled and compared, and lets a sender leave the field out again. */
   readonly repair?: SenderRepair | undefined;
 }
 
@@ -72,18 +72,6 @@ const contractsOf = ({
 
 /** How many examples are tried for one that shows a change. */
 const MOST_EXAMPLES = 12;
-
-/** What a difference asks a sender to do now: hold a field, or give one that is not null. */
-const asks = ({ review, change, before, after }: ContractChange): "omit" | "null" | undefined => {
-  if (review !== "validation") return undefined;
-  if (change === "required-added") return "omit";
-  if (change !== "type-changed" || before === undefined || after === undefined) return undefined;
-  const [had, has] = [[before].flat(), [after].flat()];
-  // Only null went; a field that also changed type is told as the contract tells it.
-  return had.includes("null") && had.filter((type) => type !== "null").join() === has.join()
-    ? "null"
-    : undefined;
-};
 
 /** Shows each change of one message with an input, trying every example once. */
 class Evidence {
@@ -200,6 +188,14 @@ const conditionNote = (path: string, use: InputUse | undefined): readonly string
       ];
 };
 
+/** The change to make, and what it leaves for senders to do about the same field. */
+const repairText = (path: string, { message, remaining }: SenderRepair): string => {
+  const left = remaining.filter((change) => change.path === path).map((change) => change.message);
+  return left.length === 0
+    ? message
+    : `${message} Senders still have to act on this: ${left.join(" ")}`;
+};
+
 const locationOf = ({ file, line, column }: TraceSource) => ({
   fileName: file,
   lineNumber: line,
@@ -240,7 +236,7 @@ export const senderWarnings = async (
         ...(regression === undefined
           ? []
           : [
-              `Example ${regression.example} changed to “${regression.label}” was accepted before and is refused now.`,
+              `“${regression.label}, from ${regression.example}” was accepted before and is refused now.`,
             ]),
       ];
       const { source } = use ?? {};
@@ -250,7 +246,7 @@ export const senderWarnings = async (
         ...(source === undefined ? {} : { span: { start: source.start, end: source.end } }),
         ...(notes.length === 0 ? {} : { notes: notes.join(" ") }),
         fix:
-          repair?.message ??
+          (repair && repairText(path, repair)) ??
           (changes.some((change) => asks(change) !== undefined)
             ? `Have every sender supply it, or show it only where \`${path}\` is there.`
             : "Have every sender follow the change, or take it back."),

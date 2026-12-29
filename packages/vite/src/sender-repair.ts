@@ -1,6 +1,7 @@
 import {
   compareContracts,
   entryContract,
+  type ContractChange,
   type InputUse,
   type TraceSource,
   type TraceValue,
@@ -12,8 +13,8 @@ import { compileProject, hasErrors, type CompiledEntry } from "./compile";
 import type { CurrentMessage, FormerMessage } from "./sender-impact";
 
 // A change of the source that takes a new requirement away again. It is offered only after it was
-// compiled: the message must still say the same for every example, and ask no more than it did
-// before. What a field should fall back to is the author's to decide, so no text is ever invented.
+// compiled: the message must still say the same for every example, and take an input without the
+// field again. What it still asks is told with it. What a field should fall back to is the author's to decide, so no text is ever invented.
 
 export interface SenderRepair {
   /** `restore` shows the value the place showed before; `guard` shows the place only with the field. */
@@ -24,8 +25,11 @@ export interface SenderRepair {
   readonly file: string;
   /** Offsets into the file as the version it repairs has it. */
   readonly replacements: readonly SourceReplacement[];
-  /** What a sender would still have to change with it, because of other fields. */
-  readonly remaining: readonly string[];
+  /**
+   * What a sender would still have to change with it. A guard makes a field optional and may still
+   * leave it a narrower type than an open input took.
+   */
+  readonly remaining: readonly Pick<ContractChange, "path" | "message">[];
 }
 
 type Proposal = Omit<SenderRepair, "remaining">;
@@ -143,6 +147,23 @@ export const withReplacements = (
       source,
     );
 
+/** What a difference asks a sender to do now: hold a field, or give one that is not null. */
+export const asks = ({
+  review,
+  change,
+  before,
+  after,
+}: ContractChange): "omit" | "null" | undefined => {
+  if (review !== "validation") return undefined;
+  if (change === "required-added") return "omit";
+  if (change !== "type-changed" || before === undefined || after === undefined) return undefined;
+  const [had, has] = [[before].flat(), [after].flat()];
+  // Only null went; a field that also changed type is told as the contract tells it.
+  return had.includes("null") && had.filter((type) => type !== "null").join() === has.join()
+    ? "null"
+    : undefined;
+};
+
 /** What a version still asks of its senders that an earlier one did not. */
 const stillAsked = async (before: CompiledEntry, after: CompiledEntry) => {
   const [channel = "email"] = after.channels;
@@ -186,8 +207,11 @@ export const findRepair = async (input: RepairInput): Promise<SenderRepair | und
     if (entry === undefined || !saysTheSame(after.entry, entry)) continue;
     // oxlint-disable-next-line no-await-in-loop -- As above.
     const asked = await stillAsked(before.entry, entry);
-    if (asked.every((change) => change.path !== path))
-      return { ...repair, remaining: [...new Set(asked.map(({ message }) => message))] };
+    if (asked.some((change) => change.path === path && asks(change) !== undefined)) continue;
+    return {
+      ...repair,
+      remaining: asked.map(({ path: at, message }) => ({ path: at, message })),
+    };
   }
   return undefined;
 };

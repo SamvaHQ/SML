@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { checkInput } from "@samva/markup/compiler";
 
 import { runCli } from "../src/cli";
+import { compileProject } from "../src/compile";
 import { EditorFileStore } from "../src/editor-store";
+import { readProject } from "../src/load";
 import {
   editProject,
   loadProject,
@@ -15,6 +17,7 @@ import {
   type ProjectEdit,
   type ProjectEditResult,
 } from "../src/project";
+import { senderImpact, senderWarnings } from "../src/sender-impact";
 import { cleanupProjects, tempProject } from "./support/project";
 import {
   EXAMPLES,
@@ -288,13 +291,55 @@ describe("a repair of an edit that asks more", () => {
     );
     const [planned] = warned(await editProject({ root }, edit, { dryRun: true }));
     expect(planned!.repair).toMatchObject({ kind: "guard" });
-    expect(warned(await editProject({ root }, planned!.patch!))).toEqual([]);
+    // Any walk may be sent without a distance again. One that has it still has to give a number, so
+    // what the repair leaves is what the repaired message warns of.
+    const left = warned(await editProject({ root }, planned!.patch!));
+    expect(left.map(({ path, message }) => ({ path, message }))).toEqual(
+      planned!.repair!.remaining,
+    );
+    for (const { path, message } of left) {
+      expect(path).toBe("walks.*.distance");
+      expect(message).not.toMatch(/must now include|can’t be null/);
+      expect(planned!.fix).toContain(message);
+    }
     expect(await text(WEEK)).toContain(
       '{{ walk.trail }} <em data-if="walk.distance">{{ walk.distance }} km</em>',
     );
     const { compiled, trace } = await entry();
     const walks = [{ id: "a", trail: "Heron Loop" }];
     expect(checkInput(compiled, trace!, { ...EXAMPLES["standard"], walks })).toEqual([]);
+  });
+
+  it("says what a guard leaves for senders to do about the same field", async () => {
+    const version = async (most: string, shown: string) => {
+      const { root } = await started({
+        "templates/week/inputs.json": `{ "walks": { "items": { "properties": { "distance": { "type": "number"${most} } } } } }`,
+        [WEEK]: walkingClub()
+          [WEEK]!.toString()
+          .replace("{{ walk.trail }}", `{{ walk.trail }} ${shown}`),
+      });
+      const { input } = await readProject({ root }, [WEEK]);
+      const project = await compileProject(input);
+      const entry = project.templates.find(({ id }) => id === "week-email")!;
+      return { entry, input, source: String(input.files[WEEK]) };
+    };
+    const before = await version("", '<em data-if="walk.distance">{{ walk.distance }} km</em>');
+    const after = await version(', "maximum": 40', "<em>{{ walk.distance }} km</em>");
+    const [found, ...others] = await senderWarnings(
+      before,
+      after,
+      await senderImpact(before.entry, after.entry),
+    );
+    expect(others).toEqual([]);
+    const tighter = "`walks.*.distance` has a tighter `maximum`.";
+    expect(found!.message).toContain("Senders must now include `walks.*.distance`.");
+    expect(found!.repair).toMatchObject({
+      kind: "guard",
+      remaining: [{ path: "walks.*.distance", message: tighter }],
+    });
+    expect(found!.fix).toBe(
+      `${found!.repair!.message} Senders still have to act on this: ${tighter}`,
+    );
   });
 
   it("does not bring back a value that came from another field", async () => {
