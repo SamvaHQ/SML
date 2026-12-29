@@ -25,7 +25,7 @@ import { SourceControls } from "./source-controls";
 import { Tip } from "./ui";
 import { cn, fieldClass } from "./ui-classes";
 import { useCheck, useEditBlock } from "./use-check";
-import { useValueDraft } from "./use-value-draft";
+import { rowChanged, useValueDraft } from "./use-value-draft";
 
 // What a selected part of an HTML message shows, one value at a time: where each comes from, who
 // else would see a change, and the change itself. Nothing is written until the author saves it,
@@ -68,6 +68,7 @@ function EditableText({
   const { text, waiting, dirty, moved, unsure, write, keep, discard } = useValueDraft(
     value.id,
     edit.text,
+    value.rowSource,
   );
   const replacement = dirty ? edit.replace(text) : null;
   const invalid =
@@ -155,9 +156,11 @@ function EditableText({
       {moved ? (
         <div role="alert" data-testid="message-value.moved" className="grid gap-1.5 text-xs">
           <p>
-            {unsure
-              ? `The file changed while you were writing, and “${edit.text}” is in more places now. Check that your text belongs here.`
-              : `This was changed to “${edit.text}” while you were writing. Your text is still here.`}
+            {value.rowSource !== undefined
+              ? `The example changed. This row now shows “${edit.text}”. Check that your text belongs to this row before keeping it.`
+              : unsure
+                ? `The file changed while you were writing, and “${edit.text}” is in more places now. Check that your text belongs here.`
+                : `This was changed to “${edit.text}” while you were writing. Your text is still here.`}
           </p>
           <div className="flex gap-1.5">
             <Button
@@ -463,6 +466,10 @@ function CopyForAgent({
     })),
   );
   const drafts = useEditorStore((state) => state.valueDrafts);
+  const confirmRow = values.some(({ id, rowSource, edit }) => {
+    const draft = drafts.get(id);
+    return !draft?.saved && draft?.text !== edit?.text && rowChanged(draft, rowSource);
+  });
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   const request = () =>
     agentRequest({
@@ -482,6 +489,7 @@ function CopyForAgent({
         size="sm"
         variant="outline"
         data-testid="message-inspector.copy-request"
+        disabled={confirmRow}
         data-editor-control=""
         onClick={() => {
           void navigator.clipboard.writeText(request()).then(
@@ -495,11 +503,13 @@ function CopyForAgent({
         Copy for an agent
       </Button>
       <p role="status" className="text-muted-foreground text-xs">
-        {copied === "copied"
-          ? "Copied. It names the message, the files and lines, and the change you typed."
-          : copied === "failed"
-            ? "The browser did not allow copying."
-            : "Which message this is, where it is written, and any change you typed."}
+        {confirmRow
+          ? "Confirm or discard the text for this row before copying."
+          : copied === "copied"
+            ? "Copied. It names the message, the files and lines, and the change you typed."
+            : copied === "failed"
+              ? "The browser did not allow copying."
+              : "Which message this is, where it is written, and any change you typed."}
       </p>
     </div>
   );

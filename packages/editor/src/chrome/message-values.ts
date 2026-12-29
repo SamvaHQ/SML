@@ -60,6 +60,8 @@ export interface MessageValue {
   readonly computation?: TraceSource | undefined;
   readonly from?: ReadonlyArray<string> | undefined;
   readonly edit?: EditableValue | undefined;
+  /** The example an unkeyed row position belongs to. */
+  readonly rowSource?: string | undefined;
   /** The image file it shows, by project path. */
   readonly image?: string | undefined;
 }
@@ -260,7 +262,18 @@ const toValues = (
     .toSorted((left, right) => rank(left) - rank(right))
     .flatMap((value, index) => {
       const described = messageValue(message, example, value, `${key}#${index}`, textLabel);
-      return described === undefined ? [] : [{ ...described, id: editId(described, row) }];
+      if (described === undefined) return [];
+      const positional =
+        row === undefined && value.path !== undefined && /\.\d+(?:\.|$)/.test(value.path);
+      return [
+        {
+          ...described,
+          id: editId(described, row),
+          ...(positional && described.edit
+            ? { rowSource: message.files[described.edit.file] }
+            : {}),
+        },
+      ];
     })
     // A string with placeholders shows in pieces, and it is edited as the one string it is.
     .filter(

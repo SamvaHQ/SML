@@ -138,6 +138,37 @@ describe("editing an HTML message where it is written", () => {
     expect(items.map((item: { name: string }) => item.name)).toEqual(["Strap", "Belt"]);
   });
 
+  it("asks before using a draft at the same position in a changed unkeyed list", async () => {
+    const { editor, view, select, input, type, save } = await mounted();
+    await act(() =>
+      editor.change(PARCEL, editor.files[PARCEL]!.replace(' data-key="item.id"', "")),
+    );
+    select("Strap", 0);
+    type("Belt");
+    const example = JSON.parse(editor.files[USUAL]!);
+    // Both names are Strap, but a different item now occupies the first row.
+    example.order.items.reverse();
+    await act(() => editor.change(USUAL, JSON.stringify(example, null, 2)));
+    select("Strap", 0);
+    expect(input().value).toBe("Belt");
+    expect(view.queryByTestId("message-value.save")).toBeNull();
+    expect(view.getByTestId("message-value.moved").textContent).toContain("row");
+    const copy = view.getByTestId("message-inspector.copy-request") as HTMLButtonElement;
+    expect(copy.disabled).toBe(true);
+    type("New belt");
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(editor.applied).toHaveLength(0);
+    fireEvent.click(view.getByTestId("message-value.keep"));
+    expect(copy.disabled).toBe(false);
+    await save();
+    await waitFor(() =>
+      expect(JSON.parse(editor.files[USUAL]!).order.items[0]).toMatchObject({
+        id: "large",
+        name: "New belt",
+      }),
+    );
+  });
+
   it("keeps the picked row by its key when the rows change places", async () => {
     const { editor, state, select } = await mounted();
     select("Strap", 1);
@@ -340,7 +371,7 @@ describe("editing an HTML message where it is written", () => {
   });
 
   it("keeps an example's words with that example and its row", async () => {
-    const { editor, state, select, input, type } = await mounted();
+    const { editor, view, state, select, input, type } = await mounted();
     const example = JSON.parse(editor.files[USUAL]!);
     const other = USUAL.replace("usual", "other");
     await act(() => editor.change(other, JSON.stringify(example, null, 2)));
@@ -356,6 +387,7 @@ describe("editing an HTML message where it is written", () => {
     await act(() => editor.change(USUAL, JSON.stringify(example, null, 2)));
     select("Strap", 0);
     expect(input().value).toBe("Belt");
+    expect(view.queryByTestId("message-value.moved")).toBeNull();
     select("Strap", 1);
     expect(input().value).toBe("Strap");
   });

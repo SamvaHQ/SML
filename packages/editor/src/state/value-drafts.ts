@@ -15,6 +15,8 @@ interface LostPlace {
 export interface ValueDraft {
   readonly base: string;
   readonly text: string;
+  /** Only an unchanged example can identify a row by its position. */
+  readonly rowSource?: string | undefined;
   /** Saved; it stands in until the message that holds it arrives. */
   readonly saved?: boolean | undefined;
   /** The words it replaces are in several places by now, and it may be for another of them. */

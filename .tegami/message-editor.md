@@ -13,7 +13,8 @@ reaches before you save it, and refuses one that would break a message or show i
 text and example values you have not saved stay with their fields when the file or the example changes,
 and go once another program has made the same change. If a label now appears in two places and the
 editor cannot tell which one you meant, it asks you to confirm the location before saving, even if
-you keep typing. The editor asks before you leave a message with
+you keep typing. If a row has no stable key and its example changes, confirm the row before
+saving its draft or copying the change for an agent. The editor asks before you leave a message with
 unsaved changes, whether by its own controls, the browser's Back and Forward, or a reload. An
 image you picked stays while you select something else, and one that changed while you were picking
 its replacement is not overwritten until you choose to.
