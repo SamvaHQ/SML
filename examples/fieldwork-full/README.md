@@ -6,6 +6,7 @@ more than a template with fields. Start with the smaller project; come here for 
 | Message                    | Shows                                                                                        |
 | -------------------------- | -------------------------------------------------------------------------------------------- |
 | `templates/split-shipment` | Rows grouped by parcel in `prepare.js`, three of each and a count of the rest; `schema.json` |
+| `templates/walk`           | A default, a guarded sentence and a grouped list, on email and SMS; `inputs.json`            |
 | `templates/reset`          | English, Hindi and Arabic on email and SMS, with plurals and local times                     |
 | `templates/launch`         | A whole HTML document with its own `<style>`, flex and grid; a WhatsApp carousel             |
 | `templates/sign-in`        | A one-time code: Meta's authentication template, whose words are Meta's                      |
@@ -26,9 +27,14 @@ Install it as [`examples/fieldwork`](../fieldwork) describes, then:
 
 ```sh
 bunx sml check split-shipment --examples   # what each example says on each channel
+bunx sml inspect walk --inputs             # what a sender supplies, and the places that need it
 bunx sml inspect split-shipment/email      # what prepare.js computes, and how email draws the layout
 bunx sml types                             # TypeScript types for what each message takes
 bunx sml contract --json > before.json     # what a sender and Meta rely on
 bunx sml contract --against before.json    # what an edit changed about it, by channel
 bun run build
 ```
+
+[Change what a message asks of its sender](sender-input.md) works through `templates/walk`: which
+fields a sender must supply, the warning when an edit adds one, and an example that keeps it from
+happening again.

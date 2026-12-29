@@ -1,0 +1,14 @@
+{
+  "customer": { "firstName": "Mina" },
+  "walk": {
+    "name": "Alder Ridge",
+    "day": "Saturday 14 June",
+    "meeting": "the north gate",
+    "url": "https://example.com/walks/alder-ridge",
+    "kit": [
+      { "id": "boots", "from": "home", "name": "Boots" },
+      { "id": "map", "from": "the shop", "name": "Trail map" },
+      { "id": "water", "from": "home", "name": "Water" }
+    ]
+  }
+}

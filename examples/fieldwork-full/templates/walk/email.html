@@ -1,0 +1,18 @@
+<title>{{ walk.name }} on {{ walk.day }}</title>
+<meta name="preheader" content="Meet at {{ view.meeting }}" />
+
+<brand-email>
+  <h1>{{ walk.name }}</h1>
+  <p data-if="customer.firstName">Hi {{ customer.firstName }}, you have a place.</p>
+  <p>We set off on {{ walk.day }}. Meet at {{ view.meeting }}.</p>
+
+  <h2>What to bring</h2>
+  <div data-each="list in view.kit" data-key="list.from">
+    <h3>From {{ list.from }}</h3>
+    <ul>
+      <li data-each="item in list.items" data-key="item.id">{{ item.name }}</li>
+    </ul>
+  </div>
+
+  <primary-button data-bind-href="walk.url">See the route</primary-button>
+</brand-email>

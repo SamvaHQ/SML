@@ -129,6 +129,10 @@ describe("keeping a generated case as an example", () => {
     });
     expect(await there(NEW)).toBe(true);
     expect(await run("edit", "week/email", "--keep", id)).toMatchObject({ code: 2 });
+    // The channels of a message share its examples, so naming the message is enough here.
+    expect(await run("edit", "week", "--keep", id, "--as", "other", "--dry-run")).toMatchObject({
+      code: 0,
+    });
     expect(await run("undo")).toMatchObject({ code: 0 });
     expect(await there(NEW)).toBe(false);
   });

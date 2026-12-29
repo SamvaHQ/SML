@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { text as readAll } from "node:stream/consumers";
 
 import { COMPILER } from "./build";
@@ -188,7 +188,11 @@ const requested = async ({
           `Edit ${broken.entryPath} yourself and run sml check ${name}.`,
         );
   }
-  if (found.length > 1)
+  // The channels and languages of one message share its examples, so any of them can keep one.
+  const shared =
+    values.keep !== undefined &&
+    found.every(({ entryPath }) => dirname(entryPath) === dirname(entry.entryPath));
+  if (found.length > 1 && !shared)
     return problem(
       "ambiguous-template",
       `${name} names ${found.length} templates.`,

@@ -1,0 +1,7 @@
+{
+  "walk": {
+    "properties": {
+      "url": { "minLength": 1 }
+    }
+  }
+}

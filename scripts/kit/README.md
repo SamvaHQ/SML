@@ -88,6 +88,10 @@ with `sml capture`; `node_modules/@samva/vite/README.md` has the command.
 `project-full/` groups an order's rows by parcel in `prepare.js`, and has three languages and more
 WhatsApp forms. Open Split shipment and select “1 more” to go to the calculation behind it.
 
+Open Walk and choose “Without walk.meeting” under Generated in the example picker to see a message
+with a field its sender left out.
+[Change what a message asks of its sender](project-full/sender-input.md) goes on from there.
+
 ## Verify the whole kit
 
 From the kit folder:

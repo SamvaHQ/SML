@@ -98,6 +98,8 @@ it("compiles whole, with nothing to report", () => {
     "sign-in-whatsapp",
     "split-shipment-email",
     "split-shipment-sms",
+    "walk-email",
+    "walk-sms",
     "weekend-offer-whatsapp",
   ]);
 });
