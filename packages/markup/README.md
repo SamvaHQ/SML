@@ -434,6 +434,8 @@ Some keywords speak of a whole object or list, and carry over like this:
 fills each WhatsApp placeholder and what Meta reviews; `compareContracts` reports what changed between
 two of them, each of the three on its own. It treats every changed WhatsApp binding as breaking, says
 when it cannot compare an `anyOf`, and does not look inside a formatter or a preparation.
+Adding an optional field can break a sender. If the old schema allowed any extra fields, a sender
+could already supply `{ "code": 123 }`. Declaring `code` as an optional string now rejects that input.
 
 ### Languages
 

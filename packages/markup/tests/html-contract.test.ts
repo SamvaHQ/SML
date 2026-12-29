@@ -8,6 +8,7 @@ import {
   type ContractChange,
   type EntryContract,
 } from "../src/html/contract";
+import { inputSchema, jsonSchema } from "../src/input-schema";
 
 const WHATSAPP = "templates/late/whatsapp.html";
 const SOURCE = `<wa-template language="en_US" category="utility">
@@ -354,10 +355,26 @@ describe("comparing schemas", () => {
     expect(changes[0]!.message).toContain("could not be compared");
   });
 
+  it("checks a new optional field against values a sender could already supply", async () => {
+    const payload = { code: 123 };
+    const after = object({ code: { type: "string" } });
+    expect(inputSchema(jsonSchema(after)).validate(payload)).toBe(false);
+    for (const before of [{ type: "object" }, { type: "object", additionalProperties: true }]) {
+      expect(inputSchema(jsonSchema(before)).validate(payload)).toBe(true);
+      expect(await schemas(before, after)).toEqual([["validation", "type-changed", "code", true]]);
+      expect(await schemas(before, object({ code: {} }))).toEqual([
+        ["validation", "field-added", "code", false],
+      ]);
+    }
+  });
+
   it("tells a new, a dropped and a no longer required field apart", async () => {
     const two = object({ a: { type: "string" }, b: { type: "string" } }, ["a"]);
     const one = object({ a: { type: "string" } }, ["a"]);
-    expect(await schemas(one, two)).toEqual([["validation", "field-added", "b", false]]);
+    const closed = (schema: typeof one) => ({ ...schema, additionalProperties: false });
+    expect(await schemas(closed(one), closed(two))).toEqual([
+      ["validation", "field-added", "b", false],
+    ]);
     expect(await schemas(two, one)).toEqual([["validation", "field-removed", "b", false]]);
     expect(await schemas(two, { ...one, additionalProperties: false })).toContainEqual([
       "validation",

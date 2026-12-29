@@ -814,8 +814,8 @@ const compareSchemas = (beforeRoot: unknown, afterRoot: unknown): readonly Findi
           );
         else {
           const count = findings.length;
-          if (left.others !== true && left.others !== false)
-            compare(left.others, is, at, depth + 1);
+          // A sender could already supply this field unless the old object was closed.
+          if (left.others !== false) compare(left.others, is, at, depth + 1);
           if (findings.length === count)
             report(
               at,
