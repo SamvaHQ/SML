@@ -6,7 +6,8 @@ import {
   type WhatsAppParameterPlace,
 } from "../whatsapp/bindings";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
-import { byCodeUnit, list, own, resolvePointer } from "./input-types";
+import { list, own, resolvePointer } from "./input-types";
+import { byCodeUnit, canonical, literalsOf, stable } from "./schema-values";
 
 // What each entry promises, and to whom: a delivery sends what the schema accepts, a host fills the
 // placeholders its bindings name, and the provider approved a registration. Two versions are
@@ -79,19 +80,6 @@ export interface ContractChange {
 type Finding = Omit<ContractChange, "review" | "entry" | "channel" | "locale">;
 
 const record = (value: unknown): Json => (isObject(value) ? (value as Json) : {});
-
-/** The same JSON with every object's keys in order. */
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (!isObject(value)) return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .toSorted(byCodeUnit)
-      .flatMap((key) => (value[key] === undefined ? [] : [[key, canonical(value[key])] as const])),
-  );
-};
-
-const stable = (value: unknown): string => JSON.stringify(canonical(value)) ?? "";
 
 // ── Writing a contract ───────────────────────────────────────────────────────
 
@@ -704,15 +692,7 @@ const compareSchemas = (beforeRoot: unknown, afterRoot: unknown): readonly Findi
   };
 
   const allowedValues = (a: Json, b: Json, path: string): void => {
-    const allowed = (schema: Json): readonly unknown[] | undefined => {
-      const listed = own(schema, "enum");
-      if (!Object.hasOwn(schema, "const")) return Array.isArray(listed) ? listed : undefined;
-      const only = stable(schema.const);
-      return !Array.isArray(listed) || listed.some((item) => stable(item) === only)
-        ? [schema.const]
-        : [];
-    };
-    const [was, is] = [allowed(a), allowed(b)];
+    const [was, is] = [literalsOf(a), literalsOf(b)];
     if (was === undefined && is === undefined) return;
     const left = new Set(was?.map(stable));
     const right = new Set(is?.map(stable));

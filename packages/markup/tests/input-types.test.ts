@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 
 import { inputTypes } from "../src/html/input-types";
+import { inputSchema, jsonSchema } from "../src/input-schema";
 
 const SHIPPED = {
   name: "shipped-email",
@@ -146,6 +147,23 @@ describe("input types", () => {
       },
     };
     expect(inputTypes([reordered, other])).toBe(inputTypes([other, SHIPPED]));
+  });
+
+  it("matches const against enum regardless of object key order, preserving array order", () => {
+    const value = { a: 1, b: [{ x: 2, y: 3 }, 4] };
+    const reordered = { b: [{ y: 3, x: 2 }, 4], a: 1 };
+    const compiled = inputSchema(
+      jsonSchema({
+        type: "object",
+        properties: { code: { const: value, enum: [reordered] } },
+        required: ["code"],
+      }),
+    );
+    expect(compiled.validate({ code: value })).toBe(true);
+    const generated = inputTypes([{ name: "note", schema: compiled.schema }]);
+    expect(generated).toContain("code: { a: 1; b: [{ x: 2; y: 3 }, 4] };");
+    const different = { const: value, enum: [{ a: 1, b: value.b.toReversed() }] };
+    expect(inputTypes([{ name: "note", schema: different }])).toContain("NoteInput = never;");
   });
 
   it("type-checks, accepting what the schema describes and refusing what it does not", () => {

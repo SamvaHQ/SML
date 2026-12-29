@@ -1,4 +1,5 @@
 import { isObject } from "../internal/guards";
+import { byCodeUnit, literalsOf } from "./schema-values";
 
 // Writes the TypeScript a sender's code checks its input against, from the portable JSON Schema a
 // template publishes. A schema is data from outside: a name becomes an identifier of ASCII letters
@@ -57,9 +58,6 @@ const entries = (value: unknown): readonly (readonly [string, unknown])[] =>
 /** A JSON array, or an empty one for anything else. */
 export const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-/** The order that is the same in every language. */
-export const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
 /** The value a local JSON Pointer reference (`#`, `#/$defs/x`) names, or `undefined`. */
 export const resolvePointer = (root: unknown, reference: string): unknown => {
   if (reference === "#") return root;
@@ -110,18 +108,6 @@ const literalType = (value: unknown, depth = 0): Expression => {
     .toSorted(byCodeUnit)
     .map((key) => `${propertyKey(key)}: ${literalType(value[key], depth + 1).text}`);
   return atom(fields.length === 0 ? "{ [key: string]: never }" : `{ ${fields.join("; ")} }`);
-};
-
-/** The values `const` and `enum` allow, or `undefined` when the schema names none. */
-const literalsOf = (schema: unknown): readonly unknown[] | undefined => {
-  if (!isObject(schema)) return undefined;
-  const { enum: listed } = schema;
-  if (!Object.hasOwn(schema, "const")) return Array.isArray(listed) ? listed : undefined;
-  const only = schema.const;
-  return !Array.isArray(listed) ||
-    listed.some((item) => JSON.stringify(item) === JSON.stringify(only))
-    ? [only]
-    : [];
 };
 
 const declaredTypes = (schema: unknown): readonly string[] | undefined => {
