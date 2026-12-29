@@ -178,6 +178,7 @@ export type StoreChange = EditorContent & {
   /** Present so the read-only source panel advances too. */
   readonly authoredSource?: string | undefined;
   readonly sourceClient?: string | undefined;
+  readonly variables: ReadonlyArray<EditorVariable>;
 };
 
 /** Why a fixture could not be shown. `missing` is a document that is not here. */
@@ -957,11 +958,11 @@ export class EditorFileStore {
   async page(id: string, fixture: string): Promise<EditorPageRender | null> {
     await this.ensureLoaded();
     const entry = this.entries.get(id);
-    return entry?.content.channel !== "email" ||
-      entry.content.preview.status === "stale" ||
-      !entry.content.fixtures.includes(fixture)
-      ? null
-      : pageRender(entry.compiled, fixture, entry.rev, this.options.assetBase);
+    if (entry?.content.channel !== "email" || entry.content.preview.status === "stale") return null;
+    const chosen = choose(entry.compiled, fixture);
+    return chosen.fixture === fixture && shows(chosen)
+      ? pageRender(chosen.entry, fixture, entry.rev, this.options.assetBase)
+      : null;
   }
 
   /** The earlier builds of a document, newest first. */
@@ -1083,6 +1084,7 @@ export class EditorFileStore {
       id,
       rev: entry.rev,
       authoredSource: entry.authoredSource,
+      variables: entry.variables,
       ...(client === undefined ? {} : { sourceClient: client }),
       ...entry.content,
     };

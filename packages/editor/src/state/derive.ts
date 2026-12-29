@@ -1,5 +1,5 @@
 import type { DocumentChange, EditorDocument, EmailRender } from "@samva/editor/host";
-import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import type { TemplateDiagnostic } from "@samva/markup/diagnostics";
 import type { EmailElementSelection, ProfileGuard } from "@samva/markup/edit";
 
 import { emailOutline, type EmailOutline } from "../chrome/email-outline";
@@ -180,8 +180,10 @@ export const withDocumentChange = (
     ...document,
     rev: change.rev,
     origin,
+    variables: change.variables ?? document.variables,
     fixtures: change.fixtures,
     fixture: change.fixture,
+    generated: change.generated,
     preview: change.preview,
     render: change.render,
     diagnostics: change.diagnostics,
@@ -196,13 +198,13 @@ export const withDocumentChange = (
 
 const GMAIL_CLIP_BYTES = 102 * 1024;
 
-const severityOf = (diagnostic: EmailDiagnostic): CheckItem["severity"] =>
+const severityOf = (diagnostic: TemplateDiagnostic): CheckItem["severity"] =>
   diagnostic.severity === "error" ? "error" : diagnostic.severity === "warning" ? "warn" : "info";
 
 const diagnosticTitle = (code: string): string => {
   if (code === "caniemail/system-ui-ui-serif-ui-sans-serif-ui-rounded-ui-monospace")
     return "System fonts";
-  if (code === "sender-input-changed") return "Sender input changed";
+  if (code === "sender-input-changed") return "Senders must change what they supply";
   if (code === "caniemail/media") return "Media queries";
   if (code === "caniemail/color-scheme-meta-tag") return "Color scheme metadata";
   return code.startsWith("caniemail/")
@@ -216,12 +218,12 @@ const diagnosticTitle = (code: string): string => {
 
 /** Keep distinct client limitations, but combine identical evidence across fixtures. */
 const diagnosticChecks = (
-  diagnostics: ReadonlyArray<EmailDiagnostic>,
+  diagnostics: ReadonlyArray<TemplateDiagnostic>,
   group: string,
 ): ReadonlyArray<CheckItem> => {
-  const groups = new Map<string, Map<string, EmailDiagnostic>>();
+  const groups = new Map<string, Map<string, TemplateDiagnostic>>();
   for (const diagnostic of diagnostics) {
-    const variants = groups.get(diagnostic.code) ?? new Map<string, EmailDiagnostic>();
+    const variants = groups.get(diagnostic.code) ?? new Map<string, TemplateDiagnostic>();
     const key = JSON.stringify([
       diagnostic.severity,
       diagnostic.compatibility?.assessment,
@@ -232,7 +234,7 @@ const diagnosticChecks = (
       diagnostic.provenance,
     ]);
     const previous = variants.get(key);
-    const occurrences = new Map<string, EmailDiagnostic["origins"]>();
+    const occurrences = new Map<string, TemplateDiagnostic["origins"]>();
     for (const item of previous === undefined ? [diagnostic] : [previous, diagnostic]) {
       for (const origins of item.occurrences ?? [item.origins]) {
         if (origins.length > 0) occurrences.set(JSON.stringify(origins), origins);
@@ -256,9 +258,9 @@ const diagnosticChecks = (
 /** Project nonempty evidence after grouping or filtering without retaining stale severity. */
 export const projectDiagnosticCheck = (
   id: string,
-  diagnostics: ReadonlyArray<EmailDiagnostic>,
+  diagnostics: ReadonlyArray<TemplateDiagnostic>,
 ): CheckItem => {
-  const assessmentRank = (item: EmailDiagnostic) =>
+  const assessmentRank = (item: TemplateDiagnostic) =>
     item.compatibility?.assessment === "unverified"
       ? 0
       : item.compatibility?.assessment === "degradation"
@@ -271,6 +273,15 @@ export const projectDiagnosticCheck = (
     evidence[0]!;
   const fixtures = new Set(evidence.flatMap((item) => item.fixtures ?? []));
   const clients = new Set(evidence.flatMap((item) => item.clients ?? []));
+  // One thing to do is said outright; what has to change is lost behind a heading.
+  if (worst.code === "sender-input-changed" && evidence.length === 1)
+    return {
+      id,
+      severity: severityOf(worst),
+      label: worst.message,
+      detail: "Sender input changed",
+      diagnostics: evidence,
+    };
   return {
     id,
     severity: severityOf(worst),
@@ -320,7 +331,11 @@ export const documentChecks = (
     ...(document.channel === "email" ? diagnosticChecks(document.incompatibilities, "compat") : []),
   ];
   if (document.render === null)
-    return [...(findings.length === 0 ? [UNBUILT] : findings), ...hostChecks];
+    // An input the message refuses has nothing to show, and that is no failure of the build.
+    return [
+      ...(findings.length === 0 && document.generated === undefined ? [UNBUILT] : findings),
+      ...hostChecks,
+    ];
   return document.channel === "email"
     ? [...findings, clippingCheck(document.render), ...hostChecks]
     : [...findings, ...hostChecks];

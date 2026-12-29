@@ -55,7 +55,11 @@ function VariablesGroup() {
       <GroupLabel>{traced ? "What your app sends" : "Variables"}</GroupLabel>
       <div className="flex flex-col gap-2">
         {variables.map((variable) => (
-          <div key={variable.name} className="flex items-center gap-2 text-[12.5px]">
+          <div
+            key={variable.name}
+            data-variable={variable.name}
+            className="flex items-center gap-2 text-[12.5px]"
+          >
             <VarChip name={variable.name} className="shrink-0" />
             <span className="text-placeholder ml-auto text-[11px]">
               {variable.required ? "required" : "optional"}

@@ -1,5 +1,5 @@
 import type { RevisionToken } from "@samva/editor/host";
-import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import type { TemplateDiagnostic } from "@samva/markup/diagnostics";
 
 /**
  * Check tiers, most to least severe. The statusbar badge counts `error` + `warn`
@@ -19,7 +19,7 @@ export interface CheckItem {
   readonly label: string;
   readonly detail: string;
   /** Distinct limitations with merged fixture and occurrence evidence. */
-  readonly diagnostics?: ReadonlyArray<EmailDiagnostic>;
+  readonly diagnostics?: ReadonlyArray<TemplateDiagnostic>;
 }
 
 /**

@@ -50,6 +50,10 @@ type HistoryState = Pick<
   | "doc"
 >;
 
+/** Whether a file is an example beside the message's own, which undo can have taken away. */
+const isExampleOf = (entry: string | undefined, file: string): boolean =>
+  entry !== undefined && file.startsWith(`${entry.slice(0, entry.lastIndexOf("/"))}/examples/`);
+
 /** The project step a control would take: only one whose file the open message reads. */
 const visibleStep = (
   state: HistoryState,
@@ -58,6 +62,7 @@ const visibleStep = (
   const step = state.projectHistory?.[direction];
   return step !== undefined &&
     (step.file === state.doc?.origin.file ||
+      isExampleOf(state.doc?.message?.trace.entry, step.file) ||
       state.doc?.message?.trace.files.includes(step.file) === true)
     ? step
     : undefined;
@@ -92,6 +97,7 @@ const doneText = (
   kind: keyof typeof DONE,
   result: Extract<ProjectEditResult, { readonly ok: true }>,
 ): string => {
+  if (kind === "apply" && result.content !== undefined) return `Added ${result.file}.`;
   const changed = result.templates.filter((entry) => entry.examples.length > 0).length;
   const sender = (result.warnings ?? []).length === 0 ? "" : " It needs more from its sender now.";
   return `${DONE[kind]} ${result.file}. ${changed === 0 ? "No message reads differently" : `${countOf(changed, "message")} changed`}.${sender}`;
@@ -129,6 +135,8 @@ export interface ProjectEdits {
    * is full does, and the next text is tried again.
    */
   readonly typed: (source: string) => SourceSave;
+  /** Keep the generated input on show as an example with this name, or say what that would write. */
+  readonly example: (name: string, how: "plan" | "apply") => Promise<ProjectEditResult>;
   readonly images: PickedImageActions;
   readonly step: (direction: "undo" | "redo") => void;
   readonly compareWith: (revision: RevisionToken | null) => void;
@@ -144,6 +152,8 @@ export const createProjectEdits = (
   let noticeId = 0;
   let historyRequest = 0;
   let compareRequest = 0;
+  /** A new example to show once the message has it. */
+  let added: string | undefined;
   /** The open file as the last typed save left it, until the message that follows it arrives. */
   let stored: { readonly rev: RevisionToken; readonly source: string } | undefined;
 
@@ -251,6 +261,22 @@ export const createProjectEdits = (
       store.setState({ valueDrafts: next });
       return result;
     },
+    example: async (name, how) => {
+      const make = (): Promise<ProjectEditResult> => {
+        const { doc } = store.getState();
+        const { keep } = api;
+        if (keep === undefined || doc?.message === undefined || doc.generated === undefined)
+          return Promise.resolve(refused("There is no generated input to keep."));
+        const { template, trace } = doc.message;
+        const example = { template, revision: trace.revision, case: doc.generated.id, name };
+        return keep(example, { plan: how === "plan" });
+      };
+      if (how === "plan") return make().catch(unavailable);
+      added = name;
+      const result = await run("apply", make);
+      if (!result.ok) added = undefined;
+      return result;
+    },
     typed: (source) => async (baseRev) => {
       const { doc } = store.getState();
       if (doc?.message === undefined)
@@ -298,6 +324,11 @@ export const createProjectEdits = (
     follow: (state, previous) => {
       const [now, before] = [state.doc, previous.doc];
       if (now?.rev === before?.rev && now?.fixture === before?.fixture) return;
+      if (added !== undefined && now?.fixtures.includes(added) === true) {
+        const shown = added;
+        added = undefined;
+        store.getState().actions.viewFixture(shown);
+      }
       if (state.valueDrafts.size > 0) {
         const unsaved =
           now?.rev === before?.rev

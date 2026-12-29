@@ -35,6 +35,7 @@ import { FloatingDesignToolbar } from "./design-toolbar";
 import { outlineAncestry, selectionLabel } from "./email-outline";
 import { EnvelopeCard } from "./envelope-card";
 import { nearestAuthored } from "./friendly";
+import { CaseNotice, CaseRefusal } from "./generated-case";
 import { Inspector } from "./inspector";
 import { NodeContextMenu, type AncestorEntry } from "./node-context-menu";
 import { usePart, type PartProps } from "./part";
@@ -403,6 +404,7 @@ export function CanvasPane({
     );
 
   const frame = onWeb ? pageFrame : emailFrame;
+  const refused = render === null ? (doc?.generated ?? null) : null;
   // The toolbar for the element selected in Design, on the email being edited (not the page or
   // the preview from before the edits).
   const toolbarSelection = designing && !onWeb && beforeEdits === null ? selected : null;
@@ -415,6 +417,7 @@ export function CanvasPane({
         <>
           <EditorPreviewBar viewMenu={viewMenu} />
           <PreviewNotice />
+          <CaseNotice />
         </>
       )}
       {comparing && <ComparePane />}
@@ -458,6 +461,10 @@ export function CanvasPane({
             {doc === null ? (
               <div className="text-muted-foreground grid h-full place-items-center text-[12.5px]">
                 Loading document…
+              </div>
+            ) : refused !== null ? (
+              <div className="mx-auto max-w-xl" onClick={(event) => event.stopPropagation()}>
+                <CaseRefusal shown={refused} />
               </div>
             ) : (
               <div

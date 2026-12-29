@@ -14,7 +14,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/colla
 import { ColorField } from "./color-field";
 import { ChevronRight } from "./editor-icons";
 import { MessageFiles } from "./message-files";
-import { FixtureSelect } from "./preview-bar";
+import { FixtureSelect, useGeneratedCases } from "./preview-bar";
 import { FixtureSourceControls } from "./source-controls";
 import { fontFamilyName, renderedScheme, useThemePalette } from "./theme-tokens";
 import { GroupLabel, Value } from "./ui";
@@ -96,7 +96,7 @@ function BuildFailure() {
   const { reason, canUndo } = useEditorStore(
     useShallow((state) => ({
       reason:
-        state.doc?.channel === "email" && state.render === null
+        state.doc?.channel === "email" && state.render === null && state.doc.generated === undefined
           ? (state.sourceEditError ??
             state.doc.diagnostics.find((diagnostic) => diagnostic.severity === "error")?.message ??
             null)
@@ -304,10 +304,11 @@ function PreviewWith() {
       available: state.fixtureCapability?.status === "ready",
     })),
   );
+  const cases = useGeneratedCases();
   if (fixture === null) return null;
   return (
     <Group title="Preview with" testId="inspector.document.preview">
-      {available && fixtures.length > 1 ? (
+      {available && fixtures.length + cases.length > 1 ? (
         <FixtureSelect testId="inspector.document.fixture" className="w-full max-w-none" />
       ) : (
         <Value testId="inspector.document.fixture">{fixture}</Value>

@@ -111,7 +111,9 @@ describe("editing an HTML message where it is written", () => {
     expect(view.queryByTestId("message-value.warning")).toBeNull();
     type("See parcel");
     await waitFor(() =>
-      expect(view.getByTestId("message-value.warning").textContent).toBe(warning),
+      expect(view.getByTestId("message-value.warning").textContent).toBe(
+        "order.note is now required.",
+      ),
     );
     await save();
     await waitFor(() => expect(has(state(), "See parcel")).toBe(true));

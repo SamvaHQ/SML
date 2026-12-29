@@ -9,6 +9,7 @@ import type { SmsCategory } from "@samva/markup/sms";
 import { useMemo, useRef } from "react";
 
 import { AssistantRail } from "../chrome/assistant-rail";
+import { CaseNotice, CaseRefusal } from "../chrome/generated-case";
 import { fieldClass } from "../chrome/ui-classes";
 import { useEditorPortalContainer } from "../chrome/use-editor-portal";
 import { useEditorStore } from "../state/context";
@@ -185,54 +186,63 @@ export function SmsWorkspace() {
         {view === "source" ? (
           <SourceWorkspace />
         ) : (
-          <div className="flex min-h-0 min-w-0 flex-1">
-            <aside className="samva-editor-scroll border-border bg-background w-[380px] shrink-0 overflow-y-auto border-r p-4">
-              <div className="grid gap-4">
-                <Diagnostics diagnostics={doc?.diagnostics ?? []} />
-                <EditRefusal reason={refusal} />
-                {form === undefined ? (
-                  <p className="text-muted-foreground text-[12.5px]">
-                    The SMS body is not a <code>{"<Sms>"}</code> written in place, so it is edited
-                    in Source.
-                  </p>
-                ) : (
-                  <SmsForm
-                    form={form}
-                    categorized={doc?.origin.kind !== "html"}
-                    editable={editable}
-                    onEdit={edit}
-                  />
-                )}
-              </div>
-            </aside>
-            <main className="samva-editor-workspace samva-editor-scroll min-w-0 flex-1 overflow-auto p-8">
-              <div className="border-border bg-background mx-auto max-w-[420px] rounded-[28px] border p-5 shadow-[var(--shadow-lg)]">
-                <div
-                  data-testid="sms-workspace.preview-heading"
-                  className="border-border-subtle text-muted-foreground mb-5 border-b pb-3 text-center text-[12px] font-medium"
-                >
-                  SMS preview
+          <>
+            <CaseNotice />
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <aside className="samva-editor-scroll border-border bg-background w-[380px] shrink-0 overflow-y-auto border-r p-4">
+                <div className="grid gap-4">
+                  <Diagnostics diagnostics={doc?.diagnostics ?? []} />
+                  <EditRefusal reason={refusal} />
+                  {form === undefined ? (
+                    <p className="text-muted-foreground text-[12.5px]">
+                      The SMS body is not a <code>{"<Sms>"}</code> written in place, so it is edited
+                      in Source.
+                    </p>
+                  ) : (
+                    <SmsForm
+                      form={form}
+                      categorized={doc?.origin.kind !== "html"}
+                      editable={editable}
+                      onEdit={edit}
+                    />
+                  )}
                 </div>
-                {form === undefined ? (
-                  <div className="bg-muted text-muted-foreground rounded-[18px] px-4 py-3 text-[14px] whitespace-pre-wrap">
-                    {render?.text || "Message preview"}
+              </aside>
+              <main className="samva-editor-workspace samva-editor-scroll min-w-0 flex-1 overflow-auto p-8">
+                {doc?.generated !== undefined && render === null ? (
+                  <div className="mx-auto max-w-[420px]">
+                    <CaseRefusal shown={doc.generated} />
                   </div>
                 ) : (
-                  <SmsPreviewEditor
-                    segments={form.segments}
-                    editable={editable}
-                    onChange={(segment, text) =>
-                      edit({ kind: "text", segment, text }, `sms-${segment}`)
-                    }
-                  />
+                  <div className="border-border bg-background mx-auto max-w-[420px] rounded-[28px] border p-5 shadow-[var(--shadow-lg)]">
+                    <div
+                      data-testid="sms-workspace.preview-heading"
+                      className="border-border-subtle text-muted-foreground mb-5 border-b pb-3 text-center text-[12px] font-medium"
+                    >
+                      SMS preview
+                    </div>
+                    {form === undefined ? (
+                      <div className="bg-muted text-muted-foreground rounded-[18px] px-4 py-3 text-[14px] whitespace-pre-wrap">
+                        {render?.text || "Message preview"}
+                      </div>
+                    ) : (
+                      <SmsPreviewEditor
+                        segments={form.segments}
+                        editable={editable}
+                        onChange={(segment, text) =>
+                          edit({ kind: "text", segment, text }, `sms-${segment}`)
+                        }
+                      />
+                    )}
+                    {render !== null && (
+                      <SmsCounter text={render.text} className="mt-4 text-center text-[11.5px]" />
+                    )}
+                  </div>
                 )}
-                {render !== null && (
-                  <SmsCounter text={render.text} className="mt-4 text-center text-[11.5px]" />
-                )}
-              </div>
-            </main>
-            <AssistantRail />
-          </div>
+              </main>
+              <AssistantRail />
+            </div>
+          </>
         )}
       </WorkspacePanel>
     </div>

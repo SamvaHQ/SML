@@ -16,4 +16,8 @@ revision or export, and what an example holds stays out of their names and the l
 - `sml check <template> --stress --seed 42` tries many more, several changes at once.
 - `sml inspect <template> --inputs` says what a sender supplies and what in the project says so.
 
+The local editor lists the same inputs under Generated in its example picker. One the message refuses
+is explained where the preview would be. A host of `@samva/editor` offers them with the optional
+`cases` of its fixtures and `keep` of its project.
+
 A run tries at most 12 cases for each message and 96 in all, and says how many it left out.

@@ -1,4 +1,9 @@
-import type { EarlierMessage, MessageChange, MessageComparison } from "@samva/editor/host";
+import type {
+  EarlierMessage,
+  MessageChange,
+  MessageComparison,
+  SenderChanges,
+} from "@samva/editor/host";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -7,6 +12,8 @@ import { useEditorStore } from "../state/context";
 import { DEVICE_WIDTH } from "../state/store";
 import { Button } from "../ui/button";
 import { Xmark } from "./editor-icons";
+import { FindingText, ShowSource } from "./finding-text";
+import { CaseRefusal } from "./generated-case";
 import { Segmented } from "./ui";
 import { cn, railHeaderClass } from "./ui-classes";
 import { usePreviewScheme } from "./use-preview-scheme";
@@ -91,6 +98,51 @@ function ChangeList({
   );
 }
 
+/**
+ * What the message asks of its sender now that the earlier one did not. Two messages that look the
+ * same can differ here, so it is said whether or not anything a reader sees changed.
+ */
+function SenderInput({ sender }: { readonly sender: SenderChanges }) {
+  return (
+    <section
+      aria-label="Sender input"
+      data-testid="compare.sender"
+      data-status={sender.status}
+      className="border-border-subtle border-t px-3 py-2.5 text-xs"
+    >
+      <h3 className="text-foreground font-medium">Sender input</h3>
+      {sender.status === "unknown" ? (
+        <p className="mt-1">
+          Not known: <FindingText text={sender.reason} />
+        </p>
+      ) : sender.warnings.length === 0 ? (
+        <p className="text-muted-foreground mt-1">Senders have nothing to change.</p>
+      ) : (
+        <ul className="m-0 mt-1 grid list-none gap-2 p-0">
+          {sender.warnings.map((warning) => (
+            <li
+              key={JSON.stringify([warning.template, warning.path, warning.message])}
+              className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5"
+            >
+              <div className="min-w-0 flex-1 basis-60 break-words">
+                <p>
+                  <FindingText text={warning.message} />
+                </p>
+                {warning.notes !== undefined && (
+                  <p className="text-muted-foreground mt-0.5">
+                    <FindingText text={warning.notes} />
+                  </p>
+                )}
+              </div>
+              <ShowSource finding={warning} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 type Shown = "before" | "now";
 
 /**
@@ -98,11 +150,12 @@ type Shown = "before" | "now";
  * screen, under a list of what changed. A frame too narrow for two emails shows one at a time.
  */
 export function ComparePane() {
-  const { comparison, earlier, now, behind, broken, device, wide } = useEditorStore(
+  const { comparison, earlier, now, generated, behind, broken, device, wide } = useEditorStore(
     useShallow((state) => ({
       comparison: state.comparison,
       earlier: state.earlierMessages,
       now: state.render,
+      generated: state.doc?.generated,
       behind: state.doc?.preview.status === "stale",
       // An example alone can keep the preview behind; the message then has the files' revision.
       broken:
@@ -117,7 +170,9 @@ export function ComparePane() {
   const [shown, setShown] = useState<Shown>("before");
   const stage = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState(Number.POSITIVE_INFINITY);
-  const open = comparison !== null && now !== null;
+  // An input the message refuses has no render, and that is something to compare all the same.
+  const refused = now === null ? generated : undefined;
+  const open = comparison !== null && (now !== null || refused !== undefined);
   useLayoutEffect(() => {
     const element = stage.current;
     if (!open || element === null || typeof ResizeObserver === "undefined") return;
@@ -130,7 +185,7 @@ export function ComparePane() {
   const width = DEVICE_WIDTH[device];
   // Both messages fit beside each other, at one size, with the 24px gap between them.
   const scale = Math.min(1, (wide ? (room - 24) / 2 : room) / width);
-  if (comparison === null || now === null) return null;
+  if (comparison === null || (now === null && refused === undefined)) return null;
   const index = earlier.findIndex(({ revision }) => revision === comparison.revision);
   const { result, problem } = comparison;
   const before = result?.before ?? null;
@@ -138,7 +193,7 @@ export function ComparePane() {
     before !== null && "html" in before && typeof before.html === "string" ? before.html : null;
   const sides = [
     { key: "before", label: earlierName(earlier, index), html: beforeHtml },
-    { key: "now", label: behind ? "Last good preview" : "Now", html: now.html },
+    { key: "now", label: behind ? "Last good preview" : "Now", html: now?.html ?? null },
   ] as const;
   return (
     <section
@@ -174,7 +229,7 @@ export function ComparePane() {
           <Xmark />
         </Button>
       </div>
-      <div className="border-border bg-background samva-editor-scroll max-h-44 shrink-0 overflow-y-auto border-b">
+      <div className="border-border bg-background samva-editor-scroll max-h-60 shrink-0 overflow-y-auto border-b">
         {problem !== undefined ? (
           <p role="alert" className="text-status-error px-3 py-2.5 text-xs">
             {problem}
@@ -184,7 +239,10 @@ export function ComparePane() {
             Comparing…
           </p>
         ) : (
-          <ChangeList result={result} broken={broken} />
+          <>
+            <ChangeList result={result} broken={broken} />
+            {result.sender !== undefined && <SenderInput sender={result.sender} />}
+          </>
         )}
       </div>
       <div
@@ -196,7 +254,9 @@ export function ComparePane() {
           .map(({ key, label, html }) => (
             <figure key={key} className="m-0 shrink-0" style={{ width: width * scale }}>
               <figcaption className="text-muted-foreground mb-2 text-xs">{label}</figcaption>
-              {html === null ? (
+              {html === null && key === "now" && refused !== undefined ? (
+                <CaseRefusal shown={refused} />
+              ) : html === null ? (
                 result !== null && (
                   <p className="text-muted-foreground text-xs">
                     The earlier message could not show this example.

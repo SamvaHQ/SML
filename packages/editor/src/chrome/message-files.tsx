@@ -61,7 +61,10 @@ function FileGroup({
 
 /** What an HTML message is made of: its own file, the parts and look it shares, and its example. */
 export function MessageFiles({ message }: { readonly message: MessageSource }) {
-  const example = useEditorStore((state) => state.doc?.fixture ?? null);
+  // A generated input is in no file; the example it was made from is.
+  const example = useEditorStore(
+    (state) => state.doc?.generated?.example ?? state.doc?.fixture ?? null,
+  );
   const { entry } = message.trace;
   const shown = exampleFile(message, example);
   const text = Object.keys(message.files);

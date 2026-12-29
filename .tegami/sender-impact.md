@@ -15,7 +15,9 @@ requirement away, the warning holds that change as a patch for `sml edit --patch
 be made. `sml contract --against` remains the check that fails.
 
 The local editor shows the same warning before a change is saved, and under Checks while the message
-asks for more than it did when it was opened. An entry that does not compile is reported as not
+asks for more than it did when it was opened. Compare has a Sender input section for the version it
+is set to, whether or not anything a reader sees is different. Each warning opens Source at the place
+that reads the field. An entry that does not compile is reported as not
 compared.
 
 `inputUses` in `@samva/markup/compiler` lists the places of an HTML message that need a field, and a

@@ -13,9 +13,12 @@ import { useEditorPortalContainer } from "./use-editor-portal";
 export function AttentionSummary({
   checks,
   editable = false,
+  onShown,
 }: {
   readonly checks: ReadonlyArray<CheckItem>;
   readonly editable?: boolean;
+  /** Told when a finding opened Source, by the popover that would cover it. */
+  readonly onShown?: (() => void) | undefined;
 }) {
   const { actionable } = summarizeChecks(checks);
   const pending = tipChecks(checks).length;
@@ -34,6 +37,7 @@ export function AttentionSummary({
               key={check.id}
               check={check}
               actions={editable ? <CheckActions check={check} /> : undefined}
+              onShown={onShown}
             />
           ))}
         </>
