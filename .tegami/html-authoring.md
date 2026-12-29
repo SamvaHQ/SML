@@ -17,8 +17,11 @@ Give each fixture a JSON file under `templates/shipped/examples/`. Keep shared e
 `components/`. Use `<brand-logo></brand-logo>` and `<brand-footer></brand-footer>` for a host’s
 brand. A newsletter uses `layout.html` with a single `<issue-content></issue-content>` slot.
 
-Check sender IDs when splitting channels. Pin a previous ID to one path in `sml.json` and give
-each other channel its own ID. Run `sml check --examples` and compare the results with your saved
+Check the approved WhatsApp name before splitting channels. Only one path in `sml.json` can
+keep the old sender ID. If your host derives the name from that ID, pin it to `whatsapp.html`
+or get the new name approved before switching. Update callers for each ID that changes.
+
+Run `sml check --examples` and compare the results with your saved
 messages. The `legacy-tsx-template` diagnostic includes a migration recipe.
 
 The HTML starter’s welcome email uses the ID `welcome-email`. If your sender uses `welcome`,

@@ -58,9 +58,14 @@ For example, a JSX link that read `input.order.trackingUrl` becomes
 Remove the JSX runtime setup and the template’s authoring imports. Applications that compile or
 render messages import the package subpaths in the example above.
 
-A channel now has its own ID. The email above defaults to `shipped-email`. To keep a sender
-that uses `shipped` working, pin the email in `sml.json` and update callers of the other channels
-to their own IDs. Two entries cannot share a pin.
+Each channel gets its own ID. Only one can keep the old ID. Before choosing, check the
+WhatsApp template name approved by Meta. If your host uses the sender ID as the name,
+changing `shipped` to `shipped-whatsapp` changes the registration name to `shipped_whatsapp`.
+To keep `shipped` for WhatsApp, pin `templates/shipped/whatsapp.html` to it in `sml.json`
+and update email callers to use `shipped-email`. If you change the registered name, get the
+new name approved before switching.
+
+If email should keep `shipped` instead, use this pin and update the other callers.
 
 ```json
 { "ids": { "templates/shipped/email.html": "shipped" } }
@@ -379,6 +384,11 @@ mean true. Fenced code is literal content, including any HTML or braces inside i
 
 Write a shared `layout.html` at the root of the project. Use exactly one unconditional
 `<issue-content>` element. The compiler inserts the issue there before applying styles.
+
+SML reads `examples/*.json`, `inputs.json`, `schema.json` and `prepare.js` beside the layout.
+An invalid example can block every issue, even when the layout has no fields. If those paths
+belong to another part of your app, put the layout in its own directory and pass
+`layout: "newsletter/layout.html"` to `compileIssue`.
 
 ```html
 <h1><issue-title></issue-title></h1>

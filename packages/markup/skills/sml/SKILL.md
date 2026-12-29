@@ -113,6 +113,11 @@ the user or sending code confirms the constraint. A new limit can reject previou
 Follow the diagnostic's `upgrade` recipe in `@samva/markup/contract.json`. For an old TSX project,
 record the existing template IDs, example outputs and sender requirements before converting it.
 Split each channel into its own file. Move fixtures to `examples/`, shared layouts to `components/`
-and sender constraints to `inputs.json` or `schema.json`. Preserve published IDs with pins in
-`sml.json` where needed. Compare the rendered examples, including links and hidden sections, with
-the originals. Resolve every remaining TSX diagnostic before handing the project back.
+and sender constraints to `inputs.json` or `schema.json`.
+
+Check the approved WhatsApp name before pinning an ID in `sml.json`. Only one channel can keep
+the old ID. If the host derives the name from it, pin the ID to `whatsapp.html` or flag the need
+for approval of the new name before switching. Update callers of the other channels.
+
+Compare the rendered examples, including links and hidden sections, with the originals.
+Resolve every remaining TSX diagnostic before handing the project back.

@@ -563,7 +563,11 @@ renders the issue date. Each slug must be unique among issues. A broken issue re
 `catalog.failures` while other issues continue compiling.
 
 Programmatic project, build, render, and export options accept `issueLayout` to select a different
-root-relative layout. `loadProject` returns issues under `catalog.issues`, with their frontmatter
+root-relative layout. SML treats `examples/*.json`, `inputs.json`, `schema.json` and `prepare.js`
+beside the layout as newsletter files. If those paths already serve your app, use
+`issueLayout: "newsletter/layout.html"` and keep the layout and its examples in `newsletter/`.
+
+`loadProject` returns issues under `catalog.issues`, with their frontmatter
 and compiled documents, separately from `catalog.templates`. `renderTemplate` accepts an issue's
 `.md` path and a layout fixture; builds label the source `kind: "md"`, and exports write issue
 fixtures under `issues/<slug>/`. Layout CSS and literal classes used only in Markdown are compiled
