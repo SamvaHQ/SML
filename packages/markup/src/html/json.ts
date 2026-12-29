@@ -126,3 +126,31 @@ export const jsonSource = (
   const { start, end } = jsonRange(source, path);
   return { file, start, end, ...lineColumn(buildLineMap(source), start) };
 };
+
+/** The key a JSON text gives one object twice, at its second place, in a text that parses. */
+export const duplicateKey = ({
+  file,
+  source,
+}: JsonFile): { readonly name: string; readonly where: TraceSource } | undefined => {
+  /** The keys of each object still open; a list has none. */
+  const open: (Set<string> | undefined)[] = [];
+  let expected = false;
+  TOKEN.lastIndex = 0;
+  for (let token = TOKEN.exec(source); token !== null; token = TOKEN.exec(source)) {
+    const text = token[1]!;
+    const keys = open.at(-1);
+    if (expected && keys !== undefined && text.startsWith('"')) {
+      const name = String(JSON.parse(text));
+      if (keys.has(name)) {
+        const start = TOKEN.lastIndex - text.length;
+        const place = lineColumn(buildLineMap(source), start);
+        return { name, where: { file, start, end: TOKEN.lastIndex, ...place } };
+      }
+      keys.add(name);
+    }
+    if (text === "{" || text === "[") open.push(text === "{" ? new Set() : undefined);
+    if (text === "}" || text === "]") open.pop();
+    expected = text === "{" || text === ",";
+  }
+  return undefined;
+};

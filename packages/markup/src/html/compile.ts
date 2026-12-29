@@ -156,6 +156,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     adaptations,
     reviewed,
     contract,
+    declared,
     locale,
   } = lowered;
   const serialized = template === undefined ? "" : JSON.stringify(template);
@@ -189,7 +190,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
       ...assets.map((asset) => asset.path),
       ...examples.paths.values(),
       ...reviewed,
-      ...(contract?.files ?? []),
+      ...contract,
       ...(locale?.files ?? []),
       ...(preparation === undefined ? [] : [preparation.file]),
     ]),
@@ -206,6 +207,7 @@ export const compileHtmlEntry = async (options: HtmlCompileOptions): Promise<Com
     nodes,
     values: lowerer.values,
     ...(preparation === undefined ? {} : { preparation }),
+    ...(declared === undefined ? {} : { declared }),
   };
   return {
     template,

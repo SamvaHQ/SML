@@ -114,6 +114,28 @@ export interface TracePreparation {
   }[];
 }
 
+/** One field `inputs.json` describes. */
+export interface TraceDeclaration {
+  /** The input path, with `*` for any row. */
+  readonly path: string;
+  /** What the file says of it. */
+  readonly source: TraceSource;
+  readonly type?: string | undefined;
+  /** `true` promises that a sender may leave it out; `false` that every sender supplies it. */
+  readonly optional?: boolean | undefined;
+  readonly nullable?: boolean | undefined;
+  /** Whether this message reads the field, or one inside it. */
+  readonly read: boolean;
+}
+
+/** The file beside a message that says what its senders supply. */
+export interface TraceDeclared {
+  readonly file: string;
+  /** `schema`: a whole `schema.json`. `inputs`: an `inputs.json` with facts about some fields. */
+  readonly kind: "schema" | "inputs";
+  readonly fields: readonly TraceDeclaration[];
+}
+
 /** A place that cannot do without a field of the input. */
 export interface InputUse {
   /** The placeholder, directive or expression, or the attribute that passed the field to a component. */
@@ -153,4 +175,5 @@ export interface TemplateTrace {
   readonly nodes: readonly TraceNode[];
   readonly values: readonly TraceValue[];
   readonly preparation?: TracePreparation | undefined;
+  readonly declared?: TraceDeclared | undefined;
 }

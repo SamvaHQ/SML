@@ -498,6 +498,15 @@ export const DIAGNOSTIC_CODES = codes({
     summary: "An example file is not a JSON object.",
     fix: "Write one JSON object holding the input a send would carry.",
   },
+  "invalid-inputs": {
+    summary:
+      "inputs.json says something of a field that it cannot say, or stands beside schema.json.",
+    fix: "Describe a field with type, enum, optional, nullable, limits, properties and items, or write a complete schema.json in its place.",
+  },
+  "unread-input": {
+    summary: "inputs.json describes a field that no message beside it reads.",
+    fix: "Correct the name, or remove it.",
+  },
   "unchecked-constraint": {
     summary:
       "A limit in schema.json counts or compares fields this message does not read, so its deliveries are not held to it.",

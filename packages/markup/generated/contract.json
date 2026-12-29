@@ -2973,6 +2973,11 @@
       "fix": "Send the type the examples use."
     },
     {
+      "code": "invalid-inputs",
+      "summary": "inputs.json says something of a field that it cannot say, or stands beside schema.json.",
+      "fix": "Describe a field with type, enum, optional, nullable, limits, properties and items, or write a complete schema.json in its place."
+    },
+    {
       "code": "invalid-locale",
       "summary": "A template's language, or a file in locales/, is not written as one.",
       "fix": "Write locale: \"en-US\" in a TSX template, and { \"strings\": { … } } in locales/en.json."
@@ -3280,6 +3285,11 @@
       "code": "unproven-binding",
       "summary": "No example shows the value a binding reads, so its type is assumed to be text.",
       "fix": "Add the field to an example."
+    },
+    {
+      "code": "unread-input",
+      "summary": "inputs.json describes a field that no message beside it reads.",
+      "fix": "Correct the name, or remove it."
     },
     {
       "code": "unresolved-asset",

@@ -8,6 +8,8 @@
 export { compileTemplate, type CompileResult, type CompileTemplateOptions } from "./sml/compile";
 export { checkTemplate, introducedErrors } from "./sml/profile";
 export { checkInput } from "./html/lower-entry";
+export { INPUTS_FILE, unreadDeclarations } from "./html/declared-inputs";
+export { explainInputs, type InputFact, type InputTypeEvidence } from "./html/explain-inputs";
 export { inputUses } from "./html/schema";
 export {
   DEFAULT_FAMILIES_DIRECTORY,
@@ -23,6 +25,7 @@ export {
   type EntryContract,
 } from "./html/contract";
 export { inputTypes } from "./html/input-types";
+export { literalLimits, type LiteralLimits } from "./prepare/limits";
 export { selectHtmlEntry, type EntryRequest, type EntrySelection } from "./html/locale";
 export type {
   Adaptation,
@@ -30,6 +33,8 @@ export type {
   TemplateTrace,
   TraceComputed,
   TraceCondition,
+  TraceDeclaration,
+  TraceDeclared,
   TraceField,
   TraceLoop,
   TraceNode,

@@ -6,9 +6,17 @@ import { isObject } from "../internal/guards";
 import type { PrepareNeed } from "../prepare/ir";
 import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
+import type { DeclaredInput, DeclaredInputs } from "./declared-inputs";
 import type { HtmlFindings } from "./findings";
 import { inputSite, type InputKind } from "./lower";
-import type { InputUse, TemplateTrace, TracePreparation, TraceSource, TraceValue } from "./trace";
+import type {
+  InputUse,
+  TemplateTrace,
+  TraceCondition,
+  TracePreparation,
+  TraceSource,
+  TraceValue,
+} from "./trace";
 
 // An HTML or text entry declares no schema. The fields it reads say what a delivery must carry, and
 // the examples beside it say what type each field has. This derives the portable JSON Schema both
@@ -150,11 +158,20 @@ export interface InferSchemaOptions {
   readonly findings: HtmlFindings;
   /** Fields that hold a code or an id, which a number would shorten: `items.*.sku`. */
   readonly strings?: readonly string[] | undefined;
+  /** What `inputs.json` says of some fields. */
+  readonly declared?: DeclaredInputs | undefined;
 }
+
+/** Whether a declaration gives a type to everything a message reads of a field. */
+const settles = (declared: DeclaredInput | undefined, node: Slot): boolean =>
+  declared?.kind !== undefined &&
+  (node.row === undefined || node.row.reads.length + node.row.children.size === 0
+    ? [...node.children].every(([name, child]) => settles(declared.properties.get(name), child))
+    : settles(declared.items, node.row));
 
 /** The input schema an entry's reads and examples imply. */
 export const inferSchema = (options: InferSchemaOptions): InputSchema => {
-  const { channel, findings } = options;
+  const { channel, findings, declared } = options;
   const proven = options.examples.size > 0;
   const strings = new Set(options.strings);
 
@@ -168,6 +185,43 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
       fix,
       { callers: read.callers },
     );
+  };
+
+  /** The message cannot do what `inputs.json` says. The reading place is where an edit breaks it. */
+  const contradicts = (
+    said: DeclaredInput,
+    reads: readonly PrepareRead[],
+    code: "unguarded-optional" | "invalid-binding-type",
+    message: string,
+    fix: string,
+  ): void => {
+    const { file, line } = declared!.at(said.at);
+    for (const read of reads)
+      findings.add(
+        read.where,
+        code,
+        `\`${readPath(said.path)}\` ${message}, which ${file}:${line} says.`,
+        fix,
+        { callers: read.callers },
+      );
+  };
+
+  /** Refuse a declared type the message has no use for, and say whether it was refused. */
+  const unfit = (
+    node: Slot,
+    said: DeclaredInput | undefined,
+    kinds: readonly Kind[],
+    reads: readonly PrepareRead[],
+  ): boolean => {
+    if (said?.kind === undefined || kinds.includes(said.kind)) return false;
+    contradicts(
+      said,
+      reads.length > 0 ? reads : readsBelow(node).slice(0, 1),
+      "invalid-binding-type",
+      `needs to be ${kinds.map((kind) => KIND_NAMES[kind]).join(" or ")} here, and it is ${KIND_NAMES[said.kind]}`,
+      `Read a field of the declared type, or change ${declared!.path}.`,
+    );
+    return true;
   };
 
   /** No example shows the field: a likely typo when it is always read, an unproven one otherwise. */
@@ -186,7 +240,7 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
         read.where,
         always ? "unknown-field" : "unproven-binding",
         always
-          ? `No example has \`${readPath(node.path)}\`, and this always shows it.`
+          ? `No example has \`${readPath(node.path)}\`, and nothing around this checks for it.`
           : `No example has \`${readPath(node.path)}\`, so nothing shows this working.`,
         suggestion,
         { callers: read.callers, ...(always ? {} : { severity: "warning" as const }) },
@@ -194,10 +248,17 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
     }
   };
 
-  const objectSchema = (node: Slot, observed: readonly Observation[]): InputSchema => {
+  const objectSchema = (
+    node: Slot,
+    observed: readonly Observation[],
+    fields: DeclaredInput["properties"] | undefined,
+  ): InputSchema => {
     const present = observed.filter((item) => isObject(item.value));
     const siblings = [
-      ...new Set(present.flatMap((item) => (isObject(item.value) ? Object.keys(item.value) : []))),
+      ...new Set([
+        ...present.flatMap((item) => (isObject(item.value) ? Object.keys(item.value) : [])),
+        ...(fields?.keys() ?? []),
+      ]),
     ];
     const properties: Record<string, InputSchema> = {};
     const required: string[] = [];
@@ -207,23 +268,61 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
           ? [{ example: item.example, value: item.value[name] }]
           : [],
       );
-      if (values.length === 0 && present.length > 0) unseen(child, siblings);
+      const said = fields?.get(name);
+      if (values.length === 0 && present.length > 0 && !settles(said, child))
+        unseen(child, siblings);
       const optional = child.needed.length === 0;
-      if (!optional) required.push(name);
-      const schema = fieldSchema(child, values);
+      if (!optional || said?.optional === false) required.push(name);
+      const schema = fieldSchema(child, values, said);
       // A default stands in for a field that is left out, and not for one that is null.
-      const defaulted = child.reads.some((read) => read.defaulted === true);
+      const defaults = child.reads.filter((read) => read.defaulted === true);
+      if (said?.optional === true && !optional)
+        contradicts(
+          said,
+          child.needed,
+          "unguarded-optional",
+          "is needed here, and a sender may leave it out",
+          `Show it under data-if="${readPath(child.path)}", or show a prepared value that has a default.`,
+        );
+      if (said?.nullable === true && !(optional && defaults.length === 0))
+        contradicts(
+          said,
+          optional ? defaults : child.needed,
+          "unguarded-optional",
+          "cannot be null here, and it may be null",
+          optional
+            ? "Write ?? where the value is used, which covers null as well as a field left out."
+            : `Show it under data-if="${readPath(child.path)}", or show a prepared value that replaces null.`,
+        );
+      const nullable = said?.nullable ?? (optional && defaults.length === 0);
       properties[name] =
-        optional && !defaulted && typeof schema.type === "string"
-          ? { ...schema, type: [schema.type, "null"] }
+        nullable && typeof schema.type === "string"
+          ? {
+              ...schema,
+              type: [schema.type, "null"],
+              ...(Array.isArray(schema.enum) ? { enum: [...schema.enum, null] } : {}),
+            }
           : schema;
     }
     return { type: "object", properties, ...(required.length === 0 ? {} : { required }) };
   };
 
-  const fieldSchema = (node: Slot, observed: readonly Observation[]): InputSchema => {
-    const values = observed.filter((item) => item.value !== null);
+  const fieldSchema = (
+    node: Slot,
+    observed: readonly Observation[],
+    said: DeclaredInput | undefined,
+  ): InputSchema => {
+    // An example of another type than the declared one is refused where the example is written.
+    const values = observed.filter(
+      (item) =>
+        item.value !== null && (said?.kind === undefined || kindOf(item.value) === said.kind),
+    );
+    const limits = {
+      ...said?.limits,
+      ...(said?.values === undefined ? {} : { enum: said.values }),
+    };
     if (node.row !== undefined) {
+      unfit(node, said, ["array"], node.reads);
       const wrong = values.find((item) => !Array.isArray(item.value));
       if (wrong !== undefined)
         wrongKind(node, wrong, "a list", "Name a list, or show the value without data-each.");
@@ -233,7 +332,14 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
           : [],
       );
       const list = node.reads.find((read) => read.use === "list");
-      if (proven && values.length > 0 && wrong === undefined && rows.length === 0 && list)
+      if (
+        proven &&
+        values.length > 0 &&
+        wrong === undefined &&
+        rows.length === 0 &&
+        list &&
+        !settles(said, node)
+      )
         findings.add(
           list.where,
           "unproven-binding",
@@ -241,9 +347,10 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
           "Add a row to one example.",
           { callers: list.callers, severity: "warning" },
         );
-      return { type: "array", items: fieldSchema(node.row, rows) };
+      return { type: "array", ...limits, items: fieldSchema(node.row, rows, said?.items) };
     }
     if (node.children.size > 0) {
+      unfit(node, said, ["object"], []);
       const wrong = values.find((item) => !isObject(item.value));
       const reading = node.reads.find((read) => read.use === "text" || read.use === "attribute");
       if (wrong !== undefined) wrongKind(node, wrong, "an object", "Read a field the example has.");
@@ -255,7 +362,7 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
           `Read one of its fields, such as ${readPath(node.path)}.${[...node.children.keys()][0]!}.`,
           { callers: reading.callers },
         );
-      return objectSchema(node, observed);
+      return objectSchema(node, observed, said?.properties);
     }
     // A loop that shows nothing of its row asks nothing of it, whatever the examples hold.
     if (node.reads.length === 0) return {};
@@ -289,11 +396,15 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
         { callers: read.callers },
       );
     }
+    if (first === undefined)
+      for (const read of computed)
+        if (read.needs !== undefined) unfit(node, said, read.needs, [read]);
+    const declaredType = said?.integer === true ? "integer" : said?.kind;
     if (shown === undefined && computed.length > 0) {
       const only = computed.flatMap((read) => (read.needs?.length === 1 ? read.needs : []))[0];
-      const type = first?.[0] ?? only;
+      const type = declaredType ?? first?.[0] ?? only;
       if (type === undefined) return {};
-      return type === "array" ? { type, items: {} } : { type };
+      return type === "array" ? { type, ...limits, items: {} } : { type, ...limits };
     }
     if (shown === undefined) {
       // Only a condition or a row key reads it.
@@ -304,7 +415,10 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
           "a value that is off when it is absent, empty text, 0 or false",
           "An empty list still counts as present. Send true or false instead.",
         );
-      return first === undefined ? {} : { type: first[0] };
+      if (first === undefined)
+        unfit(node, said, ["string", "number", "boolean", "object"], node.reads);
+      const type = declaredType ?? first?.[0];
+      return type === undefined ? {} : { type, ...limits };
     }
     if (first !== undefined && first[0] !== "string" && first[0] !== "number")
       wrongKind(
@@ -318,6 +432,7 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
             : "Send the words to show, or use data-if to choose between two elements.",
       );
     const exact = strings.has(readPath(node.path));
+    if (first === undefined) unfit(node, said, exact ? ["string"] : ["string", "number"], [shown]);
     if (exact && first?.[0] === "number")
       wrongKind(
         node,
@@ -325,16 +440,17 @@ export const inferSchema = (options: InferSchemaOptions): InputSchema => {
         "text",
         'A number loses its leading zeros. Write it in quotes, as "048291".',
       );
-    const type = first?.[0] === "number" && !exact ? "number" : "string";
+    const type = declaredType ?? (first?.[0] === "number" && !exact ? "number" : "string");
     // A WhatsApp message is approved with words in each place, so a blank one is never meant.
     return type === "string" && channel === "whatsapp" && node.needed.length > 0
-      ? { type, minLength: 1 }
-      : { type };
+      ? { type, ...limits, minLength: Math.max(1, said?.limits["minLength"] ?? 0) }
+      : { type, ...limits };
   };
 
   const root = objectSchema(
     planReads(options.reads),
     [...options.examples].map(([example, value]) => ({ example, value })),
+    declared?.fields,
   );
   return { $schema: "https://json-schema.org/draft/2020-12/schema", ...root };
 };
@@ -347,6 +463,10 @@ export interface InputProblem {
   readonly expected: string;
   readonly actual: string;
 }
+
+/** The path of a field in a message, from its place in one input: `walks.0.trail` is `walks.*.trail`. */
+export const inputPath = (path: readonly (string | number)[]): string =>
+  path.map((part) => (typeof part === "number" ? "*" : part)).join(".");
 
 /** Keywords an inferred schema can hold; `structuralProblems` checks all of them itself. */
 const INFERRED: ReadonlySet<string> = new Set([
@@ -537,8 +657,15 @@ export const problemSite = (
   problem: InputProblem,
   values: readonly TraceValue[],
   preparation?: TracePreparation,
-): { readonly where: TraceSource; readonly callers: readonly TraceSource[] } | undefined => {
-  const path = problem.path.map((part) => (typeof part === "number" ? "*" : part)).join(".");
+):
+  | {
+      readonly where: TraceSource;
+      readonly callers: readonly TraceSource[];
+      /** The conditions around the place, none of which checks the field. */
+      readonly conditions?: readonly TraceCondition[] | undefined;
+    }
+  | undefined => {
+  const path = inputPath(problem.path);
   const guarded = (value: TraceValue): number => Number(value.guarded?.includes(path) === true);
   const shown = values
     .filter((value) => value.input !== undefined && value.field !== "condition")
@@ -546,7 +673,7 @@ export const problemSite = (
   const found =
     shown.find((value) => value.input === path) ??
     shown.find((value) => value.input!.startsWith(`${path}.`));
-  if (found !== undefined) return inputSite(found);
+  if (found !== undefined) return { ...inputSite(found), conditions: found.conditions };
   const read =
     preparation?.reads.find((item) => item.input === path) ??
     preparation?.reads.find((item) => item.input.startsWith(`${path}.`));
@@ -580,14 +707,29 @@ export const inputUses = (trace: TemplateTrace, path: string): readonly InputUse
   ].map(({ use }) => use);
 };
 
+/** Why a field that is absent is needed: a contract that says so, or a place that shows it. */
+const neededBecause = (
+  contract: string | undefined,
+  conditions: readonly TraceCondition[],
+): string => {
+  if (contract !== undefined) return `${contract} requires it`;
+  if (conditions.length === 0) return "this message always shows it";
+  const checked = [...new Set(conditions.flatMap(({ reads }) => reads ?? []))];
+  return checked.length === 0
+    ? "no condition around this checks for it"
+    : `the condition around this checks ${checked.map((path) => `\`${path}\``).join(" and ")} instead`;
+};
+
 /** `order.items.1.price is absent, and this message always shows it.` */
-export const describeProblem = (problem: InputProblem, contract?: string): string => {
+export const describeProblem = (
+  problem: InputProblem,
+  contract?: string,
+  conditions: readonly TraceCondition[] = [],
+): string => {
   const path = problem.path.length === 0 ? "the input" : `\`${problem.path.join(".")}\``;
   switch (problem.kind) {
     case "missing":
-      return contract === undefined
-        ? `${path} is absent, and this message always shows it`
-        : `${path} is absent, and ${contract} requires it`;
+      return `${path} is absent, and ${neededBecause(contract, conditions)}`;
     case "blank":
       return `${path} is blank, and a WhatsApp message shows it`;
     case "type":
