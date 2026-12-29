@@ -3,18 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "verify": "bun run typecheck && bun run build",
-    "typecheck": "tsc --noEmit",
-    "build": "vite build"
+    "dev": "sml dev",
+    "verify": "bun run templates:check && bun run build",
+    "templates:check": "sml check --examples",
+    "build": "sml build"
   },
   "dependencies": {
-    "@samva/markup": "0.24.1"
+    "@samva/markup": "0.25.0"
   },
   "devDependencies": {
-    "@samva/vite": "0.24.1",
-    "@types/node": "26.4.0",
-    "typescript": "7.0.2",
+    "@samva/vite": "0.25.0",
     "vite": "8.2.2"
   }
 }

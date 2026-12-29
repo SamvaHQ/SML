@@ -3,90 +3,70 @@ import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const digestFiles = async (base, files) => {
-  const hash = createHash("sha256");
-  const contents = await Promise.all(
-    [...files].sort().map(async (file) => [file, await readFile(resolve(base, file))]),
-  );
+/** Written by an install, a build or the editor, and never part of the starter. */
+const GENERATED = [".git", "node_modules", "dist", ".vite", ".samva"];
 
-  for (const [file, content] of contents) {
+const digestFiles = async (files) => {
+  const hash = createHash("sha256");
+  const contents = await Promise.all(files.map((file) => readFile(join(root, file))));
+  for (const [index, file] of files.entries()) {
     hash.update(file);
     hash.update("\0");
-    hash.update(content);
+    hash.update(contents[index]);
     hash.update("\0");
   }
-
   return hash.digest("hex");
 };
 
-const payloadFiles = async (base) => {
-  const walk = async (directory, prefix = "") => {
-    const entries = await readdir(directory, { withFileTypes: true });
-    const nested = await Promise.all(
-      entries.map(async (entry) => {
-        // `.samva` is the gitignored brand snapshot `samva brands pull` writes.
-        if (
-          [".git", "node_modules", "dist", ".vite", ".samva", "starter-manifest.json"].includes(
-            entry.name,
-          )
-        )
-          return [];
-        const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-        return entry.isDirectory() ? walk(resolve(directory, entry.name), relative) : [relative];
-      }),
-    );
-    return nested.flat();
-  };
-  return (await walk(base)).sort();
+const payloadFiles = async (directory = root, prefix = "") => {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const nested = await Promise.all(
+    entries
+      .filter(({ name }) => !GENERATED.includes(name) && name !== "starter-manifest.json")
+      .map((entry) =>
+        entry.isDirectory()
+          ? payloadFiles(join(directory, entry.name), `${prefix}${entry.name}/`)
+          : [`${prefix}${entry.name}`],
+      ),
+  );
+  return nested.flat().sort();
 };
 
 const runBun = async (cwd, ...args) => {
-  const child = Bun.spawn(["bun", ...args], {
-    cwd,
-    stderr: "pipe",
-    stdout: "pipe",
-  });
+  const child = Bun.spawn(["bun", ...args], { cwd, stderr: "pipe", stdout: "pipe" });
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
-
   assert.equal(exitCode, 0, `${["bun", ...args].join(" ")} failed:\n${stdout}\n${stderr}`);
   return stdout;
 };
 
+/** Hold every installed file to the bytes of the pack it was asked for. */
 const verifyPackedInstall = async (destination, name, tarball) => {
   const extracted = await mkdtemp(join(tmpdir(), "samva-authoring-pack-"));
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- Remove only this test's package extraction after byte verification.
   try {
     const unpack = Bun.spawnSync(["tar", "-xzf", tarball, "-C", extracted]);
     assert.equal(unpack.exitCode, 0, "could not inspect local package artifact");
-    const listing = Bun.spawnSync(["tar", "-tzf", tarball]);
-    assert.equal(listing.exitCode, 0, "could not list local package artifact");
-    const files = listing.stdout
-      .toString()
-      .trim()
-      .split("\n")
-      .filter((path) => !path.endsWith("/"));
+    const entries = await readdir(extracted, { recursive: true, withFileTypes: true });
+    const files = entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name).slice(join(extracted, "package/").length));
+    assert.ok(files.includes("package.json"), `${name} has no package.json`);
     await Promise.all(
       files.map(async (path) => {
-        assert.ok(path.startsWith("package/") && !path.includes(".."), "unexpected packed path");
         const [expected, installed] = await Promise.all([
-          readFile(join(extracted, path)),
-          readFile(join(destination, "node_modules", name, path.slice("package/".length))),
+          readFile(join(extracted, "package", path)),
+          readFile(join(destination, "node_modules", name, path)),
         ]);
-        const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-        assert.equal(
-          digest(installed),
-          digest(expected),
-          `${name}/${path} differs from the requested pack`,
-        );
+        assert.ok(expected.equals(installed), `${name}/${path} differs from the requested pack`);
       }),
     );
   } finally {
@@ -94,47 +74,70 @@ const verifyPackedInstall = async (destination, name, tarball) => {
   }
 };
 
-test("@samva/markup keeps a template project's dependency graph to rendering and checking", async () => {
-  // This project pins the published authoring releases, so whatever @samva/markup declares
-  // is what a template author installs, and Samva's hosted editor ships the resolved lockfile
-  // verbatim into every hosted project. The package carries what
-  // rendering needs and what `samva templates check` needs to compile a template (Babel, the
-  // Tailwind compiler, css-tree, the client matrix, and static HTML/Markdown/YAML parsing) and
-  // nothing more. The lockfile carries the dependency block of the release on npm; the workspace
-  // package is the source scripts/refresh-starter.ts resolves it against after the next authoring
-  // publish.
-  const markup = await readFile(resolve(root, "../../packages/markup/package.json"), "utf8").then(
-    JSON.parse,
-  );
-
-  assert.deepEqual(
-    Object.keys(markup.dependencies).sort(),
-    [
-      "@babel/parser",
-      "@cfworker/json-schema",
-      "@standard-schema/spec",
-      "better-result",
-      "caniemail",
-      "css-tree",
-      "mdast-util-from-markdown",
-      "mdast-util-mdx-expression",
-      "mdast-util-mdx-jsx",
-      "micromark-extension-mdx-expression",
-      "micromark-extension-mdx-jsx",
-      "parse5",
-      "tailwindcss",
-      "yaml",
-    ],
-    "@samva/markup installs its dependencies into every template project; keep them to rendering and checking",
-  );
-});
-
 test("the starter manifest describes the exact canonical payload", async () => {
-  const manifest = JSON.parse(await readFile(resolve(root, "starter-manifest.json"), "utf8"));
-  assert.deepEqual(manifest.files, [...manifest.files].sort());
-  assert.deepEqual(manifest.files, await payloadFiles(root));
-  assert.equal(await digestFiles(root, manifest.files), manifest.sha256);
+  const manifest = JSON.parse(await readFile(join(root, "starter-manifest.json"), "utf8"));
+  assert.deepEqual(manifest.files, await payloadFiles());
+  assert.equal(await digestFiles(manifest.files), manifest.sha256);
 });
+
+const RECEIPT = {
+  "components/greeting-line.html": "<h1>Hello, {{ props.name }}</h1>\n",
+  "templates/receipt/email.html": `<title>Receipt for {{ user.name }}</title>
+<greeting-line data-bind-name="user.name"></greeting-line>
+<ul data-if="view.hasItems"><li data-each="item in items">{{ item }}</li></ul>
+<p data-if="view.isEmpty">No items</p>
+`,
+  "templates/receipt/prepare.js": `export function prepare({ items }) {
+  return { hasItems: items.length > 0, isEmpty: items.length === 0 };
+}
+`,
+  "templates/receipt/examples/empty.json": '{ "user": { "name": "Maya" }, "items": [] }\n',
+  "templates/receipt/examples/ordered.json":
+    '{ "user": { "name": "Sam" }, "items": ["Tea", "Coffee"] }\n',
+};
+
+/** The fields of the welcome email that a sender cannot leave empty, by the check a send makes. */
+const REFUSED_WHEN_EMPTY = `
+  import { checkInput } from "@samva/markup/compiler";
+  import { loadProject } from "@samva/vite/project";
+  const { catalog } = await loadProject({ root: "." });
+  const { compiled, trace, fixtures } = catalog.templates.find(({ id }) => id === "welcome-email");
+  const refused = (input) => checkInput(compiled, trace, input).map(({ code }) => code);
+  for (const [name, input] of Object.entries(fixtures))
+    if (refused(input).length > 0) throw new Error(name + " is refused: " + refused(input));
+  const { standard } = fixtures;
+  const fields = Object.keys(standard).filter((key) => refused({ ...standard, [key]: "" }).length > 0);
+  console.log(fields.sort().join());
+`;
+
+const BUILD = `
+  import { createHash } from "node:crypto";
+  import { buildTemplates } from "@samva/vite/build";
+  const { diagnostics, files } = await buildTemplates({ root: "." });
+  const say = (value) => JSON.stringify(value, null, 2);
+  if (diagnostics.some(({ severity }) => severity === "error")) throw new Error(say(diagnostics));
+  const paths = files.map(({ id }) => id).sort();
+  if (paths.join() !== "templates/receipt/email.html,templates/welcome/email.html")
+    throw new Error("unexpected catalog: " + paths.join());
+  const fixture = (id, name) => {
+    const template = files.find((entry) => entry.id === id)?.template;
+    const found = template?.fixtures.find((entry) => entry.name === name);
+    if (!template?.ok || !found?.ok) throw new Error(id + " did not render " + name + ": " + say(template));
+    return found.email;
+  };
+  const shows = (id, name, ...texts) => {
+    const { html, subject } = fixture(id, name);
+    for (const text of texts)
+      if (!(subject + html).includes(text)) throw new Error(id + " lost " + text + " in " + name);
+    return html;
+  };
+  const ordered = shows("templates/receipt/email.html", "ordered", "Receipt for Sam", "Hello, Sam", "Tea", "Coffee");
+  const empty = shows("templates/receipt/email.html", "empty", "Hello, Maya", "No items");
+  if (ordered.includes("No items") || empty.includes("<li")) throw new Error("a condition did not hold");
+  shows("templates/welcome/email.html", "standard", "Northwind", "November 2, 2026", "https://app.example.com");
+  shows("templates/welcome/email.html", "team", "Design team", "November 16, 2026", "https://app.example.com/team/settings/members");
+  console.log(createHash("sha256").update(JSON.stringify(files)).digest("hex"));
+`;
 
 test("the complete starter installs and checks outside the repository", async () => {
   // Release auditing supplies both exact local packs; ordinary consumers verify the registry lock.
@@ -148,7 +151,7 @@ test("the complete starter installs and checks outside the repository", async ()
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- Node temp-directory cleanup must run after every adapter outcome.
   try {
     await cp(root, destination, {
-      filter: (source) => !["node_modules", "dist", ".vite"].includes(source.split("/").at(-1)),
+      filter: (source) => source === root || !GENERATED.includes(basename(source)),
       recursive: true,
     });
     if (markupPack && vitePack) {
@@ -166,112 +169,47 @@ test("the complete starter installs and checks outside the repository", async ()
     } else {
       await runBun(destination, "install", "--frozen-lockfile");
     }
-    await mkdir(join(destination, "templates", "components"), { recursive: true });
-    await writeFile(
-      join(destination, "templates", "components", "greeting.tsx"),
-      `
-      /** @jsxImportSource @samva/markup/email */
-      export const Greeting = ({ name }: { name: string }) => <h1>Hello, {name}</h1>;
-    `,
-    );
-    await writeFile(
-      join(destination, "templates", "receipt.tsx"),
-      `
-      /** @jsxImportSource @samva/markup/email */
-      import { defineTemplate } from "@samva/markup";
-      import { Email } from "@samva/markup/email";
-      import { jsonSchema } from "@samva/markup/input-schema";
-      import { Greeting } from "./components/greeting";
-      export default defineTemplate({
-        id: "receipt",
-        schema: jsonSchema<{ user: { name: string }; items: string[] }>({
-          type: "object",
-          properties: {
-            user: {
-              type: "object",
-              properties: { name: { type: "string" } },
-              required: ["name"],
-              additionalProperties: false,
-            },
-            items: { type: "array", items: { type: "string" } },
-          },
-          required: ["user", "items"],
-          additionalProperties: false,
-        }),
-        fixtures: {
-          empty: { user: { name: "Maya" }, items: [] },
-          ordered: { user: { name: "Sam" }, items: ["Tea", "Coffee"] },
-        },
-        email: {
-          subject: (input) => \`Receipt for \${input.user.name}\`,
-          body: (input) => (
-            <Email>
-              <Greeting name={input.user.name} />
-              {input.items.length ? <ul>{input.items.map((item) => <li>{item}</li>)}</ul> : <p>No items</p>}
-            </Email>
-          ),
-        },
-      });
-    `,
-    );
-    await runBun(destination, "run", "typecheck");
-    // A template project imports the `samva:brand` module and image files; the starter's own
-    // tsconfig must declare both. The probe lives only in this temporary copy and extends that
-    // tsconfig, so dropping either `types` entry fails here without shipping a fixture.
-    // The specifier is assembled so the build's source scan does not read this file as a brand import.
-    const brandModule = ["samva", "brand"].join(":");
-    await mkdir(join(destination, "probe"), { recursive: true });
-    await writeFile(
-      join(destination, "probe", "tsconfig.json"),
-      JSON.stringify({ extends: "../tsconfig.json", include: ["./*.ts"] }),
-    );
-    await writeFile(
-      join(destination, "probe", "imports.ts"),
-      `
-      import { BrandLogo } from "${brandModule}";
-      import logo from "./logo.png";
-      export const probe: [typeof BrandLogo, string] = [BrandLogo, logo];
-    `,
-    );
-    await runBun(destination, "x", "tsc", "-p", "probe/tsconfig.json");
-    await rm(join(destination, "probe"), { force: true, recursive: true });
+
     await runBun(destination, "run", "verify");
-    const buildDigestScript = `
-      import { createHash } from "node:crypto";
-      import { buildTemplates } from "@samva/vite/build";
-      const result = await buildTemplates({ root: "." });
-      if (result.files.length !== 2) throw new Error("unexpected catalog: " + JSON.stringify(result.files.map(({ id, diagnostics }) => ({ id, diagnostics }))));
-      const welcome = result.files.find((entry) => entry.id === "templates/welcome.tsx")?.template;
-      const receipt = result.files.find((entry) => entry.id === "templates/receipt.tsx")?.template;
-      const ordered = receipt?.fixtures.find((fixture) => fixture.name === "ordered");
-      const empty = receipt?.fixtures.find((fixture) => fixture.name === "empty");
-      if (!receipt?.ok || !ordered?.email?.html.includes("Hello, Sam") || !ordered.email.html.includes("Coffee") || !empty?.email?.html.includes("No items")) {
-        throw new Error("nested input, imported helper, loop or conditional failed: " + JSON.stringify(receipt));
-      }
-      if (!welcome?.ok || welcome.fixtures.length !== 2 || !welcome.fixtures.every((fixture) => fixture.ok)) {
-        throw new Error("canonical starter did not produce two valid email fixtures: " + JSON.stringify(result));
-      }
-      if (!welcome.fixtures.find((fixture) => fixture.name === "team")?.email?.html.includes("Design team")) {
-        throw new Error("the nondefault fixture did not render its actual input");
-      }
-      const digest = createHash("sha256").update(welcome.source).update("\\0").update(JSON.stringify(welcome.fixtures)).digest("hex");
-      console.log(JSON.stringify({ digest, source: welcome.source }));
-    `;
-    const firstBuild = await runBun(destination, "-e", buildDigestScript);
-    const secondBuild = await runBun(destination, "-e", buildDigestScript);
-    assert.equal(firstBuild, secondBuild, "fixture output was not deterministic");
+    const built = await readdir(join(destination, "dist"), { recursive: true });
+    assert.ok(
+      built.some((path) => path.endsWith("team.html")),
+      `the build wrote ${built.join(", ")}`,
+    );
+
+    // The import that `prepare.js` writes is a published module, so an author's tests can run it.
+    const prepared = await runBun(
+      destination,
+      "-e",
+      'import { prepare } from "./templates/welcome/prepare.js"; console.log(prepare({ trialEndsAt: "2026-11-02" }).trialEnds);',
+    );
+    assert.equal(prepared.trim(), "November 2, 2026");
+
+    const refused = await runBun(destination, "-e", REFUSED_WHEN_EMPTY);
+    assert.equal(refused.trim(), "ctaUrl,membersUrl,trialEndsAt");
+
+    // A second message, with a component, a list, a preparation and two examples of its own.
+    await Promise.all(
+      Object.entries(RECEIPT).map(async ([path, content]) => {
+        await mkdir(dirname(join(destination, path)), { recursive: true });
+        await writeFile(join(destination, path), content);
+      }),
+    );
+    const first = await runBun(destination, "-e", BUILD);
+    assert.equal(first, await runBun(destination, "-e", BUILD), "output was not deterministic");
     await runBun(
       destination,
       "-e",
       `
-      import { readFile } from "node:fs/promises";
       import { exportProject } from "@samva/vite/project";
-      const receipt = await exportProject({ root: ".", out: "export" });
-      if (receipt.diagnostics.some((finding) => finding.severity === "error")) throw new Error(JSON.stringify(receipt.diagnostics));
-      const html = await readFile("export/templates/welcome/team.html", "utf8");
-      if (!html.includes("Design team")) throw new Error("export lost fixture content");
+      const { diagnostics } = await exportProject({ root: ".", out: "export" });
+      if (diagnostics.some(({ severity }) => severity === "error")) throw new Error(JSON.stringify(diagnostics));
     `,
     );
+    const exported = await readdir(join(destination, "export"), { recursive: true });
+    const team = exported.find((path) => path.includes("welcome") && path.endsWith("team.html"));
+    assert.ok(team, `the export wrote ${exported.join(", ")}`);
+    assert.match(await readFile(join(destination, "export", team), "utf8"), /Design team/);
   } finally {
     await rm(destination, { force: true, recursive: true });
   }

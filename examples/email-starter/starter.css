@@ -1,4 +1,4 @@
-/* This starter's look, in the theme vocabulary every block in templates/blocks reads. A brand
+/* This starter's look, in the theme vocabulary every component in components/ reads. A brand
  * imported after this file in theme.css replaces the tokens it sets, and theme.css's own @theme
  * overrides both. The dark-mode block sets the same tokens for clients in dark mode. */
 @theme {
