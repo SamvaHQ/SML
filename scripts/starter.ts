@@ -109,9 +109,11 @@ export const refreshStarter = async (options: {
   const live = join(examples, STARTER);
   const next = join(examples, NEXT_STARTER);
   const adopted = await exists(next);
+  const source = adopted ? next : live;
+  const started = { live: await describePayload(live), source: await describePayload(source) };
   if (adopted) {
     const recorded = await readJson<unknown>(join(live, MANIFEST));
-    if (!Bun.deepEquals(recorded, await describePayload(live)))
+    if (!Bun.deepEquals(recorded, started.live))
       throw new Error(
         `${STARTER} has changes its ${MANIFEST} does not record. Move them to ${NEXT_STARTER} or record them before replacing it.`,
       );
@@ -120,9 +122,15 @@ export const refreshStarter = async (options: {
   const work = await mkdtemp(join(examples, `.${STARTER}-`));
   try {
     const prepared = join(work, "prepared");
-    await copyStarter(adopted ? next : live, prepared);
+    await copyStarter(source, prepared);
     await pin(prepared, pins);
     await resolveLock(prepared);
+    // The registry can take minutes, and an edit made meanwhile is in neither the copy nor its digest.
+    const now = { live: await describePayload(live), source: await describePayload(source) };
+    if (!Bun.deepEquals(now, started))
+      throw new Error(
+        "The starter changed while its lockfile was resolved. Run the refresh again.",
+      );
     await writeJson(join(prepared, MANIFEST), await describePayload(prepared));
 
     if (adopted) {

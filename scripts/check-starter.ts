@@ -10,9 +10,9 @@
  */
 
 import { strict as assert } from "node:assert";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import {
   copyStarter,
@@ -75,6 +75,20 @@ const resolveLock = async (root: string): Promise<void> => {
 };
 const pins = { markup: `file:${markup}`, vite: `file:${vite}` };
 
+/** Every file below a directory of starters, by path, with nothing of a refresh left behind. */
+const readStarters = async (root: string): Promise<Map<string, string>> => {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  return new Map(
+    await Promise.all(
+      entries
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name))
+        .sort()
+        .map(async (path) => [relative(root, path), await readFile(path, "utf8")] as const),
+    ),
+  );
+};
+
 /** Run `sml dev` in an installed project until it serves the editor. */
 const servesEditor = async (root: string): Promise<void> => {
   const child = Bun.spawn([join(root, "node_modules/.bin/sml"), "dev", "--port", "0"], {
@@ -107,17 +121,41 @@ try {
   const live = join(examples, STARTER);
   const staged = await exists(join(checkoutExamples, NEXT_STARTER));
 
+  /** A refresh that has to refuse, and leave both starters as they stand, the change included. */
+  const refuses = async (
+    name: string,
+    reason: RegExp,
+    change: { readonly file: string; readonly during: boolean },
+  ): Promise<void> => {
+    const root = join(work, name);
+    await copyStarters(checkoutExamples, root);
+    const file = join(root, change.file);
+    const edit = () => writeFile(file, "An author's edit.\n");
+    if (!change.during) await edit();
+    const before = await readStarters(root);
+    await assert.rejects(
+      refreshStarter({ examples: root, pins, resolveLock: change.during ? edit : async () => {} }),
+      reason,
+    );
+    const after = await readStarters(root);
+    assert.equal(after.get(change.file), "An author's edit.\n");
+    before.set(change.file, "An author's edit.\n");
+    assert.deepEqual(after, before, `${name} changed the starters it refused`);
+  };
+  await refuses("edited-meanwhile", /changed while/, {
+    file: `${STARTER}/theme.css`,
+    during: true,
+  });
   if (staged) {
     // Work in the published starter that its manifest does not know about is never replaced.
-    const edited = join(work, "edited");
-    await copyStarters(checkoutExamples, edited);
-    const note = join(edited, STARTER, "note.md");
-    await writeFile(note, "An author's file.\n");
-    await assert.rejects(
-      refreshStarter({ examples: edited, pins, resolveLock: async () => {} }),
-      /does not record/,
-    );
-    assert.ok((await exists(note)) && (await exists(join(edited, NEXT_STARTER))));
+    await refuses("edited-before", /does not record/, {
+      file: `${STARTER}/note.md`,
+      during: false,
+    });
+    await refuses("staged-meanwhile", /changed while/, {
+      file: `${NEXT_STARTER}/theme.css`,
+      during: true,
+    });
   }
 
   await copyStarters(checkoutExamples, examples);
