@@ -55,7 +55,7 @@ import { isWhatsAppTag } from "./grammar";
 import { WhatsAppReader, type Attributes, type Range } from "./reader";
 
 // Reads `whatsapp.html` into the message Meta registers and a send fills, and checks it against
-// what Meta documents. A plain message keeps the fields a TSX template compiles to.
+// what Meta documents. A plain message has none of the version 3 fields.
 
 const LANGUAGE = /^[a-z]{2,3}(?:_[A-Z][A-Za-z]{1,3})?$/;
 const PHONE = /^\+[1-9]\d{6,14}$/;

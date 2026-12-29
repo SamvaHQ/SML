@@ -12,11 +12,11 @@ import {
   Section,
   Spacer,
 } from "../src/email/components";
-import { jsxDEV } from "../src/email/jsx-dev-runtime";
 import type { EmailNode } from "../src/email/jsx-runtime";
 import { compileEmail, EMAIL_DOCTYPE } from "../src/email/render";
 import { corpusTemplate, diagnose, diagnosticCodes } from "./fixtures/email-compile";
 import { renderEmail } from "./support/email-fixture";
+import { jsxDEV } from "./support/jsx-dev-runtime";
 
 const html = (node: EmailNode): string => compileEmail(node).html;
 const rawHtml = (node: EmailNode): string => {

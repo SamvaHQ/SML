@@ -26,6 +26,7 @@ import { edit, undo } from "./cli-edit";
 import {
   channelOf,
   emptyReport,
+  legacyNamed,
   matches,
   misconfigured,
   misused,
@@ -54,6 +55,9 @@ export type { CliOutput, ReportedFinding } from "./cli-findings";
 // names and nothing cached.
 
 export const USAGE = `sml <command>
+
+A message is a folder such as templates/shipped/, holding email.html, whatsapp.html or sms.txt and
+the inputs to preview in examples/*.json.
 
   dev [--port <n>] [--host <host>] [--open]      Edit and preview the project in a browser.
   check [template…] [--examples] [--json]        Compile every template, render every example and
@@ -359,11 +363,15 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
     .filter((entry) => names.length === 0 || names.some((name) => matches(name, entry)))
     .map(({ file }) => file);
   const missing = [
-    ...(entries.length === 0 && !hasErrors(result.diagnostics) ? [await noTemplates(root)] : []),
+    ...(entries.length === 0 && !hasErrors(result.diagnostics) ? [noTemplates()] : []),
     ...(misconfigured(result.diagnostics)
       ? []
       : names
-          .filter((name) => !entries.some((entry) => matches(name, entry)))
+          .filter(
+            (name) =>
+              !entries.some((entry) => matches(name, entry)) &&
+              legacyNamed(name, entries, result.diagnostics) === undefined,
+          )
           .map((name) => unknownTemplate(name, entries))),
   ];
   const compiled = project.catalog.templates.filter((entry) =>
@@ -505,8 +513,8 @@ const inspectText = (value: ReturnType<typeof inspected>): string => {
 const untraced = (name: string, entryPath: string): ReportedFinding =>
   problem(
     "untraced-template",
-    `${name} is written in ${entryPath.endsWith(".md") ? "Markdown" : "TSX"}, which this command does not trace.`,
-    "Read its source file. sml inspect traces the templates of an HTML project.",
+    `${name} is written in Markdown, which this command does not trace.`,
+    `Read ${entryPath}. sml inspect traces the messages under templates/.`,
   );
 
 const unknownTarget = (
@@ -580,14 +588,15 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
   }));
   const nothingFound = (item: (typeof templates)[number]): boolean =>
     item.values.length === 0 && (item.inputs ?? []).length === 0;
-  const unmatched = async (): Promise<readonly ReportedFinding[]> => {
+  const unmatched = (): readonly ReportedFinding[] => {
     if (failed.length > 0) return [];
     const [first] = found;
     if (first === undefined) {
-      if (misconfigured(diagnostics)) return [];
       const entries = [...compiled, ...failures];
+      if (misconfigured(diagnostics) || legacyNamed(name, entries, diagnostics) !== undefined)
+        return [];
       return [
-        ...(entries.length === 0 && !hasErrors(diagnostics) ? [await noTemplates(root)] : []),
+        ...(entries.length === 0 && !hasErrors(diagnostics) ? [noTemplates()] : []),
         unknownTemplate(name, entries),
       ];
     }
@@ -602,11 +611,12 @@ const inspect = async ({ root, names, values, io }: CommandInput): Promise<numbe
         ]
       : [];
   };
-  const missing = await unmatched();
+  const missing = unmatched();
   const broken = failed.flatMap((entry) => entry.diagnostics);
   // The project's own findings explain a name that leads nowhere; a clean answer leaves them to check.
+  const unfound = found.length === 0 && failed.length === 0;
   const findings = [
-    ...(missing.length > 0 || broken.length > 0 || misconfigured(diagnostics)
+    ...(unfound || missing.length > 0 || broken.length > 0 || misconfigured(diagnostics)
       ? [...diagnostics, ...broken].map((item) => reported(item))
       : []),
     ...missing,

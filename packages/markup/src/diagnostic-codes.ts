@@ -19,13 +19,13 @@ const codes = <const Table extends Record<string, DiagnosticCodeSpec>>(table: Ta
 
 export const DIAGNOSTIC_CODES = codes({
   "issue-layout": {
-    summary: "A newsletter issue layout does not declare only an email channel.",
-    fix: "Use an email-only defineTemplate layout with one IssueContent slot.",
+    summary: "The HTML email a Markdown issue is laid out in is missing.",
+    fix: "Write layout.html, a whole HTML email with <issue-content></issue-content> where the issue goes.",
   },
   "issue-slot": {
     summary:
-      "An issue directive is invalid, or a layout does not contain exactly one unconditional content slot.",
-    fix: "Import IssueContent, IssueTitle or IssueDate from @samva/markup/email in an issue layout; use documented literal props, no children, and place directives outside loops and conditions with exactly one IssueContent.",
+      "<issue-content>, <issue-title> or <issue-date> is missing, repeated, conditional or outside an issue layout.",
+    fix: "Write <issue-content></issue-content> once in layout.html, outside every data-if and data-each.",
   },
   "markdown-syntax": {
     summary: "An issue contains syntax outside SML Markdown.",
@@ -48,190 +48,113 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Use the component's documented props with quoted static values or bare boolean flags.",
   },
   // Definition
-  "no-template": {
-    summary: "The entry does not default-export a template.",
-    fix: "Default-export defineTemplate({ ... }) imported from @samva/markup.",
-  },
-  "legacy-definition": {
-    summary: "The entry default-exports something other than defineTemplate.",
-    fix: 'Import { defineTemplate } from "@samva/markup" and default-export defineTemplate({ ... }).',
+  "legacy-tsx-template": {
+    summary: "The project holds a TSX template or issue layout, which SML no longer compiles.",
+    fix: "Convert it to HTML and text, as the upgrade recipe says, and delete the TSX file.",
     upgrade: [
-      'Read the entry and its imports without executing them. For a default-exported defineEmail definition, import defineTemplate from "@samva/markup" and replace the definition call.',
-      "Preserve the entry path, template id, schema, named fixtures, content, design, bindings, conditions, project partials, assets, theme and brand imports. Replace render(input) returning { subject, preheader?, body } with email: { subject: (input) => ..., preheader: (input) => ..., body: (input) => ... }, retaining its parameter bindings and each returned expression; omit preheader when absent.",
-      "Inline module constants only when they are literal strings, numbers or booleans and their bindings are unambiguous; never substitute a fixture value for an input binding. Keep each channel function a single static-profile expression, and keep subject and preheader off <Email>.",
-      "Helper calls, `Math.*`, general arithmetic, render statements, spreads, computed properties and runtime clock or seed have no direct conversion. Rewrite with static-profile bindings, conditions, .map, .filter, project partials or `fmt.*` where equivalent; arithmetic is allowed only in formatter arguments and conditions. Otherwise compute the value in the sender, declare a payload field in the schema and every fixture, and explain the required sender change. Never guess time, randomness or computed data.",
-      "Explicit text has no email-channel field: plain text is derived from the body. If deriving it changes intended content, or another construct cannot be preserved, explain the tradeoff and ask rather than silently discard it. Do not drop fixtures, weaken validation or hide diagnostics.",
-      "Convert every affected entry in the project at its existing path, including emails/ entries. Compile each entry, render every declared fixture and inspect the affected output. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
+      "Convert every file this code names; a project cannot mix the two. Read the TSX and the files it imports without running them. The React code of an app is not a template: leave it alone.",
+      'Give each template a directory named after its id: templates/<id>/. Its email body becomes templates/<id>/email.html, its WhatsApp body whatsapp.html and its SMS body sms.txt. A message is published under its directory and channel (templates/order-shipped/email.html is order-shipped-email), so keep an id that code already sends by with an ids entry in sml.json: { "ids": { "templates/order-shipped/email.html": "order-shipped" } }. Check the approved WhatsApp name before assigning ids. If your host derives that name from the sender id, pin the old id to whatsapp.html or arrange approval for the new name before switching.',
+      'Write email.html as a fragment, or as a whole document when it sets the language or the page. The subject is <title> and the preheader <meta name="preheader" content="…">. {input.order.number} becomes {{ order.number }}. An attribute that is one field becomes data-bind-href="order.trackingUrl". {input.note && <p>…</p>} becomes <p data-if="note">, and .map becomes data-each="item in order.items" with data-key="item.id". className becomes class, and style a CSS string.',
+      "Replace the email components with HTML and CSS. <Email> goes, and its lang, className and style move to <html> and <body>. <Section> is a <div> with padding, <Columns> a <div> with display: flex or grid, <Button> an <a> with padding and a background, <Divider> an <hr>, <Spacer> a margin, <Image> an <img> and <Link> an <a>. The compiler draws the tables and the Outlook markup. BrandLogo and BrandFooter are <brand-logo></brand-logo> and <brand-footer></brand-footer>.",
+      "Move each partial to components/<name>.html, where the name has a hyphen. It reads its attributes as {{ props.name }} and shows its children at <slot></slot>.",
+      "Write each fixture as examples/<name>.json beside the message, and name the main one standard.json. The input is inferred from the examples; when the schema says more, such as an enum or an optional field, put it in inputs.json, or keep the whole JSON Schema as schema.json. Do not drop a fixture or loosen a rule.",
+      'Compute what HTML cannot in templates/<id>/prepare.js, whose prepare function returns the values the message reads, as in {{ view.total }}. Call fmt.money, fmt.date and the other formatters there as before, with import { fmt } from "@samva/markup/fmt" as the file\'s one import. An else, a comparison and a filtered or grouped list also go there.',
+      'In whatsapp.html, <WhatsApp> becomes <wa-template language="…" category="…"> with <wa-header>, <wa-body>, <wa-footer> and the button tags the reference lists. In sms.txt, write the message as text with placeholders; the category is chosen when it is sent.',
+      'An issue layout, layout.tsx, becomes layout.html at the root of the project. <IssueContent /> becomes <issue-content></issue-content>, <IssueTitle /> becomes <issue-title></issue-title>, and <IssueDate style="long" /> becomes <issue-date format="long"></issue-date>. The issues themselves do not change.',
+      "Compile every entry, render every example and compare it with what the TSX rendered. Explain each difference and ask about any that changes what a reader is told. Then delete the TSX templates and the imports of @samva/markup only they used. Remove jsxImportSource from tsconfig.json when it names @samva/markup/email; leave it when an app uses it for React. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
     ].join("\n\n"),
   },
-  "dynamic-definition": {
-    summary: "A definition field is spread or computed instead of written out.",
-    fix: "Write each field as name: value.",
+  "no-template": {
+    summary: "The path names no message of the project.",
+    fix: "Name an email.html, whatsapp.html or sms.txt that exists, such as templates/shipped/email.html.",
   },
   "invalid-template-id": {
-    summary: "The template id is not a lowercase kebab-case string literal.",
-    fix: 'Write id: "order-shipped".',
-  },
-  "missing-schema": {
-    summary: "The template declares no input schema.",
-    fix: "Add schema: jsonSchema<Input>({ ... }).",
-  },
-  "schema-not-static": {
-    summary: "The schema cannot be read without running code.",
-    fix: "Write the schema as a literal jsonSchema<Input>({ type: 'object', ... }).",
+    summary: "The id a path implies, or the project configures, is not lowercase kebab-case.",
+    fix: "Name the directory with lowercase letters, digits and single hyphens, such as templates/order-shipped.",
   },
   "invalid-schema": {
-    summary: "The schema uses JSON Schema keywords the compiler cannot validate against.",
+    summary: "schema.json uses JSON Schema keywords the compiler cannot validate against.",
     fix: "Use only the JSON Schema keywords the package README lists.",
   },
   "missing-fixtures": {
-    summary: "The template declares no fixtures.",
-    fix: "Add fixtures: { default: { ... } } with at least one valid payload.",
-  },
-  "fixtures-not-static": {
-    summary: "A fixture is computed instead of written as data.",
-    fix: "Write each fixture as a literal object; an imported asset is allowed.",
+    summary: "The message reads the input and has no example of it.",
+    fix: "Add examples/standard.json beside the message, with the input a send would carry.",
   },
   "invalid-fixture-name": {
-    summary: "A fixture key is not a single path segment.",
+    summary: "An example's file name is not a single path segment.",
     fix: "Use letters, digits, '.', '_' and '-', starting with a letter or digit.",
   },
   "fixture-invalid": {
-    summary: "A fixture does not match the schema.",
-    fix: "Change the fixture, or the schema, so every fixture is a payload a send could carry.",
+    summary: "An example does not match what the message or its schema takes.",
+    fix: "Change the example, or the schema, so every example is an input a send could carry.",
   },
   "missing-translation": {
     summary: "A message reads a string its locale file does not have.",
     fix: "Add the string to locales/<locale>.json. Another language stands in only where that file names a fallback, and never in a WhatsApp template.",
   },
   "invalid-locale": {
-    summary: "A template's language, or a file in locales/, is not written as one.",
-    fix: 'Write locale: "en-US" in a TSX template, and { "strings": { … } } in locales/en.json.',
-  },
-  "no-channel": {
-    summary: "The template declares no channel body.",
-    fix: "Add an email body.",
-  },
-  "invalid-channel": {
-    summary: "A channel field is not shaped as the channel requires.",
-    fix: "Write email: { subject, preheader?, body } with each a function of the input.",
-  },
-  "not-a-function": {
-    summary: "A channel field is not a function of the input.",
-    fix: "Write (input) => ... in place or declare the function in the project.",
+    summary: "A message's language, or a file in locales/, is not written as one.",
+    fix: 'Write lang="en-US" on <html>, and { "strings": { … } } in locales/en.json.',
   },
   "missing-subject": {
-    summary: "The email channel has no subject.",
-    fix: "Add subject: (input) => ....",
+    summary: "The email has no subject.",
+    fix: "Add <title>Order {{ order.number }} has shipped</title> to <head>.",
   },
   "missing-body": {
-    summary: "The email channel has no body.",
-    fix: "Add body: (input) => (<Email>...</Email>).",
-  },
-  "multiple-roots": {
-    summary: "The body renders nothing or more than one root.",
-    fix: "Wrap the body in a single element such as <Email>.",
-  },
-  "preheader-without-shell": {
-    summary: "A preheader is set but the body has no <Email> shell to hold it.",
-    fix: "Wrap the body in <Email>.",
+    summary: "The message shows nothing.",
+    fix: "Write its content: in <body>, in <wa-body>, or as the text of sms.txt.",
   },
   "wrong-channel": {
-    summary: "A channel body does not return its own channel component.",
-    fix: "Return one element imported from the channel package.",
+    summary: "A tag of one channel is used in another's file.",
+    fix: "Write <wa-…> tags in whatsapp.html, and HTML elements in email.html.",
     channelOnly: true,
   },
 
   // Project
   "syntax-error": {
-    summary: "A project file does not parse as TSX.",
+    summary: "A prepare.js does not parse as JavaScript.",
     fix: "Fix the syntax at the reported location.",
   },
-  "non-project-import": {
-    summary: "The file imports something other than @samva/markup or a project file.",
-    fix: "Remove the import, or copy the code you need into a project file.",
-  },
-  "moved-import": {
-    summary: "The file imports an @samva/markup entry that moved.",
-    fix: 'Import email components from "@samva/markup/email".',
-    upgrade: [
-      'Replace every import from "@samva/markup/email/components" with "@samva/markup/email" in every project file, templates and partials alike. The imported names are unchanged; change only the specifier.',
-      "Compile each entry and render every declared fixture to confirm the output is unchanged. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
-    ].join("\n\n"),
-  },
-  "unresolved-import": {
-    summary: "An import names no file in the project.",
-    fix: "Check the path and the file extension.",
-  },
   "recursive-partial": {
-    summary: "A partial renders itself; partials are inlined at compile time.",
-    fix: "Flatten the recursion, or repeat the structure with .map.",
+    summary: "A component contains itself; components are expanded when the message is compiled.",
+    fix: "Remove one of the uses, or repeat the structure with data-each.",
   },
   "nesting-limit": {
-    summary: "The template nests deeper than the compiler reads.",
-    fix: "Flatten the structure.",
+    summary: "Components nest deeper than the compiler reads.",
+    fix: "Flatten the components.",
   },
 
-  // Static profile
-  "dynamic-expression": {
-    summary:
-      "An expression outside the static profile: a call other than fmt.* and .map, a computed value, or a spread.",
-    fix: "Compute the value where the message is sent and bind it from the payload.",
-  },
-  "statement-in-body": {
-    summary: "A body contains a statement (const, if, a loop); a body is one expression.",
-    fix: "Use cond && <X />, cond ? <A /> : <B /> and .map, or send the computed value in the payload.",
-  },
-  "unsupported-pattern": {
-    summary: "A parameter pattern or default value the profile cannot bind.",
-    fix: "Use plain names or destructuring without defaults; declare the field required or guard it.",
-  },
-  "hook-call": {
-    summary: "A hook was called; templates have no state, effects or context.",
-    fix: "Read the input through the function's parameter and send anything else in the payload.",
-  },
-  "unknown-formatter": {
-    summary: "fmt.<name> is not a formatter.",
-    fix: "Use fmt.money, number, date, time, plural or list.",
-  },
-  "formatter-arguments": {
-    summary: "A formatter got the wrong number of arguments.",
-    fix: "Match the formatter's signature in the contract.",
-  },
+  // HTML and text
   "reserved-character": {
     summary: "Text contains a private-use character the compiler reserves.",
     fix: "Remove the characters U+E000 to U+E003.",
   },
   "reserved-url": {
-    summary: "A URL is the unsubscribe placeholder only BrandFooter can write.",
-    fix: "Render <BrandFooter /> instead.",
+    summary: "A URL is the unsubscribe placeholder only the brand footer can write.",
+    fix: "Write <brand-footer></brand-footer> instead.",
   },
   "reserved-attribute": {
-    summary: "An attribute is written only by a brand component.",
-    fix: "Render BrandFooter from the brand import instead of marking an element as the footer.",
+    summary: "An attribute only the compiler writes.",
+    fix: "Remove it; <brand-footer> marks the footer itself.",
   },
   "dynamic-class": {
-    summary: "A class name is built at run time, and Tailwind cannot see it.",
-    fix: 'Write classes literally, or choose between literal lists: input.vip ? "bg-amber-100" : "bg-white".',
-  },
-  "too-many-class-variants": {
-    summary: "A class list chooses between more literal lists than the compiler resolves.",
-    fix: "Split the choice into fewer conditions, or move part of it to a partial.",
+    summary: "A class list reads the input, and Tailwind compiles only the classes it can see.",
+    fix: "Write the classes literally, and choose between two elements with data-if.",
   },
   "invalid-style": {
-    summary: "A style prop is not a static property object.",
-    fix: 'Write style={{ backgroundColor: "#fff" }} with literal values, or use classes.',
+    summary: "A style is not a list of literal declarations.",
+    fix: 'Write style="background-color: #fff", or use classes.',
   },
 
   // Bindings
   "unknown-field": {
     summary: "A binding names a field the schema does not declare.",
-    fix: "Add the field to the schema, or bind a field it declares (the message suggests the nearest).",
+    fix: "Add the field to the schema or return it from prepare.js, or bind a field that is there (the message suggests the nearest).",
   },
   "unguarded-optional": {
     summary:
       "An optional field is read outside a guard, so a send without it would render a blank.",
-    fix: "Guard it with {input.field && ...}, or make the field required.",
+    fix: 'Show the content only when the field is there with data-if="order.note", or make the field required.',
   },
   "invalid-binding-type": {
     summary: "A binding has the wrong type for where it is used.",
@@ -240,41 +163,20 @@ export const DIAGNOSTIC_CODES = codes({
 
   // Components and elements
   "unknown-component": {
-    summary: "A component the profile cannot read.",
-    fix: "Import components from @samva/markup/email, the brand import, or the project.",
-  },
-  "dynamic-numeric-prop": {
-    summary: "A prop that sizes layout at compile time is not a number literal.",
-    fix: "Write the number literally, for example height={44}.",
+    summary: "A tag with a hyphen names no component.",
+    fix: "Create components/<tag>.html, or use an HTML element.",
   },
   "button-dynamic-label": {
     summary: "A Button label is read at render time, so classic Outlook cannot size it.",
     fix: "Give the button a width: <Button width={200}>.",
-  },
-  "invalid-columns-each": {
-    summary: "<Columns each> is not a list from the input.",
-    fix: "Write each={input.items} with a callback returning <Column>.",
-  },
-  "invalid-columns-per": {
-    summary: "<Columns per> is not a positive integer literal.",
-    fix: "Write per={2}.",
-  },
-  "invalid-columns-gap": {
-    summary:
-      "<Columns gap> is set on a Columns whose cells are repeated with each or rendered conditionally.",
-    fix: "Write each Column out unconditionally, or pad the cells instead of using gap.",
-  },
-  "invalid-columns-stack": {
-    summary: "<Columns stack> is not a true or false literal.",
-    fix: "Write stack={false}, or leave it out to stack on narrow screens.",
   },
   "invalid-button-number": {
     summary: "A Button size prop is not a finite number.",
     fix: "Pass a finite number.",
   },
   "invalid-number-prop": {
-    summary: "A primitive's numeric prop, such as <Email gutter>, is not a finite number in range.",
-    fix: "Pass a finite number the message allows, for example gutter={16}.",
+    summary: "A component's numeric attribute is not a finite number in range.",
+    fix: "Write a finite number the message allows.",
   },
   "unsupported-element": {
     summary: "An element outside the supported email vocabulary.",
@@ -289,8 +191,8 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Add the attribute, for example alt on img.",
   },
   "invalid-attribute-value": {
-    summary: "An attribute value is not a string or number, or contains control characters.",
-    fix: "Pass plain text.",
+    summary: "An attribute has a value its element does not take, or one with control characters.",
+    fix: "Write a value the message names.",
   },
   "duplicate-attribute": {
     summary: "An attribute is written twice.",
@@ -307,10 +209,6 @@ export const DIAGNOSTIC_CODES = codes({
   "event-handler": {
     summary: "An event handler; email clients strip scripting.",
     fix: "Remove the handler; use a link for interaction.",
-  },
-  "dangerous-html": {
-    summary: "dangerouslySetInnerHTML; there is no raw-HTML escape hatch.",
-    fix: "Write the markup as JSX.",
   },
   "unsafe-url": {
     summary: "A URL uses a scheme email cannot send safely.",
@@ -334,23 +232,23 @@ export const DIAGNOSTIC_CODES = codes({
   },
   "missing-head": {
     summary: "Styles that cannot be inlined need a <head> to live in.",
-    fix: "Wrap the message in <Email>, or write those declarations inline.",
+    fix: "Write the message as a whole HTML document, or write those declarations inline.",
   },
   "invalid-subject": {
     summary: "The subject is not one line of text.",
-    fix: "Return a single-line string.",
+    fix: "Write the subject on one line.",
   },
   "invalid-preheader": {
     summary: "The preheader is not a string.",
-    fix: "Return a string.",
+    fix: "Write text.",
   },
   "invalid-text": {
     summary: "The plain-text body is not a string.",
-    fix: "Return a string.",
+    fix: "Write text.",
   },
   "button-outlook-fallback": {
     summary: "Classic Outlook needs a height and a plain string label to draw the button.",
-    fix: "Give <Button> a height and a string label.",
+    fix: "Give the Button a height and a label that is text.",
   },
 
   // Styles and fonts
@@ -358,17 +256,13 @@ export const DIAGNOSTIC_CODES = codes({
     summary: "A class produced no styles.",
     fix: "Use a class the theme or Tailwind defines, or write the style inline.",
   },
-  "tailwind-dynamic-class": {
-    summary: "A class list is assembled at run time.",
-    fix: "Write the classes literally.",
-  },
   "css-parse-error": {
     summary: "A stylesheet does not parse.",
     fix: "Fix the CSS at the reported location.",
   },
   "css-import-unresolved": {
     summary: "A stylesheet @import cannot be resolved.",
-    fix: "Import the stylesheet from the template module, or use the theme.css layers.",
+    fix: 'Link the stylesheet with <link rel="stylesheet" href="./styles.css">, or import a project file from theme.css.',
   },
   "css-unsupported-at-rule": {
     summary: "An at-rule is not applied to email output.",
@@ -384,9 +278,9 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Pair background and text tokens (bg-primary with text-primary-foreground), give the theme's dark-mode @theme a value for the token, or choose colors that reach the required ratio.",
     upgrade: [
       "Move the project's theme onto the theme vocabulary with one dark-mode block. In starter.css and theme.css, rename each color token to the vocabulary name for its role (reference.md, Theme): a page color to --color-background, the main text to --color-foreground, a surface to --color-card with --color-card-foreground, the brand or action color to --color-primary with --color-primary-foreground, subdued text to --color-muted-foreground, a highlight to --color-accent with --color-accent-foreground, rules to --color-border, body and heading fonts to --font-sans and --font-heading, and a corner radius to --radius. Keep every value.",
-      "Move each --color-<name>-dark value into @media (prefers-color-scheme: dark) { @theme { --color-<name>: <value>; } } under the renamed token, and delete the -dark tokens. In every template and partial, rename the utilities to match (bg-surface to bg-card, text-muted to text-muted-foreground, and so on) and delete each dark:…-dark class whose token now has a dark value; keep a dark: class only where it picks a different token in dark mode.",
+      "Move each --color-<name>-dark value into @media (prefers-color-scheme: dark) { @theme { --color-<name>: <value>; } } under the renamed token, and delete the -dark tokens. In every template and component, rename the utilities to match (bg-surface to bg-card, text-muted to text-muted-foreground, and so on) and delete each dark:…-dark class whose token now has a dark value; keep a dark: class only where it picks a different token in dark mode.",
       "Then fix what email-contrast still reports at its location: pair each fill with its -foreground token, or give the dark block a value that reaches the ratio. Do not weaken the design to pass: keep the brand's colors and adjust the paired token.",
-      "Compile every entry and render every fixture in light and dark mode; confirm the light render is unchanged apart from fixes. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
+      "Compile every entry and render every example in light and dark mode; confirm the light render is unchanged apart from fixes. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
     ].join("\n\n"),
   },
   "email-font-fallback": {
@@ -412,7 +306,7 @@ export const DIAGNOSTIC_CODES = codes({
   "email-external-asset": {
     summary:
       "An image points at another site's URL; a hotlinked image can disappear, be blocked, track recipients or slow the message.",
-    fix: "Add the image to the project's files and import it (import logo from './logo.png'), then use the import as the src.",
+    fix: 'Add the image to the project and name it by its path, such as src="./assets/logo.png".',
   },
   "invalid-asset-base": {
     summary: "The asset base is not an https URL or a path.",
@@ -421,8 +315,8 @@ export const DIAGNOSTIC_CODES = codes({
 
   // Brand
   "brand-unavailable": {
-    summary: "The build has no brand to resolve a brand import.",
-    fix: "Create or select the brand the import names.",
+    summary: "The build has no brand for a brand import, <brand-logo> or <brand-footer>.",
+    fix: "Create or select the brand, or write components/brand-logo.html or components/brand-footer.html to show your own.",
   },
   "brand-import-conflict": {
     summary: "The project imports two different brands.",
@@ -480,7 +374,7 @@ export const DIAGNOSTIC_CODES = codes({
   },
   "invalid-slot": {
     summary: "A slot is missing, repeated, named, or written outside a component.",
-    fix: "Keep one <slot></slot> in the component that takes content.",
+    fix: "Keep one <slot></slot> in the component that takes content, and write content only where a component shows it.",
   },
   "unresolved-asset": {
     summary: "A relative URL names no asset in the project.",
@@ -561,29 +455,24 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Use one of the listed attributes.",
     channelOnly: true,
   },
-  "sms-markup": {
-    summary: "An SMS body contains an element; SMS is plain text.",
-    fix: "Write text and bindings, with a newline for a line break.",
-    channelOnly: true,
-  },
   "whatsapp-template-name": {
-    summary: "A <WhatsApp> names its Meta template; the name comes from the template's handle.",
-    fix: "Remove `name` from <WhatsApp>.",
+    summary: "A <wa-template> names its Meta template; the name comes from the template's id.",
+    fix: "Remove `name` from <wa-template>.",
     upgrade: [
-      "Remove the `name` attribute from every <WhatsApp> element in the project, templates and partials alike. Samva registers each WhatsApp template with Meta under its handle, with hyphens as underscores, so the attribute has no replacement. Change nothing else.",
-      "If an authored name differs from the name the handle produces and the template is already registered with Meta under it, tell the user: keeping that Meta name means renaming the template's handle, which you do not do yourself.",
-      "Compile each entry and render every declared fixture to confirm the WhatsApp output is otherwise unchanged. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
+      "Remove the `name` attribute from every <wa-template> in the project. Samva registers each WhatsApp template with Meta under its id, with hyphens as underscores, so the attribute has no replacement. Change nothing else.",
+      "If a written name differs from the name the id produces and the template is already registered with Meta under it, tell the user: keeping that Meta name means changing the template's id, which you do not do yourself.",
+      "Compile each entry and render every example to confirm the WhatsApp output is otherwise unchanged. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
     ].join("\n\n"),
     channelOnly: true,
   },
   "whatsapp-structure": {
-    summary: "WhatsApp content sits outside Header, Body, Footer or Buttons.",
-    fix: "Move it into <WhatsApp.Body>.",
+    summary: "WhatsApp content sits outside the parts of <wa-template>.",
+    fix: "Move it into <wa-body>.",
     channelOnly: true,
   },
   "whatsapp-body-required": {
     summary: "A WhatsApp template has no body.",
-    fix: "Add <WhatsApp.Body>...</WhatsApp.Body>.",
+    fix: "Add <wa-body>…</wa-body>.",
     channelOnly: true,
   },
   "whatsapp-conditional": {

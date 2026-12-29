@@ -127,6 +127,16 @@ describe("inspecting a preview selection", () => {
     ]);
   });
 
+  for (const newline of ["\n", "\r\n", "\r", "\u2028", "\u2029"])
+    it(`resolves a compiled origin across ${JSON.stringify(newline)} line breaks`, async () => {
+      const source = ["<title>T</title>", "<div>", "  <p>Hello</p>", "</div>"].join(newline);
+      const { selections } = await preview(source);
+      const paragraph = selections.find((selection) => selection.tag === "p")!;
+      const element = inspectSourceElement(source, ENTRY, paragraph.origins[0]!)!;
+      const edit = literalReplacement(source, fieldOf(element, "children"), "World")!;
+      expect(applied(source, [edit])).toBe(source.replace(">Hello<", ">World<"));
+    });
+
   it("returns null for an origin of another file", async () => {
     const link = await selectionOf("a");
     expect(inspectSourceElement(SOURCE, ENTRY, link.origins[0]!)).toBeNull();
@@ -204,6 +214,13 @@ describe("literal edits", () => {
     const bound = fieldOf(elementAt(SOURCE, "<p>{{ ref"), "children");
     expect(bound).toMatchObject({ kind: "binding", value: "ref" });
     expect(literalReplacement(SOURCE, bound, "x")).toBeNull();
+  });
+
+  it("has no literal edit for an attribute written in parts", () => {
+    const source = '<a href="https://example.com/{{ ref }}">Open</a>';
+    const href = fieldOf(elementAt(source, "<a"), "href");
+    expect(href).toMatchObject({ kind: "computed", value: "https://example.com/{{ ref }}" });
+    expect(literalReplacement(source, href, "https://example.com/b")).toBeNull();
   });
 
   it("edits the text around a placeholder, a comment or an element on its own", () => {
@@ -284,6 +301,15 @@ describe("class edits", () => {
     const removed = classNameEdit(SOURCE, heading, { kind: "remove", tokens: "text-lg" });
     if (!removed.ok) throw new Error(removed.reason);
     expect(applied(SOURCE, removed.edits)).toBe(SOURCE.replace('class="text-lg"', 'class=""'));
+  });
+
+  it("replaces a written class list", () => {
+    const heading = elementAt(SOURCE, "<h1");
+    const result = classNameEdit(SOURCE, heading, { kind: "set", value: "text-xl" });
+    if (!result.ok) throw new Error(result.reason);
+    expect(applied(SOURCE, result.edits)).toBe(
+      SOURCE.replace('class="text-lg"', 'class="text-xl"'),
+    );
   });
 
   it("adds `class=` where there is none", () => {
@@ -367,6 +393,22 @@ describe("structural edits", () => {
     expect(applied(block, edits)).not.toMatch(loneLineFeed);
   });
 
+  it("moves an element into another, and never into itself", () => {
+    const source = lines("<div>", "  <p>one</p>", "</div>", "<section></section>");
+    const div = elementAt(source, "<div");
+    expect(
+      structuralReplacements(source, div, {
+        kind: "move",
+        destination: elementAt(source, "<p>"),
+      }),
+    ).toBeNull();
+    const edits = structuralReplacements(source, elementAt(source, "<p>"), {
+      kind: "move",
+      destination: elementAt(source, "<section"),
+    })!;
+    expect(applied(source, edits)).toBe(lines("<div>", "</div>", "<section><p>one</p></section>"));
+  });
+
   it("has no structural edit for metadata", () => {
     const title = elementAt(SOURCE, "<title");
     expect(title.structural).toBe(false);
@@ -402,6 +444,27 @@ describe("applySourceReplacements on HTML", () => {
     expect(result).toMatchObject({ ok: false });
   });
 
+  it("refuses a path no example has, and names the one that was meant", () => {
+    const source = "<title>T</title>\n<p>{{ name }}</p>";
+    const files = { "templates/menu/examples/standard.json": '{"name":"Ada","nickname":"A"}' };
+    const read = (path: string) => {
+      const start = source.indexOf("name");
+      return applySourceReplacements(
+        source,
+        [{ start, end: start + 4, before: "name", after: path }],
+        { profile: { entry: ENTRY, files } },
+      );
+    };
+    expect(read("nmae")).toEqual({
+      ok: false,
+      reason: expect.stringContaining("Did you mean `name`?"),
+    });
+    expect(read("nickname")).toEqual({
+      ok: true,
+      source: source.replace("{{ name }}", "{{ nickname }}"),
+    });
+  });
+
   it("allows an edit of a file that already had a finding", () => {
     const source = "<title>T</title>\n<p>x</p>\n<span>open";
     const result = applySourceReplacements(source, [replace(source, "x", "y")], {
@@ -429,8 +492,8 @@ describe("an edit inside a component's call", () => {
     "with the components at hand": COMPONENTS,
     "without them": undefined,
   };
-  const insertInto = (markup: string, tsx = "<p>New</p>") =>
-    structuralReplacements(source, elementAt(source, markup), { kind: "insert", tsx })!;
+  const insertInto = (markup: string, added = "<p>New</p>") =>
+    structuralReplacements(source, elementAt(source, markup), { kind: "insert", markup: added })!;
   const moveInto = (markup: string) =>
     structuralReplacements(source, elementAt(source, "<p>Outside</p>"), {
       kind: "move",
@@ -561,12 +624,11 @@ const compilesClean = async (file: string, source: string) => {
 };
 
 const sms = (source: string, edit: SmsEdit): string =>
-  unwrap(source, SMS_FILE, editSmsChannel(source, edit, SMS_FILE));
+  unwrap(source, SMS_FILE, editSmsChannel(source, edit));
 
 describe("sms.txt form", () => {
   it("reads editable text between locked placeholders, entities as written", () => {
-    const form = readSmsChannel(SMS, SMS_FILE)!;
-    expect(form.category).toEqual({ kind: "absent" });
+    const form = readSmsChannel(SMS)!;
     expect(
       form.segments.map((segment) => (segment.kind === "text" ? segment.text : segment.summary)),
     ).toEqual(["Hi ", "{{ name }}", ",\nTable ", "{{ table }}", " is ready. &amp;"]);
@@ -586,30 +648,35 @@ describe("sms.txt form", () => {
     );
   });
 
+  it("writes text beside a placeholder at the end, and into an empty file", () => {
+    expect(sms("Code {{ code }}", { kind: "text", segment: 2, text: " now" })).toBe(
+      "Code {{ code }} now",
+    );
+    expect(readSmsChannel("")!.segments).toHaveLength(1);
+    expect(sms("", { kind: "text", segment: 0, text: "Hello" })).toBe("Hello");
+  });
+
   it("makes no edit for unchanged text", () => {
-    expect(editSmsChannel(SMS, { kind: "text", segment: 0, text: "Hi " }, SMS_FILE)).toEqual({
+    expect(editSmsChannel(SMS, { kind: "text", segment: 0, text: "Hi " })).toEqual({
       ok: true,
       edits: [],
     });
   });
 
-  it("refuses a category, braces and a segment that is not text", () => {
-    expect(
-      reason(editSmsChannel(SMS, { kind: "category", value: "transactional" }, SMS_FILE)),
-    ).toContain("sms.txt");
-    expect(
-      reason(editSmsChannel(SMS, { kind: "text", segment: 0, text: "{{ x }}" }, SMS_FILE)),
-    ).toContain("Source");
+  it("refuses braces and a segment that is not text", () => {
+    expect(reason(editSmsChannel(SMS, { kind: "text", segment: 0, text: "{{ x }}" }))).toContain(
+      "Source",
+    );
     for (const segment of [1, 9])
-      expect(editSmsChannel(SMS, { kind: "text", segment, text: "x" }, SMS_FILE)).toMatchObject({
+      expect(editSmsChannel(SMS, { kind: "text", segment, text: "x" })).toMatchObject({
         ok: false,
       });
   });
 
   it("refuses a brace that would join the placeholder beside it", () => {
-    expect(
-      reason(editSmsChannel(SMS, { kind: "text", segment: 0, text: "Hi {" }, SMS_FILE)),
-    ).toContain("space");
+    expect(reason(editSmsChannel(SMS, { kind: "text", segment: 0, text: "Hi {" }))).toContain(
+      "space",
+    );
   });
 });
 
@@ -629,7 +696,6 @@ describe("whatsapp.html form", () => {
     const read = form(WHATSAPP);
     expect(read.language).toEqual({ kind: "literal", value: "en_US" });
     expect(read.category).toEqual({ kind: "literal", value: "utility" });
-    expect(read.headerType).toEqual({ kind: "absent" });
     expect(texts(read.header)).toEqual(["Booking ", "{{ ref }}", ""]);
     expect(texts(read.body)).toEqual(["Hi ", "{{ name }}", ",\nyour table & chairs are ready."]);
     expect(texts(read.footer)).toEqual(["Reply STOP to opt out"]);
@@ -727,6 +793,11 @@ describe("whatsapp.html form", () => {
     );
   });
 
+  it("removes a header that is emptied, with its line", () => {
+    const source = BARE.replace("  <wa-body>", "  <wa-header>News</wa-header>\r\n  <wa-body>");
+    expect(whatsapp(source, { kind: "text", part: "header", segment: 0, text: "" })).toBe(BARE);
+  });
+
   it("sets the language and the category", () => {
     expect(whatsapp(WHATSAPP, { kind: "attribute", name: "language", value: "pt_BR" })).toBe(
       WHATSAPP.replace("en_US", "pt_BR"),
@@ -748,9 +819,8 @@ describe("whatsapp.html form", () => {
     );
   });
 
-  it("refuses a header type, an unknown category and a locked button", () => {
+  it("refuses an unknown category and a locked button", () => {
     const refusal = (edit: WhatsAppEdit) => editWhatsAppChannel(WHATSAPP, edit, WHATSAPP_FILE).ok;
-    expect(refusal({ kind: "headerType", value: "image" })).toBe(false);
     expect(refusal({ kind: "attribute", name: "category", value: "promo" })).toBe(false);
     expect(refusal({ kind: "buttonText", button: 3, text: "x" })).toBe(false);
     expect(refusal({ kind: "buttonType", button: 3, type: "quick-reply" })).toBe(false);
@@ -808,6 +878,16 @@ describe("whatsapp.html form", () => {
       ),
     );
     await compilesClean(WHATSAPP_FILE, next);
+  });
+
+  it("adds a button after the last one", () => {
+    const next = whatsapp(WHATSAPP, { kind: "buttonAdd", type: "quick-reply" });
+    expect(next).toBe(
+      WHATSAPP.replace(
+        "</wa-copy-code>\r\n",
+        "</wa-copy-code>\r\n  <wa-reply>Reply</wa-reply>\r\n",
+      ),
+    );
   });
 
   it("removes a button with its line", () => {
@@ -943,7 +1023,7 @@ describe("whatsapp.html form", () => {
 
   it("locks the malformed placeholder of an sms.txt", () => {
     const source = "Hi {{ a + b }} there";
-    const { segments } = readSmsChannel(source, SMS_FILE)!;
+    const { segments } = readSmsChannel(source)!;
     expect(texts(segments)).toEqual(["Hi ", "{{ a + b }}", " there"]);
     expect(sms(source, { kind: "text", segment: 2, text: " you" })).toBe("Hi {{ a + b }} you");
   });

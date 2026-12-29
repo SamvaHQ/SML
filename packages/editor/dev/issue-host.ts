@@ -13,28 +13,14 @@ import { checkCompatibility } from "@samva/markup/compatibility";
 import { previewEmail, previewPage } from "@samva/markup/edit";
 import { compileIssue } from "@samva/markup/markdown";
 
-// The host compiles the authored Markdown against its separate, host-owned TSX layout.
+// The host compiles the authored Markdown against its separate, host-owned HTML layout.
 
-const LAYOUT_FILE = "layout.tsx";
+const LAYOUT_FILE = "layout.html";
 const ISSUE_FILE = "issues/launch.md";
 
-const LAYOUT = `import { defineTemplate } from "@samva/markup";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { Email, IssueContent } from "@samva/markup/email";
+const LAYOUT = `<title>The Nimbus Letter</title>
 
-export default defineTemplate({
-  id: "newsletter",
-  schema: jsonSchema({ type: "object", properties: {} }),
-  fixtures: { reader: {} },
-  email: {
-    subject: () => "The Nimbus Letter",
-    body: () => (
-      <Email>
-        <IssueContent />
-      </Email>
-    ),
-  },
-});
+<issue-content></issue-content>
 `;
 
 const ISSUE = `---
@@ -70,20 +56,23 @@ export const createIssueHost = async (): Promise<{
   readonly host: AsyncEditableEditorHost;
   readonly source: IssueSource;
 }> => {
-  const project: Project = { [LAYOUT_FILE]: LAYOUT, [ISSUE_FILE]: ISSUE };
+  const project: Project = {
+    [LAYOUT_FILE]: LAYOUT,
+    [ISSUE_FILE]: ISSUE,
+    "examples/reader.json": "{}",
+  };
   let counter = 1;
   const rev = () => `rev_${counter}`;
   const listeners = new Set<(change: DocumentChange) => void>();
   const sourceListeners = new Set<() => void>();
 
   const build = async () => {
-    const compiled = await compileIssue({
+    return compileIssue({
       files: project,
       entry: ISSUE_FILE,
       assetBase: "",
       tailwind: false,
     });
-    return compiled;
   };
   let compiled = await build();
 
@@ -91,7 +80,7 @@ export const createIssueHost = async (): Promise<{
     const template = compiled.template;
     const input = compiled.fixtures.reader;
     if (template === undefined) return null;
-    const preview = previewEmail(template, input);
+    const preview = previewEmail(template, input, { trace: compiled.trace });
     return {
       revision: rev(),
       subject: preview.subject,

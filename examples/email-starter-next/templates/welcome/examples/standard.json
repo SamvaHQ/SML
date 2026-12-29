@@ -1,0 +1,9 @@
+{
+  "firstName": "Maya",
+  "workspace": "Northwind",
+  "workspaceUrl": "northwind.example.app",
+  "plan": "Team trial",
+  "trialEndsAt": "2026-11-02",
+  "ctaUrl": "https://app.example.com",
+  "membersUrl": "https://app.example.com/settings/members"
+}

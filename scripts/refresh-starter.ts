@@ -4,7 +4,8 @@
  * Pin `examples/email-starter` to the published authoring packages and refresh
  * what depends on those pins: its standalone `bun.lock`, resolved against the
  * registry, and `starter-manifest.json`, the digest every project-creation
- * path reproduces.
+ * path reproduces. A starter staged in `examples/email-starter-next` for this
+ * release takes its place in the same step; see `scripts/starter.ts`.
  *
  * The starter is not a workspace member. Its lock carries the integrity of the
  * published `@samva/markup` and `@samva/vite` tarballs, which exist only after
@@ -13,22 +14,13 @@
  * on its own branch and opens the pull request for review.
  */
 
-import { createHash } from "node:crypto";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { NEXT_STARTER, refreshStarter, STARTER } from "./starter";
+
 const repositoryRoot = resolve(import.meta.dir, "..");
-const starterRoot = join(repositoryRoot, "examples", "email-starter");
-const manifestPath = join(starterRoot, "starter-manifest.json");
-// `.samva` is the gitignored brand snapshot `samva brands pull` writes, never part of the payload.
-const excluded = new Set([
-  ".git",
-  "node_modules",
-  "dist",
-  ".vite",
-  ".samva",
-  "starter-manifest.json",
-]);
+const examples = join(repositoryRoot, "examples");
 /** A just-published version can take minutes to replicate across the npm registry. */
 const registryWaitMs = 10 * 60_000;
 const registryInitialDelayMs = 5_000;
@@ -54,43 +46,6 @@ const run = async (cwd: string, ...command: readonly string[]): Promise<string> 
   return stdout.trim();
 };
 
-/** The starter's committed payload, in the order `starter-manifest.test.js` walks it. */
-const payloadFiles = async (): Promise<readonly string[]> => {
-  const walk = async (directory: string, prefix: string): Promise<readonly string[]> => {
-    const entries = await readdir(directory, { withFileTypes: true });
-    const nested = await Promise.all(
-      entries.map(async (entry) => {
-        if (excluded.has(entry.name)) return [];
-        const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-        return entry.isDirectory() ? walk(join(directory, entry.name), relative) : [relative];
-      }),
-    );
-    return nested.flat();
-  };
-  return [...(await walk(starterRoot, ""))].sort();
-};
-
-const digest = async (files: readonly string[]): Promise<string> => {
-  const hash = createHash("sha256");
-  for (const file of files) {
-    hash.update(file);
-    hash.update("\0");
-    hash.update(await readFile(join(starterRoot, file)));
-    hash.update("\0");
-  }
-  return hash.digest("hex");
-};
-
-const pinAuthoring = async (markup: string, vite: string): Promise<void> => {
-  const path = join(starterRoot, "package.json");
-  const manifest = await readJson(path);
-  const dependencies = manifest.dependencies as Record<string, string>;
-  const devDependencies = manifest.devDependencies as Record<string, string>;
-  dependencies["@samva/markup"] = markup;
-  devDependencies["@samva/vite"] = vite;
-  await writeFile(path, `${JSON.stringify(manifest, null, 2)}\n`);
-};
-
 const untilRegistryServes = async (name: string, version: string): Promise<void> => {
   const deadline = Date.now() + registryWaitMs;
   let delay = registryInitialDelayMs;
@@ -109,12 +64,12 @@ const untilRegistryServes = async (name: string, version: string): Promise<void>
   }
 };
 
-const resolveLock = async (): Promise<void> => {
+const resolveLock = async (root: string): Promise<void> => {
   const deadline = Date.now() + registryWaitMs;
   let delay = registryInitialDelayMs;
   for (;;) {
     try {
-      await run(starterRoot, "bun", "install");
+      await run(root, "bun", "install");
       return;
     } catch (failure) {
       if (Date.now() + delay > deadline) throw failure;
@@ -125,16 +80,10 @@ const resolveLock = async (): Promise<void> => {
   }
 };
 
-const writeManifest = async (): Promise<void> => {
-  const files = await payloadFiles();
-  const manifest = { version: 1, files, sha256: await digest(files) };
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-};
-
-const openPullRequest = async (markup: string, vite: string): Promise<void> => {
+const openPullRequest = async (markup: string, vite: string, adopted: boolean): Promise<void> => {
   const version = markup === vite ? markup : `markup-${markup}-vite-${vite}`;
   const branch = `starter/authoring-${version}`;
-  const paths = ["examples/email-starter"];
+  const paths = [STARTER, ...(adopted ? [NEXT_STARTER] : [])].map((name) => `examples/${name}`);
   const changed = await run(repositoryRoot, "git", "status", "--porcelain", "--", ...paths);
   if (changed === "") {
     console.log("starter already consumes the published authoring packages; nothing to open");
@@ -192,6 +141,12 @@ const openPullRequest = async (markup: string, vite: string): Promise<void> => {
     "--body",
     [
       `Pins \`examples/email-starter\` to \`@samva/markup@${markup}\` and \`@samva/vite@${vite}\`, and resolves its standalone \`bun.lock\` and \`starter-manifest.json\` against the published tarballs.`,
+      ...(adopted
+        ? [
+            "",
+            "The starter staged in `examples/email-starter-next` for this release takes its place.",
+          ]
+        : []),
       "",
       "Opened by `scripts/refresh-starter.ts` from the publish workflow. Proof: `bun run starter:check`.",
     ].join("\n"),
@@ -202,8 +157,7 @@ const markup = await publishedVersion("packages/markup");
 const vite = await publishedVersion("packages/vite");
 await untilRegistryServes("@samva/markup", markup);
 await untilRegistryServes("@samva/vite", vite);
-await pinAuthoring(markup, vite);
-await resolveLock();
-await writeManifest();
+const { adopted } = await refreshStarter({ examples, pins: { markup, vite }, resolveLock });
+if (adopted) console.log(`${NEXT_STARTER} replaced ${STARTER}`);
 console.log(`starter pinned to @samva/markup@${markup} and @samva/vite@${vite}`);
-if (process.argv.includes("--pull-request")) await openPullRequest(markup, vite);
+if (process.argv.includes("--pull-request")) await openPullRequest(markup, vite, adopted);

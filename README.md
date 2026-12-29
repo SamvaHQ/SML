@@ -1,15 +1,72 @@
 # SML
 
-SML is the toolkit for Samva templates. A template is one TSX file, or one HTML or text file per
-channel; the compiler reads it without running it, checks it against a static profile, and compiles it to SML IR, which the renderer
-turns into the message for each fixture. Ask questions about the code on
-[DeepWiki](https://deepwiki.com/SamvaHQ/SML).
+Write an email in HTML, add an example order and see what a customer will receive. SML compiles
+the message for email, web and plain text. Add WhatsApp and SMS beside the email to use the same
+order across channels. You can author, preview and check the whole project locally without an
+account.
+
+## Start with an email
+
+These examples require SML 0.25 or later. For an unreleased build, use the
+[local package instructions](#try-a-change-in-another-project). In a new project, install the
+compiler and local Studio.
+
+```sh
+bun add -d @samva/markup@^0.25.0 @samva/vite@^0.25.0 vite@8
+mkdir -p templates/shipped/examples
+```
+
+Write `templates/shipped/email.html`. The title becomes the subject.
+
+```html
+<title>Order {{ order.number }} has shipped</title>
+<h1>On the way</h1>
+<a data-bind-href="order.trackingUrl">Track order</a>
+```
+
+Save an example as `templates/shipped/examples/standard.json`.
+
+```json
+{
+  "order": {
+    "number": "FW-2841",
+    "trackingUrl": "https://example.com/orders/FW-2841"
+  }
+}
+```
+
+```sh
+bunx --no-install sml check shipped --examples
+bunx --no-install sml dev
+```
+
+Open the local URL. Change the button label and check that it still links to order FW-2841.
+Change the order number in the example and check the subject. Your application supplies the
+real order at render time.
+
+## Work with an agent
+
+Point your agent at [the SML skill](packages/markup/skills/sml/SKILL.md) and give it a brief.
+Try this one in [Fieldwork](examples/fieldwork).
+
+> Add a pickup email using the shop’s header, footer and button. Show the order number in the
+> subject and link to the right store. Show me two examples, then check that the other emails
+> stayed the same.
+
+[Walk through the edit](examples/fieldwork/first-message.md) to see where the words, layout and
+example data live. Use [Fieldwork in full](examples/fieldwork-full) for grouped items, translations
+and WhatsApp registration examples.
+
+## Upgrading from TSX
+
+SML no longer compiles TSX templates. [Move each channel to its own file](packages/markup/README.md#move-from-tsx)
+and check the sender input and rendered output before switching your application.
 
 ## Packages
 
 | Package                                              | What it is                                                                                   |
 | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [`@samva/markup`](packages/markup)                   | Authoring components, the compiler, diagnostics and the renderer                             |
+| [`@samva/markup`](packages/markup)                   | The compiler, diagnostics, input contracts and renderer                                      |
 | [`@samva/vite`](packages/vite)                       | The local visual editor, dev server, build, render and export, as a Vite plugin              |
 | [`@samva/editor`](packages/editor)                   | The embeddable editor the Vite plugin serves, for hosts that mount their own                 |
 | [`examples/email-starter`](examples/email-starter)   | A standalone template project pinned to the published packages                               |
@@ -19,18 +76,6 @@ turns into the message for each fixture. Ask questions about the code on
 
 `packages/vite/editor` is the reference composition of `@samva/editor`; its build ships inside
 `@samva/vite`.
-
-## Start a template project
-
-```sh
-cp -r examples/email-starter my-templates
-cd my-templates
-bun install --frozen-lockfile
-bun run dev
-```
-
-Each package README covers its API. `@samva/markup` also ships an agent skill and a contract
-(`@samva/markup/contract.json`, `@samva/markup/reference.md`) for coding agents.
 
 ## Develop
 
@@ -49,12 +94,14 @@ After building, use `bun run typecheck` for the packages and root tooling, or
 `bun run templates:check` for the HTML examples. Bare `bun check` runs Bun's native checker
 on the root tooling alone.
 
-CI runs two additional checks with separate prerequisites.
+CI also runs three checks with separate prerequisites.
 
 - `bun run test:browser` needs Chromium. Install it from `packages/editor` with
   `bun x playwright install chromium`, then run the tests from the repository root.
 - `bun run starter:check` installs the standalone starter from its frozen lockfile and tests a
   clean copy outside the workspace. It needs registry access or a populated cache.
+- `bun run candidate:check` tests the starter against packages built from this checkout.
+  It uses a private install cache and needs registry access for third-party dependencies.
 
 Run one package's scripts with `bun run --filter @samva/<package> <script>`. Use `bun run test`,
 not bare `bun test`, which starts Bun's own runner instead of Vitest.
@@ -82,25 +129,29 @@ publishes to npm from GitHub Actions with provenance, after the package audit.
 Run `bun run packages:check` separately to build twice and compare the release tarballs locally.
 It does not publish them.
 
-`bun run starter:check` installs `examples/email-starter` from its committed lockfile and runs
-`tests/starter-manifest.test.js`. Before publishing, that test can install the exact packed
-`@samva/markup` and `@samva/vite` tarballs instead of the registry pins. Run it from
-`examples/email-starter`:
+### Test the next starter before publishing
 
-```bash
-SAMVA_STARTER_MARKUP_TARBALL=/absolute/path/samva-markup.tgz \
-SAMVA_STARTER_VITE_TARBALL=/absolute/path/samva-vite.tgz \
-  bun test ./tests/starter-manifest.test.js
+`examples/email-starter` installs the published packages from its own lockfile. When a new
+starter requires an unreleased compiler, stage its files in `examples/email-starter-next`.
+Leave out the SML dependency pins, lockfile and manifest. The staged directory becomes a
+standalone project when the release workflow supplies those files.
+
+Run `bun run candidate:check` to build and pack the local packages. To test two existing
+tarballs instead, use
+
+```sh
+bun scripts/check-starter.ts /path/to/markup.tgz /path/to/vite.tgz
 ```
 
-Only the temporary copy's dependency pins change. The committed starter stays on the published
-versions.
+Both commands rehearse the refresh in a temporary directory, check the installed packages
+against the archives, build the starter, render the example from the installed agent skill and
+start the Studio server. The starter files in the checkout stay unchanged.
 
-After an authoring release publishes `@samva/markup` or `@samva/vite`, `scripts/refresh-starter.ts`
-pins `examples/email-starter` to those versions, resolves `bun.lock` against them, rewrites
-`starter-manifest.json`, and opens the pull request that carries all three. The Version Packages
-pull request never edits that directory: the lock records the integrity of published tarballs,
-which exist only after publish.
+After publication, `scripts/refresh-starter.ts` opens a separate pull request with the published
+pins, `bun.lock` and `starter-manifest.json`. If a staged starter exists, the same change moves
+it into `examples/email-starter` and removes the staging directory. Subsequent refreshes update
+only the pins, lockfile and manifest. The version pull request leaves the starter alone because
+the registry supplies the tarball integrity values after publication.
 
 Both pull requests come from the workflow token, so GitHub holds their `check` run until a
 maintainer approves it from the pull request's Checks tab. A later push to the same branch starts

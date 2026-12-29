@@ -5,13 +5,7 @@ import { defineConfig } from "tsdown";
 // the source lives under `src/`.
 export default defineConfig({
   entry: {
-    index: "src/index.ts",
-    email: "src/email.ts",
-    "email/jsx-runtime": "src/email/jsx-runtime.ts",
-    "email/jsx-dev-runtime": "src/email/jsx-dev-runtime.ts",
     fmt: "src/fmt.ts",
-    sms: "src/sms.ts",
-    whatsapp: "src/whatsapp.ts",
     "input-schema": "src/input-schema.ts",
     compiler: "src/compiler.ts",
     markdown: "src/markdown.ts",

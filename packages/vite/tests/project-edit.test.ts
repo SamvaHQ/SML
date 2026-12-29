@@ -61,7 +61,11 @@ describe("an edit of a project", () => {
       ok: true,
       written: false,
       templates: [
-        { id: "notice-email", examples: [] },
+        // A message that reads no input has the empty example.
+        {
+          id: "notice-email",
+          examples: [{ name: "standard", changes: [{ part: "text" }] }],
+        },
         {
           id: "parcel-email",
           examples: [

@@ -21,9 +21,10 @@ import { readSourceEdit } from "./internal/source-edit";
 import { isProjectFile, projectPath, SAMVA_DIR } from "./layout";
 import type { ProjectEdit } from "./project-edit";
 
-// samvaEditor() — the Vite dev-server surface for Samva templates. A template is
-// one TSX file compiled without running it, so the plugin owns the catalog, the
-// renders, the file watching and the transport, and evaluates nothing. The
+// samvaEditor() — the Vite dev-server surface for Samva templates. A message is
+// HTML and text files compiled without running anything, so the plugin owns the
+// catalog, the renders, the file watching and the transport, and evaluates
+// nothing. The
 // compile is `compileTemplate` from `@samva/markup/compiler` and the render is
 // `render`, the calls the hosted build makes, so a local render cannot drift
 // from a published one. Writes are privileged local-development operations:
@@ -82,13 +83,13 @@ export interface SamvaEditorPluginOptions {
   readonly authenticated?: boolean | undefined;
   readonly editorAffordances?: EditorAffordances | undefined;
   /**
-   * The directory containing `.tsx` templates: an absolute path, or a path relative to the
+   * The directory containing the message folders: an absolute path, or a path relative to the
    * project root. When set, only it is scanned. Otherwise `templates/` and `emails/` are, whichever
    * exist.
    */
   readonly templatesDir?: string | undefined;
   /**
-   * The project root: the folder holding `theme.css`, shared imports and the generated `.samva/`
+   * The project root: the folder holding `theme.css`, shared files and the generated `.samva/`
    * folder. A path relative to the Vite root; default the Vite root. Set it for templates that
    * live in another folder of a monorepo; the templates directory must be inside it.
    */
@@ -504,7 +505,7 @@ export const samvaEditor = (options: SamvaEditorPluginOptions = {}): Plugin => {
             return sendJson(res, 200, snapshot);
           }
 
-          // Edits of an HTML project's files, whichever file owns the change, and their history.
+          // Edits of the project's files, whichever file owns the change, and their history.
           if (pathname === `${apiPrefix}/project`) {
             const id = query.get("id");
             if (!id) return sendJson(res, 400, { error: "missing id" });
@@ -546,7 +547,7 @@ export const samvaEditor = (options: SamvaEditorPluginOptions = {}): Plugin => {
               : sendJson(res, 200, comparison);
           }
 
-          // The inputs no example holds that an HTML message was tried with.
+          // The inputs no example holds that a message was tried with.
           if (pathname === `${apiPrefix}/cases`) {
             const id = query.get("id");
             if (!id) return sendJson(res, 400, { error: "missing id" });

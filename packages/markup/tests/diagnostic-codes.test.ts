@@ -9,8 +9,6 @@ import {
   DIAGNOSTIC_CODES,
   hasUpgradeRecipe,
 } from "../src/diagnostic-codes";
-import { FORMATTER_NAMES } from "../src/fmt";
-import { PROFILE_FORMS, PROFILE_REJECTED } from "../src/sml/profile";
 
 const SOURCE_ROOT = join(import.meta.dirname, "..", "src");
 
@@ -46,7 +44,7 @@ const emitted = (): Set<string> => {
 
 describe("diagnostic codes", () => {
   it("identifies upgrades without accepting unknown or inherited identifiers", () => {
-    expect(hasUpgradeRecipe("legacy-definition")).toBe(true);
+    expect(hasUpgradeRecipe("legacy-tsx-template")).toBe(true);
     for (const code of ["fixture-invalid", "unknown", "toString", "__proto__", "constructor"])
       expect(hasUpgradeRecipe(code)).toBe(false);
   });
@@ -74,12 +72,10 @@ describe("generated contract", () => {
     readFileSync(join(import.meta.dirname, "..", "generated", "contract.json"), "utf8"),
   ) as {
     diagnostics: { code: string; upgrade?: string; channelOnly?: true }[];
-    profile: { forms: unknown[]; rejected: unknown[] };
-    formatters: { name: string }[];
     compiledTemplateVersion: number;
   };
 
-  it("lists the registry, the profile table and the formatters (run codegen:contract)", () => {
+  it("lists the registry and its upgrade recipes (run codegen:contract)", () => {
     expect(contract.diagnostics.map((entry) => entry.code).toSorted()).toEqual(
       Object.keys(DIAGNOSTIC_CODES).toSorted(),
     );
@@ -102,11 +98,6 @@ describe("generated contract", () => {
       expect(reference).toContain(`### \`${diagnostic.code}\``);
       expect(reference.replace(/\s+/g, " ")).toContain(diagnostic.upgrade.replace(/\s+/g, " "));
     }
-    expect(contract.profile.forms).toEqual(JSON.parse(JSON.stringify(PROFILE_FORMS)));
-    expect(contract.profile.rejected).toEqual(JSON.parse(JSON.stringify(PROFILE_REJECTED)));
-    expect(contract.formatters.map((entry) => entry.name)).toEqual(
-      FORMATTER_NAMES.map((name) => `fmt.${name}`),
-    );
     expect(contract.compiledTemplateVersion).toBe(COMPILED_TEMPLATE_VERSION);
   });
 });

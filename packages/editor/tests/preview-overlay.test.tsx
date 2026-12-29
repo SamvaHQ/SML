@@ -3,14 +3,14 @@
  * @jsxImportSource react
  */
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { NIMBUS_WELCOME_TSX } from "@samva/editor/mock";
+import { NIMBUS_WELCOME_HTML } from "@samva/editor/mock";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { EmailFrame } from "../src/canvas/email-frame";
 import { COPY_CODE_LABEL } from "../src/channels/whatsapp-message";
 import { PreviewOverlay } from "../src/chrome/preview-overlay";
 import { EditorProvider } from "../src/state/provider";
-import { markupEditor, SMS_TSX, WHATSAPP_TSX } from "./markup-host";
+import { markupEditor, WHATSAPP_HTML } from "./markup-host";
 import { emitChange, mockEditor } from "./mock-host";
 import { SMS_BODY_TEXT, WHATSAPP_FLOW_BUTTON, WHATSAPP_URL_BUTTON } from "./selector-copy";
 
@@ -121,7 +121,7 @@ describe("PreviewOverlay — email", () => {
     await waitFor(() => expect(frameCss(overlay)).toContain("@media not all"));
   });
 
-  it("shows the rendered HTML, its plain text, and the authored TSX behind it", async () => {
+  it("shows the rendered HTML, its plain text, and the authored source behind it", async () => {
     const { host } = await mockEditor();
     const view = render(
       <EditorProvider host={host}>
@@ -139,7 +139,7 @@ describe("PreviewOverlay — email", () => {
 
     // The source view is the canonical entry, never emitted markup.
     fireEvent.click(view.getByTestId("preview-overlay.view.source"));
-    expect(overlay.querySelector("pre")?.textContent).toBe(NIMBUS_WELCOME_TSX);
+    expect(overlay.querySelector("pre")?.textContent).toBe(NIMBUS_WELCOME_HTML);
   });
 
   it("says there is nothing to preview when the entry did not build", async () => {
@@ -171,10 +171,7 @@ describe("PreviewOverlay — email", () => {
 
 describe("PreviewOverlay — markup channels", () => {
   it("previews the rendered SMS body and its segment count", async () => {
-    const source = SMS_TSX.replace(
-      /<Sms category="transactional">[\s\S]*<\/Sms>/,
-      `<Sms category="transactional">${SMS_BODY_TEXT}</Sms>`,
-    );
+    const source = SMS_BODY_TEXT;
     const view = render(
       <EditorProvider host={markupEditor("sms", source).host}>
         <PreviewOverlay open onClose={() => {}} />
@@ -185,16 +182,16 @@ describe("PreviewOverlay — markup channels", () => {
       expect(view.getByTestId("preview-overlay.sms-body").textContent).toBe(SMS_BODY_TEXT),
     );
     expect(view.getByTestId("sms-counter").textContent).toBe("GSM7 · 19 characters · 1 segment");
-    // An SMS has no HTML view; its source view is the TSX it was authored in.
+    // An SMS has no HTML view; its source view is the file it was authored in.
     expect(view.queryByTestId("preview-overlay.view.html")).toBeNull();
     fireEvent.click(view.getByTestId("preview-overlay.view.source"));
     expect((view.baseElement as HTMLElement).querySelector("pre")?.textContent).toBe(source);
   });
 
   it("renders every WhatsApp button, masking the copy-code value", async () => {
-    const source = WHATSAPP_TSX.replace(
-      "<WhatsApp.QuickReplyButton>Stop</WhatsApp.QuickReplyButton>",
-      "<WhatsApp.CopyCodeButton>SAVE10</WhatsApp.CopyCodeButton>",
+    const source = WHATSAPP_HTML.replace(
+      "<wa-reply>Stop</wa-reply>",
+      "<wa-copy-code>SAVE10</wa-copy-code>",
     );
     const view = render(
       <EditorProvider host={markupEditor("whatsapp", source).host}>
@@ -213,9 +210,9 @@ describe("PreviewOverlay — markup channels", () => {
   });
 
   it("renders a flow button with its label", async () => {
-    const source = WHATSAPP_TSX.replace(
-      "<WhatsApp.QuickReplyButton>Stop</WhatsApp.QuickReplyButton>",
-      `<WhatsApp.FlowButton flow="order-survey">${WHATSAPP_FLOW_BUTTON}</WhatsApp.FlowButton>`,
+    const source = WHATSAPP_HTML.replace(
+      "<wa-reply>Stop</wa-reply>",
+      `<wa-flow flow="order-survey" screen="WELCOME">${WHATSAPP_FLOW_BUTTON}</wa-flow>`,
     );
     const view = render(
       <EditorProvider host={markupEditor("whatsapp", source).host}>
@@ -229,7 +226,7 @@ describe("PreviewOverlay — markup channels", () => {
 
   it("says there is nothing to preview when the channel did not build", async () => {
     const view = render(
-      <EditorProvider host={markupEditor("sms", "export default 1;").host}>
+      <EditorProvider host={markupEditor("sms", "Hi {{ name * 2 }}.").host}>
         <PreviewOverlay open onClose={() => {}} />
       </EditorProvider>,
     );

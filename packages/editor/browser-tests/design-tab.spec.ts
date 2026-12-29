@@ -20,18 +20,18 @@ test("layers list the authored blocks by name, with no compiler scaffolding", as
   const rows = layers(page).locator('[data-slot="editor-layer"]');
   const names = await rows.locator("button > span:nth-of-type(1)").allTextContents();
   const text = names.join("|");
-  expect(text).toContain("Section");
+  expect(text).toContain("Box");
   expect(text).toContain("Heading");
-  expect(text).toContain("Button");
-  await expect(rows.filter({ hasText: /^Column×3$/ })).toHaveCount(1);
+  expect(text).toContain("Link");
+  await expect(rows.filter({ hasText: /^Box×3$/ })).toHaveCount(1);
   for (const scaffold of ["tbody", "td", "tr", "meta", "table"])
     expect(text).not.toContain(scaffold);
 });
 
 test("a block's background is a theme color, and the change is counted", async ({ page }) => {
   await open(page);
-  await layers(page).locator('[data-layer-name="Section"]').nth(1).click();
-  await expect(page.getByTestId("inspector.element-name")).toHaveText("Section");
+  await layers(page).locator('[data-layer-name="Box"]').nth(1).click();
+  await expect(page.getByTestId("inspector.element-name")).toHaveText("Box");
   await page.getByTestId("design-properties.color.bg").click();
   await expect(page.getByTestId("design-properties.color.bg.card")).toHaveAttribute(
     "aria-selected",
@@ -41,7 +41,9 @@ test("a block's background is a theme color, and the change is counted", async (
   await expect(page.getByTestId("statusbar.save-version")).toHaveText(
     "1 change not in a version yet",
   );
-  await expect(source(page)).toContainText('className="rounded-xl px-8 py-10 bg-secondary"');
+  await expect(source(page)).toContainText(
+    'class="mx-auto max-w-[560px] rounded-xl px-8 py-10 bg-secondary"',
+  );
   const inspector = page.getByTestId("design-panel").getByTestId("inspector");
   await expect(inspector).not.toContainText("0.1.1");
 });

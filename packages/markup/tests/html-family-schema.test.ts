@@ -1,10 +1,9 @@
 // oxlint-disable typescript/no-explicit-any -- Each case breaks one place of a plain JSON document.
 import { describe, expect, it } from "@effect/vitest";
 
+import { compileTemplate, type CompileResult } from "../src/compiler";
 import { checkInput } from "../src/html/lower-entry";
 import { inputSchema, jsonSchema } from "../src/input-schema";
-import { compileTemplate } from "../src/sml/compile";
-import type { CompileResult } from "../src/sml/lower-project";
 
 // `schema.json` beside a message is its input contract. Each channel's compiled schema is the part
 // of it the channel reads: the same constraints, and nothing about the other channels' fields.

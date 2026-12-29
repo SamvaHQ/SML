@@ -203,7 +203,7 @@ export interface ProjectApi {
  */
 interface EditorHostCapabilities {
   readonly contractVersion: typeof contractVersion;
-  /** Whether the authored TSX may be changed through the raw source workspace. */
+  /** Whether the authored source may be changed through the raw source workspace. */
   readonly sourceAccess: "editable" | "readonly";
   /** A host that saves source but has no metadata writer declares that limitation. */
   readonly metadataAccess?: "editable" | "readonly" | undefined;

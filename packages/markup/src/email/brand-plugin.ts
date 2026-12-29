@@ -31,10 +31,6 @@ const SLUG = "[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?";
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
-/** `<specifier>` or `<specifier>/<slug>`, as a regular expression source with no groups. */
-export const brandSpecifierPattern = (plugin: BrandPlugin): string =>
-  `${escapeRegExp(plugin.specifier)}(?:\\/${SLUG})?`;
-
 /** The brand a specifier names: `undefined` slug means the default brand; `undefined` when it names none. */
 export const parseBrandSpecifier = (
   specifier: string,

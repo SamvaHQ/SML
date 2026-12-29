@@ -2,7 +2,6 @@ import type { EmailStyle } from "./elements";
 import { escapeAttribute, escapeText } from "./html";
 import {
   EmailNode,
-  Fragment,
   jsx,
   normalizeChildren,
   rawMarkup,
@@ -233,23 +232,16 @@ export const Section = ({
   );
 };
 
-export interface ColumnsProps<Item = never> {
+export interface ColumnsProps {
   /** CSS classes applied to the primitive's content element. */
   readonly className?: string | undefined;
   readonly align?: "left" | "center" | "right" | undefined;
   readonly width?: number | string | undefined;
   readonly style?: EmailStyle | undefined;
   /**
-   * Repeat the cells for each item: `children` is then a function from an item (and its index in
-   * the row) to a `Column`. Without `per` all items share one row.
-   */
-  readonly each?: readonly Item[] | undefined;
-  /** With `each`, the cells in a row; each chunk of items is its own `Columns` table. */
-  readonly per?: number | undefined;
-  /**
    * Stack the cells into one column, each full width, on a viewport narrower than 600px. On by
-   * default; `stack={false}` keeps a row of small cells (icons, a price beside a label) side by
-   * side. Clients that ignore media queries keep the row.
+   * default; `false` keeps a row of small cells (icons, a price beside a label) side by side.
+   * Clients that ignore media queries keep the row.
    */
   readonly stack?: boolean | undefined;
   /**
@@ -258,40 +250,28 @@ export interface ColumnsProps<Item = never> {
    * The cells must be written out and always render.
    */
   readonly gap?: number | undefined;
-  /** `Column` elements, or with `each` a function that returns one. */
-  readonly children?: EmailChild | ((item: Item, index: number) => EmailChild);
+  /** `Column` elements. */
+  readonly children?: EmailChild;
 }
 
-/** The equal share of a row that each of `count` cells takes, whole percent rounded down. */
-export const equalColumnWidth = (count: number): string => `${Math.floor(100 / count)}%`;
-
-/**
- * Give a `Column` that states no width its equal share, keeping the primitive's attribute order,
- * and the stacking class when its row stacks.
- */
-const withColumnLayout = (
-  node: EmailNode,
-  width: string | undefined,
-  stack: boolean,
-): EmailNode => {
+/** Give each `Column` of a row the stacking class when its row stacks. */
+const withColumnLayout = (node: EmailNode, stack: boolean): EmailNode => {
+  if (!stack) return node;
   if (node.type === "Fragment")
     return EmailNode.Fragment({
-      children: node.children.map((child) => withColumnLayout(child, width, stack)),
+      children: node.children.map((child) => withColumnLayout(child, stack)),
     });
   if (node.type !== "Element" || node.tag !== "td") return node;
-  const props: Record<string, unknown> = {};
-  const sized = width === undefined || node.props.width !== undefined;
-  for (const [key, value] of Object.entries(node.props)) {
-    if (key === "style" && !sized) props.width = width;
-    props[key] = value;
-  }
-  if (!sized && props.width === undefined) props.width = width;
-  if (stack)
-    props.className = classNames(
-      PRIMITIVE_CLASSES.stack,
-      typeof props.className === "string" ? props.className : undefined,
-    );
-  return EmailNode.Element({ ...node, props });
+  return EmailNode.Element({
+    ...node,
+    props: {
+      ...node.props,
+      className: classNames(
+        PRIMITIVE_CLASSES.stack,
+        typeof node.props.className === "string" ? node.props.className : undefined,
+      ),
+    },
+  });
 };
 
 /** The cell between two `Column`s: `gap` wide in a row, `gap` tall once the row stacks. */
@@ -324,69 +304,30 @@ const withGaps = (cells: readonly EmailNode[], gap: number | undefined, stack: b
   return output;
 };
 
-/**
- * A row of side-by-side `Column`s that stacks on a narrow viewport (`stack`). No flex or grid
- * conversion happens here. With `each` it repeats its cells over a list, `per` to a row, and
- * splits the row equally between cells that state no width.
- */
-export const Columns = <Item = never>({
+/** A row of side-by-side `Column`s that stacks on a narrow viewport (`stack`). */
+export const Columns = ({
   className,
   align = "center",
   width = "100%",
   style,
-  each,
-  per,
   stack = true,
   gap,
   children,
-}: ColumnsProps<Item>): EmailNode => {
-  const table = { className, align, width, ...(style === undefined ? {} : { style }) };
+}: ColumnsProps): EmailNode => {
   const found: EmailFinding[] = [];
   const safeGap = optionalNumber(found, "Columns", "gap", gap, { min: 0 });
-  if (each === undefined || typeof children !== "function")
-    return withEmailDiagnostics(
-      presentation(
-        table,
-        withGaps(
-          normalizeChildren(children as EmailChild).map((cell) =>
-            withColumnLayout(cell, undefined, stack),
-          ),
-          safeGap,
-          stack,
-        ),
-        { style: { width: "100%" } },
+  return withEmailDiagnostics(
+    presentation(
+      { className, align, width, ...(style === undefined ? {} : { style }) },
+      withGaps(
+        normalizeChildren(children).map((cell) => withColumnLayout(cell, stack)),
+        safeGap,
+        stack,
       ),
-      found,
-    );
-  if (per !== undefined && (!Number.isInteger(per) || per < 1))
-    found.push({
-      code: "invalid-columns-per",
-      severity: "error",
-      message: "<Columns per> must be a positive integer.",
-    });
-  const size = per !== undefined && Number.isInteger(per) && per >= 1 ? per : undefined;
-  const chunks: (readonly Item[])[] = [];
-  if (size === undefined) chunks.push(each);
-  else for (let at = 0; at < each.length; at += size) chunks.push(each.slice(at, at + size));
-  const share = equalColumnWidth(size ?? Math.max(each.length, 1));
-  const rows = jsx(Fragment, {
-    children: chunks.map((chunk) =>
-      presentation(
-        table,
-        withGaps(
-          chunk.flatMap((item, index) =>
-            normalizeChildren(children(item, index)).map((cell) =>
-              withColumnLayout(cell, share, stack),
-            ),
-          ),
-          safeGap,
-          stack,
-        ),
-        { style: { width: "100%" } },
-      ),
+      { style: { width: "100%" } },
     ),
-  });
-  return withEmailDiagnostics(rows, found);
+    found,
+  );
 };
 
 export interface ColumnProps {

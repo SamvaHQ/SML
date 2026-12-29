@@ -16,6 +16,7 @@
   "type": "module",
   "scripts": {
     "build": "bun run --filter @samva/markup build && bun run --filter @samva/editor build && bun run --filter @samva/vite build",
+    "candidate:check": "bun scripts/check-starter.ts",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
     "lint": "bun lint --max-warnings=0",

@@ -1,4 +1,4 @@
-import type { JsxSourceLocation } from "@samva/markup/edit";
+import type { SourceLocation } from "@samva/markup/edit";
 import type { EmailElementSelection } from "@samva/markup/edit";
 import { emailSelectionIndex } from "@samva/markup/edit";
 
@@ -23,11 +23,11 @@ export interface EmailOutline {
 }
 
 /** The authoring element that produced a rendered element, when there is one. */
-export const authoringOrigin = (selection: EmailElementSelection): JsxSourceLocation | undefined =>
+export const authoringOrigin = (selection: EmailElementSelection): SourceLocation | undefined =>
   selection.origins[0];
 
-/** `templates/welcome.tsx:12:3` — how the inspector and the layers rail name an origin. */
-export const formatOrigin = (origin: JsxSourceLocation): string =>
+/** `templates/welcome/email.html:12:3` — how the inspector and the layers rail name an origin. */
+export const formatOrigin = (origin: SourceLocation): string =>
   `${origin.fileName}:${origin.lineNumber}:${origin.columnNumber}`;
 
 /**
@@ -43,7 +43,7 @@ export const selectionLabel = (selection: EmailElementSelection): string =>
 export const selectionKindLabel = (selection: EmailElementSelection): string =>
   selection.authored ? "Authored" : "Generated";
 
-/** The authored JSX component at a selection's first origin, when source is available. */
+/** The element or component written at a selection's first origin, when source is available. */
 export const selectionComponentLabel = (
   selection: EmailElementSelection,
   authoredSource: string,

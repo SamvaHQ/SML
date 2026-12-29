@@ -25,10 +25,7 @@ afterEach(cleanup);
 
 const FILE = "issues/news.md";
 const HEADER = "---\ntitle: News\nslug: news\ntopic: product\n---\n\n";
-const LAYOUT = `import {defineTemplate} from "@samva/markup";
-import {jsonSchema} from "@samva/markup/input-schema";
-import {Email,IssueContent} from "@samva/markup/email";
-export default defineTemplate({id:"layout",schema:jsonSchema({type:"object",properties:{}}),fixtures:{reader:{},other:{}},email:{subject:()=>"News",body:()=> <Email><IssueContent /></Email>}});`;
+const LAYOUT = "<title>News</title>\n\n<issue-content></issue-content>\n";
 
 const harness = async (body = "Hello\n\nNeighbor", shell = false) => {
   let source = HEADER + body;
@@ -40,13 +37,20 @@ const harness = async (body = "Hello\n\nNeighbor", shell = false) => {
   const delayed: DocumentChange[] = [];
   const content = async () => {
     const compiled = await compileIssue({
-      files: { "layout.tsx": LAYOUT, [FILE]: source },
+      files: {
+        "layout.html": LAYOUT,
+        "examples/reader.json": "{}",
+        "examples/other.json": "{}",
+        [FILE]: source,
+      },
       entry: FILE,
       assetBase: "",
       tailwind: false,
     });
     if (compiled.template === undefined) throw new Error(JSON.stringify(compiled.diagnostics));
-    const preview = previewEmail(compiled.template, compiled.fixtures[fixture]);
+    const preview = previewEmail(compiled.template, compiled.fixtures[fixture], {
+      trace: compiled.trace,
+    });
     return {
       channel: "email" as const,
       preview: { status: "current" as const },
@@ -72,7 +76,7 @@ const harness = async (body = "Hello\n\nNeighbor", shell = false) => {
       kind: "markdown",
       file: FILE,
       authoredSource: source,
-      layout: { file: "layout.tsx" },
+      layout: { file: "layout.html" },
     },
     variables: [],
     metadata: {},
@@ -270,7 +274,8 @@ describe("Markdown as the open source document", () => {
     expect(editor.probe.sourceEditError).toBeNull();
     act(() => editor.deliverRender());
     await waitFor(() => expect(editor.source).toContain("First plus latest typing"));
-    act(() => editor.deliverRender());
+    // The host holds the text before its render is built.
+    await waitFor(() => act(() => editor.deliverRender()));
     await waitFor(() => expect(editor.probe.lifecycleBusy).toBe(false));
     expect(editor.writes().map((input) => input.baseRev)).toEqual(["rev_1", "rev_2"]);
   });
@@ -288,7 +293,8 @@ describe("Markdown as the open source document", () => {
     expect(editor.writes()).toHaveLength(1);
     act(() => editor.deliverRender());
     await waitFor(() => expect(editor.source).toContain("First plus latest typing"));
-    act(() => editor.deliverRender());
+    // The host holds the text before its render is built.
+    await waitFor(() => act(() => editor.deliverRender()));
     expect(editor.probe.doc?.origin.authoredSource).toBe(editor.source);
     expect(editor.writes().map((input) => input.baseRev)).toEqual(["rev_1", "rev_2"]);
   });
@@ -331,7 +337,8 @@ describe("Markdown as the open source document", () => {
     expect(editor.probe.sourceEditError).toBeNull();
     act(() => editor.deliverRender());
     await waitFor(() => expect(editor.source).toContain("First plus latest typing"));
-    act(() => editor.deliverRender());
+    // The host holds the text before its render is built.
+    await waitFor(() => act(() => editor.deliverRender()));
     expect(editor.writes().map((input) => input.baseRev)).toEqual(["rev_1", "rev_2"]);
     expect(editor.probe.doc?.origin.authoredSource).toBe(editor.source);
   });

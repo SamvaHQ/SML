@@ -18,9 +18,4 @@ export type {
   WhatsAppEdit,
   WhatsAppPart,
 } from "@samva/markup/edit";
-export {
-  SMS_CATEGORY_OPTIONS,
-  WHATSAPP_BUTTON_TYPE_OPTIONS,
-  WHATSAPP_CATEGORY_OPTIONS,
-  WHATSAPP_HEADER_TYPE_OPTIONS,
-} from "./channels/options";
+export { WHATSAPP_BUTTON_TYPE_OPTIONS, WHATSAPP_CATEGORY_OPTIONS } from "./channels/options";

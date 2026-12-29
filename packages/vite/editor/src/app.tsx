@@ -19,8 +19,7 @@ interface TemplateEntry {
   readonly id: string;
   readonly name: string;
   readonly channel: TemplateChannel;
-  readonly sourceKind: "tsx" | "html";
-  /** The message this is one channel of, and its language, for an HTML project. */
+  /** The message this is one channel of, and its language. */
   readonly family?: string | undefined;
   readonly locale?: string | undefined;
 }
@@ -80,17 +79,13 @@ const DEFAULT_AFFORDANCES: EditorAffordances = {
 };
 
 /** A session on one file, and the example it has on screen. */
-const openFile = (
-  id: string,
-  sourceKind: TemplateEntry["sourceKind"],
-  channel: TemplateChannel,
-) => {
+const openFile = (id: string, channel: TemplateChannel) => {
   let shown: string | undefined;
   const onExample = (name: string): void => {
     shown = name;
   };
   return {
-    host: toAsyncHost(createFileHost({ id, sourceKind, channel, onExample })),
+    host: toAsyncHost(createFileHost({ id, channel, onExample })),
     example: () => shown,
   };
 };
@@ -122,11 +117,8 @@ function EditorView({
 }) {
   const publishingInstructions = editorAffordances.publishingInstructions;
   // The catalog hands out new entries as the project changes; the session is the document's.
-  const { id, sourceKind, channel } = template;
-  const { host, example } = useMemo(
-    () => openFile(id, sourceKind, channel),
-    [id, sourceKind, channel],
-  );
+  const { id, channel } = template;
+  const { host, example } = useMemo(() => openFile(id, channel), [id, channel]);
   // The channels of a message share its examples, so the one on screen comes along.
   const openSibling = (next: string) => {
     const shown = example();
@@ -311,9 +303,14 @@ function Picker({
         <ul className="divide-border-subtle border-border-subtle m-0 mt-8 list-none divide-y border-y p-0">
           {catalog.templates.length === 0 ? (
             <li className="text-muted-foreground py-10 text-center text-[13px]">
-              No templates yet. Add{" "}
-              <code className="text-foreground">templates/welcome/email.html</code> to an HTML
-              project, or a <code className="text-foreground">.tsx</code> template.
+              {catalog.diagnostics.some((item) => item.code === "legacy-tsx-template") ? (
+                "Convert the templates named above to see them here."
+              ) : (
+                <>
+                  No templates yet. Add{" "}
+                  <code className="text-foreground">templates/welcome/email.html</code>.
+                </>
+              )}
             </li>
           ) : null}
           {families(catalog.templates).map(([key, entries]) => (

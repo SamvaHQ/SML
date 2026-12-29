@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import type { ContractChange as Change } from "@samva/markup/compiler";
 
 import { runCli, USAGE } from "../src/cli";
-import { cleanupProjects, emailTemplate, htmlProject, tempProject } from "./support/project";
+import { cleanupProjects, htmlProject, LEGACY_TEMPLATE, tempProject } from "./support/project";
 
 afterEach(cleanupProjects);
 
@@ -52,22 +52,26 @@ const UNLINKED = {
   "templates/parcel/examples/unlinked.json": JSON.stringify({ parcel: { code: "P-2", lines: [] } }),
 };
 
+/** A newsletter issue and the email that lays it out. */
+const ISSUE = {
+  "layout.html": "<title>Layout</title>\n<issue-content></issue-content>\n",
+  "issues/first.md": "---\ntitle: First news\nslug: first\ntopic: product\n---\nHello.\n",
+};
+
 describe("sml check", () => {
   it("carries the migration recipe of a form an older release took, once for the project", async () => {
-    const moved = (id: string) =>
-      emailTemplate(id).replaceAll('"@samva/markup/email"', '"@samva/markup/email/components"');
     const root = await tempProject({
-      "templates/a.tsx": moved("a"),
-      "templates/b.tsx": moved("b"),
+      "templates/a.tsx": LEGACY_TEMPLATE,
+      "templates/b.tsx": LEGACY_TEMPLATE,
     });
     const { code, findings, templates, upgrades } = await answered(root, "check");
     expect(code).toBe(1);
-    const all = [...findings, ...templates.flatMap((item: { findings: [] }) => item.findings)];
-    expect(codes(all)).toEqual(["moved-import", "moved-import"]);
-    expect(Object.keys(upgrades)).toEqual(["moved-import"]);
-    expect(upgrades["moved-import"]).toContain("change only the specifier");
+    expect(templates).toEqual([]);
+    expect(codes(findings)).toEqual(["legacy-tsx-template", "legacy-tsx-template"]);
+    expect(Object.keys(upgrades)).toEqual(["legacy-tsx-template"]);
+    expect(upgrades["legacy-tsx-template"]).toContain("Convert every file this code names");
     const text = await run(root, "check");
-    expect(text.out).toContain("past moved-import.");
+    expect(text.out).toContain("past legacy-tsx-template.");
     expect((await answered(await tempProject(htmlProject()), "check")).upgrades).toBeUndefined();
   });
 
@@ -131,7 +135,8 @@ describe("sml check", () => {
   it("says what a project needs before it has a message", async () => {
     const empty = await run(await tempProject({}), "check");
     expect(empty).toMatchObject({ code: 2, out: "" });
-    expect(empty.err).toContain('{ "profile": "html" }');
+    expect(empty.err).toContain("templates/<message>/email.html");
+    expect(empty.err).not.toContain("sml.json");
     const configured = await run(
       await tempProject({ "sml.json": '{ "profile": "html" }' }),
       "check",
@@ -192,13 +197,10 @@ describe("sml check selectors", () => {
   });
 
   it("points at a file whose id is unknown because it does not compile", async () => {
-    const root = await tempProject({
-      "templates/old.tsx": emailTemplate("old"),
-      "templates/torn.tsx": "export default (",
-    });
+    const root = await tempProject({ ...ISSUE, "issues/torn.md": "---\ntitle: Torn\n" });
     const result = await answered(root, "check", "torn");
     expect(result.code).toBe(2);
-    expect(result.findings[0].fix).toContain("templates/torn.tsx did not compile");
+    expect(result.findings[0].fix).toContain("issues/torn.md did not compile");
   });
 });
 
@@ -322,12 +324,12 @@ describe("sml inspect", () => {
     expect(text.err).toContain("templates/parcel/whatsapp.html");
   });
 
-  it("reports a TSX template it does not trace", async () => {
-    const root = await tempProject({ "templates/old.tsx": emailTemplate("old") });
-    const result = await answered(root, "inspect", "old");
+  it("reports a Markdown message it does not trace", async () => {
+    const root = await tempProject(ISSUE);
+    const result = await answered(root, "inspect", "first");
     expect(result).toMatchObject({ code: 2, ok: false, templates: [] });
     expect(codes(result.findings)).toEqual(["untraced-template"]);
-    expect(result.findings[0].message).toContain("old is written in TSX");
+    expect(result.findings[0].message).toContain("first is written in Markdown");
   });
 
   it("reports a --target that matches nothing", async () => {
@@ -349,8 +351,8 @@ describe("sml inspect", () => {
     const unknown = await run(root, "inspect", "nobody");
     expect(unknown).toMatchObject({ code: 2, out: "" });
     expect(unknown.err).toContain("parcel-email");
-    const tsx = await tempProject({ "templates/old.tsx": emailTemplate("old") });
-    expect((await run(tsx, "inspect", "old")).err).toContain("written in TSX");
+    const issue = await tempProject(ISSUE);
+    expect((await run(issue, "inspect", "first")).err).toContain("written in Markdown");
   });
 });
 

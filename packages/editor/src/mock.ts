@@ -15,44 +15,27 @@ import {
   type FixtureApi,
 } from "@samva/editor/host/effect";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
-import type { JsxSourceLocation } from "@samva/markup/edit";
+import type { SourceLocation } from "@samva/markup/edit";
 import { emailSelections, INSTANCE_PATH_ATTRIBUTE, type EmittedPosition } from "@samva/markup/edit";
 import { Effect, PubSub, Ref, Stream } from "effect";
 
 /** The project entry the dev harness and the component tests edit. */
-export const NIMBUS_WELCOME_TSX = `import {
-  Button,
-  Column,
-  Container,
-  Email,
-  Heading,
-  Image,
-  Row,
-  Section,
-  Text,
-} from "@samva/markup/email"
+export const NIMBUS_WELCOME_HTML = `<title>{{ firstName }}, your first bag is on us</title>
+<meta name="preheader" content="Freshly roasted, free shipping, no strings." />
 
-const perks = ["Single-origin", "Roasted to order", "Free shipping"]
-
-export default function WelcomeEmail({ firstName, claimUrl }) {
-  return (
-    <Email subject={\`\${firstName}, your first bag is on us\`}>
-      <Container>
-        <Image src="https://assets.nimbus.example/logo.png" alt="Nimbus Coffee" />
-        <Heading>{firstName}, your first bag is on us</Heading>
-        <Text>
-          We roast in small batches and ship within a day, so every bag lands fresh.
-        </Text>
-        <Button href={claimUrl}>Claim your free bag</Button>
-        <Section>
-          {perks.map((perk) => (
-            <Row key={perk}>{perk}</Row>
-          ))}
-        </Section>
-      </Container>
-    </Email>
-  )
-}`;
+<div>
+  <img src="https://assets.nimbus.example/logo.png" alt="Nimbus Coffee" />
+  <h1>{{ firstName }}, your first bag is on us</h1>
+  <p>We roast in small batches and ship within a day, so every bag lands fresh.</p>
+  <a data-bind-href="claimUrl">Claim your free bag</a>
+  <table>
+    <perk-row data-each="perk in perks" data-key="perk">{{ perk }}</perk-row>
+  </table>
+  <table>
+    <perk-row>Questions? Just reply.</perk-row>
+  </table>
+</div>
+`;
 
 /** Compiler-free Markdown fixture; the dev issue host exercises real compilation. */
 export const NIMBUS_ISSUE_MARKDOWN = `---
@@ -96,10 +79,11 @@ const renderMockIssue = (source: string, revision: string): EmailRender => {
   };
 };
 
-const ENTRY_FILE = "src/Welcome.tsx";
+const ENTRY_FILE = "templates/welcome/email.html";
+const ROW_FILE = "components/perk-row.html";
 
-const at = (lineNumber: number, columnNumber: number): JsxSourceLocation => ({
-  fileName: ENTRY_FILE,
+const at = (lineNumber: number, columnNumber: number, fileName = ENTRY_FILE): SourceLocation => ({
+  fileName,
   lineNumber,
   columnNumber,
 });
@@ -112,37 +96,33 @@ const at = (lineNumber: number, columnNumber: number): JsxSourceLocation => ({
 interface MockNode {
   readonly tag: string;
   readonly authored: boolean;
-  /** Authoring element first, then each enclosing component call site. */
-  readonly origins: ReadonlyArray<JsxSourceLocation>;
+  /** Authoring element first, then each enclosing call site. */
+  readonly origins: ReadonlyArray<SourceLocation>;
   readonly text?: string | undefined;
   readonly attrs?: Readonly<Record<string, string>> | undefined;
   readonly children?: ReadonlyArray<MockNode> | undefined;
 }
 
-const EMAIL_CALL = at(17, 5);
-const CONTAINER_CALL = at(18, 7);
-/** The one authored cell inside `Row`, wherever `Row` is used. */
-const ROW_CELL = at(31, 5);
-const LOOP_ROW_CALL = at(28, 13);
-const FOOTER_ROW_CALL = at(34, 9);
+const ROOT = at(1, 1);
+const DIV = at(4, 1);
+/** The one authored cell inside `perk-row`, wherever the component is used. */
+const ROW_CELL = at(2, 3, ROW_FILE);
+const LOOP_ROW_CALL = at(10, 5);
+const FOOTER_ROW_CALL = at(13, 5);
 
 /**
- * One `<Row>` rendering. Its cell is authored once; the call site is what tells
- * the three rows of the map apart from the one in the footer.
+ * One `<perk-row>` rendering. Its cell is authored once; the call site is what tells
+ * the three rows of the loop apart from the one in the footer.
  */
-const rowNode = (
-  perk: string,
-  callSite: JsxSourceLocation,
-  table: JsxSourceLocation,
-): MockNode => ({
+const rowNode = (perk: string, callSite: SourceLocation, table: SourceLocation): MockNode => ({
   tag: "tr",
   authored: true,
-  origins: [at(30, 3), callSite, table, CONTAINER_CALL, EMAIL_CALL],
+  origins: [at(1, 1, ROW_FILE), callSite, table, DIV, ROOT],
   children: [
     {
       tag: "td",
       authored: true,
-      origins: [ROW_CELL, callSite, table, CONTAINER_CALL, EMAIL_CALL],
+      origins: [ROW_CELL, callSite, table, DIV, ROOT],
       text: perk,
     },
   ],
@@ -151,42 +131,42 @@ const rowNode = (
 const documentTree = (heading: string): MockNode => ({
   tag: "body",
   authored: false,
-  origins: [EMAIL_CALL],
+  origins: [ROOT],
   children: [
     {
       tag: "div",
       authored: true,
-      origins: [CONTAINER_CALL, EMAIL_CALL],
+      origins: [DIV, ROOT],
       children: [
         {
           tag: "img",
           authored: true,
-          origins: [at(19, 9), CONTAINER_CALL, EMAIL_CALL],
+          origins: [at(5, 3), DIV, ROOT],
           attrs: { src: "https://assets.nimbus.example/logo.png", alt: "Nimbus Coffee" },
         },
         {
           tag: "h1",
           authored: true,
-          origins: [at(20, 9), CONTAINER_CALL, EMAIL_CALL],
+          origins: [at(6, 3), DIV, ROOT],
           text: heading,
         },
         {
           tag: "p",
           authored: true,
-          origins: [at(21, 9), CONTAINER_CALL, EMAIL_CALL],
+          origins: [at(7, 3), DIV, ROOT],
           text: "We roast in small batches and ship within a day, so every bag lands fresh.",
         },
         {
-          // The button primitive wraps its anchor in a table for Outlook, so the
-          // wrapper is generated and its origin is the Button call the author wrote.
+          // A button's anchor is wrapped in a table for Outlook, so the wrapper is
+          // generated and its origin is the element the author wrote.
           tag: "table",
           authored: false,
-          origins: [at(24, 9), CONTAINER_CALL, EMAIL_CALL],
+          origins: [at(8, 3), DIV, ROOT],
           children: [
             {
               tag: "a",
               authored: true,
-              origins: [at(24, 9), CONTAINER_CALL, EMAIL_CALL],
+              origins: [at(8, 3), DIV, ROOT],
               attrs: { href: "https://nimbus.example/claim/ada" },
               text: "Claim your free bag",
             },
@@ -195,21 +175,21 @@ const documentTree = (heading: string): MockNode => ({
         {
           tag: "table",
           authored: true,
-          origins: [at(26, 9), CONTAINER_CALL, EMAIL_CALL],
-          // One authored Row inside a map: three rendered rows share its origin
+          origins: [at(9, 3), DIV, ROOT],
+          // One authored row inside a loop: three rendered rows share its origin
           // chain, so each reports its own occurrence out of three.
           children: ["Single-origin", "Roasted to order", "Free shipping"].map((perk) =>
-            rowNode(perk, LOOP_ROW_CALL, at(26, 9)),
+            rowNode(perk, LOOP_ROW_CALL, at(9, 3)),
           ),
         },
         {
           tag: "table",
           authored: true,
-          origins: [at(33, 9), CONTAINER_CALL, EMAIL_CALL],
-          // The same Row through a second call site. Its cell shares the loop
+          origins: [at(12, 3), DIV, ROOT],
+          // The same component through a second call site. Its cell shares the loop
           // rows' authoring but not their call site, which is the difference a
           // shared-definition edit has to make visible.
-          children: [rowNode("Questions? Just reply.", FOOTER_ROW_CALL, at(33, 9))],
+          children: [rowNode("Questions? Just reply.", FOOTER_ROW_CALL, at(12, 3))],
         },
       ],
     },
@@ -290,7 +270,7 @@ const BROKEN_ENTRY: EmailDiagnostic = {
   code: "entry-did-not-build",
   severity: "error",
   message: "The template entry did not compile.",
-  origins: [at(17, 5)],
+  origins: [ROOT],
 };
 
 const VARIABLES: ReadonlyArray<Variable> = [
@@ -304,7 +284,7 @@ const INITIAL_METADATA: EditableEmailDocument["metadata"] = {
 };
 
 interface MockState {
-  readonly kind: "tsx" | "markdown";
+  readonly kind: "html" | "markdown";
   readonly authoredSource: string;
   readonly name: string;
   readonly metadata: EditableEmailDocument["metadata"];
@@ -365,7 +345,7 @@ const makeMockHost = (kind: MockState["kind"]): Effect.Effect<MockHostControls> 
     const revCounter = yield* Ref.make(1);
     const stateRef = yield* Ref.make<MockState>({
       kind,
-      authoredSource: kind === "markdown" ? NIMBUS_ISSUE_MARKDOWN : NIMBUS_WELCOME_TSX,
+      authoredSource: kind === "markdown" ? NIMBUS_ISSUE_MARKDOWN : NIMBUS_WELCOME_HTML,
       name: kind === "markdown" ? "Launch notes" : "Welcome — first bag on us",
       metadata: INITIAL_METADATA,
       rev: "rev_1",
@@ -385,9 +365,9 @@ const makeMockHost = (kind: MockState["kind"]): Effect.Effect<MockHostControls> 
               kind: "markdown",
               file: ISSUE_FILE,
               authoredSource: state.authoredSource,
-              layout: { file: "layout.tsx" },
+              layout: { file: "layout.html" },
             }
-          : { kind: "tsx", file: ENTRY_FILE, authoredSource: state.authoredSource },
+          : { kind: "html", file: ENTRY_FILE, authoredSource: state.authoredSource },
       access: { kind: "editable" },
       rev: state.rev,
       variables: state.kind === "markdown" ? [] : VARIABLES,
@@ -530,8 +510,8 @@ const makeMockHost = (kind: MockState["kind"]): Effect.Effect<MockHostControls> 
     return { host, emit };
   });
 
-/** The default TSX welcome document, unchanged for existing embedders. */
-export const createMockHost: Effect.Effect<MockHostControls> = makeMockHost("tsx");
+/** The welcome email as an HTML document. */
+export const createMockHost: Effect.Effect<MockHostControls> = makeMockHost("html");
 
 /** A Markdown issue whose complete authored source is saved through the document writer. */
 export const createMarkdownMockHost: Effect.Effect<MockHostControls> = makeMockHost("markdown");

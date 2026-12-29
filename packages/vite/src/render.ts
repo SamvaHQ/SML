@@ -66,16 +66,12 @@ type Located =
 
 /** Compile just enough of the project to find and build the named template. */
 const locate = async (input: RenderTemplateInput): Promise<Located> => {
-  const byPath = /\.(tsx|md)$/.test(input.template) || isHtmlEntryPath(input.template);
-  const project = await loadProject(
-    input,
-    byPath ? [input.template.replace(/^\.\//, "")] : undefined,
-  );
+  const path = input.template.replace(/^\.\//, "");
+  const byPath = /\.(md|[jt]sx)$/.test(path) || isHtmlEntryPath(path);
+  const project = await loadProject(input, byPath ? [path] : undefined);
   const { catalog } = project;
   const entry = [...catalog.templates, ...catalog.issues].find((candidate) =>
-    byPath
-      ? candidate.entryPath === input.template.replace(/^\.\//, "")
-      : candidate.id === input.template,
+    byPath ? candidate.entryPath === path : candidate.id === input.template,
   );
   const brand = brandDiagnostics(project.brand);
   // Two entries declaring the requested id make a render of it ambiguous, as they do the build.
@@ -94,20 +90,24 @@ const locate = async (input: RenderTemplateInput): Promise<Located> => {
         );
   if (entry !== undefined && ambiguous.length === 0)
     return { ok: true, entry, diagnostics: [...brand, ...entry.diagnostics] };
-  // A template requested by id whose entry did not compile has no id to match, so every failed
-  // entry's findings are shown beside the not-found note.
+  // An issue that did not compile has no id to match, so a request by id shows every failed
+  // entry's findings beside the not-found note.
   const failed = byPath
-    ? catalog.failures.filter(
-        (candidate) => candidate.entryPath === input.template.replace(/^\.\//, ""),
-      )
+    ? catalog.failures.filter((candidate) => candidate.entryPath === path)
     : catalog.failures;
+  // A TSX template is no message. Where the request names its file, or the project holds nothing
+  // else, the finding about it is the answer.
+  const empty = catalog.templates.length + catalog.issues.length + catalog.failures.length === 0;
+  const legacy = project.diagnostics.some(
+    ({ code, origins }) =>
+      code === "legacy-tsx-template" && (byPath ? origins[0]?.fileName === path : empty),
+  );
   return {
     ok: false,
     diagnostics: [
-      ...brand,
-      ...catalog.diagnostics,
+      ...project.diagnostics,
       ...failed.flatMap((candidate) => candidate.diagnostics),
-      ...(entry !== undefined || (byPath && failed.length > 0)
+      ...(entry !== undefined || legacy || (byPath && failed.length > 0)
         ? []
         : [
             finding(

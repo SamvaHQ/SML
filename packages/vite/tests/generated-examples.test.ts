@@ -194,7 +194,7 @@ describe("a generated case in the local editor", () => {
     expect(await store.viewFixture(WEEK, id)).toMatchObject({ ok: false, kind: "refused" });
   });
 
-  it("lists cases at a revision, a dozen at most, and none for a TSX message", async () => {
+  it("lists cases at a revision, a dozen at most, and none for a message it does not have", async () => {
     const { store } = await started();
     const listed = (await store.cases(WEEK))!;
     expect(listed.rev).toBe((await content(store)).rev);

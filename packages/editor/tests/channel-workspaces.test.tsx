@@ -10,7 +10,7 @@ import { SmsWorkspace } from "../src/channels/sms-workspace";
 import { WhatsAppWorkspace } from "../src/channels/whatsapp-workspace";
 import { EditorRoot } from "../src/shell";
 import { EditorProvider } from "../src/state/provider";
-import { markupEditor, SMS_TSX, WHATSAPP_TSX } from "./markup-host";
+import { markupEditor, SMS_TXT, WHATSAPP_HTML } from "./markup-host";
 import { useEditorProbe, type EditorProbe } from "./store-probe";
 
 afterEach(cleanup);
@@ -22,29 +22,10 @@ function Probe({ onReady }: { onReady: (value: EditorProbe) => void }) {
 
 const value = (element: HTMLElement): string => (element as HTMLTextAreaElement).value;
 
-const openSelect = (trigger: HTMLElement): void => {
-  fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
-  fireEvent.mouseDown(trigger, { button: 0 });
-  fireEvent.pointerUp(trigger, { button: 0, pointerType: "mouse" });
-  fireEvent.click(trigger);
-};
-
-/** Base UI ignores an item press that lands right after the popup opens. */
-const chooseOption = async (option: HTMLElement): Promise<void> => {
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  fireEvent.pointerEnter(option);
-  fireEvent.mouseMove(option);
-  fireEvent.pointerDown(option, { button: 0, pointerType: "mouse" });
-  fireEvent.mouseDown(option, { button: 0 });
-  fireEvent.pointerUp(option, { button: 0, pointerType: "mouse" });
-  fireEvent.mouseUp(option, { button: 0 });
-  fireEvent.click(option);
-};
-
 const lastSave = (saves: ReadonlyArray<string>): string => saves.at(-1) ?? "";
 
 describe("SMS workspace", () => {
-  it("shows the form the authored TSX describes and the counter of the host's render", async () => {
+  it("shows the form the authored file describes and the counter of the host's render", async () => {
     const view = render(
       <EditorProvider host={markupEditor("sms").host}>
         <EditorRoot>
@@ -53,16 +34,17 @@ describe("SMS workspace", () => {
       </EditorProvider>,
     );
 
-    const first = await waitFor(() => view.getByTestId("sms-workspace.body-segment.1"));
-    expect(value(first)).toBe("Hi ");
-    expect(value(view.getByTestId("sms-workspace.body-segment.3"))).toBe(", your code is ");
-    // Expressions are locked, shown as authored.
-    expect(view.getAllByText("{input.name}").length).toBeGreaterThan(0);
-    expect(view.getAllByText('{input.vip && " Priority."}').length).toBeGreaterThan(0);
     await waitFor(() =>
-      expect(view.getByTestId("sms-counter").textContent).toBe("GSM7 · 38 characters · 1 segment"),
+      expect(value(view.getByTestId("sms-workspace.body-segment.1"))).toBe("Hi "),
     );
-    for (const variable of ["code", "name", "vip"]) expect(view.getByText(variable)).toBeTruthy();
+    expect(value(view.getByTestId("sms-workspace.body-segment.3"))).toBe(", your code is ");
+    // Placeholders are locked, shown as authored.
+    expect(view.getAllByText("{{ name }}").length).toBeGreaterThan(0);
+    expect(view.getAllByText("{{ code }}").length).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(view.getByTestId("sms-counter").textContent).toBe("GSM7 · 28 characters · 1 segment"),
+    );
+    for (const variable of ["code", "name"]) expect(view.getByText(variable)).toBeTruthy();
   });
 
   it("saves an exact source edit for a text change and updates the counter from the new render", async () => {
@@ -80,10 +62,10 @@ describe("SMS workspace", () => {
 
     await waitFor(() => expect(editor.saves).toHaveLength(1));
     expect(lastSave(editor.saves)).toBe(
-      SMS_TSX.replace(", your code is ", ", your login code is "),
+      SMS_TXT.replace(", your code is ", ", your login code is "),
     );
     await waitFor(() =>
-      expect(view.getByTestId("sms-counter").textContent).toBe("GSM7 · 44 characters · 1 segment"),
+      expect(view.getByTestId("sms-counter").textContent).toBe("GSM7 · 34 characters · 1 segment"),
     );
   });
 
@@ -105,14 +87,14 @@ describe("SMS workspace", () => {
     fireEvent.change(segment, { target: { value: ", your code" } });
 
     await waitFor(() =>
-      expect(lastSave(editor.saves)).toBe(SMS_TSX.replace(", your code is ", ", your code")),
+      expect(lastSave(editor.saves)).toBe(SMS_TXT.replace(", your code is ", ", your code")),
     );
     expect(probe!.undoHistory).toHaveLength(1);
     act(() => probe!.undo());
-    await waitFor(() => expect(lastSave(editor.saves)).toBe(SMS_TSX));
+    await waitFor(() => expect(lastSave(editor.saves)).toBe(SMS_TXT));
   });
 
-  it("sets and clears the category", async () => {
+  it("edits text in the message preview and keeps locked placeholders out of reach", async () => {
     const editor = markupEditor("sms");
     const view = render(
       <EditorProvider host={editor.host}>
@@ -121,58 +103,20 @@ describe("SMS workspace", () => {
         </EditorRoot>
       </EditorProvider>,
     );
-    openSelect(await waitFor(() => view.getByTestId("sms-workspace.category")));
-    await waitFor(() => expect(document.body.textContent).toContain("Promotional"));
-    await chooseOption(
-      await waitFor(() => view.getByTestId("sms-workspace.category-option.promotional")),
-    );
-    await waitFor(() => expect(editor.saves).toHaveLength(1));
-    expect(lastSave(editor.saves)).toBe(
-      SMS_TSX.replace('category="transactional"', 'category="promotional"'),
-    );
-
-    openSelect(view.getByTestId("sms-workspace.category"));
-    await chooseOption(await waitFor(() => view.getByTestId("sms-workspace.category-option.none")));
-    await waitFor(() => expect(editor.saves).toHaveLength(2));
-    expect(lastSave(editor.saves)).toBe(SMS_TSX.replace(' category="transactional"', ""));
-  });
-
-  it("edits text in the message preview and keeps locked expressions out of reach", async () => {
-    const editor = markupEditor("sms");
-    const view = render(
-      <EditorProvider host={editor.host}>
-        <EditorRoot>
-          <SmsWorkspace />
-        </EditorRoot>
-      </EditorProvider>,
-    );
-    const segment = await waitFor(() => view.getByTestId("sms-workspace.preview-segment.1"));
+    const segment = view.getByTestId("sms-workspace.preview-segment.1");
+    await waitFor(() => expect(segment.textContent).toBe("Hi "));
     expect(view.getAllByTestId("sms-workspace.locked-segment").length).toBeGreaterThan(0);
 
     segment.textContent = "Hello ";
     fireEvent.input(segment);
 
     await waitFor(() => expect(editor.saves).toHaveLength(1));
-    expect(lastSave(editor.saves)).toBe(
-      SMS_TSX.replace("      Hi {input.name}", "      Hello {input.name}"),
-    );
-  });
-
-  it("says a body it cannot read is edited in Source", async () => {
-    const source = SMS_TSX.replace("sms: (input) => (", "sms: (input) => input.body ||\n    (");
-    const view = render(
-      <EditorProvider host={markupEditor("sms", source).host}>
-        <EditorRoot>
-          <SmsWorkspace />
-        </EditorRoot>
-      </EditorProvider>,
-    );
-    await waitFor(() => expect(view.baseElement.textContent).toContain("edited in Source"));
+    expect(lastSave(editor.saves)).toBe(SMS_TXT.replace("Hi {{", "Hello {{"));
   });
 });
 
 describe("WhatsApp workspace", () => {
-  it("shows the parts, buttons and fields of the authored TSX", async () => {
+  it("shows the parts, buttons and fields of the authored file", async () => {
     const view = render(
       <EditorProvider host={markupEditor("whatsapp").host}>
         <EditorRoot>
@@ -205,7 +149,7 @@ describe("WhatsApp workspace", () => {
 
     await waitFor(() => expect(editor.saves).toHaveLength(1));
     expect(lastSave(editor.saves)).toBe(
-      WHATSAPP_TSX.replace(", your order shipped.", ", your parcel shipped."),
+      WHATSAPP_HTML.replace(", your order shipped.", ", your parcel shipped."),
     );
   });
 
@@ -222,13 +166,13 @@ describe("WhatsApp workspace", () => {
 
     await waitFor(() => expect(editor.saves).toHaveLength(1));
     expect(lastSave(editor.saves)).toContain(
-      "<WhatsApp.QuickReplyButton>Stop</WhatsApp.QuickReplyButton>\n        <WhatsApp.QuickReplyButton>Reply</WhatsApp.QuickReplyButton>",
+      "<wa-reply>Stop</wa-reply>\n  <wa-reply>Reply</wa-reply>",
     );
     await waitFor(() => expect(view.getByLabelText("Button 3 label")).toBeTruthy());
 
     fireEvent.click(view.getByLabelText("Remove button 3"));
     await waitFor(() => expect(editor.saves).toHaveLength(2));
-    expect(lastSave(editor.saves)).toBe(WHATSAPP_TSX);
+    expect(lastSave(editor.saves)).toBe(WHATSAPP_HTML);
   });
 
   it("edits the text of a header that also reads the input", async () => {
@@ -240,19 +184,19 @@ describe("WhatsApp workspace", () => {
         </EditorRoot>
       </EditorProvider>,
     );
-    // The header reads "Order {input.orderId}": clearing its text leaves the expression.
+    // The header reads "Order {{ orderId }}": editing its text leaves the placeholder.
     const header = await waitFor(() => view.getByTestId("whatsapp-workspace.slot.header"));
     fireEvent.change(header, { target: { value: "Ref " } });
     await waitFor(() => expect(editor.saves).toHaveLength(1));
     expect(lastSave(editor.saves)).toBe(
-      WHATSAPP_TSX.replace("<WhatsApp.Header>Order ", "<WhatsApp.Header>Ref "),
+      WHATSAPP_HTML.replace("<wa-header>Order ", "<wa-header>Ref "),
     );
   });
 
-  it("refuses an edit that leaves the static profile and says why", async () => {
-    const source = WHATSAPP_TSX.replace(
-      "<WhatsApp.Body>Hi {input.name}, your order shipped.</WhatsApp.Body>",
-      "<WhatsApp.Body>Hello</WhatsApp.Body>",
+  it("refuses an edit that stops the message compiling and says why", async () => {
+    const source = WHATSAPP_HTML.replace(
+      "<wa-body>Hi {{ name }}, your order shipped.</wa-body>",
+      "<wa-body>Hello</wa-body>",
     );
     const editor = markupEditor("whatsapp", source);
     const view = render(
@@ -272,7 +216,7 @@ describe("WhatsApp workspace", () => {
   });
 });
 
-describe("the files of an HTML project", () => {
+describe("the files of a project", () => {
   const beside = {
     "templates/shipped/examples/standard.json": JSON.stringify({ name: "Ada", code: "P-1" }),
   };
@@ -309,7 +253,8 @@ describe("the files of an HTML project", () => {
         <Probe onReady={(next) => (probe = next)} />
       </EditorProvider>,
     );
-    const segment = await waitFor(() => view.getByTestId("sms-workspace.body-segment.1"));
+    const segment = view.getByTestId("sms-workspace.body-segment.1");
+    await waitFor(() => expect(value(segment)).toBe("Hi "));
     fireEvent.change(segment, { target: { value: "Hi {{ order }} " } });
     await waitFor(() => expect(probe!.sourceEditError).toBeTruthy());
     expect(editor.saves).toHaveLength(0);

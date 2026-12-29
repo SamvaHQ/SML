@@ -5,8 +5,10 @@
 // `@samva/vite` and Samva's hosted editor are adapters over this surface: they own module
 // resolution, watching and transport, never compilation semantics.
 
-export { compileTemplate, type CompileResult, type CompileTemplateOptions } from "./sml/compile";
-export { checkTemplate, introducedErrors } from "./sml/profile";
+export { compileTemplate, type CompileTemplateOptions } from "./sml/compile";
+export type { CompileResult } from "./sml/compile-result";
+export { checkTemplate, introducedErrors } from "./sml/check-template";
+export { legacyTemplates } from "./legacy-template";
 export { checkInput } from "./html/lower-entry";
 export { INPUTS_FILE, unreadDeclarations } from "./html/declared-inputs";
 export { explainInputs, type InputFact, type InputTypeEvidence } from "./html/explain-inputs";

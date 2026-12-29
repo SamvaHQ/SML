@@ -1,11 +1,11 @@
 import type { DiagnosticCode } from "../diagnostic-codes";
 import type { TemplateDiagnostic } from "../email/diagnostics";
 import { Findings } from "../sml/diagnostics";
-import type { JsxSourceLocation } from "../source-locations";
+import type { SourceLocation } from "../source-locations";
 import type { HtmlDamage, HtmlDocument } from "./parse";
 import type { TraceSource } from "./trace";
 
-export const locationOf = (source: TraceSource): JsxSourceLocation => ({
+export const locationOf = (source: TraceSource): SourceLocation => ({
   fileName: source.file,
   lineNumber: source.line,
   columnNumber: source.column,

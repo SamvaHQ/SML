@@ -1,47 +1,63 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import { compileIssue } from "../src/issue";
 import { render as renderTemplate } from "../src/render-template";
 import { compileTemplate } from "../src/sml/compile";
+import type { CompileResult } from "../src/sml/compile-result";
+import { compiledTemplate } from "./support/compiled-template";
 
-// The design layer through the static compiler: the default theme every project compiles
-// beneath its own CSS, the dark-mode classes the cascade generates, and the primitives' defaults.
+// The design layer through the compiler: the default theme every project compiles beneath its own
+// CSS, the dark-mode classes the cascade generates, and the primitives' defaults, which an issue
+// reaches through its component tags.
 
-const entry = (body: string): string => `
-import { defineTemplate } from "@samva/markup";
-import { Email, Section, Button, Columns, Column, Divider, Link } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-
-export default defineTemplate({
-  id: "design-layer",
-  schema: jsonSchema<{ vip: boolean; name: string }>({
-    type: "object",
-    properties: { vip: { type: "boolean" }, name: { type: "string" } },
-    required: ["vip", "name"],
-    additionalProperties: false,
-  }),
-  fixtures: { vip: { vip: true, name: "Ada" }, plain: { vip: false, name: "Bo" } },
-  email: { subject: (input) => input.name, body: ${body} },
-});
-`;
-
-const build = async (body: string, theme?: string) => {
-  const compiled = await compileTemplate({
-    files: {
-      "templates/entry.tsx": entry(body),
-      ...(theme === undefined ? {} : { "theme.css": theme }),
-    },
-    entry: "templates/entry.tsx",
-    assetBase: "https://assets.example",
-    ...(theme === undefined ? {} : { tailwind: { css: theme, cssPath: "theme.css" } }),
-  });
-  const failures = compiled.diagnostics.filter((item) => item.severity === "error");
-  return {
-    compiled,
-    failures,
-    render: (fixture: "vip" | "plain" = "vip") =>
-      renderTemplate(compiled.template!, compiled.fixtures[fixture], { target: "email" }).html,
-  };
+const ENTRY = "templates/design-layer/email.html";
+const EXAMPLES = {
+  standard: { vip: true, plain: false },
+  plain: { vip: false, plain: true },
 };
+
+const built = (compiled: CompileResult) => ({
+  compiled,
+  failures: compiled.diagnostics.filter((item) => item.severity === "error"),
+  render: (fixture: keyof typeof EXAMPLES = "standard") =>
+    renderTemplate(compiled.template!, compiled.fixtures[fixture] ?? {}, { target: "email" }).html,
+});
+
+const themed = (theme: string | undefined): Record<string, string> =>
+  theme === undefined ? {} : { "theme.css": theme };
+
+/** An HTML email with `body`. */
+const build = async (body: string, theme?: string) =>
+  built(
+    await compileTemplate({
+      files: {
+        [ENTRY]: `<title>Design layer</title>\n${body}\n`,
+        ...Object.fromEntries(
+          Object.entries(EXAMPLES).map(([name, input]) => [
+            `templates/design-layer/examples/${name}.json`,
+            JSON.stringify(input),
+          ]),
+        ),
+        ...themed(theme),
+      },
+      entry: ENTRY,
+      assetBase: "https://assets.example",
+    }),
+  );
+
+/** A Markdown issue in a bare layout. */
+const buildIssue = async (body: string, theme?: string) =>
+  built(
+    await compileIssue({
+      files: {
+        "issue.md": `---\ntitle: Design layer\nslug: design-layer\ntopic: product\n---\n${body}\n`,
+        "layout.html": "<!doctype html><html><body><issue-content></issue-content></body></html>",
+        ...themed(theme),
+      },
+      entry: "issue.md",
+      assetBase: "https://assets.example",
+    }),
+  );
 
 const head = (html: string): string => /<head>[\s\S]*<\/head>/.exec(html)?.[0] ?? "";
 const darkClassOf = (element: string): string => /sml-dark-[a-z0-9]+/.exec(element)?.[0] ?? "";
@@ -64,12 +80,12 @@ describe("email link decoration", () => {
   ])(
     "inlines %s with a shorthand fallback before any decoration longhands",
     async (classes, line, other) => {
-      const { compiled, failures, render } = await build(
-        `() => <Email><Link href="https://example.com" className="${classes}">Read</Link></Email>`,
+      const { compiled, failures, render } = await buildIssue(
+        `<Link href="https://example.com" className="${classes}">Read</Link>`,
       );
       expect(failures).toEqual([]);
       expect(render()).toContain(`text-decoration:${line};text-decoration-line:${line}${other}"`);
-      const web = renderTemplate(compiled.template!, compiled.fixtures.vip, { target: "web" });
+      const web = renderTemplate(compiled.template!, {}, { target: "web" });
       expect(web.headHints.styles).toContain(
         `.${classes.split(" ")[0]}{text-decoration-line:${line}}`,
       );
@@ -78,7 +94,7 @@ describe("email link decoration", () => {
 
   it("keeps an earlier decoration color on a native link", async () => {
     const { failures, render } = await build(
-      `() => <Email><a href="https://example.com" className="no-underline">Read</a></Email>`,
+      `<a href="https://example.com" class="no-underline">Read</a>`,
       `@layer base { a { text-decoration-color: #00f; } }`,
     );
     expect(failures).toEqual([]);
@@ -89,7 +105,7 @@ describe("email link decoration", () => {
 
   it("keeps an authored shorthand that overrides the utility", async () => {
     const { failures, render } = await build(
-      `() => <Email><Link href="https://example.com" className="no-underline" style={{textDecoration: "underline dashed #f00"}}>Read</Link></Email>`,
+      `<a href="https://example.com" class="no-underline" style="text-decoration: underline dashed #f00">Read</a>`,
     );
     expect(failures).toEqual([]);
     expect(render()).toContain('text-decoration-line:none;text-decoration:underline dashed #f00"');
@@ -97,7 +113,7 @@ describe("email link decoration", () => {
 
   it("keeps an earlier all:inherit reset in cascade order", async () => {
     const { failures, render } = await build(
-      `() => <Email><a href="https://example.com" className="underline">Read</a></Email>`,
+      `<a href="https://example.com" class="underline">Read</a>`,
       `@layer base { a { all: inherit; } }`,
     );
     expect(failures).toEqual([]);
@@ -107,8 +123,8 @@ describe("email link decoration", () => {
   });
 
   it("updates the line in a weaker shorthand while keeping its other components", async () => {
-    const { failures, render } = await build(
-      `() => <Email><Link href="https://example.com" className="no-underline">Read</Link></Email>`,
+    const { failures, render } = await buildIssue(
+      `<Link href="https://example.com" className="no-underline">Read</Link>`,
       `@layer components { .sml-link { text-decoration: underline dashed #f00 2px; } }`,
     );
     expect(failures).toEqual([]);
@@ -117,7 +133,7 @@ describe("email link decoration", () => {
 
   it("keeps companion longhands when the line changes in dark mode", async () => {
     const { failures, render } = await build(
-      `() => <Email><p><a href="https://example.com" className="[text-decoration-line:var(--line)] decoration-red-500 decoration-dashed decoration-2">Read</a></p></Email>`,
+      `<p><a href="https://example.com" class="[text-decoration-line:var(--line)] decoration-red-500 decoration-dashed decoration-2">Read</a></p>`,
       `:root { --line: overline; }
        @media (prefers-color-scheme: dark) { :root { --line: underline; } }`,
     );
@@ -135,7 +151,7 @@ describe("email link decoration", () => {
 describe("the default theme", () => {
   it("resolves the vocabulary's utilities with no theme.css", async () => {
     const { failures, render } = await build(
-      `(input) => <Email><p className="bg-background text-primary-foreground rounded font-heading">Hi</p></Email>`,
+      `<p class="bg-background text-primary-foreground rounded font-heading">Hi</p>`,
     );
     expect(failures).toEqual([]);
     const text = paragraph(render(), "Hi");
@@ -152,7 +168,7 @@ describe("the default theme", () => {
   @theme { --color-primary: #fb7185; }
 }`;
     const { failures, render } = await build(
-      `(input) => <Email><p className="bg-primary text-primary-foreground rounded">Hi</p></Email>`,
+      `<p class="bg-primary text-primary-foreground rounded">Hi</p>`,
       theme,
     );
     expect(failures).toEqual([]);
@@ -171,10 +187,10 @@ describe("the default theme", () => {
 describe("dark classes through the static compiler", () => {
   it("gives each branch of a conditional class its own dark class and rule", async () => {
     const { failures, render } = await build(
-      `(input) => <Email><p className={input.vip ? "bg-primary" : "bg-card"}>Hi</p></Email>`,
+      `<p data-if="vip" class="bg-primary">Hi</p><p data-if="plain" class="bg-card">Hi</p>`,
     );
     expect(failures).toEqual([]);
-    const vip = render("vip");
+    const vip = render("standard");
     const plain = render("plain");
     const vipClass = darkClassOf(paragraph(vip, "Hi"));
     const plainClass = darkClassOf(paragraph(plain, "Hi"));
@@ -189,22 +205,22 @@ describe("dark classes through the static compiler", () => {
   });
 
   it("prints the generated block before an explicit dark: utility, which resolves at the dark value", async () => {
-    const { failures, render } = await build(
-      `(input) => <Email><p className="bg-primary dark:bg-secondary">Hi</p></Email>`,
-    );
+    const { failures, render } = await build(`<p class="bg-primary dark:bg-secondary">Hi</p>`);
     expect(failures).toEqual([]);
-    const styles = head(render());
+    const html = render();
+    const styles = head(html);
+    // Email names a utility under a media query by a class of its own.
+    const own = /sml-at-[a-z0-9]+/.exec(paragraph(html, "Hi"))?.[0] ?? "";
     const generated = styles.indexOf("sml-dark-");
-    const explicit = styles.indexOf("dark\\:bg-secondary");
+    const explicit = styles.indexOf(
+      `@media (prefers-color-scheme:dark){.${own}{background-color:#262626!important}}`,
+    );
     expect(generated).toBeGreaterThan(-1);
     expect(explicit).toBeGreaterThan(generated);
-    expect(styles).toMatch(/\.dark\\:bg-secondary\{background-color:#262626!important\}/);
   });
 
   it("adds no dark class to an element whose colors the dark theme leaves alone", async () => {
-    const { failures, render } = await build(
-      `(input) => <Email><p className="text-red-500">Hi</p></Email>`,
-    );
+    const { failures, render } = await build(`<p class="text-red-500">Hi</p>`);
     expect(failures).toEqual([]);
     expect(darkClassOf(paragraph(render(), "Hi"))).toBe("");
   });
@@ -212,7 +228,7 @@ describe("dark classes through the static compiler", () => {
 
 describe("primitive defaults", () => {
   it("paints the page and sets the gutter on Email", async () => {
-    const { failures, render } = await build(`(input) => <Email>x</Email>`);
+    const { failures, render } = await build("x");
     expect(failures).toEqual([]);
     const html = render();
     expect(html).toMatch(/<body[^>]*background-color:#ffffff/);
@@ -225,12 +241,9 @@ describe("primitive defaults", () => {
     expect(head(html)).toMatch(/color:#fafafa!important/);
   });
 
-  it("takes an explicit backgroundColor and gutter inline", async () => {
-    const { failures, render } = await build(
-      `(input) => <Email backgroundColor="#fafafa" gutter={24}>x</Email>`,
-    );
-    expect(failures).toEqual([]);
-    const html = render();
+  it("takes an explicit backgroundColor and gutter inline", () => {
+    const { template, inputs } = compiledTemplate("email-page-props");
+    const { html } = renderTemplate(template, inputs.vip, { target: "email" });
     expect(html).toMatch(/<body[^>]*background-color:#fafafa/);
     expect(html).toContain('bgcolor="#fafafa"');
     expect(html).toContain("padding-left:24px;padding-right:24px");
@@ -238,47 +251,33 @@ describe("primitive defaults", () => {
   });
 
   it("keeps a Section with a pixel width fluid below it", async () => {
-    const { failures, render } = await build(
-      `(input) => <Email><Section width={600}>x</Section></Email>`,
-    );
+    const { failures, render } = await buildIssue('<Section width="600">x</Section>');
     expect(failures).toEqual([]);
     expect(render()).toMatch(/width="600" style="width:100%;max-width:600px"/);
   });
 
-  it("stacks columns by default and keeps the row with stack={false}", async () => {
-    const stacking = await build(
-      `(input) => <Email><Columns><Column>a</Column><Column>b</Column></Columns></Email>`,
-    );
+  it('stacks columns by default and keeps the row with stack="false"', async () => {
+    const stacking = await buildIssue("<Columns><Column>a</Column><Column>b</Column></Columns>");
     expect(stacking.failures).toEqual([]);
     const html = stacking.render();
     expect(html.match(/<td class="sml-stack">/g)).toHaveLength(2);
     expect(head(html)).toMatch(/@media only screen and \(max-width:\d+px\)\{\.sml-stack\{/);
 
-    const row = await build(
-      `(input) => <Email><Columns stack={false}><Column>a</Column><Column>b</Column></Columns></Email>`,
+    const row = await buildIssue(
+      '<Columns stack="false"><Column>a</Column><Column>b</Column></Columns>',
     );
     expect(row.failures).toEqual([]);
     expect(row.render()).not.toContain('class="sml-stack"');
     expect(row.render()).toContain("<td>a</td><td>b</td>");
   });
 
-  it("refuses a Columns stack that is not a literal", async () => {
-    const { failures } = await build(
-      `(input) => <Email><Columns stack={input.vip}><Column>a</Column></Columns></Email>`,
-    );
-    expect(failures.map((item) => item.code)).toEqual(["invalid-columns-stack"]);
-  });
-
-  it("refuses a gap whose cells can be hidden", async () => {
-    const { failures } = await build(
-      `(input) => <Email><Columns gap={24}><Column>a</Column>{input.vip && <Column>b</Column>}</Columns></Email>`,
-    );
-    expect(failures.map((item) => item.code)).toEqual(["invalid-columns-gap"]);
-  });
-
   it("styles a Button, Divider and Link from the theme", async () => {
-    const { failures, render } = await build(
-      `(input) => <Email><Button href="https://example.com" height={44}>Go</Button><Divider /><p><Link href="https://example.com">More</Link></p></Email>`,
+    const { failures, render } = await buildIssue(
+      `<Button href="https://example.com" height="44">Go</Button>
+
+<Divider />
+
+<Link href="https://example.com">More</Link>`,
     );
     expect(failures).toEqual([]);
     const html = render();
@@ -295,8 +294,10 @@ describe("primitive defaults", () => {
   });
 
   it("lets explicit props override the Button and Divider defaults inline", async () => {
-    const { failures, render } = await build(
-      `(input) => <Email><Button href="https://example.com" height={44} backgroundColor="#e11d48" color="#ffffff" fontFamily="Georgia, serif" borderRadius={4}>Go</Button><Divider color="#cccccc" thickness={3} /></Email>`,
+    const { failures, render } = await buildIssue(
+      `<Button href="https://example.com" height="44" backgroundColor="#e11d48" color="#ffffff" fontFamily="Georgia, serif" borderRadius="4">Go</Button>
+
+<Divider color="#cccccc" thickness="3" />`,
     );
     expect(failures).toEqual([]);
     const html = render();
@@ -308,8 +309,8 @@ describe("primitive defaults", () => {
   });
 
   it("lets an author class override a primitive's default", async () => {
-    const { failures, render } = await build(
-      `(input) => <Email><Button href="https://example.com" height={44} className="bg-accent">Go</Button></Email>`,
+    const { failures, render } = await buildIssue(
+      '<Button href="https://example.com" height="44" className="bg-accent">Go</Button>',
     );
     expect(failures).toEqual([]);
     const anchor = /<a class="sml-button[^>]*>/.exec(render())?.[0] ?? "";

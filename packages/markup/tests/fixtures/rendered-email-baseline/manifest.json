@@ -13,16 +13,9 @@
     "BrandLogo",
     "BrandFooter"
   ],
-  "starterEntries": ["templates/welcome.tsx"],
   "projects": [
     {
       "name": "primitive-defaults",
-      "diagnostics": [
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        }
-      ],
       "fixtures": [
         {
           "name": "basic",
@@ -32,12 +25,6 @@
     },
     {
       "name": "primitive-styles",
-      "diagnostics": [
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        }
-      ],
       "fixtures": [
         {
           "name": "basic",
@@ -47,16 +34,6 @@
     },
     {
       "name": "outlook-buttons",
-      "diagnostics": [
-        {
-          "code": "button-outlook-fallback",
-          "severity": "warning"
-        },
-        {
-          "code": "button-outlook-fallback",
-          "severity": "warning"
-        }
-      ],
       "fixtures": [
         {
           "name": "basic",
@@ -66,7 +43,6 @@
     },
     {
       "name": "column-options",
-      "diagnostics": [],
       "fixtures": [
         {
           "name": "empty",
@@ -88,24 +64,6 @@
     },
     {
       "name": "brand-full",
-      "diagnostics": [
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        },
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        },
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        },
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        }
-      ],
       "fixtures": [
         {
           "name": "basic",
@@ -115,16 +73,6 @@
     },
     {
       "name": "brand-light",
-      "diagnostics": [
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        },
-        {
-          "code": "email-external-asset",
-          "severity": "warning"
-        }
-      ],
       "fixtures": [
         {
           "name": "basic",
@@ -134,7 +82,6 @@
     },
     {
       "name": "brand-bare",
-      "diagnostics": [],
       "fixtures": [
         {
           "name": "basic",
@@ -144,7 +91,6 @@
     },
     {
       "name": "parity",
-      "diagnostics": [],
       "fixtures": [
         {
           "name": "basic",
@@ -154,7 +100,6 @@
     },
     {
       "name": "starter-welcome",
-      "diagnostics": [],
       "fixtures": [
         {
           "name": "default",

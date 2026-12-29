@@ -7,69 +7,43 @@ import { dirname, join } from "node:path";
 
 export const LOGO = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
 
-const SCHEMA = `jsonSchema<{ name: string }>({
-    type: "object",
-    additionalProperties: false,
-    required: ["name"],
-    properties: { name: { type: "string", examples: ["Ada"] } },
-  })`;
-
-/** An email template. `copy` is the paragraph text, so a test can tell one build from the next. */
-export const emailTemplate = (
-  id: string,
+/**
+ * An email and its two examples in `directory`. `copy` is its text, so a test can tell one build
+ * from the next.
+ */
+export const emailMessage = (
+  directory: string,
   copy = "Hello",
-  options: { readonly fixtures?: string; readonly imports?: string; readonly body?: string } = {},
-): string => `import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-${options.imports ?? ""}
-export default defineTemplate({
-  id: ${JSON.stringify(id)},
-  schema: ${SCHEMA},
-  fixtures: ${options.fixtures ?? `{ first: { name: "Ada" }, second: { name: "Grace" } }`},
-  email: {
-    subject: (input) => \`${copy}, \${input.name}\`,
-    preheader: () => "Preview",
-    body: (input) => (
-      ${options.body ?? `<Email><p className="text-brand">${copy}, {input.name}</p></Email>`}
-    ),
-  },
+  options: { readonly body?: string } = {},
+): Readonly<Record<string, string>> => ({
+  [`${directory}/email.html`]: `<title>${copy}, {{ name }}</title>
+<meta name="preheader" content="Preview">
+${options.body ?? `<p class="text-brand">${copy}, {{ name }}</p>`}
+`,
+  [`${directory}/examples/first.json`]: '{ "name": "Ada" }\n',
+  [`${directory}/examples/second.json`]: '{ "name": "Grace" }\n',
 });
-`;
 
-/** A template that declares all three channels. */
-export const multiChannelTemplate = (
-  id: string,
-): string => `import { defineTemplate } from "@samva/markup";
+/** One message on all three channels, in `directory`. */
+export const multiChannelMessage = (directory: string): Readonly<Record<string, string>> => ({
+  [`${directory}/email.html`]: "<title>Order for {{ name }}</title>\n<p>Order for {{ name }}</p>\n",
+  [`${directory}/sms.txt`]: "Hi {{ name }}, your order shipped.\n",
+  [`${directory}/whatsapp.html`]: `<wa-template language="en_US" category="utility">
+  <wa-body>Hi {{ name }}, your order shipped.</wa-body>
+  <wa-reply>Thanks</wa-reply>
+</wa-template>
+`,
+  [`${directory}/examples/first.json`]: '{ "name": "Ada" }\n',
+});
+
+/** A TSX template a project still holds. Nothing compiles it. */
+export const LEGACY_TEMPLATE = `import { defineTemplate } from "@samva/markup";
 import { Email } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { Sms } from "@samva/markup/sms";
-import { WhatsApp } from "@samva/markup/whatsapp";
 
 export default defineTemplate({
-  id: ${JSON.stringify(id)},
-  schema: ${SCHEMA},
-  fixtures: { first: { name: "Ada" } },
-  email: {
-    subject: (input) => \`Order for \${input.name}\`,
-    body: (input) => <Email><p>Order for {input.name}</p></Email>,
-  },
-  sms: (input) => <Sms category="transactional">Hi {input.name}, your order shipped.</Sms>,
-  whatsapp: (input) => (
-    <WhatsApp language="en_US" category="utility">
-      <WhatsApp.Body>Hi {input.name}, your order shipped.</WhatsApp.Body>
-      <WhatsApp.Buttons>
-        <WhatsApp.QuickReplyButton>Thanks</WhatsApp.QuickReplyButton>
-      </WhatsApp.Buttons>
-    </WhatsApp>
-  ),
+  id: "welcome",
+  email: { subject: () => "Hi", body: () => <Email><p>Hi</p></Email> },
 });
-`;
-
-/** A partial the templates import: an ordinary module with no template in it. */
-export const SIGNATURE_PARTIAL = `import { Section } from "@samva/markup/email";
-
-export const Signature = () => <Section><p>The Samva team</p></Section>;
 `;
 
 export const THEME = `@theme { --color-brand: #123456; }

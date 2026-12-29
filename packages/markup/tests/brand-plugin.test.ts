@@ -16,29 +16,20 @@ const ACME: BrandPlugin = {
 
 const BRAND: EmailBrand = { slug: "acme", css: "", footer: { companyName: "Acme Inc." } };
 
-const entry = (specifier: string, body = "<Email><p>Hi</p><BrandFooter /></Email>") => `
-import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { BrandFooter } from "${specifier}";
-import { jsonSchema } from "@samva/markup/input-schema";
+const ENTRY = "templates/welcome/email.html";
 
-export default defineTemplate({
-  id: "welcome",
-  schema: jsonSchema<{}>({ type: "object", properties: {}, additionalProperties: false }),
-  fixtures: { default: {} },
-  email: {
-    subject: () => "Welcome",
-    body: () => (${body}),
-  },
-});
-`;
-
-const compile = (files: Record<string, string>, brandPlugin?: BrandPlugin) =>
+const compile = (
+  body: string,
+  theme?: string,
+  brandPlugin?: BrandPlugin,
+): ReturnType<typeof compileTemplate> =>
   compileTemplate({
-    files,
-    entry: "entry.tsx",
+    files: {
+      [ENTRY]: `<title>Welcome</title>\n${body}\n`,
+      ...(theme === undefined ? {} : { "theme.css": theme }),
+    },
+    entry: ENTRY,
     assetBase: "https://assets.example",
-    tailwind: { css: files["theme.css"] ?? "", cssPath: "theme.css" },
     brand: BRAND,
     brandPlugin,
   });
@@ -46,12 +37,11 @@ const compile = (files: Record<string, string>, brandPlugin?: BrandPlugin) =>
 const errors = (compiled: Awaited<ReturnType<typeof compile>>) =>
   compiled.diagnostics.filter((item) => item.severity === "error").map((item) => item.code);
 
+const FOOTER = "<p>Hi</p><brand-footer></brand-footer>";
+
 describe("a brand plugin", () => {
   it("resolves its own brand import and marks the footer as it names", async () => {
-    const compiled = await compile(
-      { "entry.tsx": entry("acme:brand/acme"), "theme.css": '@import "acme:brand/acme";' },
-      ACME,
-    );
+    const compiled = await compile(FOOTER, '@import "acme:brand/acme";', ACME);
     expect(errors(compiled)).toEqual([]);
     const { html } = render(compiled.template!, {}, { target: "email", brandPlugin: ACME });
     expect(html).toContain('data-acme-footer=""');
@@ -65,24 +55,22 @@ describe("a brand plugin", () => {
   });
 
   it("leaves another plugin's brand import unresolved", async () => {
-    const compiled = await compile({ "entry.tsx": entry("acme:brand") });
-    expect(errors(compiled)).toContain("non-project-import");
-    expect(errors(await compile({ "entry.tsx": entry("samva:brand") }, ACME))).toContain(
-      "non-project-import",
+    const compiled = await compile(FOOTER, '@import "acme:brand";');
+    expect(errors(compiled)).toContain("css-import-unresolved");
+    expect(errors(await compile(FOOTER, '@import "samva:brand";', ACME))).toContain(
+      "css-import-unresolved",
     );
   });
 
   it("reserves its own markers and placeholder for BrandFooter", async () => {
+    const plugin: BrandPlugin = { ...ACME, unsubscribeUrlPlaceholder: "%acme:unsubscribe%" };
+    // `data-samva-*` is the compiler's own in every build.
     const authored = await compile(
-      {
-        "entry.tsx": entry(
-          "acme:brand",
-          '<Email><p data-acme-footer="">x</p><a href="{{acme.unsubscribe}}">Out</a><p data-samva-footer="">y</p></Email>',
-        ),
-      },
-      ACME,
+      '<p data-acme-footer="">x</p><a href="%acme:unsubscribe%">Out</a><p data-samva-footer="">y</p>',
+      undefined,
+      plugin,
     );
-    expect(errors(authored)).toEqual(["reserved-attribute", "reserved-url"]);
+    expect(errors(authored)).toEqual(["reserved-attribute", "reserved-url", "reserved-attribute"]);
   });
 
   it("recognizes a footer whose placeholder the serializer escapes", async () => {

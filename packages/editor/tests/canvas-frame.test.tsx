@@ -198,7 +198,7 @@ const selectionOf = (
 ): EmailElementSelection => ({
   instancePath,
   tag,
-  origins: [{ fileName: "src/Welcome.tsx", lineNumber: 20, columnNumber: 9 }],
+  origins: [{ fileName: "templates/welcome/email.html", lineNumber: 20, columnNumber: 9 }],
   authored: true,
   occurrence: 1,
   occurrences: 1,
@@ -365,7 +365,7 @@ describe("CanvasPane", () => {
     expect(unbuilt.dataset.unbuiltReason).toBe("failed");
     expect(unbuilt.textContent).toContain("No preview");
     expect(unbuilt.textContent).toContain("entry-did-not-build");
-    expect(unbuilt.textContent).toContain("src/Welcome.tsx:17:5");
+    expect(unbuilt.textContent).toContain("templates/welcome/email.html:1:1");
   });
 
   it("offers the failed build to the Assistant when the host supplies one", async () => {
@@ -406,13 +406,13 @@ describe("CanvasPane", () => {
     await act(() =>
       emitChange(editor, {
         origin: "external",
-        staleReason: "Unexpected token in emails/welcome.tsx",
+        staleReason: "Unexpected token in templates/welcome/email.html",
       }),
     );
 
     const stale = await view.findByTestId("canvas.preview-stale");
     expect(view.container.querySelector("iframe")).not.toBeNull();
-    expect(stale.textContent).toContain("Unexpected token in emails/welcome.tsx");
+    expect(stale.textContent).toContain("Unexpected token in templates/welcome/email.html");
     // Chrome copy names the customer's edit, never the revisions behind it.
     expect(stale.textContent).not.toMatch(/revision|render/i);
   });

@@ -6,6 +6,7 @@ import { render } from "@samva/markup/render";
 
 import { buildTemplates } from "../src/build";
 import { runCli } from "../src/cli";
+import { EditorFileStore } from "../src/editor-store";
 import {
   compareExports,
   editHistory,
@@ -19,12 +20,11 @@ import { cleanupProjects, LOGO, tempProject } from "./support/project";
 
 afterEach(cleanupProjects);
 
-const layout = `
-import { defineTemplate } from "@samva/markup";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { Email, Section, IssueContent } from "@samva/markup/email";
-export default defineTemplate({ id: "newsletter-layout", schema: jsonSchema({ type: "object", properties: {}, additionalProperties: false }), fixtures: { default: {} }, email: { subject: () => "Layout", body: () => <Email><Section><IssueContent /></Section></Email> } });
+const layout = `<!doctype html>
+<html><head><title>Layout</title></head><body><section><issue-content></issue-content></section></body></html>
 `;
+/** A plain email of a project, under its own heading. */
+const ORDINARY = "<title>Ordinary</title>\n<p>Ordinary template</p>\n";
 const issue = (slug: string, prose: string) =>
   `---\ntitle: ${slug} news\nslug: ${slug}\ntopic: product\n---\n# ${slug}\n\n${prose}\n`;
 
@@ -37,7 +37,7 @@ describe("Markdown issue projects", () => {
       "theme.css": theme,
       "templates/note/email.html": "<title>Update</title><h1>Tomorrow</h1>",
       "templates/note/examples/usual.json": "{}",
-      "layout.tsx": layout.replace("<Section>", "<Section><p>From the editor</p>"),
+      "layout.html": layout.replace("<section>", "<section><p>From the editor</p>"),
       "issues/first.md": issue("first", "First story"),
     });
     const { catalog } = await loadProject({ root });
@@ -60,10 +60,15 @@ describe("Markdown issue projects", () => {
 
     const edit = ink("#123456");
     const planned = await editProject({ root }, edit, { dryRun: true });
+    const store = new EditorFileStore({ root });
+    await store.catalog();
+    expect(
+      await store.editProject("templates/note/email.html", { action: "plan", edit }),
+    ).toMatchObject({ ok: true, templates: planned.ok ? planned.templates : [] });
     const affected = {
       id: "first",
       entryPath: "issues/first.md",
-      examples: [{ name: "default", changes: [{ part: "appearance" }] }],
+      examples: [{ name: "standard", changes: [{ part: "appearance" }] }],
     };
     expect(planned).toMatchObject({
       ok: true,
@@ -77,11 +82,16 @@ describe("Markdown issue projects", () => {
     expect(await readFile(join(root, "theme.css"), "utf8")).toBe(theme);
   });
 
-  it("keeps an ordinary root layout entry when the project has no issues or selected issue layout", async () => {
-    const ordinary = layout.replace("<IssueContent />", "<p>Ordinary template</p>");
-    const root = await tempProject({ "layout.tsx": ordinary });
+  it("does not take a root layout for a message when the project has no issues", async () => {
+    const root = await tempProject({
+      "layout.html": layout,
+      "templates/note/email.html": ORDINARY,
+    });
     const project = await loadProject({ root, dir: "." });
-    expect(project.catalog.templates.map((entry) => entry.entryPath)).toEqual(["layout.tsx"]);
+    expect(project.diagnostics).toEqual([]);
+    expect(project.catalog.templates.map((entry) => entry.entryPath)).toEqual([
+      "templates/note/email.html",
+    ]);
     expect(project.catalog.failures).toEqual([]);
   });
   it.each([
@@ -94,26 +104,25 @@ describe("Markdown issue projects", () => {
   ])(
     "keeps the selected $directory layout separate (explicit dir: $explicitDir, $path path)",
     async ({ directory, explicitDir, path }) => {
-      const ordinary = layout
-        .replace('id: "newsletter-layout"', 'id: "ordinary"')
-        .replace("<IssueContent />", "<p>Ordinary template</p>");
       const otherDirectory = directory === "templates" ? "emails" : "templates";
+      const layoutPath = `${directory}/newsletter/email.html`;
+      const ordinaryPath = `${directory}/ordinary/email.html`;
       const root = await tempProject({
-        [`${directory}/layout.tsx`]: layout,
-        [`${directory}/ordinary.tsx`]: ordinary,
-        [`${otherDirectory}/layout.tsx`]: ordinary.replace('id: "ordinary"', 'id: "other"'),
+        [layoutPath]: "<section><issue-content></issue-content></section>",
+        [ordinaryPath]: ORDINARY,
+        [`${otherDirectory}/newsletter/email.html`]: ORDINARY,
         "issues/first.md": issue("first", "First story"),
       });
       const issueLayout =
         path === "absolute"
-          ? join(root, directory, "layout.tsx")
+          ? join(root, layoutPath)
           : path === "normalized"
-            ? `./${directory}/nested/../layout.tsx`
-            : `${directory}/layout.tsx`;
+            ? `./${directory}/nested/../newsletter/email.html`
+            : layoutPath;
       const options = { root, issueLayout, ...(explicitDir ? { dir: directory } : {}) };
       const templatePaths = [
-        `${directory}/ordinary.tsx`,
-        ...(explicitDir ? [] : [`${otherDirectory}/layout.tsx`]),
+        ordinaryPath,
+        ...(explicitDir ? [] : [`${otherDirectory}/newsletter/email.html`]),
       ].sort();
       const project = await loadProject(options);
       expect(project.diagnostics).toEqual([]);
@@ -123,7 +132,7 @@ describe("Markdown issue projects", () => {
       );
       expect(project.catalog.issues.map((entry) => entry.entryPath)).toEqual(["issues/first.md"]);
 
-      const selected = await loadProject(options, [`${directory}/layout.tsx`, "issues/first.md"]);
+      const selected = await loadProject(options, [layoutPath, "issues/first.md"]);
       expect(selected.catalog.templates).toEqual([]);
       expect(selected.catalog.failures).toEqual([]);
       expect(selected.catalog.issues.map((entry) => entry.entryPath)).toEqual(["issues/first.md"]);
@@ -137,14 +146,17 @@ describe("Markdown issue projects", () => {
       const renderedIssue = await renderTemplate({
         ...options,
         template: "first",
-        fixture: "default",
+        fixture: "standard",
       });
       expect(renderedIssue.ok).toBe(true);
-      if (renderedIssue.ok) expect(renderedIssue.html).toContain("First story");
+      if (renderedIssue.ok) {
+        expect(renderedIssue.subject).toBe("first news");
+        expect(renderedIssue.html).toContain("First story");
+      }
       const renderedTemplate = await renderTemplate({
         ...options,
-        template: `${directory}/ordinary.tsx`,
-        fixture: "default",
+        template: ordinaryPath,
+        fixture: "standard",
       });
       expect(renderedTemplate.ok).toBe(true);
       if (renderedTemplate.ok) expect(renderedTemplate.html).toContain("Ordinary template");
@@ -153,14 +165,14 @@ describe("Markdown issue projects", () => {
 
   it("discovers issues by path separately from registered templates, using a configured layout", async () => {
     const root = await tempProject({
-      "shell/newsletter.tsx": layout,
+      "shell/newsletter.html": layout,
       "issues/first.md": issue("first", "First story"),
       "issues/second.md": issue("second", "Second story"),
       "issues/broken.md": issue("broken", "<Script />"),
       "ignored.md": issue("ignored", "Ignored"),
       "issues/.hidden.md": issue("hidden", "Hidden"),
     });
-    const project = await loadProject({ root, issueLayout: "shell/newsletter.tsx" });
+    const project = await loadProject({ root, issueLayout: "shell/newsletter.html" });
     expect(project.catalog.templates).toEqual([]);
     expect(project.catalog.issues.map((entry) => entry.entryPath)).toEqual([
       "issues/first.md",
@@ -176,11 +188,12 @@ describe("Markdown issue projects", () => {
   });
 
   it("renders, builds and exports a Markdown issue through the normal project boundaries", async () => {
+    // Neither the layout nor the issue reads an input, so no example is written for it.
     const root = await tempProject({
-      "layout.tsx": layout,
+      "layout.html": layout,
       "issues/first.md": issue("first", "First story"),
     });
-    const result = await renderTemplate({ root, template: "issues/first.md", fixture: "default" });
+    const result = await renderTemplate({ root, template: "issues/first.md", fixture: "standard" });
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.subject).toBe("first news");
@@ -192,8 +205,8 @@ describe("Markdown issue projects", () => {
     ]);
     expect(build.files[0]?.template?.fixtures[0]?.email?.html).toContain("First story");
     const exported = await exportProject({ root, out: join(root, "export") });
-    expect(exported.templates[0]?.fixtures[0]?.html).toBe("issues/first/default.html");
-    expect(await readFile(join(root, "export/issues/first/default.html"), "utf8")).toContain(
+    expect(exported.templates[0]?.fixtures[0]?.html).toBe("issues/first/standard.html");
+    expect(await readFile(join(root, "export/issues/first/standard.html"), "utf8")).toContain(
       "First story",
     );
   });
@@ -203,8 +216,8 @@ describe("Markdown issue projects", () => {
     const root = await tempProject({
       "sml.json": '{"profile":"html"}',
       [entry]: "<title>Update</title><h1>Tomorrow</h1>",
-      "templates/note/examples/default.json": "{}",
-      "layout.tsx": layout,
+      "templates/note/examples/standard.json": "{}",
+      "layout.html": layout,
       "issues/first.md": issue("note-email", "First story"),
       "shot.png": LOGO,
     });
@@ -215,7 +228,7 @@ describe("Markdown issue projects", () => {
         runCli(
           [
             "capture",
-            `${side}/${folder}/note-email/default.html`,
+            `${side}/${folder}/note-email/standard.html`,
             "--image",
             "shot.png",
             "--kind",
@@ -255,24 +268,37 @@ describe("Markdown issue projects", () => {
     });
   });
 
-  it("keeps issue slug conflicts separate from template identity", async () => {
-    const ordinary = layout
-      .replace('id: "newsletter-layout"', 'id: "same"')
-      .replace("<IssueContent />", "<p>Ordinary template</p>");
+  it("takes an issue's example inputs from beside its layout", async () => {
     const root = await tempProject({
-      "layout.tsx": layout,
-      "templates/same.tsx": ordinary,
+      "shell/newsletter.html": layout.replace("<section>", "<section><p>For {{ club }}</p>"),
+      "shell/examples/standard.json": '{ "club": "Alder Ramblers" }\n',
+      "issues/first.md": issue("first", "First story"),
+    });
+    const options = { root, issueLayout: "shell/newsletter.html" };
+    const rendered = await renderTemplate({ ...options, template: "first", fixture: "standard" });
+    expect(rendered.ok).toBe(true);
+    if (rendered.ok) expect(rendered.html).toContain("For Alder Ramblers");
+    const build = await buildTemplates(options);
+    expect(build.diagnostics).toEqual([]);
+    expect(build.files[0]?.template?.fixtures.map((fixture) => fixture.name)).toEqual(["standard"]);
+  });
+
+  it("keeps issue slug conflicts separate from template identity", async () => {
+    const root = await tempProject({
+      "sml.json": '{ "ids": { "templates/same/email.html": "same" } }\n',
+      "layout.html": layout,
+      "templates/same/email.html": ORDINARY,
       "issues/first.md": issue("same", "First"),
       "issues/second.md": issue("same", "Second"),
     });
-    const result = await renderTemplate({ root, template: "same", fixture: "default" });
+    const result = await renderTemplate({ root, template: "same", fixture: "standard" });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.html).toContain("Ordinary template");
   });
 
   it("rejects duplicate slugs and reports a missing layout against the issue", async () => {
     const root = await tempProject({
-      "layout.tsx": layout,
+      "layout.html": layout,
       "issues/first.md": issue("same", "First"),
       "issues/second.md": issue("same", "Second"),
     });
@@ -281,7 +307,7 @@ describe("Markdown issue projects", () => {
         (item) => item.code === "duplicate-issue-slug",
       ),
     ).toBe(true);
-    const rendered = await renderTemplate({ root, template: "same", fixture: "default" });
+    const rendered = await renderTemplate({ root, template: "same", fixture: "standard" });
     expect(rendered.ok).toBe(false);
     const noLayout = await tempProject({ "issues/first.md": issue("first", "First") });
     expect((await loadProject({ root: noLayout })).catalog.failures[0]?.diagnostics[0]?.code).toBe(

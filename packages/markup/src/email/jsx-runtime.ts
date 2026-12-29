@@ -3,7 +3,7 @@ import {
   completeJsxSourceLocation,
   JSX_SOURCE_LOCATION_PROP,
   type JsxSource,
-  type JsxSourceLocation,
+  type SourceLocation,
 } from "../source-locations";
 import type { EmailDiagnostic } from "./diagnostics";
 import type { EmailIntrinsicElements } from "./elements";
@@ -16,7 +16,7 @@ export type EmailNode =
       readonly tag: string;
       readonly props: Readonly<Record<string, unknown>>;
       readonly children: readonly EmailNode[];
-      readonly origins: readonly JsxSourceLocation[];
+      readonly origins: readonly SourceLocation[];
       /**
        * True when this element is written at `origins[0]`; false when a compiler
        * primitive generated it and `origins[0]` is the call site that asked for
@@ -44,7 +44,7 @@ export type EmailNode =
       readonly type: "Raw";
       readonly html: string;
       readonly text: string;
-      readonly origins: readonly JsxSourceLocation[];
+      readonly origins: readonly SourceLocation[];
     };
 
 type EmailNodeOf<Type extends EmailNode["type"]> = Extract<EmailNode, { readonly type: Type }>;
@@ -89,10 +89,10 @@ export const Fragment = Symbol.for("@samva/markup/email/Fragment");
 // for them, so the call site of every component currently on the stack is
 // appended to each element built inside it. Rendering is synchronous, so a
 // plain stack is the whole mechanism.
-const callSites: JsxSourceLocation[] = [];
+const callSites: SourceLocation[] = [];
 
 /** Call sites enclosing the element being built, innermost first. */
-export const currentEmailOrigins = (): readonly JsxSourceLocation[] => [...callSites].reverse();
+export const currentEmailOrigins = (): readonly SourceLocation[] => [...callSites].reverse();
 
 /** A finding a primitive records before `withEmailDiagnostics` locates it. */
 export type EmailFinding = Omit<EmailDiagnostic, "origins">;

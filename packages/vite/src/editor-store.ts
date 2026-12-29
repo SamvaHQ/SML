@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { isHtmlEntryPath, readHtmlEntry } from "@samva/markup/compiler";
+import { isHtmlEntryPath } from "@samva/markup/compiler";
 import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 
 import { CASE_LIMITS, CaseRunner, type CaseOutcome, type CaseResult } from "./case-run";
@@ -47,14 +47,13 @@ import {
 import { familyOf, rowKeysOf } from "./row-keys";
 import { senderImpact, senderWarnings, type SenderWarning } from "./sender-impact";
 
-// Node-side repository backing the Vite editor surface. A template is one TSX
-// or HTML file compiled to IR without running it; the store exposes canonical authored
-// code beside what each channel of the template shows. Email is one render of a
+// Node-side repository backing the Vite editor surface. A template is one HTML
+// or text file compiled to IR without running it; the store exposes canonical
+// authored code beside what its channel shows. Email is one render of a
 // declared fixture, stamped with instance paths so a click in the canvas
-// resolves to the element of the source that produced it. A template that
-// declares several channels is several documents over the same file. A save
-// checks both the revision and the current disk source, writes the file, then
-// recompiles and publishes what moved.
+// resolves to the element of the source that produced it. A save checks both
+// the revision and the current disk source, writes the file, then recompiles
+// and publishes what moved.
 
 /** Maximum UTF-8 bytes in one local authored entry. */
 export const EDITOR_MAX_SOURCE_BYTES = 1024 * 1024;
@@ -65,16 +64,11 @@ export const EDITOR_SOURCE_TOO_LARGE_MESSAGE = `Authored source exceeds the ${
 } MiB limit.`;
 
 export interface EditorTemplate {
-  /**
-   * The document identity: the project-relative path of the TSX entry, with `#sms` or `#whatsapp`
-   * appended for those channels of a template that declares them. An HTML entry is one channel, so
-   * its path alone names it.
-   */
+  /** The document identity: the project-relative path of its entry. */
   readonly id: string;
   readonly name: string;
   readonly channel: TemplateChannel;
-  readonly sourceKind: "tsx" | "html";
-  /** The message an HTML entry is one channel of, and the language its file names. */
+  /** The message the entry is one channel of, and the language its file names. */
   readonly family?: string | undefined;
   readonly locale?: string | undefined;
 }
@@ -105,7 +99,7 @@ type EditorPreview =
   | { readonly status: "current" }
   | { readonly status: "stale"; readonly reason: string };
 
-/** A generated input of an HTML message, by what it changes in an example. */
+/** A generated input of a message, by what it changes in an example. */
 export interface EditorCase {
   /** What `viewFixture` takes, and `sml check --replay`. */
   readonly id: string;
@@ -138,7 +132,7 @@ interface EditorEmailContent extends EditorShown {
   readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
   /** Target-client findings across the declared fixtures. */
   readonly incompatibilities: ReadonlyArray<EmailDiagnostic>;
-  /** The source behind the render, for an HTML entry. */
+  /** The source behind the render. */
   readonly message?: EditorMessageSource | undefined;
 }
 
@@ -166,7 +160,7 @@ interface DocumentFields {
 export type EditorSnapshot = DocumentFields &
   EditorContent & {
     readonly origin: {
-      readonly kind: "tsx" | "html";
+      readonly kind: "html";
       readonly file: string;
       readonly authoredSource: string;
     };
@@ -220,34 +214,14 @@ export interface EditorFileStoreOptions extends ProjectOptions {
   readonly onProject?: ((project: LoadedProject) => void) | undefined;
 }
 
-const isEntryPath = (path: string): boolean => path.endsWith(".tsx") || isHtmlEntryPath(path);
-
 const hashSource = (source: string): string =>
   createHash("sha256").update(source, "utf8").digest("hex").slice(0, 16);
 
-const sourceKindOf = (path: string): EditorTemplate["sourceKind"] =>
-  isHtmlEntryPath(path) ? "html" : "tsx";
-
-/** A message's folder in words, `order-confirmed` as `Order confirmed`; a `.tsx` entry's own file name. */
+/** A message's folder in words, `order-confirmed` as `Order confirmed`; or its file's own name. */
 const nameOf = ({ family, entryPath }: CompiledEntry): string => {
   if (!family) return entryPath.slice(entryPath.lastIndexOf("/") + 1).replace(/\.\w+$/, "");
   const words = family.replaceAll(/[-_]+/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
-};
-
-/** The document id for one channel of an entry. Email is the entry's own path. */
-export const documentId = (entryPath: string, channel: TemplateChannel): string =>
-  channel === "email" || isHtmlEntryPath(entryPath) ? entryPath : `${entryPath}#${channel}`;
-
-/** The entry path and channel a document id names. */
-export const parseDocumentId = (
-  id: string,
-): { readonly file: string; readonly channel: TemplateChannel } => {
-  const cut = id.lastIndexOf("#");
-  const channel = cut === -1 ? undefined : id.slice(cut + 1);
-  return channel === "sms" || channel === "whatsapp"
-    ? { file: id.slice(0, cut), channel }
-    : { file: id, channel: readHtmlEntry(id)?.channel ?? "email" };
 };
 
 const catalogFinding = (file: string, item: TemplateDiagnostic): EditorCatalogDiagnostic => ({
@@ -329,11 +303,7 @@ const listedCase = ({
 const shows = ({ generated }: Chosen): boolean =>
   generated === undefined || generated.outcome === "rendered";
 
-interface Built {
-  readonly content: (revision: string, fixture: string | undefined) => EditorContent;
-  /** What this build is; the revision is its digest with the source. */
-  readonly identity: string;
-}
+type Built = (revision: string, fixture: string | undefined) => EditorContent;
 
 /** Everything one channel of one entry shows, computed once per compile. */
 const buildChannel = (
@@ -354,48 +324,35 @@ const buildChannel = (
       ...delivered.flatMap((result) => result.diagnostics),
     ];
     const incompatibilities = emailCompatibility(entry, delivered);
-    return {
-      identity: JSON.stringify({
+    return (revision, wanted) => {
+      const chosen = choose(entry, family, wanted);
+      const { fixture, generated } = chosen;
+      const render =
+        fixture === null || !shows(chosen)
+          ? null
+          : previewRender(chosen.entry, fixture, revision, assetBase);
+      const sent = (
+        generated === undefined || fixture === null
+          ? delivered.find((result) => result.fixture === fixture)
+          : renderEmailFixtures({
+              ...entry,
+              fixtures: { [fixture]: chosen.entry.fixtures[fixture] },
+            })[0]
+      )?.rendered?.html;
+      return {
+        channel: "email",
+        preview: { status: "current" },
+        fixtures,
+        fixture,
+        render:
+          render === null || sent === undefined
+            ? render
+            : { ...render, sentBytes: sentBytes(sent, assetBase) },
         diagnostics,
         incompatibilities,
-        fixtures: delivered.map((result) => ({
-          fixture: result.fixture,
-          subject: result.rendered?.subject ?? null,
-          preheader: result.rendered?.preheader ?? null,
-          html: result.rendered?.html ?? null,
-          text: result.rendered?.text ?? null,
-        })),
-      }),
-      content: (revision, wanted) => {
-        const chosen = choose(entry, family, wanted);
-        const { fixture, generated } = chosen;
-        const render =
-          fixture === null || !shows(chosen)
-            ? null
-            : previewRender(chosen.entry, fixture, revision, assetBase);
-        const sent = (
-          generated === undefined || fixture === null
-            ? delivered.find((result) => result.fixture === fixture)
-            : renderEmailFixtures({
-                ...entry,
-                fixtures: { [fixture]: chosen.entry.fixtures[fixture] },
-              })[0]
-        )?.rendered?.html;
-        return {
-          channel: "email",
-          preview: { status: "current" },
-          fixtures,
-          fixture,
-          render:
-            render === null || sent === undefined
-              ? render
-              : { ...render, sentBytes: sentBytes(sent, assetBase) },
-          diagnostics,
-          incompatibilities,
-          ...source,
-          ...(generated === undefined ? {} : { generated }),
-        };
-      },
+        ...source,
+        ...(generated === undefined ? {} : { generated }),
+      };
     };
   }
   const rendered = fixtures.map((fixture) => ({
@@ -406,28 +363,25 @@ const buildChannel = (
     ...entry.diagnostics,
     ...rendered.flatMap(({ result }) => (result.ok ? [] : result.diagnostics)),
   ];
-  return {
-    identity: JSON.stringify({ diagnostics, rendered }),
-    content: (revision, wanted) => {
-      const chosen = choose(entry, family, wanted);
-      const { fixture, generated } = chosen;
-      const result =
-        generated === undefined || fixture === null
-          ? rendered.find((item) => item.fixture === fixture)?.result
-          : shows(chosen)
-            ? renderChannelFixture(chosen.entry, channel, fixture)
-            : undefined;
-      return {
-        channel,
-        preview: { status: "current" },
-        fixtures,
-        fixture,
-        render: result === undefined ? null : channelRender(result, revision, assetBase),
-        diagnostics,
-        ...source,
-        ...(generated === undefined ? {} : { generated }),
-      };
-    },
+  return (revision, wanted) => {
+    const chosen = choose(entry, family, wanted);
+    const { fixture, generated } = chosen;
+    const result =
+      generated === undefined || fixture === null
+        ? rendered.find((item) => item.fixture === fixture)?.result
+        : shows(chosen)
+          ? renderChannelFixture(chosen.entry, channel, fixture)
+          : undefined;
+    return {
+      channel,
+      preview: { status: "current" },
+      fixtures,
+      fixture,
+      render: result === undefined ? null : channelRender(result, revision, assetBase),
+      diagnostics,
+      ...source,
+      ...(generated === undefined ? {} : { generated }),
+    };
   };
 };
 
@@ -526,7 +480,7 @@ export class EditorFileStore {
   }
 
   private async resolvePath(entryPath: string): Promise<string | undefined> {
-    if (!isEntryPath(entryPath) || entryPath.includes("\0")) return undefined;
+    if (!isHtmlEntryPath(entryPath) || entryPath.includes("\0")) return undefined;
     const full = resolve(this.root, entryPath);
     const dirs = await this.directories();
     if (!dirs.some((dir) => isWithin(full, dir))) return undefined;
@@ -540,7 +494,7 @@ export class EditorFileStore {
   entryPathFor(path: string): string | undefined {
     const full = isAbsolute(path) ? path : join(this.root, path);
     const relative = projectPath(this.root, full);
-    if (!isEntryPath(relative) || relative.startsWith("..")) return undefined;
+    if (!isHtmlEntryPath(relative) || relative.startsWith("..")) return undefined;
     return this.project?.catalog.templates.some((entry) => entry.entryPath === relative) === true ||
       this.project?.catalog.failures.some((entry) => entry.entryPath === relative) === true
       ? relative
@@ -557,17 +511,16 @@ export class EditorFileStore {
     warnings: readonly EmailDiagnostic[],
   ): CachedDocument {
     const built = buildChannel(entry, this.family(entry), channel, this.options.assetBase, message);
-    // An HTML compile already names the exact files behind it, and a check or a build of the same
-    // files names them the same way.
-    const rev = entry.trace?.revision ?? hashSource(authoredSource + built.identity);
-    const shown = built.content(rev, fixture);
+    // A compile already names the exact files behind it, and a check or a build of the same files
+    // names them the same way.
+    const rev = entry.trace?.revision ?? hashSource(authoredSource);
+    const shown = built(rev, fixture);
     const content = { ...shown, diagnostics: [...shown.diagnostics, ...warnings] };
     return {
       template: {
         id,
         name: nameOf(entry),
         channel,
-        sourceKind: sourceKindOf(entry.entryPath),
         ...(entry.family === undefined ? {} : { family: entry.family }),
         ...(entry.locale === undefined ? {} : { locale: entry.locale }),
       },
@@ -623,48 +576,48 @@ export class EditorFileStore {
     this.options.onProject?.(project);
     this.entries.clear();
     this.catalogDiagnostics.length = 0;
-    this.catalogDiagnostics.push(...project.diagnostics.map((item) => catalogFinding("", item)));
+    this.catalogDiagnostics.push(
+      ...project.diagnostics.map((item) => catalogFinding(item.origins[0]?.fileName ?? "", item)),
+    );
 
     const readers = readersOf(project.catalog);
     for (const compiled of project.catalog.templates) {
       const message = messageSource(compiled, project.files, readers);
       const source = project.files[compiled.entryPath];
       const authoredSource = typeof source === "string" ? source : "";
-      for (const channel of compiled.channels) {
-        const id = documentId(compiled.entryPath, channel);
-        const next = this.build(
-          compiled,
-          channel,
-          authoredSource,
-          id,
-          this.fixtures.get(id),
-          message,
-          warnings.get(compiled.entryPath) ?? [],
-        );
-        const shown = previous.get(id)?.content;
-        // An example the message can no longer show leaves the last render of it on screen.
-        const { fixtures, fixture, render, diagnostics } = next.content;
-        const refused =
-          // A generated case the message refuses is an answer, and the last render is no part of it.
-          next.content.generated === undefined &&
-          render === null &&
-          shown?.render != null &&
-          (fixture === null || fixture === shown.fixture) &&
-          diagnostics.some((item) => item.severity === "error");
-        this.entries.set(
-          id,
-          refused
-            ? {
-                ...next,
-                content: {
-                  ...outlived(shown, next.content, diagnostics),
-                  ...(fixture === null ? {} : { fixtures }),
-                },
-              }
-            : next,
-        );
-        this.keepBuild(id, next);
-      }
+      const id = compiled.entryPath;
+      const next = this.build(
+        compiled,
+        compiled.channels[0] ?? "email",
+        authoredSource,
+        id,
+        this.fixtures.get(id),
+        message,
+        warnings.get(compiled.entryPath) ?? [],
+      );
+      const shown = previous.get(id)?.content;
+      // An example the message can no longer show leaves the last render of it on screen.
+      const { fixtures, fixture, render, diagnostics } = next.content;
+      const refused =
+        // A generated case the message refuses is an answer, and the last render is no part of it.
+        next.content.generated === undefined &&
+        render === null &&
+        shown?.render != null &&
+        (fixture === null || fixture === shown.fixture) &&
+        diagnostics.some((item) => item.severity === "error");
+      this.entries.set(
+        id,
+        refused
+          ? {
+              ...next,
+              content: {
+                ...outlived(shown, next.content, diagnostics),
+                ...(fixture === null ? {} : { fixtures }),
+              },
+            }
+          : next,
+      );
+      this.keepBuild(id, next);
     }
     // An entry that stops building keeps its documents on the last build that worked, marked stale
     // with the findings that say why. One that never built has no document yet, only findings.
@@ -698,7 +651,7 @@ export class EditorFileStore {
   }
 
   /**
-   * What an HTML message asks of its sender that it did not when this server first showed it. A
+   * What a message asks of its sender that it did not when this server first showed it. A
    * change made anywhere counts, whether in the editor, by a command or in another program.
    */
   private async warningsSinceOpened(
@@ -778,7 +731,7 @@ export class EditorFileStore {
   }
 
   /**
-   * Recompile the project after a template, partial, theme or asset changed.
+   * Recompile the project after a template, component, theme or asset changed.
    * `changed` names the file whose change asked for this refresh.
    *
    * This store writes template files itself, so an editor save comes back as a
@@ -832,7 +785,7 @@ export class EditorFileStore {
       metadata: {},
       ...entry.content,
       origin: {
-        kind: entry.template.sourceKind,
+        kind: "html",
         file: entry.file,
         authoredSource: entry.authoredSource,
       },
@@ -870,9 +823,9 @@ export class EditorFileStore {
     authoredSource: string,
     client: string | undefined,
   ): Promise<SaveOutcome> {
-    // An HTML document's revision covers every file it reads, and one of the others can have
-    // changed a moment before the watcher says so.
-    if (this.entries.get(id)?.template.sourceKind === "html") await this.rebuild(true);
+    // A document's revision covers every file it reads, and one of the others can have changed a
+    // moment before the watcher says so.
+    await this.rebuild(true);
     const entry = this.entries.get(id);
     const path = entry === undefined ? undefined : await this.resolvePath(entry.file);
     if (entry === undefined || path === undefined)
@@ -920,7 +873,7 @@ export class EditorFileStore {
   }
 
   /**
-   * Plan, make, undo or redo one edit of an HTML project for the client editing document `id`.
+   * Plan, make, undo or redo one edit of the project for the client editing document `id`.
    * The result carries the revision that document has afterwards.
    */
   async editProject(

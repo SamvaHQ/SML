@@ -17,29 +17,16 @@ boundaries—not compiler transforms—provide render isolation.
   source, and a form change is an exact source replacement (`@samva/markup/edit`) applied through
   `applySourceEdit` with a `coalesceKey`, so typing does not wait on the previous save.
 - An email selection is one rendered instance pinned to the revision and fixture it was taken in.
-  Its origin is the span the compiler recorded in TSX, HTML or Markdown. A TSX or HTML visual edit
-  is a code transform at that span; a Markdown prose edit is a guarded span replacement in the issue.
-  Both save the open origin through `DocumentWriter.save`. Foreign Markdown spans in a TSX
-  document use the project lifecycle instead. A selection
-  the document has moved past is dropped or explicitly re-resolved, never applied to whatever now
-  sits at that path. Inside a repeated row of an HTML message the row's `data-key` decides, never its
-  position.
+  Map selections to the compiler's HTML or Markdown source ranges. A Markdown prose edit
+  replaces a guarded span in the issue. Re-resolve a stale selection or drop it. Repeated
+  rows use `data-key`. Ask for confirmation before reusing an unkeyed draft after a change.
 - `EditorProvider`'s `onSelectElement` reports only the user's own selection (a canvas click or
   outline row), never the editor rebinding a selection to a newer render. A host that forwards a
   selection elsewhere treats it as a gesture and treats any other selection change as following
   the document.
-- A visual edit never leaves the static profile. `applySourceReplacements` runs with a
-  `ProfileGuard`, so `checkTemplate` compares the file before and after and refuses an edit
-  that introduces an error the source did not already have; the reason reaches the author through
-  `sourceEditError` or the review panel. Expression and structural changes show that refusal
-  in their review, before the change is made. Class names change only where they are literal (`classNameEdit`); a conditional
-  `className` is refused, never overwritten.
-- One authored element is one source span, however many times it renders, so an edit changes every
-  rendered copy and the controls say how many. An element of a TSX template written in a partial
-  (an origin outside the entry) is edited only when the host offers `lifecycle`: the controls read
-  the project files through `inspect`, warn that every template using the partial changes, and
-  save through `updateFile`. Without it they are read-only and point at Source. Local undo history
-  covers the entry only.
+- One source span can appear in many places. Show how many copies a change affects.
+  Preserve bindings and show refusals with their reasons. Offer Source when a visual control
+  cannot describe the change safely.
 - A generated input (`doc.generated`) is on show like an example and is none: it is not in `fixtures`,
   cannot be edited or exported, and gives way to the example once kept. `state/generated-cases.ts`
   asks for the list after a revision settles, off the typing path. What an edit asks of senders

@@ -1,6 +1,6 @@
 import { TaggedError } from "better-result";
 
-import type { JsxSourceLocation } from "../source-locations";
+import type { SourceLocation } from "../source-locations";
 
 // Every finding the email lane produces — compiler, plain-text derivation and
 // compatibility checks — is one of these. A finding without a source location
@@ -23,7 +23,7 @@ export interface EmailDiagnostic {
   /** States what is wrong and what to write instead. */
   readonly message: string;
   /** Innermost authoring element first, then each enclosing component call site. */
-  readonly origins: ReadonlyArray<JsxSourceLocation>;
+  readonly origins: ReadonlyArray<SourceLocation>;
   /** Target clients a compatibility finding applies to. */
   readonly clients?: ReadonlyArray<string> | undefined;
   /** Partial-support notes and other caveats a client matrix carries. */
@@ -33,7 +33,7 @@ export interface EmailDiagnostic {
   /** Declared fixtures whose rendered output produced this finding. */
   readonly fixtures?: ReadonlyArray<string> | undefined;
   /** Source chains for every located emitted occurrence; origins identifies the first. */
-  readonly occurrences?: ReadonlyArray<ReadonlyArray<JsxSourceLocation>> | undefined;
+  readonly occurrences?: ReadonlyArray<ReadonlyArray<SourceLocation>> | undefined;
   /** Compatibility observations are not automatically defects or proof of client rendering. */
   readonly compatibility?: EmailCompatibilityAssessment | undefined;
 }
@@ -59,7 +59,7 @@ export class EmailCompileError extends TaggedError("EmailCompileError")<{
   }
 }
 
-/** `emails/welcome.tsx:12:3 unsupported-element: …` — the shape agents iterate on. */
+/** `templates/welcome/email.html:12:3 unsupported-element: …` — the shape agents iterate on. */
 export const formatEmailDiagnostic = (diagnostic: TemplateDiagnostic): string => {
   const origin = diagnostic.origins[0];
   const at =

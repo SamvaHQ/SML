@@ -16,7 +16,6 @@ more WhatsApp forms, see [the larger project](../fieldwork-full). For one email 
 [the smallest one](../minimal).
 
 ```text
-sml.json                      says the project is written in HTML
 theme.css                     colors, fonts and layout, with the dark mode of each color
 assets/                       the mark in light and dark, and the welcome illustration
 components/brand-email.html   the frame around every email
@@ -40,21 +39,20 @@ before you make it.
 
 ## Install
 
-No published `@samva/vite` reads this profile yet, so the project pins none. From the repository
-root, pack the workspace's packages and install them in a copy:
+Use SML 0.25 or later. Copy the project into its own directory. From the repository root, run
 
 ```sh
-bun install && bun run pack:local     # prints a file: specifier for each package
-cp -r examples/fieldwork ../fieldwork && cd ../fieldwork
-bun add --dev vite@8 @samva/markup@file:<path> @samva/vite@file:<path>
+cp -r examples/fieldwork ../fieldwork
+cd ../fieldwork
+bun add -d @samva/markup@^0.25.0 @samva/vite@^0.25.0 vite@8
 ```
 
-`@samva/vite` asks for `@samva/markup` by version, so put the same `file:` specifier for
-`@samva/markup` under `overrides` in `package.json` as well. Then:
+When testing an unreleased change, follow the local package instructions in the repository README
+to install the matching tarballs. Run these commands in your copy.
 
 ```sh
 bun run dev                                       # edit and preview
 bun run templates:check -- shipped --examples     # what each example says on each channel
-bunx sml inspect shipped/email --target action    # where the button's label and address are written
+bunx --no-install sml inspect shipped/email --target action    # where the button's label and address are written
 bun run build                                     # every example as files in dist/
 ```

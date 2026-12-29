@@ -14,7 +14,7 @@ const check: CheckItem = {
       code: "caniemail/target-attribute",
       severity: "warning",
       message: "Client forces a new window",
-      origins: [{ fileName: "email.tsx", lineNumber: 1, columnNumber: 1 }],
+      origins: [{ fileName: "templates/shipped/email.html", lineNumber: 1, columnNumber: 1 }],
     },
   ],
 };
@@ -22,7 +22,7 @@ const check: CheckItem = {
 describe("deterministic diagnostic fixes", () => {
   it("offers the exact local literal edit and rejects a stale source replacement", () => {
     const source = '<a href="https://example.com" target="_self">Open</a>';
-    const edits = newWindowTargetFix(check, source, "email.tsx");
+    const edits = newWindowTargetFix(check, source, "templates/shipped/email.html");
     expect(edits).toHaveLength(1);
     expect(applySourceReplacements(source, edits)).toEqual({
       ok: true,
@@ -32,16 +32,18 @@ describe("deterministic diagnostic fixes", () => {
   });
 
   it.each([
-    "<a target={destination}>Open</a>",
-    '<a target="_self" {...props}>Open</a>',
-    '<Link target="_self">Open</Link>',
+    '<a target="{{ destination }}">Open</a>',
+    '<a data-bind-target="destination">Open</a>',
+    '<text-link target="_self">Open</text-link>',
     '<a target="_blank">Open</a>',
     '<a target="named-frame">Open</a>',
   ])("does not guess a replacement for %s", (source) => {
-    expect(newWindowTargetFix(check, source, "email.tsx")).toEqual([]);
+    expect(newWindowTargetFix(check, source, "templates/shipped/email.html")).toEqual([]);
   });
 
   it("does not edit an origin from a different file", () => {
-    expect(newWindowTargetFix(check, '<a target="_self">Open</a>', "another.tsx")).toEqual([]);
+    expect(
+      newWindowTargetFix(check, '<a target="_self">Open</a>', "templates/other/email.html"),
+    ).toEqual([]);
   });
 });

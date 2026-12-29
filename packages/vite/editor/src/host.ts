@@ -31,10 +31,9 @@ import {
 import { Effect, Queue, Stream } from "effect";
 
 // Browser-side host implementing the Effect-native `@samva/editor` contract over
-// the samvaEditor plugin's HTTP + SSE transport. A local document is one source
-// file: an HTML or text file is one channel, and a `.tsx` template that declares
-// several channels is several documents. Source writes carry the last observed
-// revision and return the compiled build through the change stream.
+// the samvaEditor plugin's HTTP + SSE transport. A local document is one HTML or
+// text file, which is one channel of a message. Source writes carry the last
+// observed revision and return the compiled build through the change stream.
 //
 // No-gap open: the SSE `samva:change` listener is attached and buffering into an
 // unbounded queue BEFORE the initial snapshot is read, so no change published in
@@ -233,15 +232,12 @@ const answer = <A>(
  * Showing another fixture re-renders the same build on the server, which
  * publishes the resulting document on the change stream like every other state.
  */
-const viewFixture = (
-  { id, sourceKind, onExample }: FileHostOptions,
-  clientId: string,
-): FixtureApi => ({
+const viewFixture = ({ id, onExample }: FileHostOptions, clientId: string): FixtureApi => ({
   view: (fixture) =>
     Effect.map(answer<unknown>("fixture", { id, client: clientId }, { fixture }), () =>
       onExample?.(fixture),
     ),
-  ...(sourceKind === "html" ? { cases: answer<GeneratedCases>("cases", { id }) } : {}),
+  cases: answer<GeneratedCases>("cases", { id }),
 });
 
 const base64 = (bytes: Uint8Array): string => {
@@ -321,17 +317,15 @@ export const chooseExample = (id: string, fixture: string): Promise<void> =>
   );
 
 export interface FileHostOptions {
-  /** The file kind; the plugin edits projects of HTML files, and a TSX entry through its source. */
-  readonly sourceKind: "tsx" | "html";
   readonly channel: "email" | "sms" | "whatsapp";
-  /** The document id: the entry's project-relative path, with `#sms` or `#whatsapp` for those channels of a `.tsx` entry. */
+  /** The document id: the entry's project-relative path. */
   readonly id: string;
   /** Told each example the author chooses, so a sibling channel can open on the same one. */
   readonly onExample?: ((name: string) => void) | undefined;
 }
 
 export const createFileHost = (options: FileHostOptions): EditorHost => {
-  const { id, sourceKind, channel } = options;
+  const { id, channel } = options;
   // A per-session client id lets the server attribute change origin: our own
   // fixture switch comes back as `self`, another tab's as `external`.
   const clientId = crypto.randomUUID();
@@ -346,9 +340,7 @@ export const createFileHost = (options: FileHostOptions): EditorHost => {
     document: { open: openStore<EditableEditorDocument>(id, clientId, last) },
     fixtures: { status: "ready", api: viewFixture(options, clientId) },
     theme: { status: "ready", api: themeApi },
-    ...(sourceKind === "html"
-      ? { project: { status: "ready" as const, api: projectApi(id, clientId) } }
-      : {}),
+    project: { status: "ready", api: projectApi(id, clientId) },
     ...(channel === "email"
       ? {
           render: (_entry: string, fixture: string, target: RenderTarget) =>

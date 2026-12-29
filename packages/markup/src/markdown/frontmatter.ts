@@ -2,7 +2,7 @@ import { isMap, isScalar, parseDocument, type YAMLMap } from "yaml";
 
 import { checkAttribute } from "../email/html";
 import { TEMPLATE_ID_PATTERN } from "../template";
-import type { IssueFrontmatter } from "./types";
+import type { FrontmatterField, IssueFrontmatter, MarkdownSourceRange } from "./types";
 
 type Report = (message: string, offset: number) => void;
 
@@ -10,17 +10,21 @@ type Report = (message: string, offset: number) => void;
 export const readFrontmatter = (
   source: string,
   report: Report,
-): { readonly markdown: string; readonly frontmatter: IssueFrontmatter | undefined } => {
+): {
+  readonly markdown: string;
+  readonly frontmatter: IssueFrontmatter | undefined;
+  readonly fields: Readonly<Partial<Record<FrontmatterField, MarkdownSourceRange>>>;
+} => {
   const opening = /^(?:\uFEFF)?---[ \t]*(?:\r\n|\n|\r)/.exec(source);
   if (opening === null) {
     report("An issue requires YAML frontmatter with title, slug and topic.", 0);
-    return { markdown: source, frontmatter: undefined };
+    return { markdown: source, frontmatter: undefined, fields: {} };
   }
   const bodyStart = opening[0].length;
   const closing = /^---[ \t]*(?:\r?$)/m.exec(source.slice(bodyStart));
   if (closing === null) {
     report("Close the YAML frontmatter with a line containing ---.", 0);
-    return { markdown: "", frontmatter: undefined };
+    return { markdown: "", frontmatter: undefined, fields: {} };
   }
   const bodyEnd = bodyStart + closing.index;
   const end = bodyEnd + closing[0].length;
@@ -35,7 +39,7 @@ export const readFrontmatter = (
   for (const warning of document.warnings) fail(warning.message, warning.pos[0]);
   if (!isMap(document.contents)) {
     fail("Frontmatter must be a YAML mapping with title, slug and topic.");
-    return { markdown, frontmatter: undefined };
+    return { markdown, frontmatter: undefined, fields: {} };
   }
   const keys = (map: YAMLMap, allowed: readonly string[]): void => {
     if (map.tag !== undefined || map.anchor !== undefined)
@@ -132,8 +136,16 @@ export const readFrontmatter = (
       else gate = { leadIn: leadIn.value };
     }
   }
+  const fields: Partial<Record<FrontmatterField, MarkdownSourceRange>> = {};
+  for (const name of ["title", "date", "preheader"] as const) {
+    const node = root.get(name, true);
+    // A block scalar's range ends inside its own indentation, so it is not one value to point at.
+    if (isScalar(node) && node.range && /^(?:PLAIN|QUOTE_)/.test(node.type ?? ""))
+      fields[name] = { start: bodyStart + node.range[0], end: bodyStart + node.range[1] };
+  }
   return {
     markdown,
+    fields,
     frontmatter:
       invalid || title === undefined || slug === undefined || topic === undefined
         ? undefined

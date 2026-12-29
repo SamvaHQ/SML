@@ -1,4 +1,4 @@
-import { readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { basename, join } from "node:path";
@@ -12,9 +12,9 @@ import { EDITOR_SOURCE_TOO_LARGE_MESSAGE } from "../src/editor-store";
 import { samvaEditor, type SamvaEditorPluginOptions } from "../src/index";
 import {
   cleanupProjects,
-  emailTemplate,
+  emailMessage,
   LOGO,
-  multiChannelTemplate,
+  multiChannelMessage,
   tempProject,
   writeFiles,
 } from "./support/project";
@@ -25,42 +25,35 @@ import {
 // stream backed by the actual file watcher — inside a live Vite context.
 
 const ROUTE = "/__samva";
-/** A partial the templates import; changing it must reach every template that uses it. */
-const GREETING = `export const Greeting = (props: { name: string }) => (
-  <p className="font-body bg-brand">Hello from a dependency, {props.name}</p>
-);
+const WELCOME = "templates/welcome/email.html";
+const SMS = "templates/order/sms.txt";
+const WHATSAPP = "templates/order/whatsapp.html";
+/** A component the messages use; changing it must reach every message that does. */
+const GREETING_PATH = "components/greeting-line.html";
+const GREETING = `<p class="font-body bg-brand">Hello from a dependency, {{ props.name }}</p>
 `;
 const FONT = new TextEncoder().encode("wOF2 editor font bytes");
 
-/** An email template that imports a shared constant, an image and a project font through the theme. */
-const EMAIL = `import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-
-import logo from "./logo.png";
-import { Greeting } from "../greeting";
-
-export default defineTemplate({
-  id: "welcome",
-  schema: jsonSchema<{ name: string }>({
-    type: "object",
-    additionalProperties: false,
-    required: ["name"],
-    properties: { name: { type: "string", examples: ["Ada"] } },
-  }),
-  fixtures: { first: { name: "Ada" }, returning: { name: "Grace" } },
-  email: {
-    subject: () => "Welcome",
-    body: (input) => (
-      <Email>
-        <Greeting name={input.name} />
-        <p>Lead</p>
-        <img src={logo} alt="Samva" width="12" height="12" />
-      </Email>
-    ),
-  },
-});
+/** An email that uses a shared component, an image and a project font through the theme. */
+const EMAIL = `<title>Welcome</title>
+<greeting-line name="{{ name }}"></greeting-line>
+<p>Lead</p>
+<img src="../logo.png" alt="Samva" width="12" height="12">
 `;
+
+/** The email with what it takes and the examples of it. */
+const WELCOME_FILES: Readonly<Record<string, string | Uint8Array>> = {
+  [WELCOME]: EMAIL,
+  "templates/welcome/schema.json": JSON.stringify({
+    type: "object",
+    required: ["name"],
+    properties: { name: { type: "string" } },
+  }),
+  "templates/welcome/examples/first.json": '{ "name": "Ada" }\n',
+  "templates/welcome/examples/returning.json": '{ "name": "Grace" }\n',
+  "templates/logo.png": LOGO,
+  [GREETING_PATH]: GREETING,
+};
 
 interface EmailRender {
   readonly revision: string;
@@ -78,7 +71,7 @@ interface Snapshot {
   readonly variables: ReadonlyArray<{ readonly name: string }>;
   readonly metadata: Record<string, unknown>;
   readonly origin: {
-    readonly kind: "tsx";
+    readonly kind: "html";
     readonly file: string;
     readonly authoredSource?: string | undefined;
   };
@@ -245,12 +238,10 @@ describe("samvaEditor vite plugin", () => {
     http = undefined;
     vi.stubEnv("SAMVA_API_KEY", "");
     root = await tempProject({
-      "templates/order.tsx": multiChannelTemplate("order"),
-      "templates/welcome.tsx": EMAIL,
-      "templates/logo.png": LOGO,
+      ...multiChannelMessage("templates/order"),
+      ...WELCOME_FILES,
       "templates/named-only.tsx": `export const Named = () => null;\n`,
       "templates/helper.tsx": HELPER,
-      "greeting.tsx": GREETING,
       "fonts/body.woff2": FONT,
       "theme.css": `@font-face { font-family: "Editor Body"; src: url("./fonts/body.woff2") format("woff2"); }\n@theme { --color-brand: #4f46e5; --color-brand-dark: #a5b4fc; --font-body: "Editor Body", Arial, sans-serif; }\n`,
     });
@@ -289,32 +280,28 @@ describe("samvaEditor vite plugin", () => {
     ).toBe(true);
   });
 
-  it("discovers one document per channel and leaves helper modules out", async () => {
+  it("discovers one document per channel and leaves React components out", async () => {
     const { body } = await json(origin, `${ROUTE}/api/templates`);
     const catalog = body as {
-      readonly templates: ReadonlyArray<{
-        readonly id: string;
-        readonly channel: string;
-        readonly sourceKind: string;
-      }>;
+      readonly templates: ReadonlyArray<{ readonly id: string; readonly channel: string }>;
       readonly diagnostics: ReadonlyArray<{ readonly file: string; readonly code: string }>;
     };
     expect(catalog.templates).toEqual([
-      expect.objectContaining({ id: "templates/order.tsx", channel: "email", sourceKind: "tsx" }),
-      expect.objectContaining({ id: "templates/order.tsx#sms", channel: "sms" }),
-      expect.objectContaining({ id: "templates/order.tsx#whatsapp", channel: "whatsapp" }),
-      expect.objectContaining({ id: "templates/welcome.tsx", channel: "email" }),
+      expect.objectContaining({ id: "templates/order/email.html", channel: "email" }),
+      expect.objectContaining({ id: SMS, channel: "sms" }),
+      expect.objectContaining({ id: WHATSAPP, channel: "whatsapp" }),
+      expect.objectContaining({ id: WELCOME, channel: "email" }),
     ]);
     expect(catalog.diagnostics).toEqual([]);
   });
 
   it("opens an email document as authored code plus one stamped render of the IR", async () => {
-    const { status, body } = await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`);
+    const { status, body } = await json(origin, `${ROUTE}/api/document?id=${WELCOME}`);
     expect(status).toBe(200);
     const snapshot = body as Snapshot;
-    expect(snapshot.origin.kind).toBe("tsx");
-    expect(snapshot.origin.file).toBe("templates/welcome.tsx");
-    // The greeting paragraph comes from the partial, the lead paragraph from the template.
+    expect(snapshot.origin.kind).toBe("html");
+    expect(snapshot.origin.file).toBe(WELCOME);
+    // The greeting paragraph comes from the component, the lead paragraph from the message.
     const paragraph = snapshot.render?.selections.find(
       (selection) =>
         selection.tag === "p" && selection.origins[0]?.fileName === snapshot.origin.file,
@@ -329,7 +316,7 @@ describe("samvaEditor vite plugin", () => {
     expect(snapshot.channel).toBe("email");
     expect(snapshot.fixtures).toEqual(["first", "returning"]);
     expect(snapshot.fixture).toBe("first");
-    expect(snapshot.variables).toEqual([{ name: "name", required: true, sample: "Ada" }]);
+    expect(snapshot.variables).toEqual([{ name: "name", required: true }]);
     expect(snapshot.diagnostics).toEqual([]);
     expect(snapshot.render?.revision).toBe(snapshot.rev);
     expect(snapshot.render?.subject).toBe("Welcome");
@@ -338,8 +325,7 @@ describe("samvaEditor vite plugin", () => {
   });
 
   it("serves the compiled asset a render points at", async () => {
-    const snapshot = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
+    const snapshot = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
     const src = snapshot.render?.html.match(/src="([^"]+)"/)?.[1];
     expect(src).toMatch(new RegExp(`^${ROUTE}/api/assets/[0-9a-f]{64}\\.png$`));
     const response = await fetch(`${origin}${src!}`);
@@ -350,8 +336,7 @@ describe("samvaEditor vite plugin", () => {
   });
 
   it("serves the project font the theme declares from the same asset route", async () => {
-    const snapshot = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
+    const snapshot = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
     expect(snapshot.diagnostics).toEqual([]);
     const html = snapshot.render?.html ?? "";
     const src = /@font-face\{[^}]*src:url\(([^)]+)\)/.exec(html)?.[1];
@@ -363,24 +348,21 @@ describe("samvaEditor vite plugin", () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(FONT);
   });
 
-  it("opens the SMS and WhatsApp documents of the same template", async () => {
-    const sms = (
-      await json(
-        origin,
-        `${ROUTE}/api/document?id=${encodeURIComponent("templates/order.tsx#sms")}`,
-      )
-    ).body as { channel: string; render: { text: string }; origin: { file: string } };
+  it("opens the SMS and WhatsApp documents of the same message", async () => {
+    const sms = (await json(origin, `${ROUTE}/api/document?id=${SMS}`)).body as {
+      channel: string;
+      render: { text: string };
+      origin: { file: string };
+    };
     expect(sms).toMatchObject({
       channel: "sms",
       render: { text: "Hi Ada, your order shipped." },
-      origin: { file: "templates/order.tsx" },
+      origin: { file: SMS },
     });
-    const whatsapp = (
-      await json(
-        origin,
-        `${ROUTE}/api/document?id=${encodeURIComponent("templates/order.tsx#whatsapp")}`,
-      )
-    ).body as { channel: string; render: { body: string } };
+    const whatsapp = (await json(origin, `${ROUTE}/api/document?id=${WHATSAPP}`)).body as {
+      channel: string;
+      render: { body: string };
+    };
     expect(whatsapp).toMatchObject({
       channel: "whatsapp",
       render: { body: "Hi Ada, your order shipped." },
@@ -391,7 +373,7 @@ describe("samvaEditor vite plugin", () => {
     const body = Buffer.from(JSON.stringify({ fixture: "é" }));
     const result = await new Promise<{ status: number; body: string }>((resolve, reject) => {
       const outgoing = request(
-        `${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx`,
+        `${origin}${ROUTE}/api/fixture?id=${WELCOME}`,
         { method: "POST", headers: { Origin: origin } },
         (incoming) => {
           let response = "";
@@ -412,9 +394,9 @@ describe("samvaEditor vite plugin", () => {
   });
 
   it("bounds request and authored-source UTF-8 bytes without changing the entry", async () => {
-    const endpoint = `${origin}${ROUTE}/api/document?id=templates/welcome.tsx`;
+    const endpoint = `${origin}${ROUTE}/api/document?id=${WELCOME}`;
     const snapshot = (await (await fetch(endpoint)).json()) as { rev: string };
-    const before = await readFile(join(root, "templates", "welcome.tsx"), "utf8");
+    const before = await readFile(join(root, WELCOME), "utf8");
     for (const body of [
       JSON.stringify({
         kind: "authoredSource",
@@ -434,11 +416,11 @@ describe("samvaEditor vite plugin", () => {
           EDITOR_SOURCE_TOO_LARGE_MESSAGE,
         );
     }
-    expect(await readFile(join(root, "templates", "welcome.tsx"), "utf8")).toBe(before);
+    expect(await readFile(join(root, WELCOME), "utf8")).toBe(before);
   });
 
   it("refuses obsolete unversioned source writes", async () => {
-    const save = await fetch(`${origin}${ROUTE}/api/document?id=templates/welcome.tsx`, {
+    const save = await fetch(`${origin}${ROUTE}/api/document?id=${WELCOME}`, {
       method: "POST",
       headers: { "content-type": "application/json", Origin: origin },
       body: JSON.stringify({ kind: "source", source: "<Sms />" }),
@@ -451,14 +433,14 @@ describe("samvaEditor vite plugin", () => {
 
   it("takes a change from the page it serves and from no other origin", async () => {
     const { port } = new URL(origin);
-    const document = `${ROUTE}/api/document?id=templates/welcome.tsx`;
+    const document = `${ROUTE}/api/document?id=${WELCOME}`;
     const snapshot = (await json(origin, document)).body as { rev: string };
-    const authoredSource = `${EMAIL}\n// saved through the privileged editor boundary\n`;
+    const authoredSource = `${EMAIL}<!-- saved through the privileged editor boundary -->\n`;
     const save = JSON.stringify({ kind: "authoredSource", baseRev: snapshot.rev, authoredSource });
-    const project = `${ROUTE}/api/project?id=templates/welcome.tsx`;
+    const project = `${ROUTE}/api/project?id=${WELCOME}`;
     const writes: ReadonlyArray<readonly [path: string, body: string]> = [
       [document, save],
-      [`${ROUTE}/api/fixture?id=templates/welcome.tsx`, JSON.stringify({ fixture: "returning" })],
+      [`${ROUTE}/api/fixture?id=${WELCOME}`, JSON.stringify({ fixture: "returning" })],
       ...["plan", "apply", "undo", "redo"].map(
         (action) => [project, JSON.stringify({ action })] as const,
       ),
@@ -490,7 +472,7 @@ describe("samvaEditor vite plugin", () => {
       for (const [path, body] of writes) expect(await send(path, body, headers)).toBe(403);
       expect(await send(document, save, headers, "PUT")).toBe(403);
     }
-    const entry = join(root, "templates", "welcome.tsx");
+    const entry = join(root, WELCOME);
     expect(await readFile(entry, "utf8")).toBe(EMAIL);
     expect((await json(origin, document)).body).toMatchObject({
       rev: snapshot.rev,
@@ -505,39 +487,31 @@ describe("samvaEditor vite plugin", () => {
   });
 
   it("answers a stale save with a conflict and the revision on disk", async () => {
-    const endpoint = `${origin}${ROUTE}/api/document?id=templates/welcome.tsx`;
+    const endpoint = `${origin}${ROUTE}/api/document?id=${WELCOME}`;
     const snapshot = (await (await fetch(endpoint)).json()) as { rev: string };
-    await writeFile(join(root, "templates", "welcome.tsx"), `${EMAIL}\n// elsewhere\n`, "utf8");
+    await writeFile(join(root, WELCOME), `${EMAIL}<!-- elsewhere -->\n`, "utf8");
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", Origin: origin },
       body: JSON.stringify({
         kind: "authoredSource",
         baseRev: snapshot.rev,
-        authoredSource: `${EMAIL}\n// mine\n`,
+        authoredSource: `${EMAIL}<!-- mine -->\n`,
       }),
     });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ ok: false, kind: "conflict" });
-    expect(await readFile(join(root, "templates", "welcome.tsx"), "utf8")).toContain(
-      "// elsewhere",
-    );
+    expect(await readFile(join(root, WELCOME), "utf8")).toContain("<!-- elsewhere -->");
   });
 
   it("shows another declared fixture at the same revision", async () => {
-    const opened = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
-    const waiting = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx&client=a`,
-    );
-    const response = await fetch(
-      `${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=a`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", Origin: origin },
-        body: JSON.stringify({ fixture: "returning" }),
-      },
-    );
+    const opened = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
+    const waiting = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}&client=a`);
+    const response = await fetch(`${origin}${ROUTE}/api/fixture?id=${WELCOME}&client=a`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: origin },
+      body: JSON.stringify({ fixture: "returning" }),
+    });
     expect(response.status).toBe(200);
     const change = await waiting.next();
     expect(change.origin).toBe("self");
@@ -550,23 +524,18 @@ describe("samvaEditor vite plugin", () => {
     // Two editors open on one document is the ordinary case — a second tab, or
     // the agent panel beside the canvas. The saver must see `self` so it does
     // not reload over its own edit, and everyone else `external` so they do.
-    const saver = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx&client=a`,
-    );
+    const saver = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}&client=a`);
     const observer = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx&client=b`,
+      `${origin}${ROUTE}/api/events?id=${WELCOME}&client=b`,
     );
     const saverFrame = saver.next();
     const observerFrame = observer.next();
 
-    const response = await fetch(
-      `${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=a`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", Origin: origin },
-        body: JSON.stringify({ fixture: "returning" }),
-      },
-    );
+    const response = await fetch(`${origin}${ROUTE}/api/fixture?id=${WELCOME}&client=a`, {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: origin },
+      body: JSON.stringify({ fixture: "returning" }),
+    });
     expect(response.status).toBe(200);
 
     const [own, foreign] = await Promise.all([saverFrame, observerFrame]);
@@ -586,19 +555,15 @@ describe("samvaEditor vite plugin", () => {
         body,
       });
     expect(
-      await post("id=templates/welcome.tsx", JSON.stringify({ fixture: "nope" })).then(
-        (r) => r.status,
-      ),
+      await post(`id=${WELCOME}`, JSON.stringify({ fixture: "nope" })).then((r) => r.status),
     ).toBe(422);
     expect(
-      await post("id=templates/missing.tsx", JSON.stringify({ fixture: "first" })).then(
+      await post("id=templates/missing/email.html", JSON.stringify({ fixture: "first" })).then(
         (r) => r.status,
       ),
     ).toBe(404);
-    expect(await post("id=templates/welcome.tsx", "{not json").then((r) => r.status)).toBe(400);
-    expect(
-      await post("id=templates/welcome.tsx", JSON.stringify("a string")).then((r) => r.status),
-    ).toBe(400);
+    expect(await post(`id=${WELCOME}`, "{not json").then((r) => r.status)).toBe(400);
+    expect(await post(`id=${WELCOME}`, JSON.stringify("a string")).then((r) => r.status)).toBe(400);
   });
 
   it("redirects the bare route to a trailing slash so relative asset URLs resolve", async () => {
@@ -620,14 +585,11 @@ describe("samvaEditor vite plugin", () => {
     expect(status).toBe(404);
   });
 
-  it("re-renders an email document when an imported dependency changes", async () => {
-    const opened = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
-    const waiting = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
-    );
+  it("re-renders an email document when a component it uses changes", async () => {
+    const opened = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
+    const waiting = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
     await writeFile(
-      join(root, "greeting.tsx"),
+      join(root, GREETING_PATH),
       GREETING.replace("Hello from a dependency", "Updated dependency"),
       "utf8",
     );
@@ -637,12 +599,11 @@ describe("samvaEditor vite plugin", () => {
     expect(change.authoredSource).toBe(EMAIL);
   });
 
-  it("moves the revision when authored TSX changes", async () => {
-    const id = encodeURIComponent("templates/order.tsx#sms");
-    const opened = (await json(origin, `${ROUTE}/api/document?id=${id}`)).body as Snapshot;
-    const authored = `${multiChannelTemplate("order")}\n// source-only comment\n`;
-    const waiting = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${id}`);
-    await writeFile(join(root, "templates", "order.tsx"), authored, "utf8");
+  it("moves the revision when an edit changes nothing it renders", async () => {
+    const opened = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
+    const authored = `${EMAIL}<!-- source-only comment -->\n`;
+    const waiting = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
+    await writeFile(join(root, WELCOME), authored, "utf8");
     const change = await waiting.next();
     expect(change.rev).not.toBe(opened.rev);
     expect(change.authoredSource).toBe(authored);
@@ -650,40 +611,35 @@ describe("samvaEditor vite plugin", () => {
   });
 
   it("publishes a distinct catalog refresh for add and unlink", async () => {
+    const id = "templates/temporary/email.html";
     const added = await subscribeToCatalog(`${origin}${ROUTE}/api/catalog-events`);
-    const path = join(root, "templates", "temporary.tsx");
-    await writeFile(path, emailTemplate("temporary"), "utf8");
+    await writeProject(root, emailMessage("templates/temporary"));
     await added.next();
     await waitForCatalog(origin, (body) => {
       const catalog = body as { readonly templates: ReadonlyArray<{ readonly id: string }> };
-      return catalog.templates.some((template) => template.id === "templates/temporary.tsx")
-        ? catalog
-        : undefined;
+      return catalog.templates.some((template) => template.id === id) ? catalog : undefined;
     });
 
     const removed = await subscribeToCatalog(`${origin}${ROUTE}/api/catalog-events`);
-    await rm(path);
+    await rm(join(root, id));
     await removed.next();
     await waitForCatalog(origin, (body) => {
       const catalog = body as { readonly templates: ReadonlyArray<{ readonly id: string }> };
-      return catalog.templates.some((template) => template.id === "templates/temporary.tsx")
-        ? undefined
-        : catalog;
+      return catalog.templates.some((template) => template.id === id) ? undefined : catalog;
     });
   });
 
   it("renders theme fonts and colors and rebuilds the viewed fixture on theme changes", async () => {
-    const opened = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
+    const opened = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
     expect(opened.render?.html).toContain("font-family:&quot;Editor Body&quot;, Arial, sans-serif");
     expect(opened.render?.html).toContain("background-color:#4f46e5");
-    await fetch(`${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=theme-test`, {
+    await fetch(`${origin}${ROUTE}/api/fixture?id=${WELCOME}&client=theme-test`, {
       method: "POST",
       headers: { "content-type": "application/json", Origin: origin },
       body: JSON.stringify({ fixture: "returning" }),
     });
     const changed = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx&client=theme-test`,
+      `${origin}${ROUTE}/api/events?id=${WELCOME}&client=theme-test`,
     );
     await writeFile(
       join(root, "theme.css"),
@@ -697,26 +653,22 @@ describe("samvaEditor vite plugin", () => {
     expect(rendered.render?.html).not.toContain("#4f46e5");
     expect(rendered.render?.html).not.toContain("Editor Body");
     expect(rendered.render?.html).not.toContain("@font-face");
-    const current = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
+    const current = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
     expect(current.render?.html).toBe(rendered.render?.html);
-    await fetch(`${origin}${ROUTE}/api/fixture?id=templates/welcome.tsx&client=theme-test`, {
+    await fetch(`${origin}${ROUTE}/api/fixture?id=${WELCOME}&client=theme-test`, {
       method: "POST",
       headers: { "content-type": "application/json", Origin: origin },
       body: JSON.stringify({ fixture: "first" }),
     });
-    const first = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
+    const first = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
     expect(first.render?.html).toContain("Ada");
     expect(first.render?.html).toContain("background-color:#123456");
   });
 
   it("uses Tailwind validation for full CSS themes and refreshes after removal/restoration", async () => {
-    expect((await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`)).status).toBe(200);
+    expect((await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).status).toBe(200);
     const themePath = join(root, "theme.css");
-    const changed = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
-    );
+    const changed = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
     await writeFile(
       themePath,
       "@theme { --color-brand: oklch(63.7% 0.237 25.331); --spacing-card: 1rem; }",
@@ -726,80 +678,67 @@ describe("samvaEditor vite plugin", () => {
       diagnostics: ReadonlyArray<{ file: string }>;
     };
     expect(catalog.diagnostics.filter((finding) => finding.file === "theme.css")).toEqual([]);
-    const removed = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
-    );
+    const removed = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
     await rm(themePath);
     expect((await removed.next()).render?.html).not.toContain("background-color:#fb2c36");
-    const restored = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
-    );
+    const restored = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
     await writeFile(themePath, "@theme { --color-brand: #222222; }");
     expect((await restored.next()).render?.html).toContain("background-color:#222222");
   });
 
   it("keeps a document that stops compiling on its last render, says so, and recovers", async () => {
-    const path = join(root, "templates", "welcome.tsx");
-    const broken = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
-    );
+    const path = join(root, WELCOME);
+    const broken = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
     await writeFile(
       path,
-      EMAIL.replace("<Greeting name={input.name} />", "<p>{input.nmae}</p>"),
+      EMAIL.replace('<greeting-line name="{{ name }}"></greeting-line>', "<p>{{ nmae }}</p>"),
       "utf8",
     );
     const failed = await broken.next();
     expect(failed.preview.status).toBe("stale");
     expect(failed.render?.html).toContain("Hello from a dependency, Ada");
-    const snapshot = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
+    const snapshot = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
     expect(snapshot.diagnostics).toContainEqual(expect.objectContaining({ code: "unknown-field" }));
     const catalog = (await json(origin, `${ROUTE}/api/templates`)).body as {
       templates: ReadonlyArray<{ id: string }>;
       diagnostics: ReadonlyArray<{ file: string; code: string }>;
     };
-    expect(catalog.templates.map((template) => template.id)).toContain("templates/welcome.tsx");
+    expect(catalog.templates.map((template) => template.id)).toContain(WELCOME);
     expect(catalog.diagnostics).toContainEqual(
-      expect.objectContaining({ file: "templates/welcome.tsx", code: "unknown-field" }),
+      expect.objectContaining({ file: WELCOME, code: "unknown-field" }),
     );
 
-    const fixed = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=templates/welcome.tsx`);
+    const fixed = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
     await writeFile(path, EMAIL, "utf8");
     expect((await fixed.next()).render?.html).toContain("Hello from a dependency, Ada");
   });
 
-  it("removes a catalog entry when its source becomes an ordinary helper", async () => {
-    const path = join(root, "templates", "welcome.tsx");
+  it("removes a catalog entry when its file is renamed to no entry's name", async () => {
+    const path = join(root, WELCOME);
+    const draft = join(root, "templates/welcome/draft.html");
     const removed = await subscribeToCatalog(`${origin}${ROUTE}/api/catalog-events`);
-    await writeFile(path, `export const Named = () => null;\n`, "utf8");
+    await rename(path, draft);
     await removed.next();
     await waitForCatalog(origin, (body) => {
       const catalog = body as { templates: ReadonlyArray<{ id: string }> };
-      return catalog.templates.some((template) => template.id === "templates/welcome.tsx")
-        ? undefined
-        : catalog;
+      return catalog.templates.some((template) => template.id === WELCOME) ? undefined : catalog;
     });
-    expect((await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`)).status).toBe(404);
+    expect((await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).status).toBe(404);
     const restored = await subscribeToCatalog(`${origin}${ROUTE}/api/catalog-events`);
-    await writeFile(path, EMAIL, "utf8");
+    await rename(draft, path);
     await restored.next();
     await waitForCatalog(origin, (body) => {
       const payload = body as { templates: ReadonlyArray<{ id: string }> };
-      return payload.templates.some((template) => template.id === "templates/welcome.tsx")
-        ? payload
-        : undefined;
+      return payload.templates.some((template) => template.id === WELCOME) ? payload : undefined;
     });
   });
 
   it("does not react to the brand cache under .samva", async () => {
-    const opened = (await json(origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
-      .body as Snapshot;
+    const opened = (await json(origin, `${ROUTE}/api/document?id=${WELCOME}`)).body as Snapshot;
     await writeProject(root, { ".samva/brands/acme.json": "{}" });
-    const marker = await subscribeToChanges(
-      `${origin}${ROUTE}/api/events?id=templates/welcome.tsx`,
-    );
+    const marker = await subscribeToChanges(`${origin}${ROUTE}/api/events?id=${WELCOME}`);
     await writeFile(
-      join(root, "greeting.tsx"),
+      join(root, GREETING_PATH),
       GREETING.replace("Hello from a dependency", "After cache"),
       "utf8",
     );
@@ -818,10 +757,8 @@ describe("samvaEditor vite plugin", () => {
     vi.stubEnv("SAMVA_API_KEY", "");
     await writeProject(root, {
       "theme.css": '@import "studio:brand";',
-      "templates/welcome.tsx": emailTemplate("welcome", "Hello", {
-        imports: 'import { BrandFooter } from "studio:brand";',
-        body: '<Email><p className="bg-brand">Hello {input.name}</p><BrandFooter /></Email>',
-      }),
+      [WELCOME]:
+        '<title>Hi</title>\n<p class="bg-brand">Hello {{ name }}</p>\n<brand-footer></brand-footer>\n',
     });
     const branded = await bootServer(root, ROUTE, {
       brandPlugin: {
@@ -841,10 +778,7 @@ describe("samvaEditor vite plugin", () => {
       },
     });
     try {
-      const { status, body } = await json(
-        branded.origin,
-        `${ROUTE}/api/document?id=templates/welcome.tsx`,
-      );
+      const { status, body } = await json(branded.origin, `${ROUTE}/api/document?id=${WELCOME}`);
       expect(status).toBe(200);
       const html = (body as Snapshot).render?.html;
       expect(html).toContain("#e11d48");
@@ -911,8 +845,8 @@ describe("samvaEditor directories", () => {
 
   it("finds templates/ and emails/ with no configuration", async () => {
     const root = await tempProject({
-      "templates/a.tsx": emailTemplate("a"),
-      "emails/b.tsx": emailTemplate("b"),
+      ...emailMessage("templates/a"),
+      ...emailMessage("emails/b"),
     });
     const server = await createServer({
       root,
@@ -928,8 +862,8 @@ describe("samvaEditor directories", () => {
         templates: ReadonlyArray<{ id: string }>;
       };
       expect(catalog.templates.map((template) => template.id)).toEqual([
-        "emails/b.tsx",
-        "templates/a.tsx",
+        "emails/b/email.html",
+        "templates/a/email.html",
       ]);
     } finally {
       await new Promise<void>((done) => http.close(() => done()));
@@ -940,7 +874,7 @@ describe("samvaEditor directories", () => {
   it("honors templatesDir and a project root above the Vite root", async () => {
     const root = await tempProject({
       "packages/site/vite.config.ts": "export default {};\n",
-      "shared/templates/c.tsx": emailTemplate("c"),
+      ...emailMessage("shared/templates/c"),
       "theme.css": "@theme { --color-brand: #abcdef; }\n",
     });
     const server = await createServer({
@@ -957,8 +891,10 @@ describe("samvaEditor directories", () => {
       const catalog = (await json(origin, "/api/templates")).body as {
         templates: ReadonlyArray<{ id: string }>;
       };
-      expect(catalog.templates.map((template) => template.id)).toEqual(["shared/templates/c.tsx"]);
-      const document = (await json(origin, "/api/document?id=shared/templates/c.tsx"))
+      expect(catalog.templates.map((template) => template.id)).toEqual([
+        "shared/templates/c/email.html",
+      ]);
+      const document = (await json(origin, "/api/document?id=shared/templates/c/email.html"))
         .body as Snapshot;
       expect(document.render?.html).toContain("#abcdef");
     } finally {
@@ -971,28 +907,25 @@ describe("samvaEditor directories", () => {
 describe("samvaEditor stylesheet isolation", () => {
   afterEach(cleanupProjects);
 
-  it("renders each entry with only its own imported stylesheet", async () => {
-    const files: Record<string, string | Uint8Array> = {
-      "greeting.tsx": GREETING,
-      "templates/logo.png": LOGO,
-    };
+  it("renders each entry with only the stylesheet it links", async () => {
+    const files: Record<string, string | Uint8Array> = {};
     for (const [id, color] of [
       ["first", "#112233"],
       ["second", "#445566"],
     ] as const) {
-      files[`templates/${id}.css`] = `.entry { color: ${color}; }`;
-      files[`templates/${id}.tsx`] = EMAIL.replace('id: "welcome"', `id: "${id}"`)
-        .replace("import logo from", `import "./${id}.css";\nimport logo from`)
-        .replace("<p>Lead</p>", '<p className="entry">Lead</p>');
+      files[`templates/${id}/entry.css`] = `.entry { color: ${color}; }`;
+      files[`templates/${id}/email.html`] =
+        '<title>Note</title>\n<link rel="stylesheet" href="./entry.css">\n<p class="entry">Lead</p>\n';
     }
     const root = await tempProject(files);
     const running = await bootServer(root);
     try {
       await json(running.origin, `${ROUTE}/api/templates`);
-      const first = (await json(running.origin, `${ROUTE}/api/document?id=templates/first.tsx`))
-        .body as Snapshot;
-      const second = (await json(running.origin, `${ROUTE}/api/document?id=templates/second.tsx`))
-        .body as Snapshot;
+      const opened = async (id: string) =>
+        (await json(running.origin, `${ROUTE}/api/document?id=templates/${id}/email.html`))
+          .body as Snapshot;
+      const first = await opened("first");
+      const second = await opened("second");
       expect(first.render?.html).toContain("color:#112233");
       expect(first.render?.html).not.toContain("#445566");
       expect(second.render?.html).toContain("color:#445566");
@@ -1007,38 +940,30 @@ describe("samvaEditor stylesheet isolation", () => {
 describe("samvaEditor with an unparseable file in the project", () => {
   afterEach(cleanupProjects);
 
-  // The compiler reads an entry and the files it imports, so a file it cannot parse is a finding on
-  // that file and every template that does not import it keeps its render.
-  it("reports the file and keeps rendering the templates that do not import it", async () => {
-    const root = await tempProject({
-      "greeting.tsx": GREETING,
-      "templates/logo.png": LOGO,
-      "templates/welcome.tsx": EMAIL,
-    });
+  // The compiler reads an entry and the files it uses, so a file it cannot parse is a finding on
+  // that file and every message that does not use it keeps its render.
+  it("reports the file and keeps rendering the messages that do not use it", async () => {
+    const malformed = "templates/malformed/email.html";
+    const root = await tempProject(WELCOME_FILES);
     const running = await bootServer(root);
     try {
-      const opened = (await json(running.origin, `${ROUTE}/api/document?id=templates/welcome.tsx`))
+      const opened = (await json(running.origin, `${ROUTE}/api/document?id=${WELCOME}`))
         .body as Snapshot;
       expect(opened.render).not.toBeNull();
-      await writeFile(join(root, "templates/malformed.tsx"), `export default function (\n`, "utf8");
+      await writeProject(root, { [malformed]: "<title>Torn</title>\n<div><p>Open\n" });
       const catalog = await waitForCatalog(running.origin, (body) => {
         const payload = body as {
           readonly diagnostics: ReadonlyArray<{ readonly file: string; readonly code: string }>;
         };
-        return payload.diagnostics.some((item) => item.file === "templates/malformed.tsx")
-          ? payload
-          : undefined;
+        return payload.diagnostics.some((item) => item.file === malformed) ? payload : undefined;
       });
       expect(catalog.diagnostics).toContainEqual(
-        expect.objectContaining({ file: "templates/malformed.tsx", code: "syntax-error" }),
+        expect.objectContaining({ file: malformed, code: "html-structure" }),
       );
-      const snapshot = (
-        await json(running.origin, `${ROUTE}/api/document?id=templates/welcome.tsx`)
-      ).body as Snapshot;
+      const snapshot = (await json(running.origin, `${ROUTE}/api/document?id=${WELCOME}`))
+        .body as Snapshot;
       expect(snapshot.render).not.toBeNull();
-      expect(snapshot.diagnostics).not.toContainEqual(
-        expect.objectContaining({ file: "templates/malformed.tsx" }),
-      );
+      expect(snapshot.diagnostics).not.toContainEqual(expect.objectContaining({ file: malformed }));
     } finally {
       await new Promise<void>((done) => running.http.close(() => done()));
       await running.server.close();
@@ -1057,7 +982,7 @@ describe("samvaEditor route validation", () => {
   });
 
   it("defaults to a dedicated root UI with sibling API/assets and passes Vite internals through", async () => {
-    const root = await tempProject({ "templates/order.tsx": multiChannelTemplate("order") });
+    const root = await tempProject(multiChannelMessage("templates/order"));
     const running = await bootServer(root, null);
     try {
       const ui = await fetch(`${running.origin}/`);
@@ -1103,7 +1028,7 @@ describe("samvaEditor theme route", () => {
     files: Readonly<Record<string, string>>,
     options: SamvaEditorPluginOptions = {},
   ) => {
-    const root = await tempProject({ "templates/welcome.tsx": EMAIL, ...files });
+    const root = await tempProject({ ...WELCOME_FILES, ...files });
     const booted = await bootServer(root, ROUTE, options);
     open.push(booted);
     return { ...booted, root };

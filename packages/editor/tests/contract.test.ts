@@ -16,9 +16,9 @@ import { Effect, Exit } from "effect";
 // the value it names.
 
 const ORIGIN = {
-  kind: "tsx",
-  file: "src/Welcome.tsx",
-  authoredSource: "export default () => <Email />",
+  kind: "html",
+  file: "templates/welcome/email.html",
+  authoredSource: "<p>Hi {{ firstName }}</p>",
 } as const;
 
 const IDENTITY = {
@@ -42,7 +42,7 @@ const RENDER = {
     {
       instancePath: "0",
       tag: "body",
-      origins: [{ fileName: "src/Welcome.tsx", lineNumber: 17, columnNumber: 5 }],
+      origins: [{ fileName: "templates/welcome/email.html", lineNumber: 17, columnNumber: 5 }],
       authored: false,
       occurrence: 1,
       occurrences: 1,
@@ -92,21 +92,21 @@ describe("EditorDocument", () => {
     expect(emailContentOf(sms satisfies EditableEditorDocument)).toBeNull();
   });
 
-  it("keeps the authored TSX entry on a read-only document", () => {
+  it("keeps the authored entry on a read-only document", () => {
     const document: ReadonlyEditorDocument = {
       ...IDENTITY,
       ...EMAIL_CONTENT,
       access: { kind: "readonly", reason: "Managed in code." },
     };
-    expect(document.origin.authoredSource).toContain("export default");
+    expect(document.origin.authoredSource).toContain("{{ firstName }}");
   });
 
-  it("accepts a complete Markdown email origin and keeps other channels TSX-only", () => {
+  it("accepts a complete Markdown email origin and keeps other channels to their own files", () => {
     const origin = {
       kind: "markdown",
       file: "issues/news.md",
       authoredSource: "---\ntitle: News\nslug: news\ntopic: product\n---\nHello",
-      layout: { file: "layout.tsx" },
+      layout: { file: "layout.html" },
     } as const;
     const document = {
       ...IDENTITY,
@@ -115,7 +115,7 @@ describe("EditorDocument", () => {
       access: { kind: "editable" },
     } satisfies EditableEmailDocument;
     expect(document.origin.file).toBe("issues/news.md");
-    // @ts-expect-error Markdown issues render as email/web; SMS authors TSX.
+    // @ts-expect-error Markdown issues render as email and web; an SMS is a text file.
     const sms: EditableEditorDocument = {
       ...IDENTITY,
       ...SMS_CONTENT,
@@ -135,8 +135,8 @@ describe("EditorDocument", () => {
     const refused: ReadonlyArray<EditableEditorDocument> = [
       // @ts-expect-error A channel render is the channel's own: a WhatsApp render on an SMS document.
       { ...IDENTITY, ...SMS_CONTENT, render: WHATSAPP_RENDER, access: { kind: "editable" } },
-      // @ts-expect-error Only TSX and Markdown source documents are supported.
-      { ...IDENTITY, ...EMAIL_CONTENT, origin: { kind: "html" }, access: { kind: "editable" } },
+      // @ts-expect-error A document is authored in HTML or Markdown.
+      { ...IDENTITY, ...EMAIL_CONTENT, origin: { kind: "liquid" }, access: { kind: "editable" } },
     ];
     expect(refused).toHaveLength(2);
   });

@@ -4,6 +4,7 @@ import { text as readAll } from "node:stream/consumers";
 
 import { COMPILER } from "./build";
 import {
+  legacyNamed,
   matches,
   misconfigured,
   misused,
@@ -180,6 +181,8 @@ const requested = async ({
   const [entry] = found;
   if (entry === undefined) {
     const broken = catalog.failures.find((item) => matches(name, { ...item, channels: [] }));
+    const legacy = legacyNamed(name, catalog.templates, diagnostics);
+    if (broken === undefined && legacy !== undefined) return reported(legacy);
     return broken === undefined
       ? unknownTemplate(name, catalog.templates)
       : problem(
@@ -237,7 +240,9 @@ export const edit = async (input: CommandInput): Promise<number> => {
       printed(wanted),
     );
     // The command is fine when it is the project that has to be fixed first.
-    return ["invalid-project-config", "edit-refused"].includes(wanted.code) ? 1 : code;
+    return ["invalid-project-config", "legacy-tsx-template", "edit-refused"].includes(wanted.code)
+      ? 1
+      : code;
   }
   return answer(
     input,

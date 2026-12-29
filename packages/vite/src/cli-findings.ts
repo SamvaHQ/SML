@@ -1,12 +1,8 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { readHtmlEntry, type TemplateTrace } from "@samva/markup/compiler";
 import { DIAGNOSTIC_CODES, type TemplateDiagnostic } from "@samva/markup/diagnostics";
 
 import { COMPILER } from "./build";
 import type { InputCase } from "./input-cases";
-import { PROJECT_CONFIG } from "./layout";
 import type { EditWarning, SourceEdit } from "./project-edit";
 import type { SenderRepair } from "./sender-repair";
 
@@ -266,13 +262,26 @@ export const unknownTemplate = (name: string, entries: readonly Named[]): Report
   );
 };
 
-export const noTemplates = async (root: string): Promise<ReportedFinding> =>
+export const noTemplates = (): ReportedFinding =>
   problem(
     "no-template",
     "No templates here.",
-    (await readFile(join(root, PROJECT_CONFIG)).catch(() => undefined)) === undefined
-      ? `An HTML project has ${PROJECT_CONFIG} at its root, holding { "profile": "html" }.`
-      : "Add templates/<message>/email.html, whatsapp.html or sms.txt.",
+    "Add templates/<message>/email.html, whatsapp.html or sms.txt.",
+  );
+
+/**
+ * The finding about a TSX template that says why a name leads nowhere: the name is its file, or the
+ * project holds no other message.
+ */
+export const legacyNamed = (
+  name: string,
+  entries: readonly unknown[],
+  diagnostics: readonly TemplateDiagnostic[],
+): TemplateDiagnostic | undefined =>
+  diagnostics.find(
+    ({ code, origins }) =>
+      code === "legacy-tsx-template" &&
+      (entries.length === 0 || origins[0]?.fileName === normalized(name)),
   );
 
 /** Without its configuration a project has no readable list of templates to hold a name against. */

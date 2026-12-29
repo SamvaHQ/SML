@@ -3,8 +3,7 @@ import { parse } from "@babel/parser";
 import { buildLineMap, lineColumn } from "../diagnostic-model";
 import { isObject } from "../internal/guards";
 
-// A thin, typed view over the Babel AST. The static profile reads source; it never evaluates it,
-// so every access here is a structural question about a node ("is this an identifier?"), never a
+// A thin, typed view over the Babel AST. Source is read here and never evaluated, so every access here is a structural question about a node ("is this an identifier?"), never a
 // call into the code being read.
 
 /** A Babel node, addressed structurally. */
@@ -15,7 +14,7 @@ export interface Node {
   readonly [key: string]: unknown;
 }
 
-const isNode = (value: unknown): value is Node =>
+export const isNode = (value: unknown): value is Node =>
   isObject(value) &&
   typeof value.type === "string" &&
   typeof value.start === "number" &&

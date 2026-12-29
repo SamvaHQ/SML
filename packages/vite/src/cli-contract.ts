@@ -13,6 +13,7 @@ import {
 import { COMPILER } from "./build";
 import {
   channelOf,
+  legacyNamed,
   matches,
   misconfigured,
   misused,
@@ -51,11 +52,15 @@ const select = async ({ root, names }: CommandInput): Promise<Selection> => {
   const wanted = (entry: (typeof known)[number]): boolean =>
     names.length === 0 || names.some((name) => matches(name, entry));
   const missing = [
-    ...(known.length === 0 && !hasErrors(diagnostics) ? [await noTemplates(root)] : []),
+    ...(known.length === 0 && !hasErrors(diagnostics) ? [noTemplates()] : []),
     ...(misconfigured(diagnostics)
       ? []
       : names
-          .filter((name) => !known.some((entry) => matches(name, entry)))
+          .filter(
+            (name) =>
+              !known.some((entry) => matches(name, entry)) &&
+              legacyNamed(name, known, diagnostics) === undefined,
+          )
           .map((name) => unknownTemplate(name, known))),
   ];
   return {

@@ -47,7 +47,7 @@ describe("dev harness App", () => {
     );
     expect(view.container.querySelector("[data-editor-fixture]")?.textContent).toBe("welcome");
     expect(view.container.querySelector("[data-editor-authored-source]")?.textContent).toContain(
-      "export default function WelcomeEmail",
+      "<h1>{{ firstName }}, your first bag is on us</h1>",
     );
     // Nothing is selected until a click resolves one rendered instance.
     expect(view.container.querySelector("[data-editor-selected-instance-path]")?.textContent).toBe(
@@ -65,7 +65,7 @@ describe("compiled Markdown issue host", () => {
     expect(opened.initial.origin).toMatchObject({
       kind: "markdown",
       file: "issues/launch.md",
-      layout: { file: "layout.tsx" },
+      layout: { file: "layout.html" },
     });
     expect(opened.initial.origin.authoredSource).toBe(source.read());
     if (opened.initial.channel !== "email") throw new Error("expected email issue");
@@ -75,7 +75,7 @@ describe("compiled Markdown issue host", () => {
       ),
     ).toBe(true);
     const originalProject = await host.lifecycle!.api.inspect();
-    const layout = originalProject.files.find((file) => file.path === "layout.tsx")?.content;
+    const layout = originalProject.files.find((file) => file.path === "layout.html")?.content;
     const notifications: string[] = [];
     const unsubscribe = source.subscribe(() => notifications.push(source.read()));
     const next = source
@@ -95,7 +95,7 @@ describe("compiled Markdown issue host", () => {
       render: { subject: "Fresh news" },
     });
     const project = await host.lifecycle!.api.inspect();
-    expect(project.files.find((file) => file.path === "layout.tsx")?.content).toBe(layout);
+    expect(project.files.find((file) => file.path === "layout.html")?.content).toBe(layout);
     for (const target of ["email", "web"] as const) {
       const rendered = await host.render!("issues/launch.md", "reader", target);
       expect(rendered?.revision).toBe("rev_2");
@@ -106,7 +106,7 @@ describe("compiled Markdown issue host", () => {
         ),
       ).toBe(true);
     }
-    expect(await host.render!("layout.tsx", "reader", "web")).toBeNull();
+    expect(await host.render!("layout.html", "reader", "web")).toBeNull();
     await expect(
       host.writer.save({ kind: "authoredSource", baseRev: "rev_1", authoredSource: "stale" }),
     ).rejects.toMatchObject({ expectedRev: "rev_1", actualRev: "rev_2" });

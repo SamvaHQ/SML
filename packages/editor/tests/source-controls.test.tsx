@@ -27,54 +27,36 @@ import { useEditorLeave, type EditorLeave } from "../src/state/use-leaving";
 
 afterEach(cleanup);
 
-const ENTRY = "templates/order.tsx";
-const CARD = "templates/card.tsx";
+const ENTRY = "templates/order/email.html";
+const CARD = "components/order-card.html";
+const EXAMPLE = "templates/order/examples/welcome.json";
 
-const template = (
-  body: string,
-  imports = "",
-): string => `import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { jsonSchema } from "@samva/markup/input-schema";
-${imports}
-export default defineTemplate({
-  id: "order-shipped",
-  schema: jsonSchema<{ name: string }>({
-    type: "object",
-    properties: { name: { type: "string" } },
-    required: ["name"],
-    additionalProperties: false,
-  }),
-  fixtures: { welcome: { name: "Ada" } },
-  email: {
-    subject: (input) => \`Hi \${input.name}\`,
-    body: (input) => (
-      <Email>
+const template = (body: string): string => `<title>Hi {{ name }}</title>
+
+<div>
 ${body}
-      </Email>
-    ),
-  },
-});
+</div>
 `;
 
-const ENTRY_SOURCE = template(
-  `        <h1 className="text-lg">Hello</h1>
-        <p>Thanks, {input.name}</p>`,
-);
-const PARTIAL_ENTRY = template(`        <Card title="Track" />`, 'import { Card } from "./card";');
-const CARD_SOURCE = `export const Card = ({ title }: { title: string }) => <h2>Card heading</h2>;
+const ENTRY_SOURCE = template(`  <h1 class="text-lg">Hello</h1>
+  <p>Thanks, {{ name }}</p>`);
+const PARTIAL_ENTRY = template(`  <order-card></order-card>
+  <p>Thanks, {{ name }}</p>`);
+const CARD_SOURCE = `<h2>Card heading</h2>
 `;
 
 /** The render a real host makes: compile the project, render the fixture from the compiled template. */
 const buildRender = async (files: Readonly<Record<string, string>>, revision: string) => {
   const compiled = await compileTemplate({
-    files,
+    files: { [EXAMPLE]: `{ "name": "Ada" }`, ...files },
     entry: ENTRY,
     assetBase: "https://assets.invalid",
     tailwind: false,
   });
   if (compiled.template === undefined) throw new Error(JSON.stringify(compiled.diagnostics));
-  const preview = previewEmail(compiled.template, compiled.fixtures.welcome);
+  const preview = previewEmail(compiled.template, compiled.fixtures.welcome, {
+    trace: compiled.trace,
+  });
   return {
     revision,
     subject: preview.subject,
@@ -144,7 +126,7 @@ const harness = async (
           patch(
             {
               ...opened.initial,
-              origin: { kind: "tsx", file: ENTRY, authoredSource: project[ENTRY]! },
+              origin: { kind: "html", file: ENTRY, authoredSource: project[ENTRY]! },
             },
             project[ENTRY],
           ),
@@ -225,8 +207,8 @@ const mount = async (
   return { editor, view };
 };
 
-describe("source controls on the static profile", () => {
-  it("edits a selected element in place and saves the transformed TSX", async () => {
+describe("source controls on an HTML message", () => {
+  it("edits a selected element in place and saves the transformed HTML", async () => {
     const { editor, view } = await mount({ [ENTRY]: ENTRY_SOURCE }, { tag: "h1", file: ENTRY });
     const input = await view.findByTestId("source.property.children.literal");
     fireEvent.change(input, { target: { value: "Welcome" } });
@@ -277,7 +259,7 @@ describe("source controls on the static profile", () => {
     );
   });
 
-  it("adds a class token to a literal className and saves it", async () => {
+  it("adds a class token to a literal class and saves it", async () => {
     const { editor, view } = await mount({ [ENTRY]: ENTRY_SOURCE }, { tag: "h1", file: ENTRY });
     fireEvent.change(await view.findByTestId("source.classes"), { target: { value: "font-bold" } });
     fireEvent.click(view.getByTestId("source.classes-add"));
@@ -289,14 +271,16 @@ describe("source controls on the static profile", () => {
     );
   });
 
-  it("shows why a binding that leaves the static profile is refused, and saves nothing", async () => {
+  it("shows why a binding that stops the message compiling is refused, and saves nothing", async () => {
     const { editor, view } = await mount({ [ENTRY]: ENTRY_SOURCE }, { tag: "h1", file: ENTRY });
     fireEvent.click(await view.findByTestId("source.property.children.expression-toggle"));
     fireEvent.change(view.getByTestId("source.property.children.expression"), {
-      target: { value: "input.name.toUpperCase()" },
+      target: { value: "name.toUpperCase()" },
     });
     fireEvent.click(view.getByTestId("source.property.children.review"));
-    expect(view.getByTestId("source.proposal-refusal").textContent).toContain("static profile");
+    expect(view.getByTestId("source.proposal-refusal").textContent).toContain(
+      "is not an input path",
+    );
     expect((view.getByTestId("source.apply-reviewed") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(view.getByTestId("probe.flush"));
     await act(async () => {
@@ -309,7 +293,7 @@ describe("source controls on the static profile", () => {
     const { editor, view } = await mount({ [ENTRY]: ENTRY_SOURCE }, { tag: "h1", file: ENTRY });
     fireEvent.click(await view.findByTestId("source.property.children.expression-toggle"));
     fireEvent.change(view.getByTestId("source.property.children.expression"), {
-      target: { value: "input.name" },
+      target: { value: "name" },
     });
     fireEvent.click(view.getByTestId("source.property.children.review"));
     fireEvent.click(view.getByTestId("source.apply-reviewed"));
@@ -318,18 +302,12 @@ describe("source controls on the static profile", () => {
   });
 
   it("names the number of rendered copies one edit changes and edits the source once", async () => {
-    const loop = template(
-      `        {input.items.map((item) => (
-          <p>Row</p>
-        ))}`,
-    )
-      .replace("{ name: string }", "{ name: string; items: string[] }")
-      .replace(
-        'properties: { name: { type: "string" } },\n    required: ["name"],',
-        'properties: { name: { type: "string" }, items: { type: "array", items: { type: "string" } } },\n    required: ["name", "items"],',
-      )
-      .replace('{ name: "Ada" }', '{ name: "Ada", items: ["a", "b"] }');
-    const { editor, view } = await mount({ [ENTRY]: loop }, { tag: "p", file: ENTRY });
+    const loop = template(`  <p data-each="item in items" data-key="item">Row</p>`);
+    const example = `{ "name": "Ada", "items": ["a", "b"] }`;
+    const { editor, view } = await mount(
+      { [ENTRY]: loop, [EXAMPLE]: example },
+      { tag: "p", file: ENTRY },
+    );
     await view.findByTestId("source.property.children.literal");
     expect(view.getByTestId("source.scope-note").textContent).toContain(
       "renders 2 times here (a loop or a repeated component), so one edit changes all 2",
@@ -346,7 +324,7 @@ describe("source controls on the static profile", () => {
     );
   });
 
-  it("edits an element inside a partial through the project files, with a warning", async () => {
+  it("edits an element inside a component through the project files, with a warning", async () => {
     const { editor, view } = await mount(
       { [ENTRY]: PARTIAL_ENTRY, [CARD]: CARD_SOURCE },
       { tag: "h2", file: CARD },
@@ -365,7 +343,7 @@ describe("source controls on the static profile", () => {
     expect(editor.saves).toHaveLength(0);
   });
 
-  it("holds a partial's edits while an assistant turn is at work", async () => {
+  it("holds a component's edits while an assistant turn is at work", async () => {
     const editor = await harness(
       { [ENTRY]: PARTIAL_ENTRY, [CARD]: CARD_SOURCE },
       { lifecycle: true },
@@ -383,7 +361,7 @@ describe("source controls on the static profile", () => {
     expect(editor.fileWrites).toHaveLength(0);
   });
 
-  it("is read-only for a partial when the host cannot write project files", async () => {
+  it("is read-only for a component when the host cannot write project files", async () => {
     const { view } = await mount(
       { [ENTRY]: PARTIAL_ENTRY, [CARD]: CARD_SOURCE },
       { tag: "h2", file: CARD },

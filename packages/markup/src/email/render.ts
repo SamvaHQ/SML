@@ -1,7 +1,6 @@
 import type { EmittedPosition } from "../preview";
 /* oxlint-disable eslint/no-control-regex -- Header validation intentionally rejects control characters. */
-import type { JsxSourceLocation } from "../source-locations";
-import type { EmailContent } from "../template";
+import type { SourceLocation } from "../source-locations";
 import { applyStylesheet, renderDarkRules } from "./cascade";
 import { preheaderNode } from "./components";
 import type { Stylesheet } from "./css";
@@ -9,6 +8,14 @@ import { EmailCompileError, hasBlockingDiagnostic, type EmailDiagnostic } from "
 import { serializeEmailHtml, type SerializeEmailOptions } from "./html";
 import { collectEmailDiagnostics, EmailNode } from "./jsx-runtime";
 import { deriveEmailText } from "./text";
+
+/** What one message says, before any style is resolved. */
+export interface EmailContent {
+  readonly subject: string;
+  readonly preheader?: string;
+  readonly body: EmailNode;
+  readonly text?: string;
+}
 
 /** Classic Outlook lays a document out correctly only under a transitional doctype. */
 export const EMAIL_DOCTYPE =
@@ -98,7 +105,7 @@ const withPreheader = (node: EmailNode, text: string): EmailNode => {
   return insert(node) ?? EmailNode.Fragment({ children: [preheaderNode(text), node] });
 };
 
-const headStyle = (css: string, origins: readonly JsxSourceLocation[]): EmailNode =>
+const headStyle = (css: string, origins: readonly SourceLocation[]): EmailNode =>
   EmailNode.Element({
     tag: "style",
     props: {},
@@ -200,7 +207,7 @@ export const renderEmailContent = (
         code: "missing-head",
         severity: "error",
         message:
-          "Styles that cannot be inlined — media queries, dark-scheme rules and pseudo-selectors — need a <head> to live in. Wrap the message in <Email>, or write those declarations as inline styles.",
+          "Styles that cannot be inlined — media queries, dark-scheme rules and pseudo-selectors — need a <head> to live in. Write the message as a whole HTML document, or write those declarations as inline styles.",
         origins: [],
       });
     else tree = placed;

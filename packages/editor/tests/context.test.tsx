@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import type { AsyncEditableEditorHost } from "@samva/editor/host";
-import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_TSX } from "@samva/editor/mock";
+import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_HTML } from "@samva/editor/mock";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -14,14 +14,14 @@ import { emitChange, mockEditor, settle, type MockEditor } from "./mock-host";
 
 afterEach(cleanup);
 
-const AGENT_TSX = NIMBUS_WELCOME_TSX.replace(
+const AGENT_HTML = NIMBUS_WELCOME_HTML.replace(
   "your first bag is on us",
   "your first bag is on the house",
 );
 
 /** The heading the mock renders — one authored element, one rendered instance. */
 const HEADING_PATH = "0.0.1";
-/** The Outlook wrapper the Button primitive generates around its anchor. */
+/** The Outlook wrapper generated around the link. */
 const GENERATED_PATH = "0.0.3";
 
 function DocumentProbe() {
@@ -64,7 +64,7 @@ describe("open() subscription gap", () => {
       document: {
         open: async (onChange, onError, onComplete) => {
           const opened = await editor.host.document.open(onChange, onError, onComplete);
-          await emitChange(editor, { origin: "agent", authoredSource: AGENT_TSX });
+          await emitChange(editor, { origin: "agent", authoredSource: AGENT_HTML });
           return opened;
         },
       },
@@ -90,7 +90,7 @@ describe("open() subscription gap", () => {
       expect(view.getByTestId("name").textContent).toBe("Welcome — first bag on us"),
     );
 
-    await act(() => emitChange(editor, { origin: "external", authoredSource: AGENT_TSX }));
+    await act(() => emitChange(editor, { origin: "external", authoredSource: AGENT_HTML }));
     await waitFor(() => expect(view.getByTestId("authored").textContent).toContain("on the house"));
   });
 });
@@ -167,7 +167,7 @@ describe("selection against the render it was taken from", () => {
 
     fireEvent.click(view.getByTestId("probe.select"));
     expect(view.getByTestId("selection").textContent).toBe(`${HEADING_PATH}@rev_1/welcome`);
-    expect(view.getByTestId("selected-authoring").textContent).toBe("h1:authored:20");
+    expect(view.getByTestId("selected-authoring").textContent).toBe("h1:authored:6");
   });
 
   it("presents a generated wrapper by the authoring that asked for it", async () => {
@@ -175,8 +175,8 @@ describe("selection against the render it was taken from", () => {
 
     fireEvent.click(view.getByTestId("probe.select-generated"));
     expect(view.getByTestId("selection").textContent).toBe(`${GENERATED_PATH}@rev_1/welcome`);
-    // The wrapper is not authored markup: its first origin is the Button call.
-    expect(view.getByTestId("selected-authoring").textContent).toBe("table:generated:24");
+    // The wrapper is not authored markup: its first origin is the link that asked for it.
+    expect(view.getByTestId("selected-authoring").textContent).toBe("table:generated:8");
   });
 
   it("falls back to document scope for an instance path this render does not have", async () => {
@@ -190,7 +190,7 @@ describe("selection against the render it was taken from", () => {
     const { editor, view } = await mountSelection();
     fireEvent.click(view.getByTestId("probe.select"));
 
-    await act(() => emitChange(editor, { origin: "agent", authoredSource: AGENT_TSX }));
+    await act(() => emitChange(editor, { origin: "agent", authoredSource: AGENT_HTML }));
 
     await waitFor(() => expect(view.getByTestId("render").textContent).toBe("rev_2/welcome"));
     expect(view.getByTestId("selection").textContent).toBe(`${HEADING_PATH}@rev_2/welcome`);

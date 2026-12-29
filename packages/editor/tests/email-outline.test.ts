@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { JsxSourceLocation } from "@samva/markup/edit";
+import type { SourceLocation } from "@samva/markup/edit";
 import { emailSelections, type EmittedPosition } from "@samva/markup/edit";
 
 import {
@@ -15,8 +15,8 @@ import {
   selectionTextExcerpt,
 } from "../src/chrome/email-outline";
 
-const at = (lineNumber: number, columnNumber: number): JsxSourceLocation => ({
-  fileName: "src/Welcome.tsx",
+const at = (lineNumber: number, columnNumber: number): SourceLocation => ({
+  fileName: "templates/welcome/email.html",
   lineNumber,
   columnNumber,
 });
@@ -180,6 +180,6 @@ describe("selection labels", () => {
 
   it("points at the authoring that produced an element", () => {
     expect(authoringOrigin(outline.index.get("0.0.1.0")!)).toStrictEqual(ROW_CALL);
-    expect(formatOrigin(ROW_CALL)).toBe("src/Welcome.tsx:28:13");
+    expect(formatOrigin(ROW_CALL)).toBe("templates/welcome/email.html:28:13");
   });
 });

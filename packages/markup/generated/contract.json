@@ -1,579 +1,141 @@
 {
-  "contract": 1,
+  "contract": 2,
   "compiledTemplateVersion": 2,
-  "template": {
-    "extension": ".tsx",
-    "directories": ["templates", "emails"],
-    "jsxImportSource": "@samva/markup/email",
-    "definition": {
-      "import": "@samva/markup",
-      "name": "defineTemplate"
-    },
-    "fields": ["id", "schema", "fixtures", "locale?", "email?", "sms?", "whatsapp?"],
+  "project": {
+    "files": [
+      {
+        "path": "templates/<family>/email.html",
+        "note": "The email. `<title>` is the subject."
+      },
+      {
+        "path": "templates/<family>/whatsapp.html",
+        "note": "The WhatsApp template."
+      },
+      {
+        "path": "templates/<family>/sms.txt",
+        "note": "The SMS, character for character."
+      },
+      {
+        "path": "templates/<family>/examples/<name>.json",
+        "note": "One input a send could carry. `standard` opens first, and the examples say what types the fields have."
+      },
+      {
+        "path": "templates/<family>/inputs.json",
+        "note": "Facts the examples cannot show: a description, an enum, a limit, an optional field."
+      },
+      {
+        "path": "templates/<family>/schema.json",
+        "note": "The whole input as JSON Schema, in place of inputs.json."
+      },
+      {
+        "path": "templates/<family>/prepare.js",
+        "note": "Computes values the message reads as `view`."
+      },
+      {
+        "path": "templates/<family>/whatsapp.review.json",
+        "note": "The examples Meta reviews, shaped like the input."
+      },
+      {
+        "path": "components/<name>.html",
+        "note": "A part several messages share. The name has a hyphen."
+      },
+      {
+        "path": "locales/<locale>.json",
+        "note": "The strings of one language, read as `{{ strings.name }}`."
+      },
+      {
+        "path": "theme.css",
+        "note": "The colors, fonts and utilities of every email."
+      },
+      {
+        "path": "layout.html",
+        "note": "The email a Markdown issue is laid out in."
+      },
+      {
+        "path": "sml.json",
+        "note": "Optional. `{ \"ids\": { \"templates/shipped/email.html\": \"order-shipped\" } }` gives an entry another id than its path does."
+      }
+    ],
     "idPattern": "^(?=.{1,100}$)[a-z0-9]+(?:-[a-z0-9]+)*$",
-    "emailBody": "{ subject, preheader?, body }, each a function of the validated input",
-    "schema": "Any Standard JSON Schema converter, or a literal jsonSchema<Input>({ ... }); portable JSON Schema 2020-12. It validates every send and drives the binding checker. No coercion and no inserted defaults.",
-    "fixtures": "Named payloads that must validate. At least one. Each is a preview and a publish check.",
-    "execution": "Nothing runs at send time. A template compiles to a compiled template and the send path renders it against the input. Locale and time zone are send options."
+    "ids": "An entry's id is its directory and channel: templates/shipped/email.html is shipped-email.",
+    "execution": "Nothing runs at send time. An entry compiles to a compiled template, and the send path renders it against the input. Locale and time zone are send options."
   },
-  "profile": {
+  "html": {
     "forms": [
       {
-        "form": "Text binding",
-        "example": "{input.name}",
-        "compilesTo": "bind"
+        "form": "Text",
+        "example": "<p>Hi {{ customer.name }}</p>",
+        "note": "One dotted path, shown as escaped text."
       },
       {
-        "form": "Attribute binding",
-        "example": "{input.trackingUrl && <a href={input.trackingUrl}>Track</a>}",
-        "compilesTo": "bind on the attribute"
+        "form": "Attribute",
+        "example": "<img src=\"https://example.com/{{ order.id }}.png\" alt=\"Order {{ order.id }}\">",
+        "note": "A URL states its site literally."
       },
       {
-        "form": "Template string",
-        "example": "`Order ${input.orderId}`",
-        "compilesTo": "concat"
+        "form": "Whole attribute",
+        "example": "<a data-bind-href=\"order.trackingUrl\">Track it</a>",
+        "note": "data-bind-<attribute> takes the value of one field."
       },
       {
-        "form": "Conditional",
-        "example": "{input.trackingUrl && <p>Track it</p>}",
-        "compilesTo": "if"
-      },
-      {
-        "form": "Either/or",
-        "example": "{input.vip ? <p>Gold</p> : <p>Standard</p>}",
-        "compilesTo": "if / else"
-      },
-      {
-        "form": "Conditions",
-        "example": "{input.items.length > 1 && input.total !== 0 && <p>Many</p>}",
-        "compilesTo": "a predicate (===, !==, <, >, !, &&, ||, .length)"
+        "form": "Condition",
+        "example": "<p data-if=\"order.note\">{{ order.note }}</p>",
+        "note": "Shown when the field is there and is not empty, false or 0."
       },
       {
         "form": "Loop",
-        "example": "{input.items.map((item, index) => <li key={index}>{item.title}</li>)}",
-        "compilesTo": "each"
+        "example": "<ul><li data-each=\"item in order.items\" data-key=\"item.id\">{{ item.name }}</li></ul>",
+        "note": "Repeats the element for each row. data-key names a field that tells rows apart."
       },
       {
-        "form": "Filtered loop or count",
-        "example": "{input.items.filter((item) => item.qty > 1).length}",
-        "compilesTo": "each with a where predicate, or a count"
+        "form": "Component",
+        "example": "<order-card title=\"Order {{ order.id }}\"><p>On its way</p></order-card>",
+        "note": "Expands components/order-card.html, which reads {{ props.title }} and shows the content at <slot></slot>."
       },
       {
-        "form": "Grid",
-        "example": "<Columns each={input.items} per={2}>{(item) => <Column><p>{item.title}</p></Column>}</Columns>",
-        "compilesTo": "each with a chunk size, one row per chunk"
+        "form": "Brand logo",
+        "example": "<brand-logo width=\"120\" alt=\"Fieldwork\" align=\"center\"></brand-logo>",
+        "note": "The logo of the brand, and its dark one in dark mode. Every attribute is optional; class is taken too."
       },
       {
-        "form": "Formatter",
-        "example": "{fmt.money(input.total, input.currency)}",
-        "compilesTo": "format"
-      },
-      {
-        "form": "Arithmetic",
-        "example": "{fmt.money(input.total * 2, input.currency)}",
-        "compilesTo": "an expression node, inside a formatter or condition"
-      },
-      {
-        "form": "Conditional class",
-        "example": "<p className={input.vip ? \"bg-amber-100\" : \"bg-white\"}>Hi</p>",
-        "compilesTo": "if on the attribute"
+        "form": "Brand footer",
+        "example": "<brand-footer unsubscribe-label=\"Unsubscribe\"></brand-footer>",
+        "note": "The company, its address and links, and the unsubscribe link a send fills in. Every attribute is optional; class is taken too."
       }
     ],
-    "rejected": [
+    "refused": [
       {
-        "form": "A call other than fmt.* and .map",
-        "example": "{input.name.toUpperCase()}",
-        "code": "dynamic-expression"
+        "form": "An expression in a placeholder",
+        "example": "<p>{{ order.total * 2 }}</p>",
+        "code": "binding-syntax"
       },
       {
-        "form": "A statement in a body",
-        "example": "(input) => { const label = input.name; return <Email>{label}</Email>; }",
-        "code": "statement-in-body",
-        "scope": "body"
+        "form": "A class that reads the input",
+        "example": "<p class=\"text-{{ customer.name }}\">Hi</p>",
+        "code": "dynamic-class"
       },
       {
-        "form": "A hook",
-        "example": "{useState(0)}",
-        "code": "hook-call"
+        "form": "A URL whose site comes from the input",
+        "example": "<a href=\"{{ order.id }}/track\">Track it</a>",
+        "code": "unsafe-url"
       },
       {
         "form": "An event handler",
-        "example": "<a href=\"/x\" onClick={() => 1}>x</a>",
+        "example": "<a href=\"https://example.com\" onclick=\"track()\">Track it</a>",
         "code": "event-handler"
       },
       {
-        "form": "A class name built at run time",
-        "example": "<p className={`text-${input.name}`}>x</p>",
-        "code": "dynamic-class"
+        "form": "A script",
+        "example": "<script>track()</script>",
+        "code": "unsupported-element"
+      },
+      {
+        "form": "A tag of its own that is not closed",
+        "example": "<brand-logo />",
+        "code": "html-structure"
       }
     ]
   },
-  "formatters": [
-    {
-      "name": "fmt.money",
-      "signature": "money(amount: number, currency: string, locale?: string): string"
-    },
-    {
-      "name": "fmt.number",
-      "signature": "number(value: number, options?: Intl.NumberFormatOptions, locale?: string): string"
-    },
-    {
-      "name": "fmt.date",
-      "signature": "date(iso: string, style?: DateStyle, locale?: string): string"
-    },
-    {
-      "name": "fmt.time",
-      "signature": "time(iso: string, style?: DateStyle, locale?: string): string"
-    },
-    {
-      "name": "fmt.plural",
-      "signature": "plural(count: number, forms: PluralForms, locale?: string): string"
-    },
-    {
-      "name": "fmt.list",
-      "signature": "list(values: readonly string[], locale?: string): string"
-    }
-  ],
-  "components": [
-    {
-      "name": "Email",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "lang",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "dir",
-          "type": "\"ltr\" | \"rtl\"",
-          "optional": true
-        },
-        {
-          "name": "title",
-          "type": "string",
-          "optional": true,
-          "description": "Document title; several clients use it as the fallback preview line."
-        },
-        {
-          "name": "backgroundColor",
-          "type": "string",
-          "optional": true,
-          "description": "The page color, painted across the whole body and, as `bgcolor`, on the wrapper table for clients that drop body styles. Defaults to the theme's `--color-background`, which switches in dark mode."
-        },
-        {
-          "name": "gutter",
-          "type": "number",
-          "optional": true,
-          "description": "Pixels of space each side of the content, so it never touches the screen edge on a narrow viewport. Defaults to 16; `0` lets content run edge to edge."
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true,
-          "description": "Applied to the content cell, where Yahoo and AOL keep body styling."
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "Section",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "align",
-          "type": "\"left\" | \"center\" | \"right\"",
-          "optional": true
-        },
-        {
-          "name": "width",
-          "type": "number | string",
-          "optional": true,
-          "description": "The band's width. A pixel width (`600`) is a maximum: the band fills a narrower screen, and classic Outlook, which ignores `max-width`, draws it at that width."
-        },
-        {
-          "name": "bgcolor",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true,
-          "description": "Applied to the content cell so padding survives Outlook and Klaviyo."
-        },
-        {
-          "name": "tableStyle",
-          "type": "EmailStyle",
-          "optional": true
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "Columns",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "align",
-          "type": "\"left\" | \"center\" | \"right\"",
-          "optional": true
-        },
-        {
-          "name": "width",
-          "type": "number | string",
-          "optional": true
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true
-        },
-        {
-          "name": "each",
-          "type": "readonly Item[]",
-          "optional": true,
-          "description": "Repeat the cells for each item: `children` is then a function from an item (and its index in the row) to a `Column`. Without `per` all items share one row."
-        },
-        {
-          "name": "per",
-          "type": "number",
-          "optional": true,
-          "description": "With `each`, the cells in a row; each chunk of items is its own `Columns` table."
-        },
-        {
-          "name": "stack",
-          "type": "boolean",
-          "optional": true,
-          "description": "Stack the cells into one column, each full width, on a viewport narrower than 600px. On by default; `stack={false}` keeps a row of small cells (icons, a price beside a label) side by side. Clients that ignore media queries keep the row."
-        },
-        {
-          "name": "gap",
-          "type": "number",
-          "optional": true,
-          "description": "Pixels between the cells of a row. A stacked row puts the same space between the stacked cells instead, so a gap needs no padding on the cells that would misalign them when stacked. The cells must be written out and always render."
-        },
-        {
-          "name": "children",
-          "type": "EmailChild | ((item: Item, index: number) => EmailChild)",
-          "optional": true,
-          "description": "`Column` elements, or with `each` a function that returns one."
-        }
-      ]
-    },
-    {
-      "name": "Column",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "align",
-          "type": "\"left\" | \"center\" | \"right\"",
-          "optional": true
-        },
-        {
-          "name": "valign",
-          "type": "\"top\" | \"middle\" | \"bottom\"",
-          "optional": true
-        },
-        {
-          "name": "width",
-          "type": "number | string",
-          "optional": true
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "Button",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "href",
-          "type": "string",
-          "optional": false
-        },
-        {
-          "name": "width",
-          "type": "number",
-          "optional": true,
-          "description": "Pixel width of the box. Classic Outlook draws the VML shape at a fixed width, so without this it is estimated from the label and `paddingX`, and the anchor sizes to its label."
-        },
-        {
-          "name": "height",
-          "type": "number",
-          "optional": true,
-          "description": "Pixel height; classic Outlook's VML fallback needs it."
-        },
-        {
-          "name": "paddingX",
-          "type": "number",
-          "optional": true,
-          "description": "Horizontal padding on each side of the label when no `width` fixes the box."
-        },
-        {
-          "name": "backgroundColor",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "color",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "borderRadius",
-          "type": "number",
-          "optional": true
-        },
-        {
-          "name": "borderColor",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "borderWidth",
-          "type": "number",
-          "optional": true
-        },
-        {
-          "name": "fontSize",
-          "type": "number",
-          "optional": true
-        },
-        {
-          "name": "fontFamily",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "align",
-          "type": "\"left\" | \"center\" | \"right\"",
-          "optional": true
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true,
-          "description": "The label. A string label is required for the classic Outlook fallback."
-        }
-      ]
-    },
-    {
-      "name": "Spacer",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "height",
-          "type": "number",
-          "optional": false
-        }
-      ]
-    },
-    {
-      "name": "Divider",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "color",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "thickness",
-          "type": "number",
-          "optional": true
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "Image",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "src",
-          "type": "string",
-          "optional": false
-        },
-        {
-          "name": "alt",
-          "type": "string",
-          "optional": false,
-          "description": "Required. Use an empty string only for images that carry no meaning."
-        },
-        {
-          "name": "width",
-          "type": "number | string",
-          "optional": true
-        },
-        {
-          "name": "height",
-          "type": "number | string",
-          "optional": true
-        },
-        {
-          "name": "align",
-          "type": "\"left\" | \"center\" | \"right\"",
-          "optional": true
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "Link",
-      "import": "@samva/markup/email",
-      "props": [
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true,
-          "description": "CSS classes applied to the primitive's content element."
-        },
-        {
-          "name": "href",
-          "type": "string",
-          "optional": false
-        },
-        {
-          "name": "target",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "rel",
-          "type": "string",
-          "optional": true
-        },
-        {
-          "name": "style",
-          "type": "EmailStyle",
-          "optional": true
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "BrandLogo",
-      "import": "samva:brand",
-      "props": [
-        {
-          "name": "width",
-          "type": "number",
-          "optional": true,
-          "description": "Rendered width in pixels; the height follows the image."
-        },
-        {
-          "name": "alt",
-          "type": "string",
-          "optional": true,
-          "description": "Defaults to the brand footer's company name."
-        },
-        {
-          "name": "align",
-          "type": "\"left\" | \"center\" | \"right\"",
-          "optional": true
-        },
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "BrandFooter",
-      "import": "samva:brand",
-      "props": [
-        {
-          "name": "unsubscribeLabel",
-          "type": "string",
-          "optional": true,
-          "description": "Text of the unsubscribe link."
-        },
-        {
-          "name": "className",
-          "type": "string",
-          "optional": true
-        }
-      ]
-    }
-  ],
   "issue": {
     "frontmatter": [
       {
@@ -585,7 +147,7 @@
         "name": "date",
         "type": "string",
         "optional": true,
-        "description": "Calendar date in YYYY-MM-DD form, formatted in UTC by IssueDate."
+        "description": "Calendar date in YYYY-MM-DD form, formatted in UTC where the layout shows it."
       },
       {
         "name": "slug",
@@ -614,220 +176,395 @@
         "description": "Number of leading top-level blocks visible before the subscription gate."
       }
     ],
-    "layout": "compileIssue inserts static Markdown and metadata into an email-only TSX layout before styling. Directives render as escaped text or content in both email and web; they are invalid in ordinary templates or Markdown prose. Exactly one unconditional IssueContent is required. IssueTitle and IssueDate are optional and may repeat, outside loops and conditions, including after partial expansion. Directives take no children.",
-    "date": "Optional valid ISO calendar date (YYYY-MM-DD). IssueDate uses fmt.date conventions: medium style, en-US locale, UTC. Literal style (short, medium, long or full) and locale props override the format at compile time; layout and render locale/time zone options do not change it. Without date, the directive renders nothing.",
-    "directives": [
+    "layout": "A Markdown issue is laid out in layout.html, a whole HTML email. The issue's title is the subject and its preheader the preview, whatever the layout writes. The tags below stand outside every data-if and data-each, may sit in a component of the layout, and need a closing tag.",
+    "tags": [
       {
-        "name": "IssueContent",
-        "import": "@samva/markup/email",
-        "props": [],
-        "renders": "The parsed issue body."
+        "form": "Content",
+        "example": "<issue-content></issue-content>",
+        "note": "The issue. Exactly once."
       },
       {
-        "name": "IssueTitle",
-        "import": "@samva/markup/email",
-        "props": [],
-        "renders": "The frontmatter title as escaped text."
+        "form": "Title",
+        "example": "<h1><issue-title></issue-title></h1>",
+        "note": "The frontmatter title, as escaped text."
       },
       {
-        "name": "IssueDate",
-        "import": "@samva/markup/email",
+        "form": "Date",
+        "example": "<p><issue-date format=\"long\" locale=\"en-GB\"></issue-date></p>",
+        "note": "The frontmatter date, or nothing. format is short, medium (default), long or full; locale is en-US by default; the date is read in UTC."
+      }
+    ],
+    "components": [
+      {
+        "name": "Email",
         "props": [
           {
-            "name": "style",
-            "type": "DateStyle",
-            "optional": true,
-            "description": "Same date styles as fmt.date; defaults to medium."
-          },
-          {
-            "name": "locale",
+            "name": "className",
             "type": "string",
             "optional": true,
-            "description": "Literal locale, default en-US. Formatting happens at compile time in UTC."
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "lang",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "dir",
+            "type": "\"ltr\" | \"rtl\"",
+            "optional": true
+          },
+          {
+            "name": "title",
+            "type": "string",
+            "optional": true,
+            "description": "Document title; several clients use it as the fallback preview line."
+          },
+          {
+            "name": "backgroundColor",
+            "type": "string",
+            "optional": true,
+            "description": "The page color, painted across the whole body and, as `bgcolor`, on the wrapper table for clients that drop body styles. Defaults to the theme's `--color-background`, which switches in dark mode."
+          },
+          {
+            "name": "gutter",
+            "type": "number",
+            "optional": true,
+            "description": "Pixels of space each side of the content, so it never touches the screen edge on a narrow viewport. Defaults to 16; `0` lets content run edge to edge."
+          },
+          {
+            "name": "children",
+            "type": "EmailChild",
+            "optional": true
           }
-        ],
-        "renders": "The formatted frontmatter date as escaped text, or nothing when absent."
+        ]
+      },
+      {
+        "name": "Section",
+        "props": [
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true,
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "align",
+            "type": "\"left\" | \"center\" | \"right\"",
+            "optional": true
+          },
+          {
+            "name": "width",
+            "type": "number | string",
+            "optional": true,
+            "description": "The band's width. A pixel width (`600`) is a maximum: the band fills a narrower screen, and classic Outlook, which ignores `max-width`, draws it at that width."
+          },
+          {
+            "name": "bgcolor",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "children",
+            "type": "EmailChild",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "Columns",
+        "props": [
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true,
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "align",
+            "type": "\"left\" | \"center\" | \"right\"",
+            "optional": true
+          },
+          {
+            "name": "width",
+            "type": "number | string",
+            "optional": true
+          },
+          {
+            "name": "stack",
+            "type": "boolean",
+            "optional": true,
+            "description": "Stack the cells into one column, each full width, on a viewport narrower than 600px. On by default; `false` keeps a row of small cells (icons, a price beside a label) side by side. Clients that ignore media queries keep the row."
+          },
+          {
+            "name": "gap",
+            "type": "number",
+            "optional": true,
+            "description": "Pixels between the cells of a row. A stacked row puts the same space between the stacked cells instead, so a gap needs no padding on the cells that would misalign them when stacked. The cells must be written out and always render."
+          },
+          {
+            "name": "children",
+            "type": "EmailChild",
+            "optional": true,
+            "description": "`Column` elements."
+          }
+        ]
+      },
+      {
+        "name": "Column",
+        "props": [
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true,
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "align",
+            "type": "\"left\" | \"center\" | \"right\"",
+            "optional": true
+          },
+          {
+            "name": "valign",
+            "type": "\"top\" | \"middle\" | \"bottom\"",
+            "optional": true
+          },
+          {
+            "name": "width",
+            "type": "number | string",
+            "optional": true
+          },
+          {
+            "name": "children",
+            "type": "EmailChild",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "Button",
+        "props": [
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true,
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "href",
+            "type": "string",
+            "optional": false
+          },
+          {
+            "name": "width",
+            "type": "number",
+            "optional": true,
+            "description": "Pixel width of the box. Classic Outlook draws the VML shape at a fixed width, so without this it is estimated from the label and `paddingX`, and the anchor sizes to its label."
+          },
+          {
+            "name": "height",
+            "type": "number",
+            "optional": true,
+            "description": "Pixel height; classic Outlook's VML fallback needs it."
+          },
+          {
+            "name": "paddingX",
+            "type": "number",
+            "optional": true,
+            "description": "Horizontal padding on each side of the label when no `width` fixes the box."
+          },
+          {
+            "name": "backgroundColor",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "color",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "borderRadius",
+            "type": "number",
+            "optional": true
+          },
+          {
+            "name": "borderColor",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "borderWidth",
+            "type": "number",
+            "optional": true
+          },
+          {
+            "name": "fontSize",
+            "type": "number",
+            "optional": true
+          },
+          {
+            "name": "fontFamily",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "align",
+            "type": "\"left\" | \"center\" | \"right\"",
+            "optional": true
+          },
+          {
+            "name": "children",
+            "type": "EmailChild",
+            "optional": true,
+            "description": "The label. A string label is required for the classic Outlook fallback."
+          }
+        ]
+      },
+      {
+        "name": "Spacer",
+        "props": [
+          {
+            "name": "height",
+            "type": "number",
+            "optional": false
+          }
+        ]
+      },
+      {
+        "name": "Divider",
+        "props": [
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true,
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "color",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "thickness",
+            "type": "number",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "Image",
+        "props": [
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true,
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "src",
+            "type": "string",
+            "optional": false
+          },
+          {
+            "name": "alt",
+            "type": "string",
+            "optional": false,
+            "description": "Required. Use an empty string only for images that carry no meaning."
+          },
+          {
+            "name": "width",
+            "type": "number | string",
+            "optional": true
+          },
+          {
+            "name": "height",
+            "type": "number | string",
+            "optional": true
+          },
+          {
+            "name": "align",
+            "type": "\"left\" | \"center\" | \"right\"",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "Link",
+        "props": [
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true,
+            "description": "CSS classes applied to the primitive's content element."
+          },
+          {
+            "name": "href",
+            "type": "string",
+            "optional": false
+          },
+          {
+            "name": "target",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "rel",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "children",
+            "type": "EmailChild",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "BrandLogo",
+        "props": [
+          {
+            "name": "width",
+            "type": "number",
+            "optional": true,
+            "description": "Rendered width in pixels; the height follows the image."
+          },
+          {
+            "name": "alt",
+            "type": "string",
+            "optional": true,
+            "description": "Defaults to the brand footer's company name."
+          },
+          {
+            "name": "align",
+            "type": "\"left\" | \"center\" | \"right\"",
+            "optional": true
+          },
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true
+          }
+        ]
+      },
+      {
+        "name": "BrandFooter",
+        "props": [
+          {
+            "name": "unsubscribeLabel",
+            "type": "string",
+            "optional": true,
+            "description": "Text of the unsubscribe link."
+          },
+          {
+            "name": "className",
+            "type": "string",
+            "optional": true
+          }
+        ]
       }
     ]
   },
-  "channelComponents": [
-    {
-      "name": "Sms",
-      "import": "@samva/markup/sms",
-      "props": [
-        {
-          "name": "category",
-          "type": "SmsCategory",
-          "optional": true
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "language",
-          "type": "string",
-          "optional": false,
-          "description": "The Meta language code, for example `en_US`."
-        },
-        {
-          "name": "category",
-          "type": "WhatsAppCategory",
-          "optional": false
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.Header",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "type",
-          "type": "WhatsAppHeaderType",
-          "optional": true,
-          "description": "`text` by default; for `image`, `video` and `document` the child is the media URL."
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.Body",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.Footer",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.Buttons",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.UrlButton",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "url",
-          "type": "string",
-          "optional": false
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true,
-          "description": "The button label."
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.PhoneButton",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "phone",
-          "type": "string",
-          "optional": false
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true,
-          "description": "The button label."
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.QuickReplyButton",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true,
-          "description": "The button label."
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.CopyCodeButton",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true,
-          "description": "The code the button copies."
-        }
-      ]
-    },
-    {
-      "name": "WhatsApp.FlowButton",
-      "import": "@samva/markup/whatsapp",
-      "props": [
-        {
-          "name": "flow",
-          "type": "string",
-          "optional": false,
-          "description": "The Samva flow handle: lowercase kebab-case, the file `flows/<handle>.json` in the template project. Samva maps it to Meta's flow id per business account when it registers the template."
-        },
-        {
-          "name": "action",
-          "type": "WhatsAppFlowAction",
-          "optional": true,
-          "description": "`navigate` by default; `data_exchange` has the flow's endpoint choose the first screen."
-        },
-        {
-          "name": "screen",
-          "type": "string",
-          "optional": true,
-          "description": "The screen a `navigate` flow opens on (Meta's `navigate_screen`); omitted, the flow's first entry screen. Refused with `data_exchange`."
-        },
-        {
-          "name": "children",
-          "type": "EmailChild",
-          "optional": true,
-          "description": "The button label."
-        }
-      ]
-    }
-  ],
   "elements": {
     "html": {
       "content": "flow",
@@ -1535,7 +1272,7 @@
         "stack": "sml-stack"
       },
       "stackBelowPx": 600,
-      "defaults": "Primitive defaults sit beneath utilities: a class on a primitive overrides its default; a prop is an inline style and overrides both."
+      "defaults": "Their defaults sit beneath utilities: a class overrides a default; an attribute is an inline style and overrides both."
     },
     "fonts": "WOFF2 files in the project through @font-face; a stack must end in a generic family."
   },
@@ -1806,13 +1543,10 @@
   },
   "channels": {
     "sms": {
-      "categories": ["transactional", "promotional", "service_implicit"],
-      "attributes": ["category"]
+      "entry": "sms.txt"
     },
     "whatsapp": {
       "categories": ["marketing", "utility", "authentication"],
-      "attributes": ["language", "category"],
-      "headerTypes": ["text", "image", "video", "document"],
       "html": {
         "entry": "whatsapp.html",
         "reviewFile": "whatsapp.review.json",
@@ -2742,8 +2476,8 @@
     },
     {
       "code": "brand-unavailable",
-      "summary": "The build has no brand to resolve a brand import.",
-      "fix": "Create or select the brand the import names."
+      "summary": "The build has no brand for a brand import, <brand-logo> or <brand-footer>.",
+      "fix": "Create or select the brand, or write components/brand-logo.html or components/brand-footer.html to show your own."
     },
     {
       "code": "button-dynamic-label",
@@ -2753,7 +2487,7 @@
     {
       "code": "button-outlook-fallback",
       "summary": "Classic Outlook needs a height and a plain string label to draw the button.",
-      "fix": "Give <Button> a height and a string label."
+      "fix": "Give the Button a height and a label that is text."
     },
     {
       "code": "caniemail/unknown-coverage",
@@ -2778,7 +2512,7 @@
     {
       "code": "css-import-unresolved",
       "summary": "A stylesheet @import cannot be resolved.",
-      "fix": "Import the stylesheet from the template module, or use the theme.css layers."
+      "fix": "Link the stylesheet with <link rel=\"stylesheet\" href=\"./styles.css\">, or import a project file from theme.css."
     },
     {
       "code": "css-parse-error",
@@ -2791,34 +2525,14 @@
       "fix": "Remove it or move the declarations into a class rule."
     },
     {
-      "code": "dangerous-html",
-      "summary": "dangerouslySetInnerHTML; there is no raw-HTML escape hatch.",
-      "fix": "Write the markup as JSX."
-    },
-    {
       "code": "duplicate-attribute",
       "summary": "An attribute is written twice.",
       "fix": "Keep one."
     },
     {
       "code": "dynamic-class",
-      "summary": "A class name is built at run time, and Tailwind cannot see it.",
-      "fix": "Write classes literally, or choose between literal lists: input.vip ? \"bg-amber-100\" : \"bg-white\"."
-    },
-    {
-      "code": "dynamic-definition",
-      "summary": "A definition field is spread or computed instead of written out.",
-      "fix": "Write each field as name: value."
-    },
-    {
-      "code": "dynamic-expression",
-      "summary": "An expression outside the static profile: a call other than fmt.* and .map, a computed value, or a spread.",
-      "fix": "Compute the value where the message is sent and bind it from the payload."
-    },
-    {
-      "code": "dynamic-numeric-prop",
-      "summary": "A prop that sizes layout at compile time is not a number literal.",
-      "fix": "Write the number literally, for example height={44}."
+      "summary": "A class list reads the input, and Tailwind compiles only the classes it can see.",
+      "fix": "Write the classes literally, and choose between two elements with data-if."
     },
     {
       "code": "email-component-degradation",
@@ -2829,12 +2543,12 @@
       "code": "email-contrast",
       "summary": "Text, or a filled button against its surroundings, falls below the contrast ratio in light or dark mode (below 1.5:1 a button is indistinguishable from its surface; WCAG 1.4.11 asks 3:1).",
       "fix": "Pair background and text tokens (bg-primary with text-primary-foreground), give the theme's dark-mode @theme a value for the token, or choose colors that reach the required ratio.",
-      "upgrade": "Move the project's theme onto the theme vocabulary with one dark-mode block. In starter.css and theme.css, rename each color token to the vocabulary name for its role (reference.md, Theme): a page color to --color-background, the main text to --color-foreground, a surface to --color-card with --color-card-foreground, the brand or action color to --color-primary with --color-primary-foreground, subdued text to --color-muted-foreground, a highlight to --color-accent with --color-accent-foreground, rules to --color-border, body and heading fonts to --font-sans and --font-heading, and a corner radius to --radius. Keep every value.\n\nMove each --color-<name>-dark value into @media (prefers-color-scheme: dark) { @theme { --color-<name>: <value>; } } under the renamed token, and delete the -dark tokens. In every template and partial, rename the utilities to match (bg-surface to bg-card, text-muted to text-muted-foreground, and so on) and delete each dark:…-dark class whose token now has a dark value; keep a dark: class only where it picks a different token in dark mode.\n\nThen fix what email-contrast still reports at its location: pair each fill with its -foreground token, or give the dark block a value that reaches the ratio. Do not weaken the design to pass: keep the brand's colors and adjust the paired token.\n\nCompile every entry and render every fixture in light and dark mode; confirm the light render is unchanged apart from fixes. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish."
+      "upgrade": "Move the project's theme onto the theme vocabulary with one dark-mode block. In starter.css and theme.css, rename each color token to the vocabulary name for its role (reference.md, Theme): a page color to --color-background, the main text to --color-foreground, a surface to --color-card with --color-card-foreground, the brand or action color to --color-primary with --color-primary-foreground, subdued text to --color-muted-foreground, a highlight to --color-accent with --color-accent-foreground, rules to --color-border, body and heading fonts to --font-sans and --font-heading, and a corner radius to --radius. Keep every value.\n\nMove each --color-<name>-dark value into @media (prefers-color-scheme: dark) { @theme { --color-<name>: <value>; } } under the renamed token, and delete the -dark tokens. In every template and component, rename the utilities to match (bg-surface to bg-card, text-muted to text-muted-foreground, and so on) and delete each dark:…-dark class whose token now has a dark value; keep a dark: class only where it picks a different token in dark mode.\n\nThen fix what email-contrast still reports at its location: pair each fill with its -foreground token, or give the dark block a value that reaches the ratio. Do not weaken the design to pass: keep the brand's colors and adjust the paired token.\n\nCompile every entry and render every example in light and dark mode; confirm the light render is unchanged apart from fixes. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish."
     },
     {
       "code": "email-external-asset",
       "summary": "An image points at another site's URL; a hotlinked image can disappear, be blocked, track recipients or slow the message.",
-      "fix": "Add the image to the project's files and import it (import logo from './logo.png'), then use the import as the src."
+      "fix": "Add the image to the project and name it by its path, such as src=\"./assets/logo.png\"."
     },
     {
       "code": "email-font-fallback",
@@ -2873,23 +2587,8 @@
     },
     {
       "code": "fixture-invalid",
-      "summary": "A fixture does not match the schema.",
-      "fix": "Change the fixture, or the schema, so every fixture is a payload a send could carry."
-    },
-    {
-      "code": "fixtures-not-static",
-      "summary": "A fixture is computed instead of written as data.",
-      "fix": "Write each fixture as a literal object; an imported asset is allowed."
-    },
-    {
-      "code": "formatter-arguments",
-      "summary": "A formatter got the wrong number of arguments.",
-      "fix": "Match the formatter's signature in the contract."
-    },
-    {
-      "code": "hook-call",
-      "summary": "A hook was called; templates have no state, effects or context.",
-      "fix": "Read the input through the function's parameter and send anything else in the payload."
+      "summary": "An example does not match what the message or its schema takes.",
+      "fix": "Change the example, or the schema, so every example is an input a send could carry."
     },
     {
       "code": "html-structure",
@@ -2909,8 +2608,8 @@
     },
     {
       "code": "invalid-attribute-value",
-      "summary": "An attribute value is not a string or number, or contains control characters.",
-      "fix": "Pass plain text."
+      "summary": "An attribute has a value its element does not take, or one with control characters.",
+      "fix": "Write a value the message names."
     },
     {
       "code": "invalid-binding-type",
@@ -2921,31 +2620,6 @@
       "code": "invalid-button-number",
       "summary": "A Button size prop is not a finite number.",
       "fix": "Pass a finite number."
-    },
-    {
-      "code": "invalid-channel",
-      "summary": "A channel field is not shaped as the channel requires.",
-      "fix": "Write email: { subject, preheader?, body } with each a function of the input."
-    },
-    {
-      "code": "invalid-columns-each",
-      "summary": "<Columns each> is not a list from the input.",
-      "fix": "Write each={input.items} with a callback returning <Column>."
-    },
-    {
-      "code": "invalid-columns-gap",
-      "summary": "<Columns gap> is set on a Columns whose cells are repeated with each or rendered conditionally.",
-      "fix": "Write each Column out unconditionally, or pad the cells instead of using gap."
-    },
-    {
-      "code": "invalid-columns-per",
-      "summary": "<Columns per> is not a positive integer literal.",
-      "fix": "Write per={2}."
-    },
-    {
-      "code": "invalid-columns-stack",
-      "summary": "<Columns stack> is not a true or false literal.",
-      "fix": "Write stack={false}, or leave it out to stack on narrow screens."
     },
     {
       "code": "invalid-content",
@@ -2964,7 +2638,7 @@
     },
     {
       "code": "invalid-fixture-name",
-      "summary": "A fixture key is not a single path segment.",
+      "summary": "An example's file name is not a single path segment.",
       "fix": "Use letters, digits, '.', '_' and '-', starting with a letter or digit."
     },
     {
@@ -2979,33 +2653,33 @@
     },
     {
       "code": "invalid-locale",
-      "summary": "A template's language, or a file in locales/, is not written as one.",
-      "fix": "Write locale: \"en-US\" in a TSX template, and { \"strings\": { … } } in locales/en.json."
+      "summary": "A message's language, or a file in locales/, is not written as one.",
+      "fix": "Write lang=\"en-US\" on <html>, and { \"strings\": { … } } in locales/en.json."
     },
     {
       "code": "invalid-number-prop",
-      "summary": "A primitive's numeric prop, such as <Email gutter>, is not a finite number in range.",
-      "fix": "Pass a finite number the message allows, for example gutter={16}."
+      "summary": "A component's numeric attribute is not a finite number in range.",
+      "fix": "Write a finite number the message allows."
     },
     {
       "code": "invalid-preheader",
       "summary": "The preheader is not a string.",
-      "fix": "Return a string."
+      "fix": "Write text."
     },
     {
       "code": "invalid-schema",
-      "summary": "The schema uses JSON Schema keywords the compiler cannot validate against.",
+      "summary": "schema.json uses JSON Schema keywords the compiler cannot validate against.",
       "fix": "Use only the JSON Schema keywords the package README lists."
     },
     {
       "code": "invalid-slot",
       "summary": "A slot is missing, repeated, named, or written outside a component.",
-      "fix": "Keep one <slot></slot> in the component that takes content."
+      "fix": "Keep one <slot></slot> in the component that takes content, and write content only where a component shows it."
     },
     {
       "code": "invalid-style",
-      "summary": "A style prop is not a static property object.",
-      "fix": "Write style={{ backgroundColor: \"#fff\" }} with literal values, or use classes."
+      "summary": "A style is not a list of literal declarations.",
+      "fix": "Write style=\"background-color: #fff\", or use classes."
     },
     {
       "code": "invalid-style-value",
@@ -3015,27 +2689,27 @@
     {
       "code": "invalid-subject",
       "summary": "The subject is not one line of text.",
-      "fix": "Return a single-line string."
+      "fix": "Write the subject on one line."
     },
     {
       "code": "invalid-template-id",
-      "summary": "The template id is not a lowercase kebab-case string literal.",
-      "fix": "Write id: \"order-shipped\"."
+      "summary": "The id a path implies, or the project configures, is not lowercase kebab-case.",
+      "fix": "Name the directory with lowercase letters, digits and single hyphens, such as templates/order-shipped."
     },
     {
       "code": "invalid-text",
       "summary": "The plain-text body is not a string.",
-      "fix": "Return a string."
+      "fix": "Write text."
     },
     {
       "code": "issue-layout",
-      "summary": "A newsletter issue layout does not declare only an email channel.",
-      "fix": "Use an email-only defineTemplate layout with one IssueContent slot."
+      "summary": "The HTML email a Markdown issue is laid out in is missing.",
+      "fix": "Write layout.html, a whole HTML email with <issue-content></issue-content> where the issue goes."
     },
     {
       "code": "issue-slot",
-      "summary": "An issue directive is invalid, or a layout does not contain exactly one unconditional content slot.",
-      "fix": "Import IssueContent, IssueTitle or IssueDate from @samva/markup/email in an issue layout; use documented literal props, no children, and place directives outside loops and conditions with exactly one IssueContent."
+      "summary": "<issue-content>, <issue-title> or <issue-date> is missing, repeated, conditional or outside an issue layout.",
+      "fix": "Write <issue-content></issue-content> once in layout.html, outside every data-if and data-each."
     },
     {
       "code": "layout-overlap",
@@ -3048,10 +2722,10 @@
       "fix": "Use a row, a column, or a grid with a number of equal columns, written in the order it is read."
     },
     {
-      "code": "legacy-definition",
-      "summary": "The entry default-exports something other than defineTemplate.",
-      "fix": "Import { defineTemplate } from \"@samva/markup\" and default-export defineTemplate({ ... }).",
-      "upgrade": "Read the entry and its imports without executing them. For a default-exported defineEmail definition, import defineTemplate from \"@samva/markup\" and replace the definition call.\n\nPreserve the entry path, template id, schema, named fixtures, content, design, bindings, conditions, project partials, assets, theme and brand imports. Replace render(input) returning { subject, preheader?, body } with email: { subject: (input) => ..., preheader: (input) => ..., body: (input) => ... }, retaining its parameter bindings and each returned expression; omit preheader when absent.\n\nInline module constants only when they are literal strings, numbers or booleans and their bindings are unambiguous; never substitute a fixture value for an input binding. Keep each channel function a single static-profile expression, and keep subject and preheader off <Email>.\n\nHelper calls, `Math.*`, general arithmetic, render statements, spreads, computed properties and runtime clock or seed have no direct conversion. Rewrite with static-profile bindings, conditions, .map, .filter, project partials or `fmt.*` where equivalent; arithmetic is allowed only in formatter arguments and conditions. Otherwise compute the value in the sender, declare a payload field in the schema and every fixture, and explain the required sender change. Never guess time, randomness or computed data.\n\nExplicit text has no email-channel field: plain text is derived from the body. If deriving it changes intended content, or another construct cannot be preserved, explain the tradeoff and ask rather than silently discard it. Do not drop fixtures, weaken validation or hide diagnostics.\n\nConvert every affected entry in the project at its existing path, including emails/ entries. Compile each entry, render every declared fixture and inspect the affected output. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish."
+      "code": "legacy-tsx-template",
+      "summary": "The project holds a TSX template or issue layout, which SML no longer compiles.",
+      "fix": "Convert it to HTML and text, as the upgrade recipe says, and delete the TSX file.",
+      "upgrade": "Convert every file this code names; a project cannot mix the two. Read the TSX and the files it imports without running them. The React code of an app is not a template: leave it alone.\n\nGive each template a directory named after its id: templates/<id>/. Its email body becomes templates/<id>/email.html, its WhatsApp body whatsapp.html and its SMS body sms.txt. A message is published under its directory and channel (templates/order-shipped/email.html is order-shipped-email), so keep an id that code already sends by with an ids entry in sml.json: { \"ids\": { \"templates/order-shipped/email.html\": \"order-shipped\" } }. Check the approved WhatsApp name before assigning ids. If your host derives that name from the sender id, pin the old id to whatsapp.html or arrange approval for the new name before switching.\n\nWrite email.html as a fragment, or as a whole document when it sets the language or the page. The subject is <title> and the preheader <meta name=\"preheader\" content=\"…\">. {input.order.number} becomes {{ order.number }}. An attribute that is one field becomes data-bind-href=\"order.trackingUrl\". {input.note && <p>…</p>} becomes <p data-if=\"note\">, and .map becomes data-each=\"item in order.items\" with data-key=\"item.id\". className becomes class, and style a CSS string.\n\nReplace the email components with HTML and CSS. <Email> goes, and its lang, className and style move to <html> and <body>. <Section> is a <div> with padding, <Columns> a <div> with display: flex or grid, <Button> an <a> with padding and a background, <Divider> an <hr>, <Spacer> a margin, <Image> an <img> and <Link> an <a>. The compiler draws the tables and the Outlook markup. BrandLogo and BrandFooter are <brand-logo></brand-logo> and <brand-footer></brand-footer>.\n\nMove each partial to components/<name>.html, where the name has a hyphen. It reads its attributes as {{ props.name }} and shows its children at <slot></slot>.\n\nWrite each fixture as examples/<name>.json beside the message, and name the main one standard.json. The input is inferred from the examples; when the schema says more, such as an enum or an optional field, put it in inputs.json, or keep the whole JSON Schema as schema.json. Do not drop a fixture or loosen a rule.\n\nCompute what HTML cannot in templates/<id>/prepare.js, whose prepare function returns the values the message reads, as in {{ view.total }}. Call fmt.money, fmt.date and the other formatters there as before, with import { fmt } from \"@samva/markup/fmt\" as the file's one import. An else, a comparison and a filtered or grouped list also go there.\n\nIn whatsapp.html, <WhatsApp> becomes <wa-template language=\"…\" category=\"…\"> with <wa-header>, <wa-body>, <wa-footer> and the button tags the reference lists. In sms.txt, write the message as text with placeholders; the category is chosen when it is sent.\n\nAn issue layout, layout.tsx, becomes layout.html at the root of the project. <IssueContent /> becomes <issue-content></issue-content>, <IssueTitle /> becomes <issue-title></issue-title>, and <IssueDate style=\"long\" /> becomes <issue-date format=\"long\"></issue-date>. The issues themselves do not change.\n\nCompile every entry, render every example and compare it with what the TSX rendered. Explain each difference and ask about any that changes what a reader is told. Then delete the TSX templates and the imports of @samva/markup only they used. Remove jsxImportSource from tsconfig.json when it names @samva/markup/email; leave it when an app uses it for React. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish."
     },
     {
       "code": "markdown-expression",
@@ -3090,18 +2764,18 @@
     },
     {
       "code": "missing-body",
-      "summary": "The email channel has no body.",
-      "fix": "Add body: (input) => (<Email>...</Email>)."
+      "summary": "The message shows nothing.",
+      "fix": "Write its content: in <body>, in <wa-body>, or as the text of sms.txt."
     },
     {
       "code": "missing-fixtures",
-      "summary": "The template declares no fixtures.",
-      "fix": "Add fixtures: { default: { ... } } with at least one valid payload."
+      "summary": "The message reads the input and has no example of it.",
+      "fix": "Add examples/standard.json beside the message, with the input a send would carry."
     },
     {
       "code": "missing-head",
       "summary": "Styles that cannot be inlined need a <head> to live in.",
-      "fix": "Wrap the message in <Email>, or write those declarations inline."
+      "fix": "Write the message as a whole HTML document, or write those declarations inline."
     },
     {
       "code": "missing-input",
@@ -3114,14 +2788,9 @@
       "fix": "Add the attribute where the component is used."
     },
     {
-      "code": "missing-schema",
-      "summary": "The template declares no input schema.",
-      "fix": "Add schema: jsonSchema<Input>({ ... })."
-    },
-    {
       "code": "missing-subject",
-      "summary": "The email channel has no subject.",
-      "fix": "Add subject: (input) => ...."
+      "summary": "The email has no subject.",
+      "fix": "Add <title>Order {{ order.number }} has shipped</title> to <head>."
     },
     {
       "code": "missing-translation",
@@ -3129,45 +2798,14 @@
       "fix": "Add the string to locales/<locale>.json. Another language stands in only where that file names a fallback, and never in a WhatsApp template."
     },
     {
-      "code": "moved-import",
-      "summary": "The file imports an @samva/markup entry that moved.",
-      "fix": "Import email components from \"@samva/markup/email\".",
-      "upgrade": "Replace every import from \"@samva/markup/email/components\" with \"@samva/markup/email\" in every project file, templates and partials alike. The imported names are unchanged; change only the specifier.\n\nCompile each entry and render every declared fixture to confirm the output is unchanged. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish."
-    },
-    {
-      "code": "multiple-roots",
-      "summary": "The body renders nothing or more than one root.",
-      "fix": "Wrap the body in a single element such as <Email>."
-    },
-    {
       "code": "nesting-limit",
-      "summary": "The template nests deeper than the compiler reads.",
-      "fix": "Flatten the structure."
-    },
-    {
-      "code": "no-channel",
-      "summary": "The template declares no channel body.",
-      "fix": "Add an email body."
+      "summary": "Components nest deeper than the compiler reads.",
+      "fix": "Flatten the components."
     },
     {
       "code": "no-template",
-      "summary": "The entry does not default-export a template.",
-      "fix": "Default-export defineTemplate({ ... }) imported from @samva/markup."
-    },
-    {
-      "code": "non-project-import",
-      "summary": "The file imports something other than @samva/markup or a project file.",
-      "fix": "Remove the import, or copy the code you need into a project file."
-    },
-    {
-      "code": "not-a-function",
-      "summary": "A channel field is not a function of the input.",
-      "fix": "Write (input) => ... in place or declare the function in the project."
-    },
-    {
-      "code": "preheader-without-shell",
-      "summary": "A preheader is set but the body has no <Email> shell to hold it.",
-      "fix": "Wrap the body in <Email>."
+      "summary": "The path names no message of the project.",
+      "fix": "Name an email.html, whatsapp.html or sms.txt that exists, such as templates/shipped/email.html."
     },
     {
       "code": "prepare-limit",
@@ -3191,13 +2829,13 @@
     },
     {
       "code": "recursive-partial",
-      "summary": "A partial renders itself; partials are inlined at compile time.",
-      "fix": "Flatten the recursion, or repeat the structure with .map."
+      "summary": "A component contains itself; components are expanded when the message is compiled.",
+      "fix": "Remove one of the uses, or repeat the structure with data-each."
     },
     {
       "code": "reserved-attribute",
-      "summary": "An attribute is written only by a brand component.",
-      "fix": "Render BrandFooter from the brand import instead of marking an element as the footer."
+      "summary": "An attribute only the compiler writes.",
+      "fix": "Remove it; <brand-footer> marks the footer itself."
     },
     {
       "code": "reserved-character",
@@ -3206,39 +2844,13 @@
     },
     {
       "code": "reserved-url",
-      "summary": "A URL is the unsubscribe placeholder only BrandFooter can write.",
-      "fix": "Render <BrandFooter /> instead."
-    },
-    {
-      "code": "schema-not-static",
-      "summary": "The schema cannot be read without running code.",
-      "fix": "Write the schema as a literal jsonSchema<Input>({ type: 'object', ... })."
-    },
-    {
-      "code": "sms-markup",
-      "summary": "An SMS body contains an element; SMS is plain text.",
-      "fix": "Write text and bindings, with a newline for a line break.",
-      "channelOnly": true
-    },
-    {
-      "code": "statement-in-body",
-      "summary": "A body contains a statement (const, if, a loop); a body is one expression.",
-      "fix": "Use cond && <X />, cond ? <A /> : <B /> and .map, or send the computed value in the payload."
+      "summary": "A URL is the unsubscribe placeholder only the brand footer can write.",
+      "fix": "Write <brand-footer></brand-footer> instead."
     },
     {
       "code": "syntax-error",
-      "summary": "A project file does not parse as TSX.",
+      "summary": "A prepare.js does not parse as JavaScript.",
       "fix": "Fix the syntax at the reported location."
-    },
-    {
-      "code": "tailwind-dynamic-class",
-      "summary": "A class list is assembled at run time.",
-      "fix": "Write the classes literally."
-    },
-    {
-      "code": "too-many-class-variants",
-      "summary": "A class list chooses between more literal lists than the compiler resolves.",
-      "fix": "Split the choice into fewer conditions, or move part of it to a partial."
     },
     {
       "code": "unchecked-constraint",
@@ -3248,7 +2860,7 @@
     {
       "code": "unguarded-optional",
       "summary": "An optional field is read outside a guard, so a send without it would render a blank.",
-      "fix": "Guard it with {input.field && ...}, or make the field required."
+      "fix": "Show the content only when the field is there with data-if=\"order.note\", or make the field required."
     },
     {
       "code": "unknown-attribute",
@@ -3258,18 +2870,13 @@
     },
     {
       "code": "unknown-component",
-      "summary": "A component the profile cannot read.",
-      "fix": "Import components from @samva/markup/email, the brand import, or the project."
+      "summary": "A tag with a hyphen names no component.",
+      "fix": "Create components/<tag>.html, or use an HTML element."
     },
     {
       "code": "unknown-field",
       "summary": "A binding names a field the schema does not declare.",
-      "fix": "Add the field to the schema, or bind a field it declares (the message suggests the nearest)."
-    },
-    {
-      "code": "unknown-formatter",
-      "summary": "fmt.<name> is not a formatter.",
-      "fix": "Use fmt.money, number, date, time, plural or list."
+      "fix": "Add the field to the schema or return it from prepare.js, or bind a field that is there (the message suggests the nearest)."
     },
     {
       "code": "unknown-prop",
@@ -3295,11 +2902,6 @@
       "code": "unresolved-asset",
       "summary": "A relative URL names no asset in the project.",
       "fix": "Correct the path; it resolves from the file that writes it."
-    },
-    {
-      "code": "unresolved-import",
-      "summary": "An import names no file in the project.",
-      "fix": "Check the path and the file extension."
     },
     {
       "code": "unsafe-raw-text",
@@ -3332,11 +2934,6 @@
       "fix": "Remove it. An entry sets <title>, <meta name=\"preheader\">, <link rel=\"stylesheet\"> and <style>; the compiler writes the rest."
     },
     {
-      "code": "unsupported-pattern",
-      "summary": "A parameter pattern or default value the profile cannot bind.",
-      "fix": "Use plain names or destructuring without defaults; declare the field required or guard it."
-    },
-    {
       "code": "unsupported-style-property",
       "summary": "A style property name is not a CSS property.",
       "fix": "Write camelCase (backgroundColor) or a custom property (--brand)."
@@ -3361,7 +2958,7 @@
     {
       "code": "whatsapp-body-required",
       "summary": "A WhatsApp template has no body.",
-      "fix": "Add <WhatsApp.Body>...</WhatsApp.Body>.",
+      "fix": "Add <wa-body>…</wa-body>.",
       "channelOnly": true
     },
     {
@@ -3480,15 +3077,15 @@
     },
     {
       "code": "whatsapp-structure",
-      "summary": "WhatsApp content sits outside Header, Body, Footer or Buttons.",
-      "fix": "Move it into <WhatsApp.Body>.",
+      "summary": "WhatsApp content sits outside the parts of <wa-template>.",
+      "fix": "Move it into <wa-body>.",
       "channelOnly": true
     },
     {
       "code": "whatsapp-template-name",
-      "summary": "A <WhatsApp> names its Meta template; the name comes from the template's handle.",
-      "fix": "Remove `name` from <WhatsApp>.",
-      "upgrade": "Remove the `name` attribute from every <WhatsApp> element in the project, templates and partials alike. Samva registers each WhatsApp template with Meta under its handle, with hyphens as underscores, so the attribute has no replacement. Change nothing else.\n\nIf an authored name differs from the name the handle produces and the template is already registered with Meta under it, tell the user: keeping that Meta name means renaming the template's handle, which you do not do yourself.\n\nCompile each entry and render every declared fixture to confirm the WhatsApp output is otherwise unchanged. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
+      "summary": "A <wa-template> names its Meta template; the name comes from the template's id.",
+      "fix": "Remove `name` from <wa-template>.",
+      "upgrade": "Remove the `name` attribute from every <wa-template> in the project. Samva registers each WhatsApp template with Meta under its id, with hyphens as underscores, so the attribute has no replacement. Change nothing else.\n\nIf a written name differs from the name the id produces and the template is already registered with Meta under it, tell the user: keeping that Meta name means changing the template's id, which you do not do yourself.\n\nCompile each entry and render every example to confirm the WhatsApp output is otherwise unchanged. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.",
       "channelOnly": true
     },
     {
@@ -3523,8 +3120,8 @@
     },
     {
       "code": "wrong-channel",
-      "summary": "A channel body does not return its own channel component.",
-      "fix": "Return one element imported from the channel package.",
+      "summary": "A tag of one channel is used in another's file.",
+      "fix": "Write <wa-…> tags in whatsapp.html, and HTML elements in email.html.",
       "channelOnly": true
     }
   ],
@@ -3536,9 +3133,9 @@
     }
   ],
   "qualityBar": [
-    "Run the check until it reports no errors, then render every fixture.",
-    "Cover every branch with a fixture: default, missing optional fields, many items.",
+    "Run the check until it reports no errors, then render every example.",
+    "Cover every branch with an example: the usual input, missing optional fields, many items.",
     "Look at the render at desktop and mobile widths before finishing.",
-    "Compute anything the profile cannot express where the message is sent and add it to the schema."
+    "Compute what a placeholder cannot say in prepare.js, or where the message is sent."
   ]
 }

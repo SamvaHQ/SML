@@ -6,8 +6,7 @@ import { plainText, readParts, type HtmlDocument } from "./parse";
 
 export { lowerWhatsApp, type LoweredWhatsApp } from "../whatsapp/html/lower";
 
-// Reads the channels that are not email. Each ends in the channel IR a TSX template compiles to, so
-// what a send renders does not depend on the file the message was written in.
+// Reads the channels that are not email, each into its channel IR.
 
 interface ChannelInput {
   readonly lowerer: HtmlLowerer;

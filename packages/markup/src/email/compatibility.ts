@@ -5,7 +5,7 @@ import { caniemail, rawData } from "caniemail";
 type CaniemailClient = Parameters<typeof caniemail>[0]["clients"][number];
 
 import type { EmittedPosition } from "../preview";
-import type { JsxSourceLocation } from "../source-locations";
+import type { SourceLocation } from "../source-locations";
 import { assessCompatibility } from "./compatibility-assessment";
 import { compatibilityContext } from "./compatibility-context";
 import { checkEmailContrast } from "./contrast";
@@ -143,7 +143,7 @@ export interface CompatibilityInput {
 const originsAt = (
   positions: readonly EmittedPosition[],
   offset: number,
-): readonly JsxSourceLocation[] => {
+): readonly SourceLocation[] => {
   let best: EmittedPosition | undefined;
   for (const position of positions) {
     if (offset < position.start || offset >= position.end) continue;

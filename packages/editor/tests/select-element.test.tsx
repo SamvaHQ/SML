@@ -3,7 +3,7 @@
  * @jsxImportSource react
  */
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
-import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_TSX } from "@samva/editor/mock";
+import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_HTML } from "@samva/editor/mock";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createRef, useLayoutEffect, type RefObject } from "react";
 
@@ -150,7 +150,7 @@ describe("onSelectElement", () => {
     await act(() =>
       emitChange(editor, {
         origin: "external",
-        authoredSource: NIMBUS_WELCOME_TSX.replace("your first bag is on us", "a new line"),
+        authoredSource: NIMBUS_WELCOME_HTML.replace("your first bag is on us", "a new line"),
       }),
     );
     await waitFor(() =>

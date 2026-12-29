@@ -1,0 +1,62 @@
+<title>Your {{ workspace }} workspace is ready</title>
+<meta
+  name="preheader"
+  content="Welcome aboard, {{ firstName }}. Here is everything you need to start."
+/>
+
+<page-header product="Acme" mark="A"></page-header>
+
+<message-card>
+  <h1 class="font-heading text-card-foreground m-0 text-[30px] leading-[38px] font-normal">
+    Welcome, {{ firstName }}
+  </h1>
+  <p class="text-card-foreground mt-4 mb-7 text-[16px] leading-[26px]">
+    Your workspace <strong>{{ workspace }}</strong> is set up and waiting. Everything you add from
+    here on lives in one place your whole team can reach.
+  </p>
+
+  <primary-button data-bind-href="ctaUrl">Open your workspace</primary-button>
+
+  <div class="mt-9 mb-8">
+    <detail-list>
+      <detail-row label="Workspace">{{ workspace }}</detail-row>
+      <detail-row label="Address">{{ workspaceUrl }}</detail-row>
+      <detail-row label="Plan">{{ plan }}</detail-row>
+      <detail-row label="Trial ends">{{ view.trialEnds }}</detail-row>
+    </detail-list>
+  </div>
+
+  <div class="grid grid-cols-1 gap-6 pb-6 sm:grid-cols-2">
+    <div>
+      <p class="font-heading text-card-foreground m-0 text-[18px] leading-[24px]">
+        Invite your team
+      </p>
+      <p class="text-muted-foreground mt-2 mb-2 text-[14px] leading-[22px]">
+        A workspace works best with everyone in it. Add people by email and choose what each of them
+        can change.
+      </p>
+      <a data-bind-href="membersUrl" class="text-primary text-[14px] font-semibold"
+        >Invite teammates</a
+      >
+    </div>
+    <div>
+      <p class="font-heading text-card-foreground m-0 text-[18px] leading-[24px]">
+        Learn the basics
+      </p>
+      <p class="text-muted-foreground mt-2 mb-2 text-[14px] leading-[22px]">
+        A ten-minute tour of the parts you will use every day, with examples you can copy.
+      </p>
+      <a href="https://docs.example.com/start" class="text-primary text-[14px] font-semibold"
+        >Read the guide</a
+      >
+    </div>
+  </div>
+
+  <call-out title="Stuck on something?">
+    Reply to this email. It reaches a person on our team, usually within a working day.
+  </call-out>
+</message-card>
+
+<page-footer sender="Acme, 100 Example Street, Springfield">
+  You are receiving this because you created the {{ workspace }} workspace.
+</page-footer>

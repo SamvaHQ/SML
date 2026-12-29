@@ -5,73 +5,40 @@ import { render } from "@samva/markup/render";
 
 /**
  * A controlled host for the SMS and WhatsApp lanes that does what a real host does: it holds the
- * authored TSX, compiles it with the static compiler, renders the first fixture from the compiled template, and
- * answers each save with the render of what was saved. Tests drive the editor against it instead
- * of modelling editor state a second time.
+ * authored file, compiles it, renders the first example from the compiled template, and answers each
+ * save with the render of what was saved. Tests drive the editor against it instead of modelling
+ * editor state a second time.
  */
 
-const FILE = "templates/entry.tsx";
-
-const IMPORTS = `import { defineTemplate } from "@samva/markup";
-import { jsonSchema } from "@samva/markup/input-schema";`;
-
-export const SMS_TSX = `${IMPORTS}
-import { Sms } from "@samva/markup/sms";
-
-export default defineTemplate({
-  id: "verification-code",
-  schema: jsonSchema<{ name: string; code: string; vip?: boolean }>({
-    type: "object",
-    properties: {
-      name: { type: "string" },
-      code: { type: "string" },
-      vip: { type: "boolean" },
-    },
-    required: ["name", "code"],
-    additionalProperties: false,
-  }),
-  fixtures: { default: { name: "Ada", code: "123456", vip: true } },
-  sms: (input) => (
-    <Sms category="transactional">
-      Hi {input.name}, your code is {input.code}.
-      {input.vip && " Priority."}
-    </Sms>
-  ),
-});
+export const SMS_TXT = `Hi {{ name }}, your code is {{ code }}.
 `;
 
-export const WHATSAPP_TSX = `${IMPORTS}
-import { WhatsApp } from "@samva/markup/whatsapp";
-
-export default defineTemplate({
-  id: "order-update",
-  schema: jsonSchema<{ name: string; orderId: string }>({
-    type: "object",
-    properties: { name: { type: "string" }, orderId: { type: "string" } },
-    required: ["name", "orderId"],
-    additionalProperties: false,
-  }),
-  fixtures: { default: { name: "Ada", orderId: "NW-1" } },
-  whatsapp: (input) => (
-    <WhatsApp language="en_US" category="utility">
-      <WhatsApp.Header>Order {input.orderId}</WhatsApp.Header>
-      <WhatsApp.Body>Hi {input.name}, your order shipped.</WhatsApp.Body>
-      <WhatsApp.Buttons>
-        <WhatsApp.UrlButton url="https://example.com/track">Track order</WhatsApp.UrlButton>
-        <WhatsApp.QuickReplyButton>Stop</WhatsApp.QuickReplyButton>
-      </WhatsApp.Buttons>
-    </WhatsApp>
-  ),
-});
+export const WHATSAPP_HTML = `<wa-template language="en_US" category="utility">
+  <wa-header>Order {{ orderId }}</wa-header>
+  <wa-body>Hi {{ name }}, your order shipped.</wa-body>
+  <wa-url href="https://example.com/track">Track order</wa-url>
+  <wa-reply>Stop</wa-reply>
+</wa-template>
 `;
 
 type MarkupChannel = "sms" | "whatsapp";
 
-/** An entry of an HTML project, whose examples are files beside it. */
+/** An entry of a project, whose examples are files beside it. */
 export interface HtmlEntryFiles {
   readonly file: string;
   readonly beside?: Readonly<Record<string, string>>;
 }
+
+const ENTRIES: Readonly<Record<MarkupChannel, HtmlEntryFiles>> = {
+  sms: {
+    file: "templates/code/sms.txt",
+    beside: { "templates/code/examples/standard.json": `{ "name": "Ada", "code": "123456" }` },
+  },
+  whatsapp: {
+    file: "templates/order/whatsapp.html",
+    beside: { "templates/order/examples/standard.json": `{ "name": "Ada", "orderId": "NW-1" }` },
+  },
+};
 
 const build = async (
   channel: MarkupChannel,
@@ -113,9 +80,9 @@ export interface MarkupEditor {
 export const markupEditor = (
   channel: MarkupChannel,
   initial?: string,
-  entry: HtmlEntryFiles = { file: FILE },
+  entry: HtmlEntryFiles = ENTRIES[channel],
 ): MarkupEditor => {
-  let source = initial ?? (channel === "sms" ? SMS_TSX : WHATSAPP_TSX);
+  let source = initial ?? (channel === "sms" ? SMS_TXT : WHATSAPP_HTML);
   let counter = 1;
   let publish: ((change: never) => void) | null = null;
   const saves: string[] = [];
@@ -132,11 +99,7 @@ export const markupEditor = (
           id: `tpl_${channel}`,
           name: channel === "sms" ? "Verification code" : "Order update",
           rev: rev(),
-          origin: {
-            kind: entry.file.endsWith(".tsx") ? "tsx" : "html",
-            file: entry.file,
-            authoredSource: source,
-          },
+          origin: { kind: "html", file: entry.file, authoredSource: source },
           access: { kind: "editable" },
           variables: [],
           metadata: {},

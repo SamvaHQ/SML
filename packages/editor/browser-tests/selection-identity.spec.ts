@@ -5,14 +5,14 @@ import { ROASTED_TO_ORDER } from "./fixture-copy";
 // The gate for source-aware visual editing, taken in a real browser: a click on
 // one of several rendered elements that share one authored element has to
 // resolve to that element and to which of its instances was clicked. The mock
-// host renders three cells from one authored `<Row>` inside a map, and a fourth
+// host renders three cells from one `perk-row` component inside a loop, and a fourth
 // through a second call site, so the four are indistinguishable by authoring and
 // separable only by instance and call site.
 
-/** The one authored cell inside `Row`, shared by every rendering of it. */
-const SHARED_CELL_AUTHORING = "src/Welcome.tsx:31:5";
-/** The call site the map uses. */
-const LOOP_CALL_SITE = "src/Welcome.tsx:28:13";
+/** The one authored cell inside `perk-row`, shared by every rendering of it. */
+const SHARED_CELL_AUTHORING = "components/perk-row.html:2:3";
+/** The call site the loop uses. */
+const LOOP_CALL_SITE = "templates/welcome/email.html:10:5";
 
 const open = async (page: import("@playwright/test").Page) => {
   await page.goto("/");

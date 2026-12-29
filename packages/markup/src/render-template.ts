@@ -53,8 +53,8 @@ import { URL_LITERAL } from "./whatsapp/rules";
 // Rendering a compiled template is a pure function of the template and the input. Untrusted data
 // flows through here into markup, so every value is escaped for its context, every attribute is
 // checked against the element's spec, and anything unsafe rejects the whole render. The output
-// is byte-compatible with the JSX serializer's (`./email/html`) and text derivation
-// (`./email/text`); this module re-implements both so the JSX pipeline can be removed.
+// matches, byte for byte, the serializer (`./email/html`) and the text derivation (`./email/text`)
+// that the compiler checks a message with.
 
 export interface RenderDiagnostic {
   readonly code: string;

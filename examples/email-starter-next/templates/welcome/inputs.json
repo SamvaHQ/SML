@@ -1,0 +1,5 @@
+{
+  "ctaUrl": { "type": "string", "minLength": 1 },
+  "membersUrl": { "type": "string", "minLength": 1 },
+  "trialEndsAt": { "type": "string", "minLength": 1 }
+}

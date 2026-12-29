@@ -50,25 +50,24 @@ describe("project transform", () => {
   const project = {
     "package.json": '{"name":"demo"}',
     "styles.css": ".card{padding:16px}",
-    "emails/welcome.tsx":
-      '/** @jsxImportSource @samva/markup/email */\nimport "../styles.css";\nexport const view = () => <p className="text-red-500 card">hi</p>;',
+    "templates/welcome/email.html": '<p class="text-red-500 card">hi</p>',
     "images/logo.png": new TextEncoder().encode("png bytes"),
   };
+  const named = { ...options, tailwind: { safelist: ["text-red-500", "card"] } };
 
-  it("parses each project stylesheet and compiles the discovered classes once", async () => {
-    const output = await transformProject(project, options);
+  it("parses each project stylesheet and compiles the named classes once", async () => {
+    const output = await transformProject(project, named);
     expect(output.stylesheets.get("styles.css")?.rules.map((rule) => rule.selector)).toEqual([
       ".card",
     ]);
-    expect(JSON.stringify(output.tailwindSheet)).toContain(".text-red-500");
+    expect(
+      output.tailwindSheet?.rules.filter((rule) => rule.selector === ".text-red-500"),
+    ).toHaveLength(1);
     expect(output.assets.map((asset) => asset.path)).toEqual(["images/logo.png"]);
   });
 
   it("compiles the default theme and the primitives' rules when the project uses no Tailwind", async () => {
-    const output = await transformProject(
-      { "emails/welcome.tsx": "export const view = () => 1;" },
-      options,
-    );
+    const output = await transformProject({ "templates/welcome/email.html": "<p>1</p>" }, options);
     const sheet = output.tailwindSheet;
     expect(sheet?.variables["--color-primary"]).toBeDefined();
     expect(sheet?.darkVariables["--color-primary"]).toBeDefined();
@@ -80,8 +79,8 @@ describe("project transform", () => {
   });
 
   it("produces identical output for identical input", async () => {
-    const first = await transformProject(project, options);
-    const second = await transformProject(project, options);
+    const first = await transformProject(project, named);
+    const second = await transformProject(project, named);
     expect(JSON.stringify(second.tailwindSheet)).toBe(JSON.stringify(first.tailwindSheet));
     expect([...second.stylesheets]).toEqual([...first.stylesheets]);
     expect(second.assets).toEqual(first.assets);

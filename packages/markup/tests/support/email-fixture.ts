@@ -2,8 +2,8 @@ import type { StandardJSONSchemaV1 } from "@standard-schema/spec";
 
 import type { SerializeEmailOptions } from "../../src/email/html";
 import { renderEmailContent, type RenderedEmail } from "../../src/email/render";
+import type { EmailContent } from "../../src/email/render";
 import { inputSchema, type InputSchema } from "../../src/input-schema";
-import type { EmailContent } from "../../src/template";
 import { snapshotStylesheets } from "./stylesheet-registry";
 
 // Tests of the email primitives, the cascade and the serializer build a message from a plain

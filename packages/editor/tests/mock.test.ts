@@ -11,7 +11,7 @@ import {
   createMockHost,
   MOCK_FIXTURE_NAMES,
   NIMBUS_ISSUE_MARKDOWN,
-  NIMBUS_WELCOME_TSX,
+  NIMBUS_WELCOME_HTML,
 } from "@samva/editor/mock";
 import {
   emailDefinitionInstances,
@@ -58,9 +58,9 @@ describe("mock document", () => {
     expect(doc.id).toBe("tpl_nimbus_welcome");
     expect(doc.rev).toBe("rev_1");
     expect(doc.origin).toStrictEqual({
-      kind: "tsx",
-      file: "src/Welcome.tsx",
-      authoredSource: NIMBUS_WELCOME_TSX,
+      kind: "html",
+      file: "templates/welcome/email.html",
+      authoredSource: NIMBUS_WELCOME_HTML,
     });
     expect(doc.fixtures).toStrictEqual(MOCK_FIXTURE_NAMES);
     expect(doc.fixture).toBe(MOCK_FIXTURE_NAMES[0]);
@@ -144,7 +144,7 @@ describe("mock save", () => {
   it("mints a new rev and publishes a self change carrying the whole payload", async () => {
     const { host } = await runMock();
     const { asyncHost, received, opened } = await openCollecting(host);
-    const nextAuthoredSource = NIMBUS_WELCOME_TSX.replace(
+    const nextAuthoredSource = NIMBUS_WELCOME_HTML.replace(
       "your first bag is on us",
       "your first coffee is on us",
     );
@@ -174,7 +174,7 @@ describe("mock save", () => {
         .save({
           kind: "authoredSource",
           baseRev: "rev_stale",
-          authoredSource: NIMBUS_WELCOME_TSX,
+          authoredSource: NIMBUS_WELCOME_HTML,
         })
         .pipe(Effect.flip),
     );
@@ -200,7 +200,7 @@ describe("mock metadata save (not versioned with source)", () => {
       host.writer.save({
         kind: "authoredSource",
         baseRev: "rev_1",
-        authoredSource: NIMBUS_WELCOME_TSX,
+        authoredSource: NIMBUS_WELCOME_HTML,
       }),
     );
     expect(saved.rev).toBe("rev_2");
@@ -257,7 +257,7 @@ describe("mock external mutation hook", () => {
   it("publishes an agent change and moves the loaded entry with it", async () => {
     const { host, emit } = await runMock();
     const { received, opened } = await openCollecting(host);
-    const agentSource = NIMBUS_WELCOME_TSX.replace("small batches", "tiny batches");
+    const agentSource = NIMBUS_WELCOME_HTML.replace("small batches", "tiny batches");
 
     await Effect.runPromise(emit({ origin: "agent", authoredSource: agentSource }));
     await tick();
@@ -285,7 +285,7 @@ describe("mock external mutation hook", () => {
     expect(change.diagnostics.map((diagnostic) => diagnostic.code)).toStrictEqual([
       "entry-did-not-build",
     ]);
-    expect(change.diagnostics[0]?.origins[0]?.fileName).toBe("src/Welcome.tsx");
+    expect(change.diagnostics[0]?.origins[0]?.fileName).toBe("templates/welcome/email.html");
     opened.close();
   });
 });
@@ -317,7 +317,7 @@ describe("Markdown mock", () => {
       kind: "markdown",
       file: "issues/launch.md",
       authoredSource: NIMBUS_ISSUE_MARKDOWN,
-      layout: { file: "layout.tsx" },
+      layout: { file: "layout.html" },
     });
     expect(doc.fixtures).toEqual(["reader"]);
     expect(doc.render?.subject).toBe("Launch notes");

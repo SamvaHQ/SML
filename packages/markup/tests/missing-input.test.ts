@@ -1,10 +1,14 @@
 /* oxlint-disable samva/no-try-catch-or-throw -- The helper observes the RenderError of a refused input. */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "@effect/vitest";
 
+import type { CompiledTemplate } from "../src/compiled-template";
 import { compileTemplate } from "../src/compiler";
 import { render, RenderError } from "../src/render";
 
-// One rule in both authoring profiles: a field the schema requires must be there to be shown, and
+// One rule for every template: a field the schema requires must be there to be shown, and
 // a condition may ask whether it is.
 
 const compiled = async (files: Record<string, string>, entry: string) => {
@@ -13,35 +17,14 @@ const compiled = async (files: Record<string, string>, entry: string) => {
   return result.template!;
 };
 
-const tsx = (body: string, subject = '"Hello"') =>
-  compiled(
-    {
-      "template.tsx": `
-import { defineTemplate } from "@samva/markup";
-import { Email } from "@samva/markup/email";
-import { fmt } from "@samva/markup/fmt";
-import { jsonSchema } from "@samva/markup/input-schema";
-
-export default defineTemplate({
-  id: "greeting",
-  schema: jsonSchema<{ name: string; url: string; total: number; items: string[] }>({
-    type: "object",
-    properties: {
-      name: { type: "string" },
-      url: { type: "string" },
-      total: { type: "number" },
-      items: { type: "array", items: { type: "string" } },
-    },
-    required: ["name", "url", "total", "items"],
-    additionalProperties: false,
-  }),
-  fixtures: { default: { name: "Ada", url: "https://example.com", total: 1, items: ["a"] } },
-  email: { subject: (input) => ${subject}, body: (input) => <Email>${body}</Email> },
-});
-`,
-    },
-    "template.tsx",
-  );
+/** A compiled template frozen at version 2, whose schema requires all it reads. */
+const version2 = (name: string): CompiledTemplate =>
+  JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, "fixtures/compiled-templates", `static-missing-${name}.golden`),
+      "utf8",
+    ),
+  ).template;
 
 const html = (body: string, example: unknown, components: Record<string, string> = {}) =>
   compiled(
@@ -53,9 +36,7 @@ const html = (body: string, example: unknown, components: Record<string, string>
     "templates/greeting/email.html",
   );
 
-type Template = Awaited<ReturnType<typeof compiled>>;
-
-const outcome = (template: Template, input: unknown): unknown => {
+const outcome = (template: CompiledTemplate, input: unknown): unknown => {
   try {
     const { text } = render(template, input, { target: "email" });
     render(template, input, { target: "web" });
@@ -67,38 +48,33 @@ const outcome = (template: Template, input: unknown): unknown => {
   }
 };
 
-describe("a TSX template", () => {
-  it("shows what a condition on a missing field chooses", async () => {
-    const chosen = await tsx("<p>{input.name === undefined ? 'Hi there' : `Hi ${input.name}`}</p>");
+describe("a version 2 template", () => {
+  it("shows what a condition on a missing field chooses", () => {
+    const chosen = version2("chosen");
     expect(outcome(chosen, {})).toBe("Hi there");
     expect(outcome(chosen, { name: "Ada" })).toBe("Hi Ada");
 
-    const guarded = await tsx('{input.name !== "VIP" && <p>Standard</p>}<p>End</p>');
+    const guarded = version2("guarded");
     expect(outcome(guarded, {})).toBe("Standard\n\nEnd");
     expect(outcome(guarded, { name: "VIP" })).toBe("End");
 
-    const fallback = await tsx('<p>Hi {input.name || "there"}</p>');
-    expect(outcome(fallback, {})).toBe("Hi there");
-
-    const styled = await tsx('<p className={input.name === "VIP" ? "text-lg" : "text-sm"}>Hi</p>');
-    expect(outcome(styled, {})).toBe("Hi");
+    expect(outcome(version2("fallback"), {})).toBe("Hi there");
+    expect(outcome(version2("styled"), {})).toBe("Hi");
   });
 
-  it("refuses to show a missing field", async () => {
-    for (const [body, path] of [
-      ["<p>Hi {input.name}</p>", "name"],
-      ["<p>{`Hi ${input.name}`}</p>", "name"],
-      ["<a href={input.url}>Open</a>", "url"],
-      ["<p>{fmt.number(input.total)}</p>", "total"],
-      ["<ul>{input.items.map((item) => <li>{item}</li>)}</ul>", "items"],
-      ["<p>{input.items.length}</p>", "items"],
-      ["<p>{input.name === undefined ? input.name : 'x'}</p>", "name"],
-      ['{input.name !== "VIP" && <p>Dear {input.name}</p>}', "name"],
+  it("refuses to show a missing field", () => {
+    for (const [name, path] of [
+      ["text", "name"],
+      ["template-string", "name"],
+      ["href", "url"],
+      ["formatter", "total"],
+      ["rows", "items"],
+      ["length", "items"],
+      ["branch", "name"],
+      ["guarded-branch", "name"],
+      ["subject", "name"],
     ] as const)
-      expect([body, outcome(await tsx(body), {})]).toEqual([body, [["missing-input", path]]]);
-    expect(outcome(await tsx("<p>x</p>", "`Hi ${input.name}`"), {})).toEqual([
-      ["missing-input", "name"],
-    ]);
+      expect([name, outcome(version2(name), {})]).toEqual([name, [["missing-input", path]]]);
   });
 });
 

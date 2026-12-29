@@ -42,7 +42,7 @@ const isWrittenIn = (node: TraceNode, value: TraceValue): boolean => {
   return read === undefined
     ? contains(node.source, value.source) && sameChain(value.callers, node.callers)
     : contains(node.source, read) &&
-        value.callers.length < node.callers.length &&
+        value.callers.length <= node.callers.length &&
         sameChain(value.callers, node.callers.slice(node.callers.length - value.callers.length));
 };
 
@@ -134,6 +134,9 @@ export const valueReplacement = (
 ): SourceReplacement | null => {
   if (value.text === undefined || value.translation !== undefined) return null;
   const { file, start, end } = value.source;
+  // An issue's title and preview text are whole YAML scalars, quotes included, and JSON is YAML.
+  if (file.endsWith(".md"))
+    return { start, end, before: source.slice(start, end), after: JSON.stringify(next) };
   const html = file.endsWith(".html");
   // The subject and the preview text can be written in an attribute too, which no value says.
   const attribute = html ? attributeTextReplacement(source, file, { start, end }, next) : undefined;

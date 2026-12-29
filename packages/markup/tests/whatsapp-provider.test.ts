@@ -5,7 +5,6 @@ import { describe, expect, it } from "@effect/vitest";
 
 import type { CompiledTemplate } from "../src/compiled-template";
 import { render, RenderError } from "../src/render";
-import { compileTemplate } from "../src/sml/compile";
 import { WHATSAPP_DEFERRALS } from "../src/whatsapp/deferrals";
 import { WHATSAPP_ELEMENTS } from "../src/whatsapp/html/grammar";
 import {
@@ -16,6 +15,7 @@ import {
 } from "../src/whatsapp/provider";
 import { REVIEW_FILE } from "../src/whatsapp/review";
 import { WHATSAPP_SUPPORT } from "../src/whatsapp/support";
+import { whatsappText } from "../src/whatsapp/text";
 import { version2Urls } from "./support/version-2-reader";
 import { compiled, lower, REVIEW, template } from "./support/whatsapp";
 
@@ -476,45 +476,28 @@ describe("a send", () => {
   });
 });
 
-describe("a TSX template", () => {
-  const tsx = (whatsapp: string) =>
-    compileTemplate({
-      entry: "note.tsx",
-      assetBase: "https://assets.example",
-      files: {
-        "note.tsx": `
-import { defineTemplate } from "@samva/markup";
-import { jsonSchema } from "@samva/markup/input-schema";
-import { WhatsApp } from "@samva/markup/whatsapp";
+/** A compiled template frozen at version 2, with inputs it can be sent with. */
+const version2 = (
+  name: string,
+): {
+  readonly template: CompiledTemplate;
+  readonly inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+} =>
+  JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, "fixtures/compiled-templates", `static-${name}.golden`),
+      "utf8",
+    ),
+  );
 
-export default defineTemplate({
-  id: "note",
-  schema: jsonSchema<{ name: string; id: string; late: boolean }>({
-    type: "object",
-    properties: { name: { type: "string" }, id: { type: "string" }, late: { type: "boolean" } },
-    required: ["name", "id", "late"],
-    additionalProperties: false,
-  }),
-  fixtures: { standard: { name: "Ada", id: "A 7", late: true } },
-  whatsapp: (input) => (
-    <WhatsApp category="utility" language="en_US">
-      <WhatsApp.Body>Hi {input.name}, thanks.</WhatsApp.Body>
-      <WhatsApp.Buttons>${whatsapp}</WhatsApp.Buttons>
-    </WhatsApp>
-  ),
-});`,
-      },
-    });
+describe("a version 2 template", () => {
   const input = { name: "Ada", id: "A 7", late: true };
-  const url =
-    "<WhatsApp.UrlButton url={`https://example.com/t/${input.id}`}>Track</WhatsApp.UrlButton>";
+  const linked = version2("whatsapp-url").template;
 
-  it("sends and binds through the same functions, and stays version 2", async () => {
-    const { template: result, diagnostics } = await tsx(url);
-    expect(diagnostics).toEqual([]);
-    expect(result!.sml).toBe(2);
-    expect(result!.whatsapp!.message).toBeUndefined();
-    expect(whatsappSend(result!, input)).toEqual({
+  it("sends and binds through the same functions", () => {
+    expect(linked.sml).toBe(2);
+    expect(linked.whatsapp!.message).toBeUndefined();
+    expect(whatsappSend(linked, input)).toEqual({
       language: { code: "en_US" },
       components: [
         { type: "body", parameters: [{ type: "text", text: "Ada" }] },
@@ -526,42 +509,111 @@ export default defineTemplate({
         },
       ],
     });
-    expect(whatsappBindings(result!.whatsapp!)).toEqual([
+    expect(whatsappBindings(linked.whatsapp!)).toEqual([
       { component: "body", parameter: "1", inputs: ["name"] },
       { component: "button", button: 0, parameter: "text", inputs: ["id"] },
     ]);
   });
 
-  it("renders an address as the template string gives it", async () => {
-    const { template: result } = await tsx(url);
-    expect(render(result!, { ...input, id: "a b/c" }, { target: "whatsapp" }).buttons).toEqual([
+  it("renders an address as the template string gives it", () => {
+    expect(render(linked, { ...input, id: "a b/c" }, { target: "whatsapp" }).buttons).toEqual([
       { type: "url", text: "Track", url: "https://example.com/t/a b/c" },
     ]);
   });
 
-  it("is refused by a send for a blank name, and renders as before", async () => {
-    const { template: result } = await tsx(url);
+  it("is refused by a send for a blank name, and renders as before", () => {
     const blank = { ...input, name: " " };
-    expect(render(result!, blank, { target: "whatsapp" }).body).toBe("Hi  , thanks.");
-    expect(messages(result!, blank)).toEqual(["The value of {{1}} in the body is blank."]);
+    expect(render(linked, blank, { target: "whatsapp" }).body).toBe("Hi  , thanks.");
+    expect(messages(linked, blank)).toEqual(["The value of {{1}} in the body is blank."]);
   });
 
-  it("is refused by a send when a button comes and goes, because Meta registered one set", async () => {
-    const { template: result } = await tsx(
-      "{input.late ? <WhatsApp.QuickReplyButton>Late</WhatsApp.QuickReplyButton> : null}",
-    );
-    expect(messages(result!, input)).toEqual([
+  it("is refused by a send when a button comes and goes, because Meta registered one set", () => {
+    const { template: result } = version2("whatsapp-some-times-button");
+    expect(messages(result, input)).toEqual([
       "The template shows a button only sometimes, and Meta registers every button once.",
     ]);
-    expect(whatsappBindings(result!.whatsapp!)).toEqual([]);
+    expect(whatsappBindings(result.whatsapp!)).toEqual([]);
   });
 
-  it("may label a button with the 40 characters Meta allows", async () => {
-    const codes = async (length: number) =>
-      (
-        await tsx(`<WhatsApp.QuickReplyButton>${"x".repeat(length)}</WhatsApp.QuickReplyButton>`)
-      ).diagnostics.map((item) => item.code);
-    expect(await codes(40)).toEqual([]);
-    expect(await codes(41)).toEqual(["whatsapp-length"]);
+  it("renders header, body, footer and buttons, leaving out a button whose condition fails", () => {
+    const { template: result, inputs } = version2("channels");
+    expect(result.whatsapp!.buttons?.[0]).toHaveProperty("if");
+    expect(render(result, inputs.default, { target: "whatsapp" })).toEqual({
+      language: "en_US",
+      category: "utility",
+      header: { type: "text", text: "Order A-1" },
+      body: "Hi Ada, your order A-1 has shipped.",
+      footer: "Thanks for shopping",
+      buttons: [
+        { type: "url", text: "Track", url: "https://track.example/A-1" },
+        { type: "quick-reply", text: "Stop" },
+        { type: "phone", text: "Call us", phone: "+15551234567" },
+        { type: "copy-code", code: "SAVE10" },
+      ],
+    });
+    expect(
+      render(result, inputs.bare, { target: "whatsapp" }).buttons.map((button) => button.type),
+    ).toEqual(["quick-reply", "phone", "copy-code"]);
+  });
+
+  it("renders a media header and the button a condition chooses", () => {
+    const { template: result, inputs } = version2("whatsapp-media");
+    const rendered = render(result, inputs.bare, { target: "whatsapp" });
+    expect(rendered.header).toEqual({ type: "image", text: "https://cdn.example/a.png" });
+    expect(rendered.buttons).toEqual([{ type: "quick-reply", text: "Join" }]);
+    expect(render(result, inputs.default, { target: "whatsapp" }).buttons).toEqual([
+      { type: "quick-reply", text: "VIP" },
+    ]);
+  });
+
+  it("renders a flow button with its screen and its action", () => {
+    const { template: result, inputs } = version2("whatsapp-flow");
+    expect(render(result, inputs.default, { target: "whatsapp" }).buttons).toEqual([
+      {
+        type: "flow",
+        text: "Rate",
+        flow: "order-survey",
+        action: "navigate",
+        screen: "RATE_ORDER",
+      },
+    ]);
+    expect(render(result, inputs.bare, { target: "whatsapp" }).buttons).toEqual([
+      { type: "flow", text: "Take survey", flow: "order-survey", action: "data_exchange" },
+    ]);
+  });
+});
+
+describe("whatsappText", () => {
+  it("numbers distinct values in order of first appearance and keeps text literal", () => {
+    expect(
+      whatsappText([
+        "Hi ",
+        { bind: "name" },
+        ", order ",
+        { concat: ["#", { bind: "order.id" }, " for ", { bind: "name" }] },
+        ". ",
+        { format: "money", args: [{ bind: "order.total" }, "USD"] },
+      ]),
+    ).toEqual([
+      "Hi ",
+      { variable: "1", value: { bind: "name" } },
+      ", order ",
+      "#",
+      { variable: "2", value: { bind: "order.id" } },
+      " for ",
+      { variable: "1", value: { bind: "name" } },
+      ". ",
+      { variable: "3", value: { format: "money", args: [{ bind: "order.total" }, "USD"] } },
+    ]);
+  });
+
+  it("reads the values of a compiled body", () => {
+    expect(whatsappText(version2("channels").template.whatsapp!.body)).toEqual([
+      "Hi ",
+      { variable: "1", value: { bind: "name" } },
+      ", your order ",
+      { variable: "2", value: { bind: "order.id" } },
+      " has shipped.",
+    ]);
   });
 });

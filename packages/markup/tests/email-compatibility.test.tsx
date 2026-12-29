@@ -9,9 +9,9 @@ import {
   unknownCoverage,
 } from "../src/email/compatibility";
 import { serializeEmailHtml } from "../src/email/html";
-import { jsxDEV } from "../src/email/jsx-dev-runtime";
 import { receipt, receiptFixtures } from "./fixtures/email-corpus";
 import { renderEmail } from "./support/email-fixture";
+import { jsxDEV } from "./support/jsx-dev-runtime";
 
 const check = (tree: Parameters<typeof serializeEmailHtml>[0]) => {
   const emitted = serializeEmailHtml(tree);

@@ -13,6 +13,8 @@ export type EmailAdaptation = Omit<Adaptation, "source"> & {
 };
 
 export interface LayoutPlanning {
+  /** Elements a component drew. They arrange themselves, and only what stands around them is planned. */
+  readonly generated: ReadonlySet<CompiledElement>;
   readonly body: CompiledNode;
   /** The body as email elements, each with its resolved style. */
   readonly styled: CompiledNode;
