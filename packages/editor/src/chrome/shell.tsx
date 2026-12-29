@@ -283,6 +283,8 @@ export function EditorRoot({
   const canExport =
     exportable === true &&
     doc?.channel === "email" &&
+    // A generated input is for looking at; what is exported is what an example shows.
+    doc.generated === undefined &&
     render !== null &&
     pendingAuthoredSource === null;
 

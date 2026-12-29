@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import type { RenderTarget } from "../host/types";
+import type { GeneratedCase, RenderTarget } from "../host/types";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
 import { DEVICE_WIDTH } from "../state/store";
@@ -17,7 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
-import { NativeSelect, NativeSelectOption } from "../ui/native-select";
+import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "../ui/native-select";
 import { Toggle } from "../ui/toggle";
 import { earlierName } from "./compare-pane";
 import { EditorCanvasModeSwitch } from "./design-controls";
@@ -45,9 +45,28 @@ import { VersionPicker } from "./version-picker";
 const NO_FIXTURES: ReadonlyArray<string> = [];
 
 /**
- * Which declared fixture the preview shows. Switching shows the same draft with other sample
+ * The generated inputs to offer. The one on show is always among them: the list is made again after
+ * an edit, and what the author is looking at must not leave the picker while it is.
+ */
+// oxlint-disable-next-line react/only-export-components -- Whoever shows the picker asks whether it has a choice to offer.
+export const useGeneratedCases = (): ReadonlyArray<GeneratedCase> => {
+  const { listed, shown } = useEditorStore(
+    useShallow((state) => ({ listed: state.generatedCases, shown: state.doc?.generated })),
+  );
+  return shown === undefined || listed.some(({ id }) => id === shown.id)
+    ? listed
+    : [shown, ...listed];
+};
+
+/** `of` is the example it came from, where there is more than one it could have. */
+const caseName = ({ label, example, outcome }: GeneratedCase, of: boolean): string =>
+  `${label}${of ? ` · ${example}` : ""}${outcome === "rendered" ? "" : outcome === "refused" ? " · not accepted" : " · fails"}`;
+
+/**
+ * Which input the preview shows: an example the author wrote, or one generated from an example.
+ * Switching shows the same draft with other sample
  * data, so it changes what is on screen and never the template. Hidden when the host cannot
- * switch or the template declares one input. The email preview bar carries it; the message
+ * switch or there is one input to show. The email preview bar carries it; the message
  * channels show it in the toolbar.
  */
 export function FixtureSelect({
@@ -66,7 +85,13 @@ export function FixtureSelect({
     })),
   );
   const { viewFixture } = useEditorStore((state) => state.actions);
-  if (!available || fixture === null || fixtures.length < 2) return null;
+  const cases = useGeneratedCases();
+  if (!available || fixture === null || fixtures.length + cases.length < 2) return null;
+  const examples = fixtures.map((name) => (
+    <NativeSelectOption key={name} value={name}>
+      {name}
+    </NativeSelectOption>
+  ));
   return (
     <Tip label="The example the preview shows">
       {/* A select draws no ::after, so its wrapper carries the touch target. */}
@@ -81,11 +106,20 @@ export function FixtureSelect({
           onChange={(event) => viewFixture(event.target.value)}
           className={cn("max-w-40 min-w-0 [&_select]:text-xs [&_select]:font-medium", className)}
         >
-          {fixtures.map((name) => (
-            <NativeSelectOption key={name} value={name}>
-              {name}
-            </NativeSelectOption>
-          ))}
+          {cases.length === 0 ? (
+            examples
+          ) : (
+            <>
+              <NativeSelectOptGroup label="Authored">{examples}</NativeSelectOptGroup>
+              <NativeSelectOptGroup label="Generated">
+                {cases.map((item) => (
+                  <NativeSelectOption key={item.id} value={item.id}>
+                    {caseName(item, fixtures.length > 1)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelectOptGroup>
+            </>
+          )}
         </NativeSelect>
       </span>
     </Tip>

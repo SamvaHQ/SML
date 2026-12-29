@@ -26,6 +26,7 @@ import { Separator } from "../ui/separator";
 import { AttentionSummary } from "./compatibility-report";
 import { useContribution } from "./contributions";
 import { MoreHorizontal } from "./editor-icons";
+import { plainFinding } from "./finding-text";
 import { usePart, type PartProps } from "./part";
 import { Tip } from "./ui";
 
@@ -189,10 +190,15 @@ export function StatusBar({
                     data-testid="statusbar.checks-popup"
                     className="max-h-[min(560px,70vh)] w-[360px] overflow-y-auto p-3.5"
                   >
-                    <AttentionSummary checks={checks} editable={editable} />
+                    <AttentionSummary
+                      checks={checks}
+                      editable={editable}
+                      onShown={() => setOpen(false)}
+                    />
                   </PopoverContent>
                 </Popover>
               )}
+              <SenderAnnouncement />
               {guestHeadline !== undefined && (
                 <span data-testid="statusbar.guest" className="min-w-0 truncate">
                   {guestSaveNote ?? guestHeadline}
@@ -236,6 +242,24 @@ export function StatusBar({
         ),
       },
     },
+  );
+}
+
+/**
+ * Says what a change that is saved asks of whoever sends the message. The region is there from the
+ * start, so a screen reader hears what enters it and keyboard focus stays in the text.
+ */
+function SenderAnnouncement() {
+  const text = useEditorStore((state) =>
+    (state.doc?.diagnostics ?? [])
+      .filter(({ code }) => code === "sender-input-changed")
+      .map(({ message }) => plainFinding(message))
+      .join(" "),
+  );
+  return (
+    <span role="status" className="sr-only" data-testid="statusbar.sender-input">
+      {text}
+    </span>
   );
 }
 

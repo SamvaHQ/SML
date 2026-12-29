@@ -18,6 +18,8 @@ export interface JournalEntry {
   readonly id: string;
   /** Project-relative path of the file. */
   readonly file: string;
+  /** The edit made the file, so going back takes it away. `before` is then the digest of no bytes. */
+  readonly created?: true | undefined;
   /** SHA-256 of the file before and after. */
   readonly before: string;
   readonly after: string;
@@ -57,6 +59,7 @@ export const digestOfJson = (value: unknown): string =>
 const isEntry = (value: unknown): value is JournalEntry =>
   isObject(value) &&
   ["id", "file", "before", "after", "at"].every((key) => typeof value[key] === "string") &&
+  [undefined, true].includes(value["created"] as true | undefined) &&
   [value["before"], value["after"]].every((digest) => /^[\da-f]{64}$/.test(String(digest)));
 
 /** The journal, or an empty one when there is none this version can read. */
@@ -119,33 +122,48 @@ export const noteEdit = async (
   root: string,
   edit: {
     readonly file: string;
-    readonly before: string | Uint8Array;
+    /** Absent when the edit made the file. */
+    readonly before?: string | Uint8Array | undefined;
     readonly after: string | Uint8Array;
     readonly burst?: string | undefined;
   },
 ): Promise<void> => {
-  const before = digestOf(edit.before);
+  const created = edit.before === undefined;
+  const source = edit.before ?? "";
+  const before = digestOf(source);
   const after = digestOf(edit.after);
-  if (before === after) return;
+  if (before === after && !created) return;
   const journal = await readJournal(root);
   const last = journal.entries[journal.applied - 1];
   const next = journal.entries[journal.applied];
-  if (last?.file === edit.file && last.after === before && last.before === after)
+  if (
+    last?.file === edit.file &&
+    last.created !== true &&
+    last.after === before &&
+    last.before === after
+  )
     return writeJournal(root, { ...journal, applied: journal.applied - 1 });
-  if (next?.file === edit.file && next.before === before && next.after === after)
+  if (
+    next?.file === edit.file &&
+    (next.created === true) === created &&
+    next.before === before &&
+    next.after === after
+  )
     return writeJournal(root, { ...journal, applied: journal.applied + 1 });
   const directory = join(root, DIRECTORY);
   await mkdir(directory, { recursive: true });
   await Promise.all([
     // The journal holds copies of source, which a project that does not ignore `.samva/` must not commit.
     writeFile(join(directory, ".gitignore"), "*\n"),
-    writeFile(join(directory, before), edit.before),
+    writeFile(join(directory, before), source),
     writeFile(join(directory, after), edit.after),
   ]);
   const continues =
+    !created &&
     edit.burst !== undefined &&
     last?.burst === edit.burst &&
     last.file === edit.file &&
+    last.created !== true &&
     last.after === before &&
     Date.now() - Date.parse(last.at) < BURST_MS;
   const entries = [
@@ -153,6 +171,7 @@ export const noteEdit = async (
     {
       id: randomUUID(),
       file: edit.file,
+      ...(created ? { created: true as const } : {}),
       before: continues ? last.before : before,
       after,
       at: new Date().toISOString(),

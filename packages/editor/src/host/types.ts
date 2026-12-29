@@ -1,4 +1,4 @@
-import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 import type { EmailElementSelection, SourceReplacement, TemplateTrace } from "@samva/markup/edit";
 import type { RenderedWhatsAppMessage } from "@samva/markup/render";
 import { Data } from "effect";
@@ -142,6 +142,28 @@ export interface MarkdownOrigin {
   readonly layout: { readonly file: string };
 }
 
+/**
+ * An input the host made from an example by changing one thing in it, such as leaving a field out.
+ * It is never one of the message's `fixtures`: nothing on disk holds it, and it is not exported.
+ */
+export interface GeneratedCase {
+  /** What {@link AsyncFixtureApi.view} takes. The same change of the same example has the same id. */
+  readonly id: string;
+  /** What changed, in a few words and without the example's own values. */
+  readonly label: string;
+  /** The example it was made from. */
+  readonly example: FixtureName;
+  /** `refused`: the message says it does not take it. `failed`: it takes it and cannot be shown. */
+  readonly outcome: "rendered" | "refused" | "failed";
+  /** Why a person should look at it. */
+  readonly look?: string | undefined;
+}
+
+/** The generated input on show, with why the message does not show it. */
+export interface ShownCase extends GeneratedCase {
+  readonly findings: ReadonlyArray<TemplateDiagnostic>;
+}
+
 interface DocumentIdentity<TOrigin = TsxOrigin | HtmlOrigin> {
   readonly id: string | null;
   readonly name: string;
@@ -163,13 +185,18 @@ interface ChannelContent<TRender> {
   /** The declared fixture being viewed. Null when the template declares none. */
   readonly fixture: FixtureName | null;
   /**
+   * The generated input on show, when it is one; `fixture` is then its id. `render` is null for one
+   * the message refuses, while `diagnostics` stay those of the message and its own examples.
+   */
+  readonly generated?: ShownCase | undefined;
+  /**
    * Null when the entry did not build, or the declared fixture did not render.
    * `diagnostics` says which, and why; this is a state the editor shows, not an
    * error it reports.
    */
   readonly render: TRender | null;
   /** Compile findings for this build. */
-  readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
+  readonly diagnostics: ReadonlyArray<TemplateDiagnostic>;
   /** Where the message's words come from, for a message of an HTML project. */
   readonly message?: MessageSource | undefined;
 }
@@ -323,6 +350,8 @@ interface ChangeFields {
   readonly origin: "self" | "agent" | "external";
   /** The open origin's authored source at this revision, when the host knows it. */
   readonly authoredSource?: string | undefined;
+  /** The document's inputs at this revision. Without them the ones it was opened with stand. */
+  readonly variables?: ReadonlyArray<Variable> | undefined;
 }
 
 /**
@@ -457,8 +486,19 @@ export interface AsyncAssetApi {
   };
 }
 
+/** The generated inputs of a message at one revision. */
+export interface GeneratedCases {
+  readonly rev: RevisionToken;
+  readonly cases: ReadonlyArray<GeneratedCase>;
+}
+
 export interface AsyncFixtureApi {
   view(fixture: string): Promise<void>;
+  /**
+   * Inputs that no example holds, for the author to look at. The editor asks once the message has
+   * settled, never for each keystroke, and shows only its examples for a host that leaves it out.
+   */
+  readonly cases?: (() => Promise<GeneratedCases>) | undefined;
 }
 
 export interface AsyncLifecycleApi {
@@ -581,6 +621,15 @@ export type ProjectEdit = {
   | { readonly content: Uint8Array }
 );
 
+/** A generated input to keep: which case of which message, and the name of the example it becomes. */
+export interface NewExample {
+  /** {@link MessageSource.template} and its trace's revision. */
+  readonly template: string;
+  readonly revision: RevisionToken;
+  readonly case: GeneratedCase["id"];
+  readonly name: FixtureName;
+}
+
 /** One difference a reader would meet. A side that is absent was added or removed. */
 export interface MessageChange {
   readonly part: "subject" | "preheader" | "text" | "link" | "image" | "appearance";
@@ -598,12 +647,28 @@ export interface EditedMessage {
   }>;
 }
 
+/** What the code that sends a message has to change before it can send the new version. */
+export interface SenderWarning extends TemplateDiagnostic {
+  /** The message's id, which a warning about a shared file does not show otherwise. */
+  readonly template: string;
+  readonly entryPath: string;
+  /** The input field it is about. */
+  readonly path: string;
+}
+
 export type ProjectEditResult =
   | {
       readonly ok: true;
       /** The file it changes. */
       readonly file: string;
+      /** The text of the file it adds, for a new example. */
+      readonly content?: string | undefined;
       readonly templates: ReadonlyArray<EditedMessage>;
+      /**
+       * What the code that sends these messages has to change, for an edit that asks more of it. The
+       * edit can still be made. A host that does not compare what senders must supply leaves it out.
+       */
+      readonly warnings?: ReadonlyArray<SenderWarning> | undefined;
       /** The open document's revision once it is made; the current one for a plan. */
       readonly rev: RevisionToken;
     }
@@ -637,6 +702,12 @@ export interface EarlierMessage {
   readonly opened: boolean;
 }
 
+/** What the open message asks of its sender that the earlier one did not. */
+export type SenderChanges =
+  | { readonly status: "compared"; readonly warnings: ReadonlyArray<SenderWarning> }
+  /** One of the two does not compile, which is not the same as nothing having changed. */
+  | { readonly status: "unknown"; readonly reason: string };
+
 /** An earlier message and the open one, both given the example on screen. */
 export interface MessageComparison {
   /** Null when the earlier message cannot take this example. */
@@ -646,6 +717,8 @@ export interface MessageComparison {
    * the open source does not compile, which says nothing about what changed.
    */
   readonly changes: ReadonlyArray<MessageChange> | null;
+  /** Absent for a host that does not compare what senders must supply. */
+  readonly sender?: SenderChanges | undefined;
 }
 
 /**
@@ -664,6 +737,16 @@ export interface AsyncProjectApi {
     edit: ProjectEdit,
     options?: { readonly typing?: boolean | undefined },
   ): Promise<ProjectEditResult>;
+  /**
+   * Keep a generated input as an example of the message, in a file of its own. `plan` says what the
+   * file would hold without writing it. A name that is taken is refused.
+   */
+  readonly keep?:
+    | ((
+        example: NewExample,
+        options?: { readonly plan?: boolean | undefined },
+      ) => Promise<ProjectEditResult>)
+    | undefined;
   /** Take back one step, or refuse as `stale` when another has taken its place. */
   undo(step: string): Promise<ProjectEditResult>;
   redo(step: string): Promise<ProjectEditResult>;

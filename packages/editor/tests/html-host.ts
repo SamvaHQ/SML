@@ -5,9 +5,11 @@ import {
   type AsyncProjectApi,
   type EditableEditorDocument,
   type EmailRender,
+  type GeneratedCase,
   type MessageSource,
   type ProjectEdit,
   type ProjectEditResult,
+  type ShownCase,
 } from "@samva/editor/host";
 import { compileTemplate } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
@@ -68,6 +70,37 @@ const BASE: Readonly<Record<string, string>> = {
   "templates/notice/examples/standard.json": "{}\n",
 };
 
+export const WITHOUT_CUSTOMER: GeneratedCase = {
+  id: "1.usual.without-customer",
+  label: "Without customer",
+  example: "usual",
+  outcome: "rendered",
+};
+export const WITHOUT_NUMBER: GeneratedCase = {
+  id: "1.usual.without-order-number",
+  label: "Without order.number",
+  example: "usual",
+  outcome: "refused",
+};
+
+/** What each generated input leaves out of the usual example. */
+const CASES = [
+  { made: WITHOUT_CUSTOMER, line: `  "customer": "Mina",\n`, findings: [] },
+  {
+    made: WITHOUT_NUMBER,
+    line: `    "number": "P-1",\n`,
+    findings: [
+      {
+        code: "missing-input",
+        severity: "error" as const,
+        message: "The message needs `order.number`.",
+        origins: [{ fileName: PARCEL, lineNumber: 1, columnNumber: 14 }],
+        span: { start: 13, end: 31 },
+      },
+    ],
+  },
+];
+
 const IDS: Readonly<Record<string, string>> = {
   [PARCEL]: "parcel-email",
   [NOTICE]: "notice-email",
@@ -82,8 +115,9 @@ interface Content {
     | { readonly status: "stale"; readonly reason: string };
   readonly fixtures: ReadonlyArray<string>;
   readonly fixture: string;
+  readonly generated?: ShownCase | undefined;
   readonly message: MessageSource;
-  readonly render: EmailRender;
+  readonly render: EmailRender | null;
   readonly diagnostics: ReadonlyArray<EmailDiagnostic>;
   readonly incompatibilities: readonly [];
 }
@@ -97,7 +131,15 @@ export interface HtmlProjectEditor {
   /** Those of them it said were being typed. */
   readonly typed: ProjectEdit[];
   /** What only the examples show wrong, which the source alone does not say. */
-  readonly rules: { refuses: (text: string) => string | undefined };
+  readonly rules: {
+    refuses: (text: string) => string | undefined;
+    /** What a sender would have to change, for an edit that can still be made. */
+    warns: (text: string) => string | undefined;
+  };
+  /** The names of the examples it was asked to keep, plans included. */
+  readonly kept: Array<{ readonly name: string; readonly plan: boolean }>;
+  /** How often the generated inputs were asked for. */
+  readonly asked: { count: number };
   /** Change a file from outside the editor and tell it. */
   readonly change: (file: string, text: string | Uint8Array) => Promise<void>;
   /** Edit another message with the project's tools, which this message has no reason to hear of. */
@@ -120,7 +162,12 @@ const builtFrom = async (files: Readonly<Record<string, string | Uint8Array>>, e
 const outlineText = (html: string): string => html.replaceAll(/<[^>]*>/g, " ");
 
 export const htmlProjectEditor = async (
-  options: { readonly project?: boolean; readonly image?: boolean } = {},
+  options: {
+    readonly project?: boolean;
+    readonly image?: boolean;
+    /** Offer generated inputs, as a host may. */
+    readonly cases?: boolean;
+  } = {},
 ): Promise<HtmlProjectEditor> => {
   const files: Record<string, string> = { ...BASE };
   const images: Record<string, Uint8Array> = {};
@@ -131,8 +178,13 @@ export const htmlProjectEditor = async (
   }
   const applied: ProjectEdit[] = [];
   const typed: ProjectEdit[] = [];
-  const rules: HtmlProjectEditor["rules"] = { refuses: () => undefined };
-  const undo: Array<{ id: string; file: string; before: string; after: string }> = [];
+  const rules: HtmlProjectEditor["rules"] = {
+    refuses: () => undefined,
+    warns: () => undefined,
+  };
+  const undo: Array<{ id: string; file: string; before?: string; after: string }> = [];
+  const kept: HtmlProjectEditor["kept"] = [];
+  const asked = { count: 0 };
   let steps = 0;
   const redo: typeof undo = [];
   const seen: Array<{ revision: string; files: Readonly<Record<string, string>> }> = [];
@@ -170,7 +222,23 @@ export const htmlProjectEditor = async (
 
   const content = async (): Promise<Content> => {
     const { compiled, message, examples } = await read();
-    const shown = examples?.find(({ name }) => name === showing);
+    const generated = CASES.find(
+      ({ made, line }) => made.id === showing && files[USUAL]?.includes(line) === true,
+    );
+    // A generated input that is none any more gives way to the example it was made from.
+    const fixture =
+      generated === undefined && CASES.some(({ made }) => made.id === showing) ? "usual" : showing;
+    const shown =
+      generated?.made.outcome !== "rendered" || message === undefined
+        ? (examples?.find(({ name }) => name === fixture) ?? examples?.[0])
+        : {
+            name: fixture,
+            email: previewEmail(
+              compiled.template!,
+              JSON.parse(files[USUAL]!.replace(generated.line, "")),
+              { trace: message.trace },
+            ),
+          };
     if (message === undefined || shown === undefined) {
       return {
         ...last!,
@@ -189,9 +257,15 @@ export const htmlProjectEditor = async (
       authoredSource: files[PARCEL]!,
       preview: { status: "current" as const },
       fixtures: examples!.map(({ name }) => name),
-      fixture: showing,
+      fixture: generated?.made.id ?? shown.name,
+      ...(generated === undefined
+        ? {}
+        : { generated: { ...generated.made, findings: generated.findings } }),
       message,
-      render: { ...shown.email, preheader: shown.email.preheader ?? "", revision: rev },
+      render:
+        generated?.made.outcome === "refused"
+          ? null
+          : { ...shown.email, preheader: shown.email.preheader ?? "", revision: rev },
       diagnostics: compiled.diagnostics,
       incompatibilities: [],
     };
@@ -239,7 +313,28 @@ export const htmlProjectEditor = async (
         }),
       });
     }
-    return { ok: true, file, templates, rev: message?.trace.revision ?? "" };
+    const warning = rules.warns(after);
+    return {
+      ok: true,
+      file,
+      templates,
+      rev: message?.trace.revision ?? "",
+      ...(warning === undefined
+        ? {}
+        : {
+            warnings: [
+              {
+                code: "sender-input-changed",
+                severity: "warning",
+                message: warning,
+                origins: [],
+                template: IDS[PARCEL]!,
+                entryPath: PARCEL,
+                path: "order.note",
+              },
+            ],
+          }),
+    };
   };
 
   const edited = async (
@@ -285,11 +380,13 @@ export const htmlProjectEditor = async (
     if (entry.id !== wanted) return refusal("stale", "Another edit was made since.");
     if (files[entry.file] !== entry[direction === "before" ? "after" : "before"])
       return refusal("stale", `${entry.file} changed since. Your newer change is kept.`);
-    const result = await outcome(entry.file, entry[direction]);
+    const text = entry[direction];
+    const result = await outcome(entry.file, text ?? files[entry.file] ?? "");
     if (!result.ok) return result;
     from.pop();
     to.push(entry);
-    files[entry.file] = entry[direction];
+    if (text === undefined) delete files[entry.file];
+    else files[entry.file] = text;
     return { ...result, rev: await announce("self") };
   };
 
@@ -313,6 +410,28 @@ export const htmlProjectEditor = async (
       files[edit.file] = text;
       return { ...result, rev: await announce("self") };
     },
+    ...(options.cases === true
+      ? {
+          keep: async (example, given) => {
+            kept.push({ name: example.name, plan: given?.plan === true });
+            const { message } = await read();
+            const found = CASES.find(({ made }) => made.id === example.case);
+            if (message?.trace.revision !== example.revision || found === undefined)
+              return refusal("stale", "The files changed since this was read.");
+            const file = `templates/parcel/examples/${example.name}.json`;
+            if (files[file] !== undefined)
+              return refusal("refused", `There is already an example named \`${example.name}\`.`);
+            const text = files[USUAL]!.replace(found.line, "");
+            const done = { ok: true as const, file, content: text, templates: [] };
+            if (given?.plan === true) return { ...done, rev: message.trace.revision };
+            steps += 1;
+            undo.push({ id: `step_${steps}`, file, after: text });
+            redo.length = 0;
+            files[file] = text;
+            return { ...done, rev: await announce("self") };
+          },
+        }
+      : {}),
     undo: (wanted) => step(undo, redo, "before", wanted),
     redo: (wanted) => step(redo, undo, "after", wanted),
     history: async () => {
@@ -366,6 +485,8 @@ export const htmlProjectEditor = async (
     applied,
     typed,
     rules,
+    kept,
+    asked,
     change: async (file, text) => {
       if (typeof text === "string") files[file] = text;
       else images[file] = text;
@@ -402,6 +523,14 @@ export const htmlProjectEditor = async (
             showing = name;
             await announce("self");
           },
+          ...(options.cases === true
+            ? {
+                cases: async () => {
+                  asked.count += 1;
+                  return { rev: last!.rev, cases: CASES.map(({ made }) => made) };
+                },
+              }
+            : {}),
         },
       },
       ...(options.project === false ? {} : { project: { status: "ready" as const, api: project } }),

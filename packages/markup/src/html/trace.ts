@@ -76,10 +76,22 @@ export interface TraceValue {
   /** `input` and the paths above it that a condition around the value already found present. */
   readonly guarded?: readonly string[] | undefined;
   /**
+   * The conditions an input value is shown under, innermost first, in whichever file each was
+   * written. One that checks another path says nothing about whether this one is present.
+   */
+  readonly conditions?: readonly TraceCondition[] | undefined;
+  /**
    * Which link or button of the message the value belongs to, counted from 0. A link's address and
    * its label share the number, wherever each was written.
    */
   readonly action?: number | undefined;
+}
+
+/** A condition around a value. */
+export interface TraceCondition {
+  readonly source: TraceSource;
+  /** The path it checks, as `view.hasMeeting` or `order.note`; absent for a written value. */
+  readonly reads?: string | undefined;
 }
 
 /** A value a preparation computed. */
@@ -94,7 +106,43 @@ export interface TraceComputed {
 export interface TracePreparation {
   readonly file: string;
   /** Every place it reads the input. */
-  readonly reads: readonly { readonly input: string; readonly source: TraceSource }[];
+  readonly reads: readonly {
+    readonly input: string;
+    readonly source: TraceSource;
+    /** `input` and the paths above it that this read cannot do without. */
+    readonly needs?: readonly string[] | undefined;
+  }[];
+}
+
+/** One field `inputs.json` describes. */
+export interface TraceDeclaration {
+  /** The input path, with `*` for any row. */
+  readonly path: string;
+  /** What the file says of it. */
+  readonly source: TraceSource;
+  readonly type?: string | undefined;
+  /** `true` promises that a sender may leave it out; `false` that every sender supplies it. */
+  readonly optional?: boolean | undefined;
+  readonly nullable?: boolean | undefined;
+  /** Whether this message reads the field, or one inside it. */
+  readonly read: boolean;
+}
+
+/** The file beside a message that says what its senders supply. */
+export interface TraceDeclared {
+  readonly file: string;
+  /** `schema`: a whole `schema.json`. `inputs`: an `inputs.json` with facts about some fields. */
+  readonly kind: "schema" | "inputs";
+  readonly fields: readonly TraceDeclaration[];
+}
+
+/** A place that cannot do without a field of the input. */
+export interface InputUse {
+  /** The placeholder, directive or expression, or the attribute that passed the field to a component. */
+  readonly source: TraceSource;
+  readonly callers: readonly TraceSource[];
+  /** The conditions around it, innermost first. None of them checks the field. */
+  readonly conditions: readonly TraceCondition[];
 }
 
 /** What email shows in place of something the author wrote. */
@@ -127,4 +175,5 @@ export interface TemplateTrace {
   readonly nodes: readonly TraceNode[];
   readonly values: readonly TraceValue[];
   readonly preparation?: TracePreparation | undefined;
+  readonly declared?: TraceDeclared | undefined;
 }

@@ -400,6 +400,7 @@ function ValueCard({
   readonly inRow: boolean;
 }) {
   const { openSource } = useEditorStore((state) => state.actions);
+  const from = useEditorStore((state) => state.doc?.generated?.example);
   const { computation } = value;
   return (
     <section
@@ -431,7 +432,11 @@ function ValueCard({
           block={block}
         />
       ) : (
-        <p className="text-muted-foreground text-xs">{explanation(value)}</p>
+        <p className="text-muted-foreground text-xs">
+          {value.kind === "sent" && from !== undefined
+            ? `Your app sends this. The preview shows a generated input; show ${from} to change its text here.`
+            : explanation(value)}
+        </p>
       )}
       {value.kind === "computed" && computation !== undefined && (
         <Button
@@ -460,7 +465,10 @@ function CopyForAgent({
 }) {
   const { example, target, device } = useEditorStore(
     useShallow((state) => ({
-      example: state.doc?.fixture ?? null,
+      example:
+        state.doc?.generated === undefined
+          ? (state.doc?.fixture ?? null)
+          : `${state.doc.generated.example}, changed to “${state.doc.generated.label}” (sml check ${message.template} --replay ${state.doc.generated.id})`,
       target: state.pageAvailable ? state.previewTarget : (state.doc?.channel ?? "email"),
       device: state.previewDevice === "mobile" ? "phone" : "desktop",
     })),

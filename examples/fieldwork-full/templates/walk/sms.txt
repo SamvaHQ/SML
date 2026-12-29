@@ -1,0 +1,2 @@
+Fieldwork: {{ walk.name }}, {{ walk.day }}. Meet at {{ view.meeting }}.
+{{ walk.url }}

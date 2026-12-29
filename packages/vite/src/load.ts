@@ -133,6 +133,28 @@ export const readProject = async (
   };
 };
 
+/** A loaded project with what it was compiled from, to compile a part of it again. */
+export interface CompiledFrom {
+  readonly project: LoadedProject;
+  readonly input: CompileProjectInput;
+}
+
+export const readAndCompile = async (
+  options: ProjectOptions = {},
+  only?: readonly string[] | undefined,
+): Promise<CompiledFrom> => {
+  const { input, ...project } = await readProject(options, only);
+  const catalog = await compileProject(input);
+  return {
+    input,
+    project: {
+      ...project,
+      catalog,
+      diagnostics: [...project.diagnostics, ...catalog.diagnostics],
+    },
+  };
+};
+
 /**
  * Read, resolve the brand of, and compile every template in a project. `only`
  * limits compilation to the named project-relative entries.
@@ -140,12 +162,4 @@ export const readProject = async (
 export const loadProject = async (
   options: ProjectOptions = {},
   only?: readonly string[] | undefined,
-): Promise<LoadedProject> => {
-  const { input, ...project } = await readProject(options, only);
-  const catalog = await compileProject(input);
-  return {
-    ...project,
-    catalog,
-    diagnostics: [...project.diagnostics, ...catalog.diagnostics],
-  };
-};
+): Promise<LoadedProject> => (await readAndCompile(options, only)).project;

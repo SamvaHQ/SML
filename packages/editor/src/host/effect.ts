@@ -24,7 +24,9 @@ import type {
   EmailRender,
   FixtureName,
   FontEntry,
+  GeneratedCases,
   MessageComparison,
+  NewExample,
   PageRender,
   ProjectEdit,
   ProjectEditResult,
@@ -96,6 +98,8 @@ export interface DocumentWriter {
  */
 export interface FixtureApi {
   readonly view: (fixture: string) => Effect.Effect<void, DocumentError>;
+  /** Inputs that no example holds. A host that makes none leaves it out. */
+  readonly cases?: Effect.Effect<GeneratedCases, DocumentError> | undefined;
 }
 
 /**
@@ -175,6 +179,13 @@ export interface ProjectApi {
     edit: ProjectEdit,
     options?: { readonly typing?: boolean | undefined },
   ) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+  /** Keep a generated input as an example. A host that makes none leaves it out. */
+  readonly keep?:
+    | ((
+        example: NewExample,
+        options?: { readonly plan?: boolean | undefined },
+      ) => Effect.Effect<ProjectEditResult, DocumentUnavailable>)
+    | undefined;
   readonly undo: (step: string) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
   readonly redo: (step: string) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
   readonly history: Effect.Effect<ProjectHistory, DocumentUnavailable>;
@@ -322,8 +333,9 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
       })),
     fixtures:
       host.fixtures &&
-      mapCapability<FixtureApi, AsyncFixtureApi>(host.fixtures, (api) => ({
+      mapCapability<FixtureApi, AsyncFixtureApi>(host.fixtures, ({ cases, ...api }) => ({
         view: (fixture: string) => Effect.runPromise(api.view(fixture)),
+        ...(cases === undefined ? {} : { cases: () => Effect.runPromise(cases) }),
       })),
     versions:
       host.versions &&
@@ -339,7 +351,10 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
       })),
     project:
       host.project &&
-      mapCapability<ProjectApi, AsyncProjectApi>(host.project, (api) => ({
+      mapCapability<ProjectApi, AsyncProjectApi>(host.project, ({ keep, ...api }) => ({
+        ...(keep === undefined
+          ? {}
+          : { keep: (example, options) => Effect.runPromise(keep(example, options)) }),
         plan: (edit) => Effect.runPromise(api.plan(edit)),
         apply: (edit, options) => Effect.runPromise(api.apply(edit, options)),
         undo: (step) => Effect.runPromise(api.undo(step)),

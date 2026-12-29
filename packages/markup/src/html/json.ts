@@ -126,3 +126,47 @@ export const jsonSource = (
   const { start, end } = jsonRange(source, path);
   return { file, start, end, ...lineColumn(buildLineMap(source), start) };
 };
+
+const KEY_BEFORE = /("(?:[^"\\]|\\.)*")\s*:\s*$/;
+
+/** The key a value of an object is under, for a problem with the name and not with the value. */
+export const jsonKeySource = (json: JsonFile, path: readonly string[]): TraceSource => {
+  const value = jsonSource(json, path);
+  const found = KEY_BEFORE.exec(json.source.slice(0, value.start));
+  if (found === null) return value;
+  const [, key = ""] = found;
+  return {
+    file: json.file,
+    start: found.index,
+    end: found.index + key.length,
+    ...lineColumn(buildLineMap(json.source), found.index),
+  };
+};
+
+/** The key a JSON text gives one object twice, at its second place, in a text that parses. */
+export const duplicateKey = ({
+  file,
+  source,
+}: JsonFile): { readonly name: string; readonly where: TraceSource } | undefined => {
+  /** The keys of each object still open; a list has none. */
+  const open: (Set<string> | undefined)[] = [];
+  let expected = false;
+  TOKEN.lastIndex = 0;
+  for (let token = TOKEN.exec(source); token !== null; token = TOKEN.exec(source)) {
+    const text = token[1]!;
+    const keys = open.at(-1);
+    if (expected && keys !== undefined && text.startsWith('"')) {
+      const name = String(JSON.parse(text));
+      if (keys.has(name)) {
+        const start = TOKEN.lastIndex - text.length;
+        const place = lineColumn(buildLineMap(source), start);
+        return { name, where: { file, start, end: TOKEN.lastIndex, ...place } };
+      }
+      keys.add(name);
+    }
+    if (text === "{" || text === "[") open.push(text === "{" ? new Set() : undefined);
+    if (text === "}" || text === "]") open.pop();
+    expected = text === "{" || text === ",";
+  }
+  return undefined;
+};

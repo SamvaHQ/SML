@@ -182,6 +182,8 @@ export function TopBar({
   const canExport =
     exportEnabled === true &&
     doc?.channel === "email" &&
+    // A generated input is for looking at; what is exported is what an example shows.
+    doc.generated === undefined &&
     render !== null &&
     pendingAuthoredSource === null;
   const compact = layoutMode === "compact" || layoutMode === "narrow";
@@ -389,7 +391,13 @@ export function TopBar({
               )}
               {!folded && exportEnabled === true && (
                 <Tip
-                  label={canExport ? "Export rendered HTML" : "Export waits for the latest render"}
+                  label={
+                    canExport
+                      ? "Export rendered HTML"
+                      : doc?.generated === undefined
+                        ? "Export waits for the latest render"
+                        : "Show an example to export it"
+                  }
                 >
                   <Button
                     variant="ghost"

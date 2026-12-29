@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { SAMVA_DIR } from "../layout";
 import { isObject } from "./guards";
-import { replaceFile } from "./replace-file";
+import { createFile, removeFile, replaceFile } from "./replace-file";
 
 // One writer at a time per project root, across processes: the editor's saves and `editProject`
 // both read the project, decide, and write under this lock. It is a file the tools agree to
@@ -36,6 +36,10 @@ export interface ProjectWriter {
     expected: string | Uint8Array,
     next: string | Uint8Array,
   ) => Promise<boolean>;
+  /** `createFile`, under the same rule. */
+  readonly create: (path: string, content: string | Uint8Array) => Promise<boolean>;
+  /** `removeFile`, under the same rule. */
+  readonly remove: (path: string, expected: string | Uint8Array) => Promise<boolean>;
 }
 
 const processIsGone = (pid: number): boolean => {
@@ -136,6 +140,8 @@ export const withProjectWriter = async <T>(
   try {
     const value = await task({
       replace: (file, expected, next) => replaceFile(file, expected, next, held),
+      create: (file, next) => createFile(file, next, held),
+      remove: (file, expected) => removeFile(file, expected, held),
     });
     return { value };
   } finally {

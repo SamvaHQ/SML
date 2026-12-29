@@ -243,6 +243,14 @@ const summarize = (project: LoadedProject, assetBase: string | undefined): Build
   };
 };
 
+/** A build with the project it was made of, for a host that also reads the compiled entries. */
+export const buildProject = async (
+  options: BuildTemplatesOptions = {},
+): Promise<{ readonly project: LoadedProject; readonly result: BuildTemplatesResult }> => {
+  const project = await loadProject(withCompileBase(options));
+  return { project, result: summarize(project, options.assetBase) };
+};
+
 /**
  * Compile every template in a project and render every fixture it declares
  * through each of its channels, then check the email fixtures against the
@@ -250,8 +258,7 @@ const summarize = (project: LoadedProject, assetBase: string | undefined): Build
  */
 export const buildTemplates = async (
   options: BuildTemplatesOptions = {},
-): Promise<BuildTemplatesResult> =>
-  summarize(await loadProject(withCompileBase(options)), options.assetBase);
+): Promise<BuildTemplatesResult> => (await buildProject(options)).result;
 
 /** A watcher and compiler over a project, for `check --watch`. */
 export const createTemplateBuildSession = (

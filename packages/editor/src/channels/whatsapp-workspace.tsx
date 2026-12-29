@@ -13,6 +13,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { AssistantRail } from "../chrome/assistant-rail";
+import { CaseNotice, CaseRefusal } from "../chrome/generated-case";
 import { fieldClass } from "../chrome/ui-classes";
 import { useEditorPortalContainer } from "../chrome/use-editor-portal";
 import { useEditorStore } from "../state/context";
@@ -502,49 +503,56 @@ export function WhatsAppWorkspace() {
         {view === "source" ? (
           <SourceWorkspace />
         ) : (
-          <div className="flex min-h-0 min-w-0 flex-1">
-            <aside className="samva-editor-scroll border-border bg-background w-[400px] shrink-0 overflow-y-auto border-r p-4">
-              <div className="grid gap-4">
-                <Diagnostics diagnostics={doc?.diagnostics ?? []} />
-                <EditRefusal reason={refusal} />
-                {form === undefined && malformed ? (
-                  <p className="text-muted-foreground text-[12.5px]">
-                    This file is edited in Source until the problem above is fixed.
-                  </p>
-                ) : form === undefined ? (
-                  <p className="text-muted-foreground text-[12.5px]">
-                    {doc?.origin.kind === "html" ? (
-                      "This message has parts the form does not hold, so it is edited in Source."
-                    ) : (
-                      <>
-                        The WhatsApp body is not a <code>{"<WhatsApp>"}</code> written in place with
-                        a body, so it is edited in Source.
-                      </>
-                    )}
-                  </p>
-                ) : (
-                  <WhatsAppForm
-                    form={form}
-                    mediaHeader={doc?.origin.kind !== "html"}
-                    editable={editable}
-                    onEdit={edit}
-                  />
-                )}
-              </div>
-            </aside>
-            <main className="samva-editor-workspace samva-editor-scroll min-w-0 flex-1 overflow-auto p-8">
-              {form !== undefined ? (
-                <WhatsAppPreview form={form} editable={editable} render={render} onEdit={edit} />
-              ) : (
-                render !== null && (
-                  <div className="border-border bg-background mx-auto max-w-[460px] rounded-[28px] border p-5 shadow-[var(--shadow-lg)]">
-                    <WhatsAppMessage render={render} />
+          <>
+            <CaseNotice />
+            <div className="flex min-h-0 min-w-0 flex-1">
+              <aside className="samva-editor-scroll border-border bg-background w-[400px] shrink-0 overflow-y-auto border-r p-4">
+                <div className="grid gap-4">
+                  <Diagnostics diagnostics={doc?.diagnostics ?? []} />
+                  <EditRefusal reason={refusal} />
+                  {form === undefined && malformed ? (
+                    <p className="text-muted-foreground text-[12.5px]">
+                      This file is edited in Source until the problem above is fixed.
+                    </p>
+                  ) : form === undefined ? (
+                    <p className="text-muted-foreground text-[12.5px]">
+                      {doc?.origin.kind === "html" ? (
+                        "This message has parts the form does not hold, so it is edited in Source."
+                      ) : (
+                        <>
+                          The WhatsApp body is not a <code>{"<WhatsApp>"}</code> written in place
+                          with a body, so it is edited in Source.
+                        </>
+                      )}
+                    </p>
+                  ) : (
+                    <WhatsAppForm
+                      form={form}
+                      mediaHeader={doc?.origin.kind !== "html"}
+                      editable={editable}
+                      onEdit={edit}
+                    />
+                  )}
+                </div>
+              </aside>
+              <main className="samva-editor-workspace samva-editor-scroll min-w-0 flex-1 overflow-auto p-8">
+                {doc?.generated !== undefined && render === null ? (
+                  <div className="mx-auto max-w-[460px]">
+                    <CaseRefusal shown={doc.generated} />
                   </div>
-                )
-              )}
-            </main>
-            <AssistantRail />
-          </div>
+                ) : form !== undefined ? (
+                  <WhatsAppPreview form={form} editable={editable} render={render} onEdit={edit} />
+                ) : (
+                  render !== null && (
+                    <div className="border-border bg-background mx-auto max-w-[460px] rounded-[28px] border p-5 shadow-[var(--shadow-lg)]">
+                      <WhatsAppMessage render={render} />
+                    </div>
+                  )
+                )}
+              </main>
+              <AssistantRail />
+            </div>
+          </>
         )}
       </WorkspacePanel>
     </div>

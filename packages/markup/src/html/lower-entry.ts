@@ -24,6 +24,7 @@ import { TEMPLATE_ID_PATTERN } from "../template";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
 import { REVIEW_FILE } from "../whatsapp/review";
 import { lowerSms, lowerWhatsApp, type LoweredWhatsApp } from "./channels";
+import { DeclaredInputs, INPUTS_FILE } from "./declared-inputs";
 import { componentStyles, readEmailDocument, type EmailMetadata, type ReportAt } from "./document";
 import { planEmailLayout } from "./email-layout";
 import { examplePaths, preparationPath, readHtmlEntry } from "./entry";
@@ -39,9 +40,13 @@ import {
   describeProblem,
   exampleKind,
   inferSchema,
+  inputPath,
   inputProblems,
+  inputUses,
+  neededPaths,
   needsOf,
   problemSite,
+  type InputProblem,
 } from "./schema";
 import { documentStylesheet } from "./shell-css";
 import { readInlineStyle } from "./style";
@@ -49,6 +54,8 @@ import { joinPieces, oneLine } from "./text";
 import type {
   Adaptation,
   TemplateTrace,
+  TraceDeclaration,
+  TraceDeclared,
   TraceLoop,
   TraceNode,
   TracePreparation,
@@ -144,21 +151,38 @@ const readExamples = (files: ProjectFiles, entry: string, findings: HtmlFindings
   return { paths, inputs };
 };
 
-/** `schema.json` beside an entry, when its family has one. */
-const readFamilySchema = (
+/** What stands beside an entry about its input: a whole `schema.json`, some facts, or neither. */
+interface InputContract {
+  readonly family?: FamilySchema | undefined;
+  readonly declared?: DeclaredInputs | undefined;
+}
+
+const readInputContract = (
   files: ProjectFiles,
   entry: string,
   findings: HtmlFindings,
-): FamilySchema | undefined => {
+): InputContract => {
   const directory = projectDirectory(entry);
-  const path = directory === "" ? SCHEMA_FILE : `${directory}/${SCHEMA_FILE}`;
-  return Object.hasOwn(files, path)
-    ? new FamilySchema(
-        path,
-        (file) => (Object.hasOwn(files, file) ? textOf(files[file]!) : undefined),
-        findings,
-      )
+  const beside = (name: string): string => (directory === "" ? name : `${directory}/${name}`);
+  const [whole, facts] = [beside(SCHEMA_FILE), beside(INPUTS_FILE)];
+  const declared = Object.hasOwn(files, facts)
+    ? new DeclaredInputs(facts, textOf(files[facts]!), findings)
     : undefined;
+  if (!Object.hasOwn(files, whole)) return { declared };
+  if (declared !== undefined)
+    findings.add(
+      declared.at([]),
+      "invalid-inputs",
+      `${facts} and ${whole} both say what a sender supplies, and neither overrules the other.`,
+      `Move the facts of ${facts} into ${whole} and delete ${facts}, or delete ${whole} to infer what ${facts} leaves out.`,
+    );
+  return {
+    family: new FamilySchema(
+      whole,
+      (file) => (Object.hasOwn(files, file) ? textOf(files[file]!) : undefined),
+      findings,
+    ),
+  };
 };
 
 interface LoweredEntry {
@@ -171,8 +195,10 @@ interface LoweredEntry {
   readonly adaptations: readonly Adaptation[];
   /** The review file and the samples a registration was read from. */
   readonly reviewed: readonly string[];
-  /** The family's input contract, and the files it is written in. */
-  readonly contract: FamilySchema | undefined;
+  /** What the family's files say of its input. */
+  readonly declared: TraceDeclared | undefined;
+  /** The files that say it. */
+  readonly contract: readonly string[];
   readonly locale: EntryLocale | undefined;
 }
 
@@ -309,7 +335,7 @@ export const lowerHtmlEntry = (
   const sources: string[] = [options.entry];
   const preparationFile = preparationPath(options.entry);
   const written = options.files[preparationFile];
-  const family = readFamilySchema(options.files, options.entry, findings);
+  const { family, declared } = readInputContract(options.files, options.entry, findings);
   let whole: Preparation | undefined;
   /** Compile the family's preparation once, when the message first reads it. */
   const view = (): Shape => {
@@ -325,7 +351,8 @@ export const lowerHtmlEntry = (
             dateStyle: locale.dateStyle,
             ...(locale.hasStrings ? { strings: locale.strings } : {}),
           }),
-      kindOf: family?.kindOf ?? ((path) => exampleKind(examples.inputs, path)),
+      kindOf:
+        family?.kindOf ?? ((path) => declared?.kindOf(path) ?? exampleKind(examples.inputs, path)),
     });
     return whole.view;
   };
@@ -460,10 +487,14 @@ export const lowerHtmlEntry = (
       ? undefined
       : {
           file: preparationFile,
-          reads: preparation.reads.map((read) => ({
-            input: read.input.join("."),
-            source: read.where,
-          })),
+          reads: preparation.reads.map((read) => {
+            const needs = neededPaths(read);
+            return {
+              input: read.input.join("."),
+              source: read.where,
+              ...(needs.length === 0 ? {} : { needs }),
+            };
+          }),
         };
   const contract = {
     channel,
@@ -473,25 +504,40 @@ export const lowerHtmlEntry = (
   };
   const schema =
     family === undefined
-      ? inferSchema({ ...contract, examples: examples.inputs })
+      ? inferSchema({ ...contract, examples: examples.inputs, declared })
       : family.input === undefined
         ? {}
         : projectSchema(family, contract);
-  // The family's contract covers what another channel reads, and an example is an input for all.
+  // What the family's file says covers what another channel reads, and an example is an input for all.
   const refused = new Set<string>();
-  if (family?.input !== undefined)
+  const stated =
+    family === undefined
+      ? declared && { path: declared.path, problems: declared.problems }
+      : family.input && {
+          path: family.path,
+          problems: (input: unknown) => constraintProblems(family.input!.schema, input),
+        };
+  if (stated !== undefined)
     for (const [name, input] of examples.inputs)
-      for (const problem of constraintProblems(family.input.schema, input)) {
+      for (const problem of stated.problems(input)) {
         const path = examples.paths.get(name)!;
         refused.add(name);
         findings.add(
           jsonSource({ file: path, source: textOf(options.files[path]!) }, problem.path),
           "fixture-invalid",
-          `In example "${name}", ${describeProblem(problem, family.path)}.`,
-          `Change it, or change ${family.path}.`,
+          `In example "${name}", ${describeProblem(problem, stated.path)}.`,
+          `Change it, or change ${stated.path}.`,
           { fixtures: [name] },
         );
       }
+  const tracedInputs: TraceDeclared | undefined =
+    family !== undefined
+      ? { file: family.path, kind: "schema", fields: [] }
+      : declared && {
+          file: declared.path,
+          kind: "inputs",
+          fields: declared.declarations(contract.reads.map((read) => read.input.join("."))),
+        };
   if (examples.paths.size === 0 && lowerer.reads.length > 0)
     findings.add(
       document.at({ start: 0, end: 0 }),
@@ -503,13 +549,17 @@ export const lowerHtmlEntry = (
   if (!findings.blocking)
     for (const [name, input] of examples.inputs)
       for (const problem of refused.has(name) ? [] : inputProblems(schema, input, channel)) {
-        const site = problemSite(problem, lowerer.values, prepared);
+        const promise = declaredPromise(problem, tracedInputs);
+        const site =
+          promise === undefined
+            ? problemSite(problem, lowerer.values, prepared)
+            : { where: promise.source, callers: [], conditions: [] };
         findings.add(
           site?.where ?? document.at({ start: 0, end: 0 }),
           "fixture-invalid",
-          `In example "${name}", ${describeProblem(problem)}.`,
+          `In example "${name}", ${describeProblem(problem, promise && tracedInputs?.file, site?.conditions)}.`,
           problem.kind === "missing"
-            ? `Add it to ${examples.paths.get(name)!}, or guard this content with data-if.`
+            ? `Add it to ${examples.paths.get(name)!}, or ${promise === undefined ? "guard this content with data-if" : "take optional out here"}.`
             : `Change it in ${examples.paths.get(name)!}.`,
           { callers: site?.callers, fixtures: [name] },
         );
@@ -597,7 +647,8 @@ export const lowerHtmlEntry = (
     registration: whatsapp?.registration,
     adaptations,
     reviewed: whatsapp?.files ?? [],
-    contract: family,
+    declared: tracedInputs,
+    contract: family?.files ?? (declared === undefined ? [] : [declared.path]),
     locale,
   };
 };
@@ -669,6 +720,16 @@ export const parseHtmlEntry = (
   };
 };
 
+/** What asks for a missing field that no part of the message needs: a promise in `inputs.json`. */
+const declaredPromise = (
+  { kind, path }: InputProblem,
+  declared: TraceDeclared | undefined,
+): TraceDeclaration | undefined => {
+  if (kind !== "missing") return undefined;
+  const name = inputPath(path);
+  return declared?.fields.find((field) => field.path === name && field.optional === false);
+};
+
 /** The structural findings of an entry or a component, without its stylesheets or assets. */
 export const checkHtmlSource = (
   files: ProjectFiles,
@@ -702,13 +763,25 @@ export const checkInput = (
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
   for (const problem of inputProblems(template.schema, input, trace.channel)) {
-    const site = problemSite(problem, trace.values, trace.preparation);
+    const promise =
+      inputUses(trace, inputPath(problem.path)).length > 0
+        ? undefined
+        : declaredPromise(problem, trace.declared);
+    const site =
+      promise === undefined
+        ? problemSite(problem, trace.values, trace.preparation)
+        : { where: promise.source, callers: [], conditions: [] };
     findings.add(
       site?.where ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
       problem.kind === "missing" ? "missing-input" : "invalid-input",
-      `${describeProblem(problem)}.`.replace(/^the /, "The "),
+      `${describeProblem(problem, promise && trace.declared?.file, site?.conditions)}.`.replace(
+        /^the /,
+        "The ",
+      ),
       problem.kind === "missing"
-        ? "Send it, or guard this content with data-if."
+        ? promise === undefined
+          ? "Send it, or guard this content with data-if."
+          : "Send it, or take optional out here."
         : problem.kind === "blank"
           ? "Send the text to show."
           : problem.kind === "constraint"

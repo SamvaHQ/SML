@@ -249,7 +249,7 @@ describe("an HTML message in the local editor", () => {
     await rename(EXAMPLE, '"url"', '"link"');
     await store.refreshAll();
     expect((await email()).preview.status).toBe("current");
-    expect(await store.compare(EMAIL, opened.rev, "usual")).toEqual({
+    expect(await store.compare(EMAIL, opened.rev, "usual")).toMatchObject({
       before: null,
       changes: null,
     });
@@ -320,7 +320,7 @@ describe("an HTML message in the local editor", () => {
       const { store, write, compared } = await opened("P-1", ["P-1"]);
       await write({ code: "P-2", codes: ["P-1", "P-2"] });
       expect((await store.open(id))!.preview.status).toBe("current");
-      expect(await compared(id)).toEqual({ before: null, changes: null });
+      expect(await compared(id)).toMatchObject({ before: null, changes: null });
     });
 
     it.each(MESSAGES)("shows an earlier %s with an example it does allow", async (id) => {

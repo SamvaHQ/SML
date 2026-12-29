@@ -9,6 +9,7 @@ import {
   type EarlierMessage,
   type EmailDocumentChange,
   type EditorDocument,
+  type GeneratedCases,
   type MessageComparison,
   type PageRender,
   type RenderTarget,
@@ -53,32 +54,27 @@ const apiUrl = (path: string, params: Record<string, string>): string => {
   return url.toString();
 };
 
+type SharedContent =
+  | "channel"
+  | "preview"
+  | "fixtures"
+  | "fixture"
+  | "generated"
+  | "render"
+  | "diagnostics"
+  | "message";
+
 /** The channel half of a document or a change, exactly as the plugin serves it. */
 type ServerContent =
-  | Pick<
-      EmailDocumentChange,
-      | "channel"
-      | "preview"
-      | "fixtures"
-      | "fixture"
-      | "render"
-      | "diagnostics"
-      | "incompatibilities"
-      | "message"
-    >
-  | Pick<
-      SmsDocumentChange,
-      "channel" | "preview" | "fixtures" | "fixture" | "render" | "diagnostics" | "message"
-    >
-  | Pick<
-      WhatsAppDocumentChange,
-      "channel" | "preview" | "fixtures" | "fixture" | "render" | "diagnostics" | "message"
-    >;
+  | Pick<EmailDocumentChange, SharedContent | "incompatibilities">
+  | Pick<SmsDocumentChange, SharedContent>
+  | Pick<WhatsAppDocumentChange, SharedContent>;
 
 type ServerChange = ServerContent & {
   readonly id: string;
   readonly rev: string;
   readonly authoredSource?: string | undefined;
+  readonly variables?: DocumentChange["variables"];
   readonly origin: "self" | "external";
 };
 
@@ -95,9 +91,14 @@ const changeOf = (
   content: ServerContent,
   rev: string,
   origin: "self" | "external",
-  authoredSource: string | undefined,
+  { authoredSource, variables }: Pick<DocumentChange, "authoredSource" | "variables">,
 ): DocumentChange => {
-  const head = { rev, origin, ...(authoredSource === undefined ? {} : { authoredSource }) };
+  const head = {
+    rev,
+    origin,
+    variables,
+    ...(authoredSource === undefined ? {} : { authoredSource }),
+  };
   // A channel's content is delivered whole, so the change is the head plus the content.
   return { ...head, ...content } as DocumentChange;
 };
@@ -120,7 +121,7 @@ const openStore = <Document extends EditorDocument>(
       last.rev = change.rev;
       last.fixture = fixtureOf(change);
       if (change.authoredSource !== undefined) last.authoredSource = change.authoredSource;
-      Queue.offerUnsafe(queue, changeOf(change, change.rev, change.origin, change.authoredSource));
+      Queue.offerUnsafe(queue, changeOf(change, change.rev, change.origin, change));
     });
 
     const reconcile = (): Promise<void> =>
@@ -139,7 +140,13 @@ const openStore = <Document extends EditorDocument>(
           last.rev = document.rev;
           last.authoredSource = authoredSource;
           last.fixture = fixtureOf(document);
-          Queue.offerUnsafe(queue, changeOf(document, document.rev, "external", authoredSource));
+          Queue.offerUnsafe(
+            queue,
+            changeOf(document, document.rev, "external", {
+              authoredSource,
+              variables: document.variables,
+            }),
+          );
         })
         .catch(() => {
           /* a failed reconcile leaves the stream intact; the next reconnect retries */
@@ -227,14 +234,14 @@ const answer = <A>(
  * publishes the resulting document on the change stream like every other state.
  */
 const viewFixture = (
-  id: string,
+  { id, sourceKind, onExample }: FileHostOptions,
   clientId: string,
-  onExample: FileHostOptions["onExample"],
 ): FixtureApi => ({
   view: (fixture) =>
     Effect.map(answer<unknown>("fixture", { id, client: clientId }, { fixture }), () =>
       onExample?.(fixture),
     ),
+  ...(sourceKind === "html" ? { cases: answer<GeneratedCases>("cases", { id }) } : {}),
 });
 
 const base64 = (bytes: Uint8Array): string => {
@@ -256,6 +263,8 @@ const projectApi = (id: string, clientId: string): ProjectApi => {
   return {
     plan: (edit) => send({ action: "plan", edit: wireEdit(edit) }),
     apply: (edit, options) => send({ action: "apply", edit: wireEdit(edit), ...options }),
+    keep: (example, options) =>
+      send({ action: options?.plan === true ? "plan" : "apply", edit: example }),
     undo: (step) => send({ action: "undo", step }),
     redo: (step) => send({ action: "redo", step }),
     history: answer<ProjectHistory>("project", params),
@@ -321,12 +330,8 @@ export interface FileHostOptions {
   readonly onExample?: ((name: string) => void) | undefined;
 }
 
-export const createFileHost = ({
-  id,
-  sourceKind,
-  channel,
-  onExample,
-}: FileHostOptions): EditorHost => {
+export const createFileHost = (options: FileHostOptions): EditorHost => {
+  const { id, sourceKind, channel } = options;
   // A per-session client id lets the server attribute change origin: our own
   // fixture switch comes back as `self`, another tab's as `external`.
   const clientId = crypto.randomUUID();
@@ -339,7 +344,7 @@ export const createFileHost = ({
     metadataAccess: "readonly",
     writer: fileWriter(id, clientId),
     document: { open: openStore<EditableEditorDocument>(id, clientId, last) },
-    fixtures: { status: "ready", api: viewFixture(id, clientId, onExample) },
+    fixtures: { status: "ready", api: viewFixture(options, clientId) },
     theme: { status: "ready", api: themeApi },
     ...(sourceKind === "html"
       ? { project: { status: "ready" as const, api: projectApi(id, clientId) } }

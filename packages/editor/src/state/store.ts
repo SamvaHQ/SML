@@ -18,6 +18,7 @@ import type {
   AsyncVersionsApi,
   EarlierMessage,
   EditorEvent,
+  GeneratedCase,
   ProjectEdit,
   ProjectEditResult,
   ProjectHistory,
@@ -50,6 +51,7 @@ import {
   withDocumentChange,
   withAuthoredSource,
 } from "./derive";
+import { createCaseList, type CaseList } from "./generated-cases";
 import { createLeaving, type HeldText, type Leaving } from "./leaving";
 import { markdownEdit } from "./markdown-edit";
 import type { PickedImages } from "./picked-images";
@@ -402,6 +404,10 @@ export interface EditorActions {
   readonly planProjectEdit: (edit: ProjectEdit) => Promise<ProjectEditResult>;
   /** Make that edit. The outcome also shows as {@link EditorState.projectNotice}. */
   readonly applyProjectEdit: (edit: ProjectEdit, draft?: string) => Promise<ProjectEditResult>;
+  /** Say what the file of a new example, made from the generated input on show, would hold. */
+  readonly planExample: (name: string) => Promise<ProjectEditResult>;
+  /** Write that example. The preview then shows it, and undo takes the file back. */
+  readonly keepExample: (name: string) => Promise<ProjectEditResult>;
   /** Clear what was last said about an edit, done or refused. */
   readonly dismissNotice: () => void;
   /** Whether closing the document this moment would drop an edit. */
@@ -438,7 +444,7 @@ export interface EditorActions {
   readonly requestDiagnosticAssistance: (check: CheckItem) => void;
   /** The one write path: replace the open source file and persist it through the spine. */
   readonly replaceAuthoredSource: (source: string) => void;
-  /** Show another declared fixture. A re-render at the same revision, not a document edit. */
+  /** Show another declared fixture, or a generated input. A re-render at the same revision, not a document edit. */
   readonly viewFixture: (fixture: string) => void;
   /**
    * Preview the email or the web page. A web page needs the host's `render`; without it the
@@ -634,6 +640,10 @@ export interface EditorState {
   readonly pageRender: PageRender | null;
   /** The last web page render failed; null when clear. */
   readonly pageError: string | null;
+  /** Inputs no example holds, for the revision they were last asked for. Empty for a host without. */
+  readonly generatedCases: ReadonlyArray<GeneratedCase>;
+  /** Why the generated input that was on show gave way to an example; null when nothing did. */
+  readonly caseNote: string | null;
   /** A fixture re-render is in flight. */
   readonly fixtureBusy: boolean;
   /** The last fixture switch failed; null when clear. */
@@ -760,6 +770,7 @@ export const createEditorBundle = (
   // action or the provider's open effect fires, both post-creation.
   let spine!: EditorSpine;
   let projectEdits: ProjectEdits | undefined;
+  let caseList: CaseList | undefined;
   let leaving!: Leaving;
   let userSelectListener: ((selection: UserSelection) => void) | undefined;
   let pinsListener: ((pins: ReadonlyArray<EditorPin>) => void) | undefined;
@@ -1372,6 +1383,14 @@ export const createEditorBundle = (
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
           : projectEdits.apply(edit, draft),
+      planExample: (name) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.example(name, "plan"),
+      keepExample: (name) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.example(name, "apply"),
       dismissNotice: () => set({ projectNotice: null, sourceEditError: null }),
       unsaved: () => leaving.unsaved(),
       leave: (go) => leaving.leave(go),
@@ -1530,22 +1549,26 @@ export const createEditorBundle = (
       viewFixture: (fixture) => {
         const state = get();
         const capability = state.fixtureCapability;
+        const generated = state.generatedCases.find(({ id }) => id === fixture);
         if (
           capability?.status !== "ready" ||
           state.doc === null ||
           state.fixtureBusy ||
-          !state.doc.fixtures.includes(fixture) ||
+          (generated === undefined && !state.doc.fixtures.includes(fixture)) ||
           state.doc.fixture === fixture
         ) {
           return;
         }
-        set({ fixtureBusy: true, fixtureError: null });
+        set({ fixtureBusy: true, fixtureError: null, caseNote: null });
         void capability.api.view(fixture).then(
           () => set({ fixtureBusy: false }),
           () =>
             set({
               fixtureBusy: false,
-              fixtureError: `Couldn't render the ${fixture} fixture.`,
+              fixtureError:
+                generated === undefined
+                  ? `Couldn't render the ${fixture} fixture.`
+                  : `Couldn't show “${generated.label}”.`,
             }),
         );
       },
@@ -2197,6 +2220,8 @@ export const createEditorBundle = (
       previewScheme: null,
       pageRender: null,
       pageError: null,
+      generatedCases: [],
+      caseNote: null,
       fixtureBusy: false,
       fixtureError: null,
       diagnosticAssistance: null,
@@ -2375,6 +2400,12 @@ export const createEditorBundle = (
     store.subscribe(edits.follow);
   }
 
+  const listCases = host.fixtures?.status === "ready" ? host.fixtures.api.cases : undefined;
+  if (listCases !== undefined) {
+    caseList = createCaseList(listCases, store);
+    store.subscribe(caseList.follow);
+  }
+
   store.subscribe((state, previous) => {
     if (state.pins !== previous.pins) pinsListener?.(state.pins);
   });
@@ -2463,6 +2494,7 @@ export const createEditorBundle = (
         releaseMarkdownWaiters();
         store.setState({ lifecycleBusy: false });
         projectEdits?.images.clear();
+        caseList?.dispose();
         spine.dispose();
       },
     },

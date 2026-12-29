@@ -101,6 +101,27 @@ describe("editing an HTML message where it is written", () => {
     );
   });
 
+  it("says what a sender has to change, and still saves the edit", async () => {
+    const { editor, view, state, select, type, save } = await mounted();
+    const warning = "`order.note` is now required.";
+    editor.rules.warns = (text) => (text.includes("See parcel") ? warning : undefined);
+    select("Open parcel");
+    type("Show parcel");
+    await waitFor(() => expect(view.getByTestId("message-value.reach")).toBeTruthy());
+    expect(view.queryByTestId("message-value.warning")).toBeNull();
+    type("See parcel");
+    await waitFor(() =>
+      expect(view.getByTestId("message-value.warning").textContent).toBe(
+        "order.note is now required.",
+      ),
+    );
+    await save();
+    await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
+    expect(view.getByTestId("editor.notice").textContent).toBe(
+      `Saved ${PARCEL}. 1 message changed. It needs more from its sender now.`,
+    );
+  });
+
   it("says a shared file's reach before saving and undoes it from the same button", async () => {
     const { editor, view, state, select, type, save } = await mounted();
     const before = editor.files[FRAME];

@@ -41,7 +41,7 @@ import {
 } from "./parse";
 import { readInlineStyle } from "./style";
 import { EACH } from "./text";
-import type { TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
+import type { TraceCondition, TraceField, TraceNode, TraceSource, TraceValue } from "./trace";
 
 // Lowers an authored HTML tree to the semantic nodes the TSX front end produces. Components and
 // slots are expanded here, so nothing about them reaches the compiled template: what remains is
@@ -144,6 +144,8 @@ export interface Scope {
   readonly slots: readonly TraceSource[];
   /** Compiled paths a surrounding condition proved present, prefixes included. */
   readonly proven: ReadonlySet<string>;
+  /** The conditions around this place, innermost first, wherever each was written. */
+  readonly conditions: readonly TraceCondition[];
   /** Component files being expanded, to refuse a cycle. */
   readonly stack: readonly string[];
 }
@@ -155,6 +157,7 @@ export const entryScope = (document: HtmlDocument): Scope => ({
   callers: [],
   slots: [],
   proven: new Set(),
+  conditions: [],
   stack: [],
 });
 
@@ -208,6 +211,10 @@ const guards = (scope: Scope, place: InputPlace): Pick<TraceValue, "guarded"> =>
   });
   return guarded.length === 0 ? {} : { guarded };
 };
+
+/** The conditions a place is shown under, for a value the input fills. */
+const conditioned = ({ conditions }: Scope): Pick<TraceValue, "conditions"> =>
+  conditions.length === 0 ? {} : { conditions };
 
 const joined = (parts: readonly CompiledValue[]): CompiledValue =>
   parts.length === 0 ? "" : parts.length === 1 ? parts[0]! : { concat: parts };
@@ -598,6 +605,7 @@ export class HtmlLowerer {
           ...reading(prop.place),
           ...(prop.through.length === 0 ? {} : { through: prop.through }),
           ...guards(scope, prop.place),
+          ...conditioned(scope),
         });
         return { bind: prop.place.path };
       case "text":
@@ -749,6 +757,7 @@ export class HtmlLowerer {
       ...reading(target.place),
       ...(target.through.length === 0 ? {} : { through: target.through }),
       ...guards(scope, target.place),
+      ...conditioned(scope),
     });
     // Names are unique across the template: a slot's content runs inside its component's loops.
     const count = (this.loopNames.get(name) ?? 0) + 1;
@@ -816,19 +825,25 @@ export class HtmlLowerer {
     const target = this.lookup(scope, written, condition);
     if (target === undefined) return [];
     let test: CompiledPredicate;
-    let inner = scope;
+    const source = scope.document.at(condition);
+    let inner: Scope = { ...scope, conditions: [{ source }, ...scope.conditions] };
     if (target.kind === "input") {
-      this.read(scope, target.place, "condition", scope.document.at(condition), target.through);
+      const read = reading(target.place);
+      this.read(scope, target.place, "condition", source, target.through);
       this.record({
         field: "condition",
         attribute: "data-if",
-        source: scope.document.at(condition),
+        source,
         ...around(scope),
-        ...reading(target.place),
+        ...read,
         ...(target.through.length === 0 ? {} : { through: target.through }),
       });
       test = { present: target.place.path };
-      inner = { ...scope, proven: new Set([...scope.proven, ...prefixes(target.place.path)]) };
+      inner = {
+        ...scope,
+        proven: new Set([...scope.proven, ...prefixes(target.place.path)]),
+        conditions: [{ source, reads: read.view ?? read.input }, ...scope.conditions],
+      };
     } else if (target.kind === "value") test = { truthy: target.value };
     else {
       const shown = target.kind === "flag" || target.text !== "";
@@ -1141,6 +1156,7 @@ export class HtmlLowerer {
           ...component.slot.scope,
           // The caller's names, under every condition the component shows its slot on.
           proven: scope.proven,
+          conditions: scope.conditions,
           slots: [component.invocation, ...component.slot.scope.slots],
         });
   }
@@ -1227,6 +1243,7 @@ export class HtmlLowerer {
       callers: [invocation, ...scope.callers],
       slots: [],
       proven: scope.proven,
+      conditions: scope.conditions,
       stack: [...scope.stack, path],
     });
   }

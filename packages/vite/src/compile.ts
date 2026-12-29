@@ -1,6 +1,11 @@
 import type { AssetEntry, BrandPlugin } from "@samva/markup/brand";
 import { checkCompatibility } from "@samva/markup/compatibility";
-import { compileTemplate, type Adaptation, type TemplateTrace } from "@samva/markup/compiler";
+import {
+  compileTemplate,
+  unreadDeclarations,
+  type Adaptation,
+  type TemplateTrace,
+} from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import { compileIssue, type IssueFrontmatter } from "@samva/markup/markdown";
 import type {
@@ -87,7 +92,7 @@ export interface CompiledProject {
   readonly failures: readonly FailedEntry[];
   /** Candidate entries that declare no template: ordinary modules, partials and components. */
   readonly helpers: readonly string[];
-  /** Project-level findings: a duplicate id. */
+  /** Project-level findings: a duplicate id, an `inputs.json` field no message reads. */
   readonly diagnostics: readonly EmailDiagnostic[];
   /** Every asset the templates import, deduplicated by content. */
   readonly assets: readonly AssetEntry[];
@@ -196,6 +201,29 @@ const compileEntry = async (input: CompileProjectInput, entryPath: string): Prom
 };
 
 /**
+ * What `inputs.json` says of fields no message of its family reads. A channel or language that does
+ * not compile, or was not asked for, may be the one that reads them, so its family is left alone.
+ */
+const unreadInputs = (
+  { entries, identities }: CompileProjectInput,
+  templates: readonly CompiledEntry[],
+  failures: readonly FailedEntry[],
+): readonly EmailDiagnostic[] => {
+  const asked = new Set(entries);
+  const unsure = new Set([
+    ...failures.map(({ family }) => family),
+    ...[...(identities ?? [])].flatMap(([path, { family }]) => (asked.has(path) ? [] : [family])),
+  ]);
+  const families = Map.groupBy(
+    templates.flatMap(({ family, trace }) =>
+      trace?.declared?.kind === "inputs" && !unsure.has(family) ? [trace] : [],
+    ),
+    ({ declared }) => declared?.file,
+  );
+  return [...families.values()].flatMap(unreadDeclarations);
+};
+
+/**
  * Compile every candidate entry. An entry the compiler reports `no-template`
  * for is a helper module, not a template; that is how a partial is told apart
  * from a template without evaluating either. One failure stays with its entry.
@@ -281,6 +309,7 @@ export const compileProject = async (input: CompileProjectInput): Promise<Compil
       brandPlugin: input.brandPlugin,
     });
   }
+  diagnostics.push(...unreadInputs(input, templates, failures));
   return {
     templates: templates.sort((left, right) => (left.id < right.id ? -1 : 1)),
     issues,

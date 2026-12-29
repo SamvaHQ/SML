@@ -36,12 +36,18 @@ export {
   type EditedTemplate,
   type EditHistory,
   type EditOptions,
+  type EditWarning,
+  type ExampleEdit,
   type FileEdit,
   type ProjectEdit,
   type ProjectEditResult,
   type SourceEdit,
   type StepOptions,
+  type UncomparedEntry,
 } from "./project-edit";
+export type { InputRegression, SenderChange, SenderImpact, SenderWarning } from "./sender-impact";
+export type { SenderRepair } from "./sender-repair";
+export type { CaseEdit, InputCase } from "./input-cases";
 export {
   compareExports,
   type CaptureComparison,

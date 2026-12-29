@@ -196,7 +196,8 @@ const readProjectRequest = (body: unknown): ProjectRequest | undefined => {
   if (action === "undo" || action === "redo")
     return step === undefined || typeof step === "string" ? { action, step } : undefined;
   if (action !== "plan" && action !== "apply") return undefined;
-  const edit = readSourceEdit(body["edit"]) ?? readFileEdit(body["edit"]);
+  const edit =
+    readSourceEdit(body["edit"]) ?? readFileEdit(body["edit"]) ?? readExampleEdit(body["edit"]);
   return edit === undefined ? undefined : { action, edit, typing: body["typing"] === true };
 };
 
@@ -208,6 +209,17 @@ const readFileEdit = (value: unknown): ProjectEdit | undefined => {
     typeof file === "string" &&
     typeof contentBase64 === "string"
     ? { template, revision, file, content: Buffer.from(contentBase64, "base64") }
+    : undefined;
+};
+
+const readExampleEdit = (value: unknown): ProjectEdit | undefined => {
+  if (!isObject(value)) return undefined;
+  const { template, revision, case: id, name } = value;
+  return typeof template === "string" &&
+    typeof revision === "string" &&
+    typeof id === "string" &&
+    typeof name === "string"
+    ? { template, revision, case: id, name }
     : undefined;
 };
 
@@ -532,6 +544,16 @@ export const samvaEditor = (options: SamvaEditorPluginOptions = {}): Plugin => {
             return comparison === undefined
               ? sendJson(res, 404, { error: "That version is no longer kept." })
               : sendJson(res, 200, comparison);
+          }
+
+          // The inputs no example holds that an HTML message was tried with.
+          if (pathname === `${apiPrefix}/cases`) {
+            const id = query.get("id");
+            if (!id) return sendJson(res, 400, { error: "missing id" });
+            const cases = await store.cases(id);
+            return cases === undefined
+              ? sendJson(res, 404, { error: "template not found" })
+              : sendJson(res, 200, cases);
           }
 
           // The theme's stylesheets for the inspector's colour and font values.

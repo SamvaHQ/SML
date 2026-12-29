@@ -136,7 +136,8 @@ templates/shipped/sms.txt
 templates/shipped/examples/standard.json
 templates/shipped/email.hi.html          the same email in Hindi
 templates/shipped/prepare.js             grouping, sorting and formatting
-templates/shipped/schema.json            what a send may hold
+templates/shipped/inputs.json            what senders supply, where the examples cannot say
+templates/shipped/schema.json            or the whole input as JSON Schema, instead of inputs.json
 templates/shipped/whatsapp.review.json   the samples Meta reviews
 locales/hi.json                          strings the Hindi messages share
 ```
@@ -168,6 +169,7 @@ another) and needs no account:
 sml dev                                          # the editor, with every message and example
 sml check shipped --examples --json              # compile, render every example, report findings
 sml inspect shipped/email --target action        # the file and range each part is written in
+sml inspect shipped --inputs                     # what a sender supplies, and the places that need it
 sml build --out dist                             # every example as files
 sml types > src/messages.ts                      # the TypeScript of each template's input
 sml contract --json > contract.json              # what each template promises its senders
@@ -225,6 +227,53 @@ entry of `templates` carries its own, with `locale`, `adaptations` and `registra
 compiler's codes, the command reports `unknown-template`, `unknown-target`,
 `untraced-template`, `no-template`, `unknown-command`, `invalid-arguments` and `project-unreadable`.
 
+### Check generated inputs
+
+After rendering the examples in an HTML project, `sml check` tries variations such as omitting a
+field, supplying null, changing the length of a string or adding a row just beyond a limit in
+`prepare.js`. Use `--examples` to see the id and result of each case.
+
+```
+  12 generated cases: 9 rendered, 3 refused, 11 not tried; 2 to look at
+    Without walk.meeting, from standard  renders
+      1:standard:22e336fcd8:omit@walk.meeting
+    walk.day is blank, from standard  renders
+      Nothing guards `walk.day`, so the place that shows it is empty.
+      1:standard:22e336fcd8:blank@walk.day
+```
+
+**Refused** means the input failed validation. **Failed** means the message accepted the input
+but could not render it. A generated `case-failed` finding is a warning, or informational if
+only the text of one field changed. Neither affects the exit code of a batch check. Use `--json`
+to see individual informational findings.
+
+Generated inputs stay in memory until you save one. They do not affect inference, revisions or
+exports. By default, a run tries up to 12 cases per message and 96 overall. With `--stress` the
+limits are 200 and 1,000. The count marked `not tried` covers single changes only.
+
+When adding a row, SML copies an existing row and generates fresh keys for the fields used by
+`data-key` across channels and languages. If it cannot generate a valid key, for example because
+`prepare.js` computes the key, it skips that change and reports the gap under `--examples`.
+
+```sh
+sml check shipped --replay <case>                     # one case again, in every channel and language
+sml check shipped --stress --seed 42                  # many more, several changes at once
+sml edit shipped --keep <case> --as no-tracking       # write the case as a new example
+```
+
+Replay tests the same input across the selected channels and languages. It exits with 1 if a
+message rejects the input or fails to render, or if a selected message or the project has an
+error. Check `skipped` in the JSON report for entries where the case did not apply.
+
+The case id identifies the source example, a digest of its contents and the change. You can
+replay it after editing the template. If the example changes or a new generator would produce
+different input for that id, SML reports `stale-case`. Run `check --examples` again for current
+ids. The same seed reproduces a stress run while the message and examples stay unchanged.
+
+If the sender can supply the input, fix the message and keep the case as a regression example.
+If the sender guarantees a constraint, declare it in `inputs.json`. For instance,
+`"minLength": 1` rejects an empty address. In TSX projects `check` renders declared fixtures only.
+
 ### The local editor
 
 `sml dev` lists the project's messages by folder and opens each with its channels, languages and
@@ -243,6 +292,12 @@ Undo is the project's own history, the one `sml undo` uses, so it survives a rel
 over a change made since. Compare shows an email as it was earlier in the session beside the
 current one. A file that stops compiling leaves the last good preview on screen until it is fixed;
 one that another tool broke outside the open message is fixed there or in that tool.
+
+The example picker lists the inputs `check` tries under **Generated**. One the message refuses is
+explained where the preview would be, and **Keep as example** shows the file before it adds it. When
+an edit asks more of senders, the editor says so before a change is saved and under Checks after it,
+and Compare has a **Sender input** section for the version it is set to. None of this stops you from
+typing or saving.
 
 The preview is this project's compiler output in your browser. It is not a test of any inbox.
 
@@ -279,13 +334,46 @@ sml check shipped --examples --json                 # the message on every chann
 }
 ```
 
-With `--json` the answer holds `written`, `file`, `templates` and `unaffected`. A refused edit exits
-with 1 and has a `kind`: `stale` means read the source again, `refused` comes with the findings the
-edit would cause.
+Examples that render the same do not mean a sender can stay as it is. When every example holds a
+field, showing it where it was optional before changes no example, and a send without it is refused
+from then on. So each message an edit reaches also reports what it asks of its sender:
+
+```
+  week-email  revision fa66807708fd
+    every example renders the same
+    sender input
+      breaking  `meeting` is now required.
+      breaking  `meeting` no longer accepts null.
+  warning sender-input-changed  week-email  templates/week/email.html:4:6
+    Senders must now include `meeting`. It can’t be null.
+    The condition around it checks `view.hasMeeting`. It doesn’t check whether `meeting` was supplied. “Without meeting, from standard” was accepted before and is refused now.
+    Fix: Show `{{ view.meeting }}` here again. It comes from `meeting` and has a value without it.
+```
+
+The edit is valid, so it can be made and exits with 0. `sml contract --against` is the check that
+fails. A `data-if` proves only the path it names: a flag `prepare.js` worked out does not prove that
+the field behind it was sent.
+
+The JSON report includes `written`, `file`, `templates`, `unaffected` and `uncompared`. Entries
+that fail to compile both before and after the edit appear under `uncompared`.
+
+- Each template has a `sender.status` of `unchanged`, `changed`, `added`, `removed` or `unknown`.
+  The last means one version failed to compile. The `changes` match `sml contract`.
+- For a newly required field, look for `uses` to locate the reads and surrounding conditions.
+  A `regression` identifies an example and the field to omit to reproduce the break.
+- A warning in `findings` can include a `case` for `--replay` and `--keep`. When SML can verify
+  a repair, it suggests restoring a prepared value or guarding the element with `data-if`.
+  A guard also hides zero, false and blank text. Read `fix` if no patch is available.
+- Apply `repair.patch` with `sml edit --patch`. A dry-run patch combines the edit and repair.
+  Check `repair.remaining` first. For example, senders may be able to omit a field again but
+  still need to supply a number when they include it.
+
+An unsuccessful edit exits with 1. For `kind: stale`, read the source again. For `kind: refused`,
+inspect the findings and revise the edit.
 
 `sml undo` takes back the last edit that `sml edit`, `editProject` or the local editor made, and
 `sml undo --redo` makes it again. It refuses when the file has changed since. The last 50 edits are
-kept in `.samva/edits/`, which belongs in `.gitignore`.
+kept in `.samva/edits/`, which belongs in `.gitignore`. Undoing `--keep` removes the example it added.
 
 ### Comparing two versions
 
@@ -370,7 +458,9 @@ what each example says differently, and `result.unaffected` the others; otherwis
 `"stale"` (read the source again) or `"refused"`, with diagnostics. A third argument of
 `{ dryRun: true }` answers without writing, and `{ burst: "<who>" }` makes quick edits of one file under
 one name a single step to undo. An edit with `content`, the new bytes, in place of
-`replacements` replaces an image or a font. `undoProjectEdit` and `redoProjectEdit` are `sml undo`,
+`replacements` replaces an image or a font, and one with `case` and `name` in place of `file` and
+`replacements` keeps a generated case as an example. `result.warnings` holds what the edit asks of
+senders. `undoProjectEdit` and `redoProjectEdit` are `sml undo`,
 and `compareExports` is `sml compare`.
 
 Edits and the local editor's saves take turns on one project root, across processes, through

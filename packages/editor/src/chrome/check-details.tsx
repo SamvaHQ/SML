@@ -3,14 +3,18 @@ import type { ReactNode } from "react";
 import type { CheckItem } from "../state/types";
 import { assessmentLabels } from "./assessment-labels";
 import { formatOrigin } from "./email-outline";
+import { FindingText, ShowSource } from "./finding-text";
 
 /** The same expandable evidence in the inspector, status popover and preview. */
 export function CheckDetails({
   check,
   actions,
+  onShown,
 }: {
   readonly check: CheckItem;
   readonly actions?: ReactNode;
+  /** Told when a finding's source was opened, by what would stay in front of it. */
+  readonly onShown?: (() => void) | undefined;
 }) {
   if (check.diagnostics === undefined)
     return (
@@ -22,7 +26,7 @@ export function CheckDetails({
   return (
     <details className="min-w-0 flex-1" data-testid={`check.${check.id}`}>
       <summary className="text-foreground cursor-pointer text-[12.5px] break-words">
-        {check.label}
+        <FindingText text={check.label} />
         <span className="text-muted-foreground mt-0.5 block text-[11.5px]">{check.detail}</span>
       </summary>
       <div className="mt-2 space-y-3 text-[11.5px] break-words">
@@ -34,13 +38,25 @@ export function CheckDetails({
                 {assessmentLabels[diagnostic.compatibility.assessment]}
               </p>
             )}
-            <p>{diagnostic.message}</p>
+            {/* A lone finding can be the summary itself. */}
+            {diagnostic.message !== check.label && (
+              <p>
+                <FindingText text={diagnostic.message} />
+              </p>
+            )}
             {diagnostic.clients !== undefined &&
               !diagnostic.clients.every((client) => diagnostic.message.includes(client)) && (
                 <p className="mt-1">Clients: {diagnostic.clients.join(", ")}</p>
               )}
             {diagnostic.notes !== undefined && (
-              <p className="text-muted-foreground mt-1">{diagnostic.notes}</p>
+              <p className="text-muted-foreground mt-1">
+                <FindingText text={diagnostic.notes} />
+              </p>
+            )}
+            {diagnostic.fix !== undefined && (
+              <p className="mt-1">
+                <FindingText text={diagnostic.fix} />
+              </p>
             )}
             {(diagnostic.fixtures?.length ?? 0) > 0 && (
               <p className="mt-1">Fixtures: {diagnostic.fixtures!.join(", ")}</p>
@@ -55,6 +71,9 @@ export function CheckDetails({
             {diagnostic.provenance !== undefined && (
               <p className="text-muted-foreground mt-1">{diagnostic.provenance}</p>
             )}
+            <div className="mt-1.5 empty:hidden">
+              <ShowSource finding={diagnostic} onShown={onShown} />
+            </div>
           </div>
         ))}
         <p className="text-muted-foreground font-mono break-all">{check.diagnostics[0]?.code}</p>
