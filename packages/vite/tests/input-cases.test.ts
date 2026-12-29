@@ -476,6 +476,57 @@ describe("sml check", () => {
       expect(await run(root, ...argv), argv[0]).toMatchObject({ code: 1 });
   });
 
+  it("fails a replay while a selected message or the project is broken", async () => {
+    const root = await parted();
+    const id = await caseIn(root, "week/sms", "Another value of status");
+    await writeFile(join(root, WEEK), "<title>Week</title>\n<p>{{ club }</p><p data-each>\n");
+    const { code, out } = await run(root, "check", "week", "--replay", id, "--json");
+    expect(code).toBe(1);
+    const report = JSON.parse(out);
+    expect(report.ok).toBe(false);
+    const [email, sms] = report.templates;
+    expect(email).toMatchObject({ entry: WEEK, ok: false });
+    expect(email.replay).toBeUndefined();
+    expect(email.findings.some((item: { severity: string }) => item.severity === "error")).toBe(
+      true,
+    );
+    expect(sms).toMatchObject({ id: "week-sms", ok: true, replay: { outcome: "rendered" } });
+    const text = await run(root, "check", "week", "--replay", id);
+    expect(text.code).toBe(1);
+    expect(text.out).toMatch(/✗ .*email\.html/);
+    expect(text.out).toMatch(/✓ week-sms .*renders/);
+    // The one that works passes by itself.
+    expect(await run(root, "check", "week/sms", "--replay", id)).toMatchObject({ code: 0 });
+  });
+
+  it("fails a replay of a message with an example it refuses", async () => {
+    const root = await parted();
+    const id = await caseIn(root, "week/sms", "Another value of status");
+    await writeFile(join(root, "templates/week/examples/late.json"), '{ "status": "late" }');
+    const { code, out } = await run(root, "check", "week/sms", "--replay", id, "--json");
+    expect(code).toBe(1);
+    expect(JSON.parse(out)).toMatchObject({
+      ok: false,
+      templates: [{ id: "week-sms", ok: false, replay: { outcome: "rendered" } }],
+    });
+  });
+
+  it("names a selected message that a replayed case is not for", async () => {
+    const root = await parted();
+    const id = await caseIn(root, "week/sms", "Another value of status");
+    const { code, out } = await run(root, "check", "--replay", id, "--json");
+    expect(code).toBe(0);
+    const { templates, skipped } = JSON.parse(out);
+    expect(templates).toHaveLength(2);
+    expect(skipped).toContainEqual({
+      entry: "templates/parcel/whatsapp.html",
+      id: "parcel-whatsapp",
+      reason: "parcel-whatsapp has no example standard now.",
+    });
+    const text = await run(root, "check", "--replay", id);
+    expect(text.out).toMatch(/parcel-whatsapp {2}not given the case: /);
+  });
+
   it("does not repeat what an input holds when it cannot be shown", async () => {
     const root = await project({
       [WEEK]: '<title>Week</title>\n<p>{{ view.day }}</p><p data-if="secret">{{ secret }}</p>\n',

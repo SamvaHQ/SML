@@ -4,7 +4,13 @@ import { parseArgs } from "node:util";
 
 import type { Adaptation, TraceSource, TraceValue } from "@samva/markup/compiler";
 
-import { buildProject, COMPILER, type BuildFile, type TemplateBuild } from "./build";
+import {
+  buildProject,
+  COMPILER,
+  type BuildFile,
+  type BuildTemplatesResult,
+  type TemplateBuild,
+} from "./build";
 import {
   caseFindings,
   caseReport,
@@ -39,7 +45,7 @@ import { hasErrors, type CompiledEntry } from "./compile";
 import { startDevServer } from "./dev";
 import { factsOf } from "./input-cases";
 import { UNSERVED } from "./local-assets";
-import { exportProject, loadProject, type ProjectFiles } from "./project";
+import { exportProject, loadProject, type LoadedProject, type ProjectFiles } from "./project";
 
 export type { CliOutput, ReportedFinding } from "./cli-findings";
 
@@ -251,44 +257,87 @@ const seedOf = ({
     : { seed: stress ? chosen : undefined };
 };
 
+/** What one case does now. A selected message that is broken fails it, whatever the others do. */
 const replay = (
   { values, io }: Pick<CommandInput, "values" | "io">,
   id: string,
   wanted: readonly BuildFile[],
-  entries: readonly CompiledEntry[],
-  project: readonly CompiledEntry[],
+  { catalog }: LoadedProject,
+  diagnostics: BuildTemplatesResult["diagnostics"],
 ): number => {
-  const answer = replayCase(entries, project, id, values.examples === true);
-  if (!answer.ok) {
-    const { kind, reason } = answer;
-    const refused = problem(
-      kind === "invalid" ? "invalid-case" : "stale-case",
-      reason,
-      "Run sml check <template> --examples to list the cases there are now.",
-    );
-    const code = misused({ command: "check", json: values.json, io }, refused, printed(refused));
-    return kind === "invalid" ? code : 1;
-  }
-  const ok = answer.replayed.every(({ findings }) => findings.length === 0);
+  const entries = catalog.templates.filter((entry) =>
+    wanted.some((file) => file.id === entry.entryPath),
+  );
+  const answer = replayCase(entries, catalog.templates, id, values.examples === true);
+  const refused = answer.ok
+    ? undefined
+    : problem(
+        answer.kind === "invalid" ? "invalid-case" : "stale-case",
+        answer.reason,
+        "Run sml check <template> --examples to list the cases there are now.",
+      );
+  if (refused?.code === "invalid-case")
+    return misused({ command: "check", json: values.json, io }, refused, printed(refused));
+  const replayed = answer.ok ? answer.replayed : [];
+  const skipped = answer.ok ? answer.skipped : [];
+  const templates = wanted.flatMap((file) => {
+    const again = replayed.find(({ entry }) => entry.entryPath === file.id);
+    if (file.ok && again === undefined) return [];
+    const { findings, ...report } = checkReport(file, false, undefined);
+    const ok = file.ok && again?.findings.length === 0;
+    return [
+      {
+        text: [
+          ...(file.ok ? [] : [checkText({ ...report, findings }, false)]),
+          ...(again === undefined ? [] : [replayText(again)]),
+        ],
+        report: file.ok
+          ? { ...identified(file), ok, findings: again?.findings ?? [], replay: again?.result }
+          : {
+              ...report,
+              ok,
+              findings: [...findings, ...(again?.findings ?? [])],
+              ...(again === undefined ? {} : { replay: again.result }),
+            },
+      },
+    ];
+  });
+  const findings = [
+    ...diagnostics.map((item) => reported(item)),
+    ...(refused === undefined ? [] : [refused]),
+  ];
+  const ok =
+    refused === undefined && !hasErrors(diagnostics) && templates.every(({ report }) => report.ok);
   if (values.json === true)
     io.out(
       JSON.stringify(
         {
           ok,
           compiler: COMPILER,
-          findings: [],
-          templates: answer.replayed.map(({ entry, result, findings }) => ({
-            ...identified(wanted.find((file) => file.id === entry.entryPath)!),
-            ok: findings.length === 0,
-            findings,
-            replay: result,
-          })),
+          findings,
+          templates: templates.map(({ report }) => report),
+          ...(skipped.length === 0
+            ? {}
+            : {
+                skipped: skipped.map(({ entry, reason }) => ({
+                  entry: entry.entryPath,
+                  id: entry.id,
+                  reason,
+                })),
+              }),
         },
         null,
         2,
       ),
     );
-  else io.out(answer.replayed.map(replayText).join("\n"));
+  else {
+    const text = [
+      ...templates.flatMap((item) => item.text),
+      ...skipped.map(({ entry, reason }) => `- ${entry.id}  not given the case: ${reason}`),
+    ];
+    if (text.length > 0) io.out(text.join("\n"));
+    if (findings.length > 0) io.err(findings.map(printed).join("\n"));
+  }
   return ok ? 0 : 1;
 };
 
@@ -321,7 +370,7 @@ const check = async ({ root, names, values, io }: CommandInput): Promise<number>
     wanted.some((file) => file.id === entry.entryPath),
   );
   if (values.replay !== undefined && missing.length === 0 && compiled.length > 0)
-    return replay({ values, io }, values.replay, wanted, compiled, project.catalog.templates);
+    return replay({ values, io }, values.replay, wanted, project, result.diagnostics);
   const examples = values.examples === true;
   const covered = coverEntries(compiled, project.catalog.templates, asked.seed);
   const generated = new Map(

@@ -180,8 +180,18 @@ export interface Replayed {
   readonly findings: readonly ReportedFinding[];
 }
 
+/** A message the case was not given to, and why. */
+export interface Skipped {
+  readonly entry: CompiledEntry;
+  readonly reason: string;
+}
+
 export type Replay =
-  | { readonly ok: true; readonly replayed: readonly Replayed[] }
+  | {
+      readonly ok: true;
+      readonly replayed: readonly Replayed[];
+      readonly skipped: readonly Skipped[];
+    }
   | Extract<MadeCase, { readonly ok: false }>;
 
 const refusal = (entry: CompiledEntry, result: CaseResult): readonly ReportedFinding[] =>
@@ -218,7 +228,17 @@ export const replayCase = (
       },
     ];
   });
-  if (replayed.length > 0) return { ok: true, replayed };
+  if (replayed.length > 0)
+    return {
+      ok: true,
+      replayed,
+      skipped: entries.flatMap((entry): Skipped[] => {
+        if (entry.trace === undefined)
+          return [{ entry, reason: "Cases are made only from the examples of an HTML message." }];
+        const again = made.find((item) => item.entry === entry)?.made;
+        return again === undefined || again.ok ? [] : [{ entry, reason: again.reason }];
+      }),
+    };
   const refused = made.flatMap(({ made: again }) => (again.ok ? [] : [again]));
   return (
     refused.find(({ kind }) => kind === "invalid") ??
