@@ -311,12 +311,11 @@ describe("a repair of an edit that asks more", () => {
   });
 
   it("says what a guard leaves for senders to do about the same field", async () => {
+    const message = String(walkingClub()[WEEK]);
     const version = async (most: string, shown: string) => {
       const { root } = await started({
         "templates/week/inputs.json": `{ "walks": { "items": { "properties": { "distance": { "type": "number"${most} } } } } }`,
-        [WEEK]: walkingClub()
-          [WEEK]!.toString()
-          .replace("{{ walk.trail }}", `{{ walk.trail }} ${shown}`),
+        [WEEK]: message.replace("{{ walk.trail }}", `{{ walk.trail }} ${shown}`),
       });
       const { input } = await readProject({ root }, [WEEK]);
       const project = await compileProject(input);
