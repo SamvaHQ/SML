@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { isHtmlEntryPath, readHtmlEntry } from "@samva/markup/compiler";
 import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 
+import { CASE_LIMITS, CaseRunner, type CaseOutcome, type CaseResult } from "./case-run";
 import {
   emailCompatibility,
   renderChannelFixture,
@@ -27,6 +28,7 @@ import {
   type EditorMessageSource,
   type EditorPageRender,
 } from "./editor-message";
+import { caseFromId } from "./input-cases";
 import { noteEdit } from "./internal/edit-journal";
 import { isObject } from "./internal/guards";
 import { EDIT_LOCK_BUSY, withProjectWriter, type ProjectWriter } from "./internal/project-writer";
@@ -102,8 +104,28 @@ type EditorPreview =
   | { readonly status: "current" }
   | { readonly status: "stale"; readonly reason: string };
 
+/** A generated input of an HTML message, by what it changes in an example. */
+export interface EditorCase {
+  /** What `viewFixture` takes, and `sml check --replay`. */
+  readonly id: string;
+  readonly label: string;
+  /** The example it was made from. */
+  readonly example: string;
+  /** `refused`: the message says it does not take it. `failed`: it takes it and cannot be shown. */
+  readonly outcome: CaseOutcome;
+  /** Why a person should look at it. */
+  readonly look?: string | undefined;
+}
+
+interface EditorShown {
+  /** The generated case on show, which `fixture` then names. `fixtures` never holds it. */
+  readonly generated?:
+    | (EditorCase & { readonly findings: readonly TemplateDiagnostic[] })
+    | undefined;
+}
+
 /** What the email lane shows: one build of the entry, seen through one fixture. */
-interface EditorEmailContent {
+interface EditorEmailContent extends EditorShown {
   readonly channel: "email";
   readonly preview: EditorPreview;
   /** The fixture names the template declares. Empty when the entry did not build. */
@@ -120,7 +142,7 @@ interface EditorEmailContent {
 }
 
 /** What an SMS or WhatsApp lane shows. */
-interface EditorChannelContent {
+interface EditorChannelContent extends EditorShown {
   readonly channel: "sms" | "whatsapp";
   readonly preview: EditorPreview;
   readonly fixtures: ReadonlyArray<string>;
@@ -257,6 +279,50 @@ const chooseFixture = (
 ): string | null =>
   wanted !== undefined && fixtures.includes(wanted) ? wanted : (fixtures[0] ?? null);
 
+interface Chosen {
+  /** The entry with what is on show among its examples. */
+  readonly entry: CompiledEntry;
+  readonly fixture: string | null;
+  readonly generated?: EditorShown["generated"];
+}
+
+/**
+ * What a document shows: a declared example, or a generated case made from one. A case whose example
+ * has changed since is no case any more, and the example it was made from stands in for it.
+ */
+const choose = (entry: CompiledEntry, wanted: string | undefined): Chosen => {
+  const fixtures = Object.keys(entry.fixtures);
+  if (wanted === undefined || fixtures.includes(wanted) || entry.trace === undefined)
+    return { entry, fixture: chooseFixture(fixtures, wanted) };
+  const runner = new CaseRunner(entry);
+  const made = caseFromId(entry, wanted, runner.facts);
+  if (!made.ok) return { entry, fixture: chooseFixture(fixtures, made.example) };
+  const { diagnostics, ...result } = runner.run(made.case, made.input);
+  return {
+    entry: { ...entry, fixtures: { ...entry.fixtures, [wanted]: made.input } },
+    fixture: wanted,
+    generated: { ...listedCase(result), findings: diagnostics },
+  };
+};
+
+const listedCase = ({
+  id,
+  label,
+  example,
+  outcome,
+  look,
+}: Omit<CaseResult, "diagnostics">): EditorCase => ({
+  id,
+  label,
+  example,
+  outcome,
+  ...(look === undefined ? {} : { look }),
+});
+
+/** A message shows an input only when it takes it; the renderer alone would show one it refuses. */
+const shows = ({ generated }: Chosen): boolean =>
+  generated === undefined || generated.outcome === "rendered";
+
 interface Built {
   readonly content: (revision: string, fixture: string | undefined) => EditorContent;
   /** What this build is; the revision is its digest with the source. */
@@ -294,9 +360,20 @@ const buildChannel = (
         })),
       }),
       content: (revision, wanted) => {
-        const fixture = chooseFixture(fixtures, wanted);
-        const render = fixture === null ? null : previewRender(entry, fixture, revision, assetBase);
-        const sent = delivered.find((result) => result.fixture === fixture)?.rendered?.html;
+        const chosen = choose(entry, wanted);
+        const { fixture, generated } = chosen;
+        const render =
+          fixture === null || !shows(chosen)
+            ? null
+            : previewRender(chosen.entry, fixture, revision, assetBase);
+        const sent = (
+          generated === undefined || fixture === null
+            ? delivered.find((result) => result.fixture === fixture)
+            : renderEmailFixtures({
+                ...entry,
+                fixtures: { [fixture]: chosen.entry.fixtures[fixture] },
+              })[0]
+        )?.rendered?.html;
         return {
           channel: "email",
           preview: { status: "current" },
@@ -309,6 +386,7 @@ const buildChannel = (
           diagnostics,
           incompatibilities,
           ...source,
+          ...(generated === undefined ? {} : { generated }),
         };
       },
     };
@@ -324,8 +402,14 @@ const buildChannel = (
   return {
     identity: JSON.stringify({ diagnostics, rendered }),
     content: (revision, wanted) => {
-      const fixture = chooseFixture(fixtures, wanted);
-      const result = rendered.find((item) => item.fixture === fixture)?.result;
+      const chosen = choose(entry, wanted);
+      const { fixture, generated } = chosen;
+      const result =
+        generated === undefined || fixture === null
+          ? rendered.find((item) => item.fixture === fixture)?.result
+          : shows(chosen)
+            ? renderChannelFixture(chosen.entry, channel, fixture)
+            : undefined;
       return {
         channel,
         preview: { status: "current" },
@@ -334,6 +418,7 @@ const buildChannel = (
         render: result === undefined ? null : channelRender(result, revision, assetBase),
         diagnostics,
         ...source,
+        ...(generated === undefined ? {} : { generated }),
       };
     },
   };
@@ -397,6 +482,8 @@ export class EditorFileStore {
   }
   private initialLoad: Promise<EditorCatalog> | undefined;
   private project: LoadedProject | undefined;
+  /** What `project` was compiled from. */
+  private input: CompileProjectInput | undefined;
   private readonly entries = new Map<string, CachedDocument>();
   private readonly catalogDiagnostics: EditorCatalogDiagnostic[] = [];
   private readonly fixtures = new Map<string, string>();
@@ -404,15 +491,13 @@ export class EditorFileStore {
   private readonly catalogListeners = new Set<() => void>();
   /** The builds of a document this server showed, each once, in the order they were last current. */
   private readonly builds = new Map<string, readonly EarlierBuild[]>();
-  /** What each message asks of its sender that the build it was opened with did not. */
-  private readonly asked = new Map<
-    string,
-    {
-      readonly since: EarlierBuild;
-      readonly revision: string;
-      readonly warnings: readonly SenderWarning[];
-    }
+  /** What the current build asks of its sender that an earlier one did not, for each compared. */
+  private readonly asked = new WeakMap<
+    EarlierBuild,
+    { readonly revision: string; readonly warnings: readonly SenderWarning[] }
   >();
+  /** The generated cases of a build, tried once somebody asks for them. */
+  private readonly tried = new WeakMap<CompiledEntry, readonly EditorCase[]>();
   /** The bytes behind those builds' images, by content address. */
   private readonly served = new Map<string, ServedAsset>();
 
@@ -527,6 +612,7 @@ export class EditorFileStore {
       ),
     );
     this.project = project;
+    this.input = input;
     this.options.onProject?.(project);
     this.entries.clear();
     this.catalogDiagnostics.length = 0;
@@ -552,6 +638,8 @@ export class EditorFileStore {
         // An example the message can no longer show leaves the last render of it on screen.
         const { fixtures, fixture, render, diagnostics } = next.content;
         const refused =
+          // A generated case the message refuses is an answer, and the last render is no part of it.
+          next.content.generated === undefined &&
           render === null &&
           shown?.render != null &&
           (fixture === null || fixture === shown.fixture) &&
@@ -610,19 +698,26 @@ export class EditorFileStore {
     now: CompiledEntry,
     input: CompileProjectInput,
   ): Promise<readonly SenderWarning[]> {
-    if (now.trace === undefined) return [];
     const opened = this.builds.get(now.entryPath)?.find((build) => build.opened);
-    const { revision } = now.trace;
-    if (opened === undefined || opened.revision === revision) return [];
+    return opened === undefined ? [] : this.askedSince(opened, now, input);
+  }
+
+  private async askedSince(
+    earlier: EarlierBuild,
+    now: CompiledEntry,
+    input: CompileProjectInput,
+  ): Promise<readonly SenderWarning[]> {
+    const revision = now.trace?.revision;
+    if (revision === undefined || earlier.revision === revision) return [];
     // A message no edit since has touched is neither compared nor given its example cases again.
-    const known = this.asked.get(now.entryPath);
-    if (known?.since === opened && known.revision === revision) return known.warnings;
+    const known = this.asked.get(earlier);
+    if (known?.revision === revision) return known.warnings;
     const warnings = await senderWarnings(
-      opened,
+      earlier,
       { entry: now, input },
-      await senderImpact(opened.entry, now),
+      await senderImpact(earlier.entry, now),
     );
-    this.asked.set(now.entryPath, { since: opened, revision, warnings });
+    this.asked.set(earlier, { revision, warnings });
     return warnings;
   }
 
@@ -888,22 +983,59 @@ export class EditorFileStore {
     await this.ensureLoaded();
     const entry = this.entries.get(id);
     const earlier = this.builds.get(id)?.find((build) => build.revision === revision);
-    if (entry === undefined || earlier === undefined || !entry.content.fixtures.includes(fixture))
-      return undefined;
+    if (entry === undefined || earlier === undefined) return undefined;
+    const chosen = choose(entry.compiled, fixture);
+    if (chosen.fixture !== fixture) return undefined;
+    const { input } = this;
     const comparison = compareBuilds(
       earlier,
-      entry.compiled,
+      chosen.entry,
       entry.template.channel,
       fixture,
       this.options.assetBase,
       this.projectOptions.assetBase,
     );
     // While the source does not compile, `compiled` is the last build that did, not what is open.
-    return entry.broken === undefined ? comparison : { ...comparison, changes: null };
+    if (entry.broken !== undefined)
+      return {
+        ...comparison,
+        changes: null,
+        ...(entry.compiled.trace === undefined
+          ? {}
+          : { sender: { status: "unknown", reason: reasonOf(entry.broken) } }),
+      };
+    return entry.compiled.trace === undefined || input === undefined
+      ? comparison
+      : {
+          ...comparison,
+          sender: {
+            status: "compared",
+            warnings: await this.askedSince(earlier, entry.compiled, input),
+          },
+        };
   }
 
   /**
-   * Show another declared fixture of a document. It re-renders the same
+   * The inputs no example holds that a document was tried with, at the revision they are of. They
+   * are worked out when a page asks and not while somebody types.
+   */
+  async cases(
+    id: string,
+  ): Promise<{ readonly rev: string; readonly cases: readonly EditorCase[] } | undefined> {
+    await this.ensureLoaded();
+    const entry = this.entries.get(id);
+    if (entry === undefined) return undefined;
+    const { compiled, rev } = entry;
+    const known = this.tried.get(compiled);
+    if (known !== undefined || compiled.trace === undefined) return { rev, cases: known ?? [] };
+    const { results } = new CaseRunner(compiled).cover({ limit: CASE_LIMITS.entry });
+    const cases = results.map(listedCase);
+    this.tried.set(compiled, cases);
+    return { rev, cases };
+  }
+
+  /**
+   * Show another declared fixture of a document, or one of its generated cases. It re-renders the same
    * compile, so the revision does not move; the resulting document reaches every
    * watcher on the change stream, attributed to the client that asked.
    *
@@ -917,13 +1049,15 @@ export class EditorFileStore {
     return this.serialize(async () => {
       const entry = this.entries.get(id);
       if (entry === undefined) return { ok: false, kind: "missing", error: "template not found" };
-      if (!entry.content.fixtures.includes(fixture)) {
+      if (
+        !entry.content.fixtures.includes(fixture) &&
+        choose(entry.compiled, fixture).fixture !== fixture
+      )
         return {
           ok: false,
           kind: "refused",
           error: `Template declares no fixture named ${JSON.stringify(fixture)}.`,
         };
-      }
       const built = this.build(
         entry.compiled,
         entry.template.channel,

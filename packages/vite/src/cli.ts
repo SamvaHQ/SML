@@ -65,6 +65,8 @@ export const USAGE = `sml <command>
   edit <template> --file <image> --with-file <path> [--dry-run] [--json]
   edit --patch <file|-> [--dry-run] [--json]     Make one checked edit, and say what it changes in
                                                  every message that reads the file.
+  edit <template> --keep <case> --as <name> [--dry-run] [--json]
+                                                 Write a case sml check tried as a new example.
   undo [--redo] [--dry-run] [--json]             Take back the last edit, or make it again.
   compare <export> [<export>] [--out <page>] [--json]
                                                  Show what changed since an export, or between two.
@@ -102,6 +104,8 @@ const OPTIONS = {
   file: { type: "string" },
   revision: { type: "string" },
   patch: { type: "string" },
+  keep: { type: "string" },
+  as: { type: "string" },
   "dry-run": { type: "boolean" },
   redo: { type: "boolean" },
   image: { type: "string" },
@@ -121,7 +125,18 @@ const ACCEPTED: Readonly<Record<string, readonly (keyof typeof OPTIONS)[]>> = {
   build: ["out", "asset-base"],
   types: [],
   contract: ["against", "json"],
-  edit: ["replace", "with", "with-file", "file", "revision", "patch", "dry-run", "json"],
+  edit: [
+    "replace",
+    "with",
+    "with-file",
+    "file",
+    "revision",
+    "patch",
+    "keep",
+    "as",
+    "dry-run",
+    "json",
+  ],
   undo: ["redo", "dry-run", "json"],
   compare: ["out", "json"],
   capture: ["image", "client", "platform", "viewport", "theme", "images", "kind", "json"],

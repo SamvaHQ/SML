@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 import { isAssetPath } from "@samva/markup/brand";
-import { introducedErrors } from "@samva/markup/compiler";
+import { introducedErrors, TEMPLATE_NAME_PATTERN } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { SourceReplacement } from "@samva/markup/edit";
 
@@ -17,6 +17,7 @@ import {
   type CompileProjectInput,
   type TemplateChannel,
 } from "./compile";
+import { caseFromId } from "./input-cases";
 import {
   digestOf,
   journalContent,
@@ -68,8 +69,16 @@ export interface FileEdit extends EditTarget {
   readonly content: Uint8Array;
 }
 
+/** A new example of a message, holding the input of a generated case. It never replaces a file. */
+export interface ExampleEdit extends Omit<EditTarget, "file"> {
+  /** The case's id, as `sml check --examples` lists it. */
+  readonly case: string;
+  /** What the example is called: its file name, without `.json`. */
+  readonly name: string;
+}
+
 /** An edit of one file of an HTML project, bound to what its author was looking at. */
-export type ProjectEdit = SourceEdit | FileEdit;
+export type ProjectEdit = SourceEdit | FileEdit | ExampleEdit;
 
 /** What one example of a message says differently. */
 export interface EditedExample {
@@ -125,6 +134,8 @@ export type ProjectEditResult =
       readonly uncompared: readonly UncomparedEntry[];
       /** What a sender has to change before it can send what the edit makes of a message. */
       readonly warnings: readonly EditWarning[];
+      /** The text of an example the edit adds. */
+      readonly content?: string | undefined;
     }
   | {
       readonly ok: false;
@@ -245,7 +256,7 @@ const changedFile = async (
 
 /** The file with the edit in it, or why it cannot be made. */
 const edited = (
-  edit: ProjectEdit,
+  edit: SourceEdit | FileEdit,
   source: string | Uint8Array,
 ): { readonly next: string | Uint8Array } | Refusal => {
   if ("content" in edit) {
@@ -278,17 +289,65 @@ const edited = (
   return { next: next + source.slice(cursor) };
 };
 
+/** The project with one file changed, or without it when there is no content. */
 const withFile = (
   input: CompileProjectInput,
   file: string,
-  content: string | Uint8Array,
-): CompileProjectInput => ({
-  ...input,
-  files: { ...input.files, [file]: content },
-  ...(input.theme?.path === file && typeof content === "string"
-    ? { theme: { ...input.theme, css: content } }
-    : {}),
-});
+  content: string | Uint8Array | undefined,
+): CompileProjectInput => {
+  const { [file]: _, ...others } = input.files;
+  return {
+    ...input,
+    files: content === undefined ? others : { ...input.files, [file]: content },
+    ...(input.theme?.path === file && typeof content === "string"
+      ? { theme: { ...input.theme, css: content } }
+      : {}),
+  };
+};
+
+/** One file an edit writes. `source` is absent for a file it makes. */
+interface FileChange {
+  readonly file: string;
+  readonly source?: string | Uint8Array | undefined;
+  readonly next: string | Uint8Array;
+}
+
+/** The example a case would make, in the message's own folder. */
+const newExample = (
+  edit: ExampleEdit,
+  entry: CompiledEntry,
+  files: ProjectFiles,
+): FileChange | Refusal => {
+  if (!TEMPLATE_NAME_PATTERN.test(edit.name))
+    return refusal(
+      undefined,
+      "refused",
+      "An example’s name has letters, digits, dots, dashes and underscores, and starts with a letter, a digit or an underscore.",
+    );
+  const file = posix.join(posix.dirname(entry.entryPath), "examples", `${edit.name}.json`);
+  // Two names that differ in case alone are one file on many disks.
+  const taken = Object.keys(files).find((path) => path.toLowerCase() === file.toLowerCase());
+  if (taken !== undefined)
+    return refusal(taken, "refused", `${taken} is there already. Give the example another name.`);
+  const made = caseFromId(entry, edit.case);
+  return made.ok
+    ? { file, next: `${JSON.stringify(made.input, null, 2)}\n` }
+    : refusal(undefined, made.kind === "stale" ? "stale" : "refused", made.reason);
+};
+
+const changeOf = (
+  edit: ProjectEdit,
+  entry: CompiledEntry,
+  files: ProjectFiles,
+): FileChange | Refusal => {
+  if ("case" in edit) return newExample(edit, entry, files);
+  const { file } = edit;
+  const source = files[file];
+  if (source === undefined || entry.trace?.files.includes(file) !== true)
+    return refusal(file, "refused", `${edit.template} reads no file ${file}.`);
+  const change = edited(edit, source);
+  return "next" in change ? { file, source, next: change.next } : change;
+};
 
 const sourceIn = ({ files }: CompileProjectInput, path: string): string => {
   const file = files[path];
@@ -443,7 +502,7 @@ const applyEdit = async (
   burst?: string,
 ): Promise<ProjectEditResult> => {
   const refuse = (kind: "stale" | "refused", message: string): Refusal =>
-    refusal(edit.file, kind, message);
+    refusal("file" in edit ? edit.file : undefined, kind, message);
   const { input, root } = await readProject(checked(options), undefined);
   const before = await compileProject(input);
   const target = before.templates.find((entry) => entry.id === edit.template);
@@ -457,12 +516,10 @@ const applyEdit = async (
       "stale",
       `${edit.template} is at revision ${target.trace.revision}, and this edit was read from ${edit.revision}. Read the source again.`,
     );
-  const source = input.files[edit.file];
-  if (source === undefined || !target.trace.files.includes(edit.file))
-    return refuse("refused", `${edit.template} reads no file ${edit.file}.`);
-  const change = edited(edit, source);
-  if (!("next" in change)) return change;
-  const next = withFile(input, edit.file, change.next);
+  const change = changeOf(edit, target, input.files);
+  if ("ok" in change) return change;
+  const { file, source, next: content } = change;
+  const next = withFile(input, file, content);
   const after = await compileProject(next);
   const introduced = [
     ...introducedErrors(errorsIn(before), errorsIn(after)),
@@ -473,14 +530,19 @@ const applyEdit = async (
   if (moved !== undefined)
     return refuse("stale", `${moved} changed while the edit was checked. Read it again.`);
   if (writer !== undefined) {
-    if (!(await writer.replace(join(root, edit.file), source, change.next)))
-      return refuse("stale", `${edit.file} changed while the edit was checked. Read it again.`);
-    await noteEdit(root, { file: edit.file, before: source, after: change.next, burst });
+    const path = join(root, file);
+    const done =
+      source === undefined
+        ? await writer.create(path, content)
+        : await writer.replace(path, source, content);
+    if (!done) return refuse("stale", `${file} changed while the edit was checked. Read it again.`);
+    await noteEdit(root, { file, before: source, after: content, burst });
   }
   return {
     ok: true,
     written: writer !== undefined,
-    file: edit.file,
+    file,
+    ...(source === undefined && typeof content === "string" ? { content } : {}),
     ...(await describe(
       { input, project: before },
       { input: next, project: after },
@@ -509,7 +571,7 @@ export const editProject = async (
   const done = await withProjectWriter(projectRoot(options), (writer) =>
     applyEdit(options, edit, writer, burst),
   );
-  return done?.value ?? refusal(edit.file, "refused", EDIT_LOCK_BUSY);
+  return done?.value ?? refusal("file" in edit ? edit.file : undefined, "refused", EDIT_LOCK_BUSY);
 };
 
 /** The next step back and forward, for a host that offers them. */
@@ -540,33 +602,44 @@ const step = async (
       "stale",
       `Another edit was made since. The next one to ${direction} is now in ${entry.file}.`,
     );
-  const [from, to] =
-    direction === "undo" ? [entry.after, entry.before] : [entry.before, entry.after];
-  const [disk, content] = await Promise.all([
-    readFile(join(root, entry.file)).catch(() => undefined),
-    journalContent(root, to),
+  const { file } = entry;
+  const path = join(root, file);
+  const back = direction === "undo";
+  // A step over a new example is between the file and no file at all.
+  const [from, to] = back
+    ? [entry.after, entry.created === true ? undefined : entry.before]
+    : [entry.created === true ? undefined : entry.before, entry.after];
+  const [disk, kept] = await Promise.all([
+    readFile(path).catch(() => undefined),
+    to === undefined ? undefined : journalContent(root, to),
   ]);
-  if (content === undefined)
-    return refusal(entry.file, "refused", `The other side of that edit is no longer kept.`);
-  if (disk === undefined || digestOf(disk) !== from)
+  if (to !== undefined && kept === undefined)
+    return refusal(file, "refused", `The other side of that edit is no longer kept.`);
+  if ((disk === undefined ? undefined : digestOf(disk)) !== from)
     return refusal(
-      entry.file,
+      file,
       "stale",
-      `${entry.file} changed after that edit, so ${direction === "undo" ? "undoing" : "redoing"} it would lose the newer change. Edit the file instead.`,
+      `${file} changed after that edit, so ${back ? "undoing" : "redoing"} it would lose the newer change. Edit the file instead.`,
     );
   const { input } = await readProject(checked(options), undefined);
-  const known = input.files[entry.file];
-  if (known === undefined || !Buffer.from(known).equals(disk))
-    return refusal(entry.file, "stale", `${entry.file} is changing now. Try again.`);
-  const next = withFile(
-    input,
-    entry.file,
-    typeof known === "string" ? Buffer.from(content).toString("utf8") : content,
-  );
+  const known = input.files[file];
+  const moving = (): Refusal => refusal(file, "stale", `${file} is changing now. Try again.`);
+  if (known === undefined || disk === undefined ? known !== disk : !Buffer.from(known).equals(disk))
+    return moving();
+  const content =
+    kept !== undefined && (typeof known === "string" || entry.created === true)
+      ? Buffer.from(kept).toString("utf8")
+      : kept;
+  const next = withFile(input, file, content);
   const [before, after] = await Promise.all([compileProject(input), compileProject(next)]);
   if (writer !== undefined) {
-    if (!(await writer.replace(join(root, entry.file), disk, content)))
-      return refusal(entry.file, "stale", `${entry.file} is changing now. Try again.`);
+    const done =
+      kept === undefined
+        ? await writer.remove(path, disk ?? "")
+        : disk === undefined
+          ? await writer.create(path, kept)
+          : await writer.replace(path, disk, kept);
+    if (!done) return moving();
     await noteStep(root, direction);
   }
   return {

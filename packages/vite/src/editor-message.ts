@@ -16,6 +16,7 @@ import {
   nameImages,
   type MessageChange,
 } from "./message-diff";
+import type { SenderWarning } from "./sender-impact";
 
 // What the local editor shows of one message: its renders with instance paths, the source behind
 // an HTML one, and an earlier build of it beside the current one.
@@ -179,7 +180,14 @@ export interface EditorComparison {
   readonly before: EditorEmailRender | EditorChannelRender | null;
   /** Null when either build cannot show the example: that says nothing about what changed. */
   readonly changes: readonly MessageChange[] | null;
+  /** What the current build asks of its sender that the earlier one did not, for an HTML message. */
+  readonly sender?: EditorSenderChanges | undefined;
 }
+
+export type EditorSenderChanges =
+  | { readonly status: "compared"; readonly warnings: readonly SenderWarning[] }
+  /** The open source does not compile. */
+  | { readonly status: "unknown"; readonly reason: string };
 
 /** An earlier build and the current one, both given the input the current one is shown with. */
 export const compareBuilds = (
@@ -189,7 +197,7 @@ export const compareBuilds = (
   fixture: string,
   assetBase: string | undefined,
   compiledBase: string | undefined,
-): EditorComparison => {
+): Omit<EditorComparison, "sender"> => {
   const input = current.fixtures[fixture];
   // The renderer would show an input the earlier schema refuses as if it could have been sent.
   if (!accepts(earlier.entry, input)) return { before: null, changes: null };
@@ -204,7 +212,7 @@ export const compareBuilds = (
       : channelRender(renderChannelFixture(entry, channel, fixture), earlier.revision, assetBase);
   const [left, right] = [
     exampleContent(entry, channel, fixture),
-    exampleContent(current, channel, fixture),
+    accepts(current, input) ? exampleContent(current, channel, fixture) : undefined,
   ];
   const images = addressedImages([...entry.assets, ...current.assets], compiledBase);
   return {

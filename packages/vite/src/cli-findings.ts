@@ -304,6 +304,8 @@ export interface CommandInput {
     readonly file?: string | undefined;
     readonly revision?: string | undefined;
     readonly patch?: string | undefined;
+    readonly keep?: string | undefined;
+    readonly as?: string | undefined;
     readonly "dry-run"?: boolean | undefined;
     readonly redo?: boolean | undefined;
     readonly image?: string | undefined;

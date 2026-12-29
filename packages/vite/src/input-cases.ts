@@ -284,6 +284,8 @@ export type MadeCase =
   | {
       readonly ok: false;
       readonly kind: "invalid" | "stale";
+      /** The example it names, which need not be there. */
+      readonly example?: string | undefined;
       /** The example is there, and holds something else now. */
       readonly changed: boolean;
       readonly reason: string;
@@ -308,6 +310,7 @@ export const caseFromId = (
   const stale = (reason: string, changed = false): MadeCase => ({
     ok: false,
     kind: "stale",
+    example: name.example,
     changed,
     reason,
   });

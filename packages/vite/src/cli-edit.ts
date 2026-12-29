@@ -54,6 +54,7 @@ const senderText = (sender: SenderImpact): readonly string[] => {
 const resultText = (result: Extract<ProjectEditResult, { readonly ok: true }>): string =>
   [
     `${result.written ? "Wrote" : "Would write"} ${result.file}`,
+    ...(result.content === undefined ? [] : [result.content.trimEnd()]),
     ...result.templates.flatMap(({ id, after, examples, sender }) => [
       `  ${id}  ${after === undefined ? "does not compile" : `revision ${after.slice(0, 12)}`}`,
       ...(examples.length === 0 ? ["    every example renders the same"] : []),
@@ -115,6 +116,27 @@ const locate = (source: string, before: string, file: string): number | Reported
   return start;
 };
 
+/** What a command line that names no patch leaves out, or says twice. */
+const unclear = (values: CommandInput["values"]): string | undefined => {
+  const swaps = [values.replace, values.with, values["with-file"], values.file];
+  if (values.keep !== undefined || values.as !== undefined)
+    return !values.keep || !values.as || swaps.some((value) => value !== undefined)
+      ? "Name the case to --keep and what to keep it --as, and nothing else."
+      : undefined;
+  if (values["with-file"] !== undefined) {
+    if (values.replace !== undefined || values.with !== undefined)
+      return "Give the text to --replace and what goes --with it, or a whole new --with-file.";
+    return values.file === undefined
+      ? "Name the image or font that --with-file replaces with --file."
+      : undefined;
+  }
+  if (!values.replace)
+    return "Give the text to --replace and what goes --with it, or a whole new --with-file.";
+  return values.with === undefined
+    ? 'Say what goes in its place: --with <text>, or --with "" to delete it.'
+    : undefined;
+};
+
 /** The edit a command line describes. */
 const requested = async ({
   root,
@@ -128,7 +150,15 @@ const requested = async ({
       "Run sml edit <template> --replace <text> --with <text>, or sml edit --patch <file>.",
     );
   if (values.patch !== undefined) {
-    const stray = [values.replace, values.with, values["with-file"], values.file, values.revision];
+    const stray = [
+      values.replace,
+      values.with,
+      values["with-file"],
+      values.file,
+      values.revision,
+      values.keep,
+      values.as,
+    ];
     if (names.length > 0 || stray.some((value) => value !== undefined))
       return usage("A patch names its own template, revision, file and text.");
     const source =
@@ -140,13 +170,8 @@ const requested = async ({
   }
   const [name] = names;
   if (name === undefined || names.length > 1) return usage("Name one template.");
-  const swapsFile = values["with-file"] !== undefined;
-  if (swapsFile ? values.replace !== undefined || values.with !== undefined : !values.replace)
-    return usage("Give the text to --replace and what goes --with it, or a whole new --with-file.");
-  if (!swapsFile && values.with === undefined)
-    return usage('Say what goes in its place: --with <text>, or --with "" to delete it.');
-  if (swapsFile && values.file === undefined)
-    return usage("Name the image or font that --with-file replaces with --file.");
+  const wrong = unclear(values);
+  if (wrong !== undefined) return usage(wrong);
 
   const { catalog, files, diagnostics } = await loadProject({ root, assetBase: UNSERVED });
   if (misconfigured(diagnostics))
@@ -174,6 +199,8 @@ const requested = async ({
   const asked = values.revision;
   const guard =
     asked !== undefined && (asked.length < 8 || !revision.startsWith(asked)) ? asked : revision;
+  if (values.keep !== undefined && values.as !== undefined)
+    return { template: entry.id, revision: guard, case: values.keep, name: values.as };
   const file = values.file ?? entry.entryPath;
   const target = { template: entry.id, revision: guard, file };
   if (values["with-file"] !== undefined) {

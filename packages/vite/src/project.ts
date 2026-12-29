@@ -37,6 +37,7 @@ export {
   type EditHistory,
   type EditOptions,
   type EditWarning,
+  type ExampleEdit,
   type FileEdit,
   type ProjectEdit,
   type ProjectEditResult,
