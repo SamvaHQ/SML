@@ -188,14 +188,20 @@ class Projection {
         this.unknown(child, located);
         continue;
       }
-      if (
-        child.needed.length > 0 ||
-        facets.some(({ schema }) => {
-          const listed = isObject(schema) ? schema.required : undefined;
-          return Array.isArray(listed) && listed.includes(name);
-        })
-      )
-        required.push(name);
+      const promised = this.family.requires(facets, name);
+      if (child.needed.length > 0 || promised) required.push(name);
+      // Projection can require a read and remove null. A full contract must already guarantee it.
+      if (this.family.full && child.needed.length > 0) {
+        const nullable = candidates.some((item) => this.family.kinds(item)?.includes("null"));
+        if (!promised || nullable)
+          this.report(
+            child,
+            "unguarded-optional",
+            `${this.family.path} lets a sender ${!promised ? "omit" : "send null for"} \`${readPath(child.path)}\`, which this email needs.`,
+            "Require a non-null value in schema.json, guard the read with data-if, or supply a fallback in prepare.js.",
+            child.needed,
+          );
+      }
       // A field of some branches of a union is what the branches that can be shown say it is.
       const fits =
         candidates.length === 1

@@ -1,3 +1,5 @@
+import { dereference, encodePointer, initialBaseURI } from "@cfworker/json-schema";
+
 import type { DiagnosticCode } from "../diagnostic-codes";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import { INPUT_SCHEMA_DIALECT, inputSchema, jsonSchema, type InputSchema } from "../input-schema";
@@ -151,6 +153,7 @@ export class FamilySchema {
   >();
   private broken = false;
   private hasFileReferences = false;
+  private readonly references = new Map<string, { where: Located; target: Located }>();
   /** The whole contract as one document, or `undefined` when a finding says why it is none. */
   readonly input: InputSchema<unknown> | undefined;
 
@@ -179,9 +182,11 @@ export class FamilySchema {
       // A self-contained sender contract keeps even unused definitions, original pointers and
       // the author's choice to omit $schema. Rewriting any of them changes its validation identity.
       const original = full && !this.hasFileReferences && isObject(root.schema);
-      this.input = inputSchema(
+      const input = inputSchema(
         jsonSchema<unknown>(original ? root.schema : documentOf(schema, definitions)),
       );
+      if (original && this.references.size > 0 && !this.resolvable(input.schema)) return;
+      this.input = input;
     } catch (error) {
       if (!(error instanceof TypeError)) throw error; // oxlint-disable-line samva/no-try-catch-or-throw -- Not a statement about the schema.
       const pointer = /#((?:\/[^\s:]+)*)/.exec(error.message)?.[1] ?? "";
@@ -251,6 +256,28 @@ export class FamilySchema {
   }
 
   // ── References ─────────────────────────────────────────────────────────────
+
+  /** The delivery validator indexes schema positions by URI. A pointer can name a JSON value
+   * outside those positions, or spell an indexed name another way (for example, %2B for +). */
+  private resolvable(schema: Schema): boolean {
+    const targets = dereference(schema);
+    for (const [reference, { where, target }] of this.references) {
+      const url = new URL(reference, initialBaseURI);
+      // A reference to "#" names the root URI, without the trailing hash.
+      if (reference === "#") url.hash = "";
+      if (Object.hasOwn(targets, url.href)) continue;
+      const supported = "#/" + target.at.map(encodePointer).join("/");
+      this.refuse(
+        where,
+        `A delivery cannot resolve \`${reference}\` in the preserved schema.`,
+        Object.hasOwn(targets, new URL(supported, initialBaseURI).href)
+          ? `Write \`${supported}\` as the local reference.`
+          : "Refer to a schema such as #/$defs/address.",
+      );
+      return false;
+    }
+    return true;
+  }
 
   /** What a `$ref` names, or nothing after a finding. */
   target(from: Located, reference: unknown): Located | undefined {
@@ -392,7 +419,11 @@ export class FamilySchema {
             );
         if (key === "$ref") {
           const target = this.target(next, value);
-          if (target !== undefined) result.$ref = `#/$defs/${define(target)}`;
+          if (target !== undefined && typeof value === "string") {
+            if (this.full && !stripped)
+              this.references.set(value, { where: under(next, key), target });
+            result.$ref = `#/$defs/${define(target)}`;
+          }
         } else if (MAPS.has(key))
           result[key] = isObject(value)
             ? Object.fromEntries(
@@ -496,6 +527,32 @@ export class FamilySchema {
       }
     }
     return { always, sometimes, covered };
+  }
+
+  /** Projection takes direct requirements. Full contracts can also guarantee a field in every branch. */
+  requires(facets: readonly Located[], name: string): boolean {
+    const known = new Map<unknown, boolean>();
+    const required = (item: Located): boolean => {
+      const { schema } = item;
+      if (!isObject(schema)) return false;
+      if (Array.isArray(schema.required) && schema.required.includes(name)) return true;
+      if (!this.full) return false;
+      const found = known.get(schema);
+      if (found !== undefined) return found;
+      known.set(schema, false);
+      const branch = (...at: string[]) => this.conjuncts([under(item, ...at)]).some(required);
+      const promised =
+        ["anyOf", "oneOf"].some((keyword) => {
+          const choices = schema[keyword];
+          return (
+            Array.isArray(choices) && choices.every((_, index) => branch(keyword, String(index)))
+          );
+        }) ||
+        (schema.if !== undefined && branch("then") && branch("else"));
+      known.set(schema, promised);
+      return promised;
+    };
+    return facets.some(required);
   }
 
   /** Every field name a schema states, for a suggestion. */
