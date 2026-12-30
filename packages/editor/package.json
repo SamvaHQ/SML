@@ -1,6 +1,6 @@
 {
   "name": "@samva/editor",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "description": "Embeddable editor for Samva message templates written in HTML and text",
   "keywords": [
     "editor",
