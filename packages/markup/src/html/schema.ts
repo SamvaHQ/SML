@@ -562,7 +562,8 @@ export const constraintProblems = (
   schema: Readonly<Record<string, unknown>>,
   value: unknown,
 ): readonly InputProblem[] => {
-  const { errors } = jsonValidator(schema)(value);
+  const { valid, errors } = jsonValidator(schema)(value);
+  if (valid) return [];
   // What a union refuses is the union itself: no one branch is what the author meant.
   const unions = errors.filter((error) => UNIONS.has(error.keyword));
   const outside = errors.filter(
@@ -600,7 +601,31 @@ export const constraintProblems = (
     const key = JSON.stringify([problem.path, problem.expected]);
     if (!found.has(key)) found.set(key, problem);
   }
-  return [...found.values()];
+  // A false subschema forbids a field or a tuple position outright. The validator gives
+  // these errors an instance pointer even in keywordLocation, so match their actual path.
+  const forbidden = errors.filter(({ keyword }) => keyword === "false");
+  const reported = new Set<string>();
+  const mark = (path: readonly (string | number)[], length: number) => {
+    for (let i = 0; i <= length; i++) reported.add(JSON.stringify(path.slice(0, i)));
+  };
+  if (forbidden.length > 0) for (const { path } of found.values()) mark(path, path.length);
+  for (const { instanceLocation } of forbidden) {
+    if (unions.some((union) => instanceLocation.startsWith(`${union.instanceLocation}/`))) continue;
+    const path = instanceLocation.split("/").slice(1).map(decodePointer);
+    mark(path, path.length - 1);
+    const key = JSON.stringify(path);
+    if (!reported.has(key))
+      found.set(key, {
+        path,
+        kind: "constraint",
+        expected: "no value at this position",
+        actual: "",
+      });
+  }
+  // A failed validator must never become a successful delivery when errors are grouped.
+  return found.size > 0
+    ? [...found.values()]
+    : [{ path: [], kind: "constraint", expected: "an input allowed by the schema", actual: "" }];
 };
 
 const structuralProblems = (

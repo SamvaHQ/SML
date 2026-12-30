@@ -95,6 +95,26 @@ describe("a complete sender contract", () => {
     );
   });
 
+  it("reports forbidden fields and extra tuple positions once, including in examples", async () => {
+    for (const [field, value, path] of [
+      [false, "a", "sku"],
+      [{ type: "array", prefixItems: [{ type: "integer" }], items: false }, [1, 2], "sku.1"],
+    ] as const) {
+      const input = { ...valid, sku: value };
+      const result = await compile({
+        [schema]: JSON.stringify({
+          ...contract,
+          properties: { ...contract.properties, sku: field },
+        }),
+        [standard]: JSON.stringify(input),
+      });
+      expect(result.diagnostics.map(({ code }) => code)).toEqual(["fixture-invalid"]);
+      const problems = checkInput(result.template!, result.trace!, input);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]?.message).toContain(path);
+    }
+  });
+
   it("keeps path, type and reference errors and refuses a misplaced or unsupported mode", async () => {
     for (const [text, code] of [
       [source.replace("name", "missing"), "unknown-field"],
