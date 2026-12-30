@@ -12,7 +12,7 @@ These examples require SML 0.25 or later. For an unreleased build, use the
 compiler and local Studio.
 
 ```sh
-bun add -d @samva/markup@^0.25.0 @samva/vite@^0.25.0 vite@8
+bun add -d @samva/markup@^0.27.0 @samva/vite@^0.27.0 vite@8
 mkdir -p templates/shipped/examples
 ```
 
