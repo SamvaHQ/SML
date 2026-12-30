@@ -44,7 +44,7 @@ Use SML 0.25 or later. Copy the project into its own directory. From the reposit
 ```sh
 cp -r examples/fieldwork ../fieldwork
 cd ../fieldwork
-bun add -d @samva/markup@^0.25.0 @samva/vite@^0.25.0 vite@8
+bun add -d @samva/markup@^0.27.0 @samva/vite@^0.27.0 vite@8
 ```
 
 When testing an unreleased change, follow the local package instructions in the repository README
