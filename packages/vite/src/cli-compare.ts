@@ -20,7 +20,7 @@ import {
   type ComparedMessage,
   type ExportComparison,
 } from "./export-compare";
-import { digestOf } from "./internal/edit-journal";
+import { digestOf } from "./internal/digest";
 import { contentTypeOf, isOtherKind } from "./internal/file-kind";
 import { exportFolder, toPosix } from "./layout";
 import { exportProject } from "./project";

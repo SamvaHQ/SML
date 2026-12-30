@@ -1,6 +1,6 @@
 import type { SourceReplacement } from "@samva/markup/edit";
 
-import type { SourceEdit } from "../project-edit";
+import type { SourceEdit } from "../edit-analysis";
 import { isObject } from "./guards";
 
 const isReplacement = (value: unknown): value is SourceReplacement =>

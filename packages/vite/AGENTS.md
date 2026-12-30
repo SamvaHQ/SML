@@ -16,6 +16,9 @@ project. Ignore unrelated React application code.
   programmatic checks and builds.
 - `@samva/vite/render` — `renderTemplate()` and `renderChannel()`: one template and fixture to a
   plain JSON result.
+- `@samva/vite/edit` — compare compiled project snapshots, check sender requirements and generate
+  cases in memory. Keep filesystem access, the journal and the Vite server outside this entry.
+  When the host supplies a repair compiler, a declined repair stays declined.
 - `@samva/vite/project` — the folder-of-templates surface: `loadProject()`, `compileProject()`,
   `createProjectSession()`, `exportProject()`, `editProject()` (revision-guarded edits of source and
   assets in an HTML project, with a dry run and a report of what each example says differently),

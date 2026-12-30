@@ -48,6 +48,10 @@
       "types": "./dist/project.d.ts",
       "import": "./dist/project.js"
     },
+    "./edit": {
+      "types": "./dist/edit.d.ts",
+      "import": "./dist/edit.js"
+    },
     "./dev": {
       "types": "./dist/dev.d.ts",
       "import": "./dist/dev.js"

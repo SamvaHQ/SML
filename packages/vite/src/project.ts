@@ -8,7 +8,7 @@ import { TEMPLATE_NAME_PATTERN } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 
 import { finding, hasErrors, renderChannelFixture, renderEmailFixtures } from "./compile";
-import { digestOf, digestOfJson } from "./internal/edit-journal";
+import { digestOf, digestOfJson } from "./internal/digest";
 import { exportFolder, SAMVA_DIR, toPosix } from "./layout";
 import { loadProject, projectRoot, type LoadedProject, type ProjectOptions } from "./load";
 import { compileBase, restoreBase } from "./local-assets";
@@ -26,19 +26,21 @@ export {
   editProject,
   redoProjectEdit,
   undoProjectEdit,
-  type EditedExample,
-  type EditedTemplate,
   type EditHistory,
   type EditOptions,
-  type EditWarning,
-  type ExampleEdit,
-  type FileEdit,
-  type ProjectEdit,
-  type ProjectEditResult,
-  type SourceEdit,
   type StepOptions,
-  type UncomparedEntry,
 } from "./project-edit";
+export type {
+  EditedExample,
+  EditedTemplate,
+  EditWarning,
+  ExampleEdit,
+  FileEdit,
+  ProjectEdit,
+  ProjectEditResult,
+  SourceEdit,
+  UncomparedEntry,
+} from "./edit-analysis";
 export type { IdentifiedEntry } from "./project-config";
 export type { InputRegression, SenderChange, SenderImpact, SenderWarning } from "./sender-impact";
 export type { SenderRepair } from "./sender-repair";
@@ -63,12 +65,11 @@ export {
   DEFAULT_TEMPLATE_DIRS,
   discoverHtmlEntries,
   discoverIssues,
-  PROJECT_CONFIG,
   readProjectFiles,
   SAMVA_DIR,
   templateDirectories,
-  type ProjectFiles,
 } from "./layout";
+export { PROJECT_CONFIG, type ProjectFiles } from "./project-files";
 
 /** Paths under these are the tool's own output, not project source. */
 const IGNORED_WATCH = [SAMVA_DIR, ".git", "node_modules"];

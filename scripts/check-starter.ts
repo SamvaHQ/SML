@@ -89,6 +89,40 @@ const readStarters = async (root: string): Promise<Map<string, string>> => {
   );
 };
 
+/** Type-check the published example and bundle the entire edit entry as a Node host would. */
+const checkEdit = async (root: string): Promise<void> => {
+  const readme = await readFile(join(root, "node_modules/@samva/vite/README.md"), "utf8");
+  const example = /```ts\n(import [^\n]+ from "@samva\/vite\/edit";[\s\S]*?)```/.exec(readme)?.[1];
+  assert.ok(example, "missing in-memory edit example");
+  const entry = join(root, "edit.mts");
+  await writeFile(entry, `${example}\nexport * from "@samva/vite/edit";\n`);
+  await run(root, [
+    join(repositoryRoot, "node_modules/.bin/tsc"),
+    "--ignoreConfig",
+    "--noEmit",
+    "--strict",
+    "--exactOptionalPropertyTypes",
+    "--module",
+    "nodenext",
+    "--target",
+    "es2024",
+    entry,
+  ]);
+  const bundle = await Bun.build({
+    entrypoints: [entry],
+    target: "node",
+    external: ["@samva/markup/*", "vite"],
+  });
+  assert.equal(bundle.outputs.length, 1);
+  const source = await bundle.outputs[0]!.text();
+  const { imports } = new Bun.Transpiler({ loader: "js" }).scan(source);
+  for (const { path } of imports) assert.match(path, /^(?:node:(?:path|crypto)$|@samva\/markup\/)/);
+  assert.doesNotMatch(source, /createRequire|\.samva\/edit\.lock/);
+  const bundled = join(root, "edit.mjs");
+  await writeFile(bundled, source);
+  await run(root, ["node", bundled]);
+};
+
 /** Run `sml dev` in an installed project until it serves the editor. */
 const servesEditor = async (root: string): Promise<void> => {
   const child = Bun.spawn([join(root, "node_modules/.bin/sml"), "dev", "--port", "0"], {
@@ -182,6 +216,7 @@ try {
   const project = join(work, "project");
   await copyStarter(live, project);
   await run(project, ["bun", "install", "--frozen-lockfile"], cache);
+  await checkEdit(project);
   const skill = await readFile(
     join(project, "node_modules/@samva/markup/skills/sml/SKILL.md"),
     "utf8",

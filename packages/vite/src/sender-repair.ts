@@ -53,18 +53,25 @@ interface RepairInput {
 
 /** The message with its own file changed, or nothing when that does not compile. */
 const withSource = async (
-  { entry, input }: CurrentMessage,
+  { entry: { entryPath }, input, compile }: CurrentMessage,
   source: string,
 ): Promise<CompiledEntry | undefined> => {
-  const { templates } = await compileProject({
-    ...input,
-    files: { ...input.files, [entry.entryPath]: source },
-    entries: [entry.entryPath],
-    issues: [],
-  });
-  const [changed] = templates;
-  return changed !== undefined &&
-    hasErrors([...changed.diagnostics, ...Object.values(changed.fixtureDiagnostics ?? {}).flat()])
+  const changed =
+    compile === undefined
+      ? (
+          await compileProject({
+            ...input,
+            files: { ...input.files, [entryPath]: source },
+            entries: [entryPath],
+            issues: [],
+          })
+        ).templates[0]
+      : await compile(entryPath, source);
+  if (changed === undefined || changed.entryPath !== entryPath) return undefined;
+  return hasErrors([
+    ...changed.diagnostics,
+    ...Object.values(changed.fixtureDiagnostics ?? {}).flat(),
+  ])
     ? undefined
     : changed;
 };

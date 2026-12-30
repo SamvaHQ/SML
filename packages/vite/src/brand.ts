@@ -3,7 +3,7 @@ import { projectBrandSpecifier } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import { parseIssue } from "@samva/markup/markdown";
 
-import type { ProjectFiles } from "./layout";
+import type { ProjectFiles } from "./project-files";
 
 /** A host-resolved brand; a host may attach its content digest. */
 export interface ResolvedBrand extends EmailBrand {

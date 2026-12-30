@@ -18,7 +18,7 @@ import {
   type InputCase,
   type MadeInput,
 } from "./input-cases";
-import { digestOf } from "./internal/edit-journal";
+import { digestOf } from "./internal/digest";
 import { isObject } from "./internal/guards";
 import { repeatedKey, rowKeysOf, type RowKeys } from "./row-keys";
 

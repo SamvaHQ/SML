@@ -4,6 +4,8 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isAssetPath } from "@samva/markup/brand";
 import { isHtmlEntryPath } from "@samva/markup/compiler";
 
+import type { ProjectFiles } from "./project-files";
+
 // Where a template project keeps its files. A project has one root: the folder
 // holding `theme.css`, shared files and the generated `.samva/` folder. Its
 // templates live in `templates/`, and `emails/` is recognized beside it. The
@@ -13,18 +15,12 @@ import { isHtmlEntryPath } from "@samva/markup/compiler";
 /** Directories scanned for templates when no `dir` is configured, in scan order. */
 export const DEFAULT_TEMPLATE_DIRS = ["templates", "emails"] as const;
 
-/** The project's optional settings, at its root. */
-export const PROJECT_CONFIG = "sml.json";
-
 /** The folder for files this package generates, relative to the project root. Gitignore it. */
 export const SAMVA_DIR = ".samva";
 
 /** Issue slugs and template ids name messages in separate folders of an export. */
 export const exportFolder = (entry: string): "issues" | "templates" =>
   entry.endsWith(".md") ? "issues" : "templates";
-
-/** A project's files by root-relative POSIX path: text as strings, imported assets as bytes. */
-export type ProjectFiles = Readonly<Record<string, string | Uint8Array>>;
 
 export const toPosix = (value: string): string =>
   sep === "/" ? value : value.split(sep).join("/");

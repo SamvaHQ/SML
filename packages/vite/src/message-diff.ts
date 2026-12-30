@@ -7,7 +7,7 @@ import {
   type CompiledEntry,
   type TemplateChannel,
 } from "./compile";
-import { digestOf } from "./internal/edit-journal";
+import { digestOf } from "./internal/digest";
 import { isObject } from "./internal/guards";
 
 // What a reader would notice between two renders of one message. The words, links and images come

@@ -8,7 +8,7 @@ import {
 
 import type { CompiledEntry } from "./compile";
 import { isIndex, patternOf, replaced, valueAt, valuesAt, type Path } from "./input-paths";
-import { digestOf, digestOfJson } from "./internal/edit-journal";
+import { digestOf, digestOfJson } from "./internal/digest";
 import { isObject } from "./internal/guards";
 import { grown, repeatedKey, type KeyPath, type RowKeys } from "./row-keys";
 

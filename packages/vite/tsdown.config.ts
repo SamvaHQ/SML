@@ -5,6 +5,7 @@ export default defineConfig({
     "src/index.ts",
     "src/build.ts",
     "src/project.ts",
+    "src/edit.ts",
     "src/dev.ts",
     "src/render.ts",
     "src/sml.ts",

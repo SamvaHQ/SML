@@ -7,7 +7,6 @@ import type { RenderedWhatsApp } from "@samva/markup/render";
 import { accepts } from "./case-run";
 import { renderChannelFixture, type CompiledEntry, type TemplateChannel } from "./compile";
 import type { CompiledProject } from "./compile";
-import type { ProjectFiles } from "./layout";
 import { restoreBase } from "./local-assets";
 import {
   addressedImages,
@@ -16,6 +15,7 @@ import {
   nameImages,
   type MessageChange,
 } from "./message-diff";
+import type { ProjectFiles } from "./project-files";
 import type { SenderWarning } from "./sender-impact";
 
 // What the local editor shows of one message: its renders with instance paths, the source behind
