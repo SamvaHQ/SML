@@ -1,3 +1,10 @@
+## @samva/editor@0.27.0
+
+### Compare edits in memory
+
+Use `@samva/vite/edit` to compare two in-memory versions of a message project, check what changes
+for senders and try repairs with your own compiler. Your editor keeps control of storage and saves.
+
 ## @samva/editor@0.26.0
 
 ### Keep the whole sender contract for an email

@@ -1,21 +1,21 @@
 core:changelogs:
-  - content: "---\npackages:\n  group:authoring:\n    type: minor\n---\n\n## Keep the whole sender contract for an email\n\nWith `schema.json` beside an email, write `<html data-input-schema=\"full\">` to validate every\ndelivery against that schema, including fields the email never displays. Other entries keep their\nown contracts. Rename custom `data-input-schema` attributes on content elements and update their\nCSS selectors.\n\n## Bind an email's language and individual styles\n\nUse `<html lang=\"{{ language }}\">` with a declared list of language tags or choose a tag in\n`prepare.js`. Bind a hex color with `data-bind-style-color=\"ink\"`, or bind the background color,\nborder color, width, radius or style. Empty values leave the static CSS in place.\n\nUpdate renderers before using these bindings. They require the version 3 capability\n`constrained-bindings` so the same limits hold in email, web pages and previews.\n"
-    filename: email-bindings.md
+  - content: "---\npackages:\n  group:authoring:\n    type: minor\n---\n\n## Compare edits in memory\n\nUse `@samva/vite/edit` to compare two in-memory versions of a message project, check what changes\nfor senders and try repairs with your own compiler. Your editor keeps control of storage and saves.\n"
+    filename: edit-in-memory.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - email-bindings.md
+      - edit-in-memory.md
     id: npm:@samva/editor
     updated: true
   - changelogIds:
-      - email-bindings.md
-    id: npm:@samva/markup
+      - edit-in-memory.md
+    id: npm:@samva/vite
     updated: true
   - changelogIds:
-      - email-bindings.md
-    id: npm:@samva/vite
+      - edit-in-memory.md
+    id: npm:@samva/markup
     updated: true
 npm:packages:
   - id: npm:@samva/editor
-  - id: npm:@samva/markup
   - id: npm:@samva/vite
+  - id: npm:@samva/markup

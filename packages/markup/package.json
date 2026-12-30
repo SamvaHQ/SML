@@ -1,6 +1,6 @@
 {
   "name": "@samva/markup",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "description": "Compiler and renderer for Samva message templates written in HTML and text",
   "keywords": [
     "email",
