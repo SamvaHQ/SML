@@ -331,6 +331,15 @@ describe("class edits", () => {
 });
 
 describe("binding edits", () => {
+  it("changes a style binding as an expression and preserves static CSS", () => {
+    const source = '<title>Menu</title><p style="color:#000" data-bind-style-color="ink">Menu</p>';
+    const field = fieldOf(elementAt(source, "<p"), "style-color");
+    expect(literalReplacement(source, field, "red")).toBeNull();
+    expect(applied(source, [expressionReplacement(source, field, "other")])).toBe(
+      source.replace('"ink"', '"other"'),
+    );
+  });
+
   it("writes the new path into a data-bind attribute", () => {
     const field = fieldOf(elementAt(COMPONENT, "<a", DISH), "href");
     expect(field).toMatchObject({ kind: "binding", value: "props.link", syntax: "html-binding" });

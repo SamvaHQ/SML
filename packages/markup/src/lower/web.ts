@@ -256,6 +256,7 @@ export const lowerWebNodes = (
           el: mapped,
           ...(attrs === undefined ? {} : { attrs }),
           ...(node.style === undefined ? {} : { style: node.style }),
+          ...(node.styleBindings === undefined ? {} : { styleBindings: node.styleBindings }),
           ...(node.src === undefined ? {} : { src: node.src }),
           ...(node.children === undefined ? {} : { children: walk(node.children) }),
         };

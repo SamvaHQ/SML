@@ -8,7 +8,7 @@ import {
   type EmailLayoutCell,
   type EmailLayoutFrame,
 } from "../ir/nodes";
-import { drawEmailLayout, type CellPaint } from "../lower/email-layout";
+import { drawEmailLayout, paintsCell, type CellPaint } from "../lower/email-layout";
 import {
   areEven,
   breaksWords,
@@ -442,7 +442,7 @@ class Planner {
     if (element.el === "img") {
       if (base.get("display") === undefined) edit.set.set("display", "block");
     } else if (PHRASES.has(element.el)) edit.set.set("display", fills ? "block" : "inline-block");
-    else if (!fills && isPainted(desktop) && sizeOf(desktop.get("width")) === undefined)
+    else if (!fills && isPainted(element, desktop) && sizeOf(desktop.get("width")) === undefined)
       edit.set.set("display", "inline-block");
   }
 
@@ -514,7 +514,7 @@ class Planner {
   private shows(element: CompiledElement, inside = false): boolean {
     const { desktop, base } = this.view(element);
     return (
-      isPainted(desktop, base) ||
+      isPainted(element, desktop, base) ||
       (desktop.get("text-align") ?? "start") !== "start" ||
       (inside && (isFlex(desktop) || isGrid(desktop))) ||
       (element.children ?? []).some(
@@ -565,7 +565,10 @@ class Planner {
         ? plain
         : { side: placed, box: { width, align } };
     }
-    if (line && (PHRASES.has(element.el) || (!isPainted(desktop) && !desktop.has("text-align"))))
+    if (
+      line &&
+      (PHRASES.has(element.el) || (!isPainted(element, desktop) && !desktop.has("text-align")))
+    )
       return text === "start" ? plain : { side: placed };
     return placed === "start" && text === "start" && !this.shows(element)
       ? plain
@@ -1384,7 +1387,7 @@ class Planner {
     const cells = leaves.map(({ element: child }, at) => {
       if (child === undefined || PHRASES.has(child.el)) return undefined;
       const { base, desktop } = this.view(child);
-      if (!isPainted(desktop) || !isStretched(selfOr(desktop.get("align-self"), vertical)))
+      if (!isPainted(child, desktop) || !isStretched(selfOr(desktop.get("align-self"), vertical)))
         return undefined;
       if (leaves.length === 1 && !leaves[0]!.looped && height === undefined) return undefined;
       const margin = edgesOf(desktop, "margin", direction);
@@ -1441,7 +1444,7 @@ class Planner {
     return leaves.every(
       (leaf, at) =>
         leaf.element === undefined ||
-        !isPainted(this.view(leaf.element).desktop) ||
+        !isPainted(leaf.element, this.view(leaf.element).desktop) ||
         heights[at]! >= most - 1,
     );
   }
@@ -2088,11 +2091,14 @@ export const planEmailLayout = (message: Omit<LayoutPlanning, "generated">): Pla
       const children = (list: readonly CompiledNode[] | undefined) =>
         list === undefined ? {} : { children: semantic(list) };
       if (node.type === "component") return { ...node, ...children(node.children) };
-      const layout = planner.layouts.get(order[at++]!);
+      const element = order[at++]!;
+      const layout = planner.layouts.get(element);
+      const bindsPaint = planner.painted.has(element) && node.styleBindings?.some(paintsCell);
       return {
         ...node,
         ...children(node.children),
         ...(layout === undefined ? {} : { emailLayout: layout }),
+        ...(bindsPaint ? { emailCellPaint: true as const } : {}),
       };
     });
   const paints = new Map<CompiledNode, CellPaint>();

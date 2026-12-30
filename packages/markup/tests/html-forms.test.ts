@@ -14,6 +14,7 @@ const INPUT = {
   order: {
     id: "A-1",
     total: 84,
+    ink: "#14532d",
     note: "Gift",
     trackingUrl: "https://example.com/t/A-1",
     items: [{ id: "pack", name: "Trail pack" }],

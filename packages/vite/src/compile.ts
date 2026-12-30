@@ -6,10 +6,11 @@ import {
   type Adaptation,
   type TemplateTrace,
 } from "@samva/markup/compiler";
-import type { EmailDiagnostic } from "@samva/markup/diagnostics";
+import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
 import { compileIssue, type IssueFrontmatter } from "@samva/markup/markdown";
 import type {
   CompiledTemplate,
+  RenderDiagnostic,
   RenderedEmail,
   RenderedWhatsApp,
   WhatsAppRegistration,
@@ -310,22 +311,69 @@ export const compileProject = async (input: CompileProjectInput): Promise<Compil
   };
 };
 
+/** A component's attribute has one source but can read a different field at each call. */
+const styleLocation = ({ trace, compiled }: RenderableEntry, item: RenderDiagnostic) => {
+  if (!trace || !item.src) return undefined;
+  const [line, column, file = 0] = item.src;
+  const element = trace.nodes.find(
+    ({ source }) =>
+      source.file === (compiled.sources?.[file] ?? trace.entry) &&
+      source.line === line &&
+      source.column === column,
+  );
+  if (!element) return undefined;
+  const bindings = trace.values.filter(
+    ({ attribute, source }) =>
+      attribute === `style-${item.property}` &&
+      source.file === element.source.file &&
+      source.start >= element.source.start &&
+      source.end <= element.source.end,
+  );
+  // A nested element may also bind this property. Only the outermost attribute belongs here.
+  const first = bindings.reduce((start, { source }) => Math.min(start, source.start), Infinity);
+  const sites = bindings.filter(({ source }) => source.start === first);
+  if (sites.length === 0) return { source: element.source, callers: [] };
+  if (sites.length === 1) return sites[0];
+  const path = item.path?.replaceAll(/\.\d+(?=\.|$)/g, ".*");
+  const matches = sites.filter(({ input, view }) =>
+    path?.startsWith("$view.") ? view === path.slice(1) : input === path,
+  );
+  return matches.length === 1 ? matches[0] : { source: sites[0]!.source, callers: [] };
+};
+
 /** A renderer refusal as findings about one fixture. */
 const renderFindings = (
   cause: unknown,
-  templateId: string,
+  entry: RenderableEntry,
   fixture: string,
-): readonly EmailDiagnostic[] => {
+): readonly TemplateDiagnostic[] => {
   const carried = (cause as { readonly diagnostics?: unknown }).diagnostics;
   if (Array.isArray(carried) && carried.length > 0)
-    return carried.map((item: { code: string; message: string }) =>
-      finding(item.code, "error", item.message, { fixtures: [fixture] }),
-    );
+    return carried.map((item: RenderDiagnostic): TemplateDiagnostic => {
+      const problem = finding(item.code, "error", item.message, { fixtures: [fixture] });
+      if (item.property === undefined) return problem;
+      const at = styleLocation(entry, item);
+      return {
+        ...problem,
+        path: item.path,
+        fix: item.property.endsWith("color")
+          ? 'Declare an "enum" of hex colors or a hex color "pattern" in schema.json.'
+          : 'Declare an "enum" of supported values or guard the binding with data-if.',
+        ...(at && {
+          origins: [at.source, ...at.callers].map((site) => ({
+            fileName: site.file,
+            lineNumber: site.line,
+            columnNumber: site.column,
+          })),
+          span: { start: at.source.start, end: at.source.end },
+        }),
+      };
+    });
   return [
     finding(
       "render-failed",
       "error",
-      `${templateId} could not render fixture ${JSON.stringify(fixture)}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      `${entry.id} could not render fixture ${JSON.stringify(fixture)}: ${cause instanceof Error ? cause.message : String(cause)}`,
       { fixtures: [fixture] },
     ),
   ];
@@ -342,7 +390,7 @@ export interface FixtureRenderOptions {
 /** What a fixture render reads of a compiled entry. */
 type RenderableEntry = Pick<
   CompiledEntry,
-  "id" | "compiled" | "fixtures" | "fixtureDiagnostics" | "brandPlugin"
+  "id" | "compiled" | "fixtures" | "fixtureDiagnostics" | "brandPlugin" | "trace"
 >;
 
 /** One fixture rendered through the email channel of the template it belongs to. */
@@ -383,7 +431,7 @@ export const renderEmailFixtures = (
         templateId: entry.id,
         fixture,
         rendered: undefined,
-        diagnostics: renderFindings(cause, entry.id, fixture),
+        diagnostics: renderFindings(cause, entry, fixture),
       };
     }
   });
@@ -444,7 +492,7 @@ export const renderChannelFixture = (
           message: render(entry.compiled, input, { target: channel, ...options }),
         };
   } catch (cause) {
-    return { ok: false, diagnostics: renderFindings(cause, entry.id, fixture) };
+    return { ok: false, diagnostics: renderFindings(cause, entry, fixture) };
   }
 };
 

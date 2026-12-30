@@ -22,6 +22,10 @@ const FIELD_PATH = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
 /** What a value is once the facts about it, by the key that names it, are applied. */
 export const narrowed = (shape: Shape, key: string, facts: ReadonlySet<string>): Shape => {
   let known = facts.has(key) ? present(shape) : shape;
+  // A loop visits an existing row. A missing index has a separate absent alternative,
+  // and a named field may be omitted even when it isn't null.
+  if (known.kind === "input" && known.path.at(-1) === "*" && facts.has(isNot(key, "null")))
+    known = { ...known, proven: new Set([...known.proven, known.path.join(".")]) };
   for (const nothing of ["null", "undefined"] as const)
     if (facts.has(isNot(key, nothing))) known = without(known, nothing);
   const fields = [...facts].flatMap((fact) => {

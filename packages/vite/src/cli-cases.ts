@@ -63,9 +63,12 @@ const failure = (
           `“${result.label}” is an input the message accepts and cannot show: ${cause?.message ?? "it does not render."}`,
         ),
         fix:
-          result.textual === true
-            ? `Say in ${contractFile(entry)} what \`${result.path}\` holds, such as "minLength": 1 for text that is never blank, or ${guard}.`
-            : (cause?.fix ?? `Say in ${contractFile(entry)} what a sender may send, or ${guard}.`),
+          cause?.code === "invalid-style-value" && cause.fix !== undefined
+            ? cause.fix
+            : result.textual === true
+              ? `Say in ${contractFile(entry)} what \`${result.path}\` holds, such as "minLength": 1 for text that is never blank, or ${guard}.`
+              : (cause?.fix ??
+                `Say in ${contractFile(entry)} what a sender may send, or ${guard}.`),
         ...(cause !== undefined && cause.origins.length > 0
           ? { origins: cause.origins, span: cause.span }
           : written),
@@ -90,6 +93,11 @@ const listed = (entry: CompiledEntry, result: CaseResult, withContent: boolean) 
 /** What the cases covered, with each of them when `all` are asked for. */
 export const caseReport = (entry: CompiledEntry, coverage: CaseCoverage, all: boolean) => {
   const { results, seed, gaps, omitted } = coverage;
+  const styles = new Map<string, string>();
+  for (const { path, diagnostics, textual } of results) {
+    const [cause] = diagnostics;
+    if (textual && cause?.code === "invalid-style-value" && cause.fix) styles.set(path, cause.fix);
+  }
   const count = (outcome: CaseResult["outcome"]): number =>
     results.filter((result) => result.outcome === outcome).length;
   return {
@@ -105,8 +113,11 @@ export const caseReport = (entry: CompiledEntry, coverage: CaseCoverage, all: bo
       .map((item) => listed(entry, item, false)),
     /** Fields that hold text of some form, which nothing in the project says. */
     formed: [
-      ...new Set(results.filter(({ textual }) => textual).map(({ path }) => path)),
+      ...new Set(
+        results.filter(({ textual, path }) => textual && !styles.has(path)).map(({ path }) => path),
+      ),
     ].toSorted(),
+    ...(styles.size === 0 ? {} : { styles: Object.fromEntries(styles) }),
     contract: contractFile(entry),
     gaps,
     ...(all ? { results: results.map((item) => listed(entry, item, false)) } : {}),
@@ -158,6 +169,7 @@ export const caseText = (report: CaseReport): readonly string[] => {
   ];
   return [
     `  ${tried} generated case${tried === 1 ? "" : "s"}${seed === undefined ? "" : ` with seed ${seed}`}${counts.length === 0 ? "" : `: ${counts.join(", ")}`}${more.length === 0 ? "" : `; ${more.join(", ")}`}`,
+    ...Object.entries(report.styles ?? {}).map(([path, fix]) => `    ${path}  ${fix}`),
     ...(formed.length === 0
       ? []
       : [

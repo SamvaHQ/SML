@@ -100,6 +100,8 @@ export interface PrepareFinding {
 }
 
 export interface LowerPrepareOptions {
+  /** A full sender schema can admit null even at a known list position. */
+  readonly nullableRows?: boolean;
   readonly file: string;
   readonly source: string;
   /** The file's place in `CompiledTemplate.sources`. */
@@ -164,8 +166,8 @@ interface Linked extends Lowered {
 
 type Binding =
   | { readonly kind: "variable"; readonly id: string; readonly constant: boolean }
-  /** A loop counter, which is always a position while it is compared with a list's length. */
-  | { readonly kind: "counter"; readonly id: string }
+  /** A counting loop can prove a position exists in the list that bounds it. */
+  | { readonly kind: "counter"; readonly id: string; readonly limit: string | undefined }
   | { readonly kind: "function"; readonly node: Node; readonly scope: Scope }
   /** Declared later in the same block. */
   | { readonly kind: "pending" }
@@ -439,9 +441,8 @@ class PrepareLowerer {
     for (const item of membersOf(shape)) {
       if (item.kind !== "input" || item.path.length === 0) continue;
       if (item.path.at(-1) === "*" && use === "condition") continue;
-      const proven = item.path.map(
-        (segment, index) =>
-          segment === "*" || item.proven.has(item.path.slice(0, index + 1).join(".")),
+      const proven = item.path.map((_, index) =>
+        item.proven.has(item.path.slice(0, index + 1).join(".")),
       );
       this.notes.reads.push({
         input: item.path,
@@ -456,7 +457,13 @@ class PrepareLowerer {
   }
 
   private scalar(type: ScalarType, node: Node, ...from: readonly Shape[]): Shape {
-    return { kind: "scalar", type, from: new Set(from.flatMap(inputsOf)), at: this.at(node) };
+    return {
+      kind: "scalar",
+      type,
+      from: new Set(from.flatMap(inputsOf)),
+      at: this.at(node),
+      ...(node.type === "StringLiteral" ? { literals: [text(node, "value") ?? ""] } : {}),
+    };
   }
 
   // ── What collections hold ─────────────────────────────────────────────────
@@ -1219,9 +1226,20 @@ class PrepareLowerer {
         () => {
           const inside = this.inner(scope);
           const turn = this.unique(id, name);
-          inside.names.set(name, { kind: "counter", id: turn });
-          this.state = this.state && assign(this.state, turn, this.scalar("number", id));
           const limit = child(test, "right")!;
+          const bounded =
+            this.options.nullableRows &&
+            operator === "<" &&
+            typeof from.ir === "number" &&
+            Number.isInteger(from.ir) &&
+            from.ir >= 0 &&
+            Number.isInteger(by);
+          inside.names.set(name, {
+            kind: "counter",
+            id: turn,
+            limit: bounded ? this.keyOf(limit, scope) : undefined,
+          });
+          this.state = this.state && assign(this.state, turn, this.scalar("number", id));
           const [end, reached] = this.apart(() => {
             const value = this.value(limit, inside);
             this.need(value, limit, ["number"], "a number");
@@ -1759,7 +1777,7 @@ class PrepareLowerer {
         : this.value(object, scope);
     const owner = this.value(object, scope);
     this.read(owner.shape, "condition", object);
-    if (isCertain(owner.shape)) return owner;
+    if (isCertain(owner.shape, this.options.nullableRows)) return owner;
     const shape = present(owner.shape);
     const proven = (of: Shape) =>
       membersOf(of).flatMap((item) => (item.kind === "input" ? [...item.proven] : []));
@@ -1799,11 +1817,20 @@ class PrepareLowerer {
         const index = this.value(property, scope);
         this.need(index, property, ["number"], "a position in a list");
         const at = unwrap(property);
+        const binding =
+          at.type === "Identifier" ? this.lookup(scope, text(at, "name") ?? "") : undefined;
         const counter =
-          at.type === "Identifier" &&
-          this.lookup(scope, text(at, "name") ?? "")?.kind === "counter";
+          binding?.kind === "counter" &&
+          (!this.options.nullableRows || binding.limit === `${this.keyOf(object, scope)}.length`);
         const item = this.itemAt(held, index.ir, object);
-        result = counter ? { ...item, shape: present(item.shape) } : item;
+        result = counter
+          ? {
+              ...item,
+              shape: this.options.nullableRows
+                ? without(item.shape, "undefined")
+                : present(item.shape),
+            }
+          : item;
       }
     } else {
       const name = text(property, "name") ?? "";
@@ -2556,7 +2583,7 @@ class PrepareLowerer {
         }
         const target = this.keyOf(child(unwrap(child(node, "callee")!), "object")!, scope);
         const at = this.keyOf(key.node, scope);
-        const certain = isCertain(value.shape);
+        const certain = isCertain(value.shape, this.options.nullableRows);
         if (this.state !== undefined && !certain) this.state = forget(this.state, ".get(");
         if (target !== undefined && at !== undefined)
           this.state = learn(this.state, [

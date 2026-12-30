@@ -296,7 +296,7 @@ export class DeclaredInputs {
     );
   };
 
-  private find(path: readonly (string | number)[]): DeclaredInput | undefined {
+  find(path: readonly (string | number)[]): DeclaredInput | undefined {
     let found: DeclaredInput | undefined;
     for (const [index, segment] of path.entries())
       found =

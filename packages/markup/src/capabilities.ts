@@ -11,8 +11,10 @@ import {
 
 type Content = Omit<CompiledTemplate, "sml" | "requires">;
 
-/** Whether an email element of the body carries a layout only email draws. */
-const hasEmailLayout = (value: unknown): boolean => {
+/** The body carries both layout decisions and bindings a reader must enforce. */
+const bodyCapabilities = (value: unknown): readonly TemplateCapability[] => {
+  let layout = false;
+  let bindings = false;
   const queue: unknown[] = [value];
   for (const item of queue) {
     if (typeof item !== "object" || item === null) continue;
@@ -22,11 +24,19 @@ const hasEmailLayout = (value: unknown): boolean => {
     }
     const node = item as Readonly<Record<string, unknown>>;
     if ((node.type === "block" || node.type === "inline") && node.emailLayout !== undefined)
-      return true;
+      layout = true;
+    if (
+      (typeof node.bind === "string" && node.languages !== undefined) ||
+      node.styleBindings !== undefined
+    )
+      bindings = true;
     for (const child of Object.values(node))
       if (typeof child === "object" && child !== null) queue.push(child);
   }
-  return false;
+  return [
+    ...(layout ? (["email-layout"] as const) : []),
+    ...(bindings ? (["constrained-bindings"] as const) : []),
+  ];
 };
 
 /** Whether the text alternative of an email leaves out something its styles hide. */
@@ -45,7 +55,7 @@ const hasHiddenText = (presentation: unknown): boolean => {
 /** What a reader has to support to show this template as it was compiled. */
 export const capabilitiesOf = (template: Content): readonly TemplateCapability[] => [
   ...(template.prepare === undefined ? [] : (["preparation"] as const)),
-  ...(hasEmailLayout(template.email?.body) ? (["email-layout"] as const) : []),
+  ...bodyCapabilities(template.email?.body),
   ...(hasHiddenText(template.email?.presentation) ? (["hidden-text"] as const) : []),
   ...(template.timeZone === undefined ? [] : (["time-zone"] as const)),
   ...(template.whatsapp?.message === undefined ? [] : (["whatsapp-message"] as const)),

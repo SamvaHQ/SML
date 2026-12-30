@@ -60,7 +60,13 @@ See “HTML and text entries” in the package README and the generated referenc
 - The message and its examples say what a sender supplies. State what they cannot in `inputs.json`, one
   field at a time: `{ "order": { "properties": { "note": { "optional": true } } } }`. Where a message
   has a `schema.json`, the whole input is stated there instead, and shared definitions use `$ref`. A
-  message never has both.
+  message never has both. To require even the fields this email leaves unread, write
+  `<html data-input-schema="full">` with `schema.json` beside it.
+- In an email without a fixed locale, `<html lang="{{ language }}">` can read an enum such as
+  `["en", "fr"]`. It sets the document language only.
+- Bind a hex color with `data-bind-style-color="order.ink"`. The other properties are
+  `background-color`, `border-color`, `border-width` (0–32 pixels), `border-radius` (0–256 pixels)
+  and `border-style`. Keep CSS literal and compute whole values in `prepare.js` when needed.
 - `email.hi.html` is a language of `email.html`. Put its shared words in `locales/hi.json` and read
   them as `strings.*`. Never fill in a translation you cannot vouch for: leave the finding.
 - WhatsApp text is fixed once Meta approves it. Samples for the review go in `whatsapp.review.json`,

@@ -5,6 +5,7 @@ import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import {
   blankNode,
   literalOf,
+  pathOf,
   type HtmlAttribute,
   type HtmlDocument,
   type HtmlElement,
@@ -35,6 +36,7 @@ export interface StyleBlock {
 export interface EmailMetadata {
   readonly title: HtmlElement | undefined;
   readonly preheader: HtmlAttribute | undefined;
+  readonly inputSchema: HtmlAttribute | undefined;
   readonly lang: HtmlAttribute | undefined;
   readonly dir: HtmlAttribute | undefined;
   readonly body: HtmlElement | undefined;
@@ -180,6 +182,15 @@ const readShell = (document: HtmlDocument, report: ReportAt): Shell => {
   const inside = html === undefined ? document.children : html.children;
   const head = elementOf(inside, "head");
   const body = elementOf(inside, "body");
+  const misplacedMode = head && attributeOf(head, "data-input-schema");
+  if (misplacedMode)
+    report(
+      document,
+      misplacedMode,
+      "invalid-input-schema",
+      "Only <html> sets the sender contract.",
+      'Move data-input-schema="full" to <html>.',
+    );
   const metadata: HtmlElement[] = [];
   for (const node of head?.children ?? []) {
     if (blankNode(node)) continue;
@@ -241,7 +252,7 @@ const readShellAttributes = (
   document: HtmlDocument,
   { html, body }: Shell,
   report: ReportAt,
-): Pick<EmailMetadata, "lang" | "dir"> => {
+): Pick<EmailMetadata, "lang" | "dir" | "inputSchema"> => {
   const check = (element: HtmlElement | undefined, allowed: readonly string[]): void => {
     for (const attribute of element?.attributes ?? []) {
       if (attribute.name.startsWith("xmlns")) continue;
@@ -253,6 +264,27 @@ const readShellAttributes = (
           `<${element!.tag}> does not take \`${attribute.name}\` in a message.`,
           `Remove it. <${element!.tag}> takes ${allowed.join(", ")}.`,
         );
+      else if (element === html && attribute.name === "lang" && pathOf(attribute) !== undefined) {
+        if (body && attributeOf(body, "lang"))
+          report(
+            document,
+            attribute,
+            "invalid-locale",
+            "A bound document language conflicts with lang on <body>.",
+            "Keep lang on <html> alone.",
+          );
+      } else if (
+        element === html &&
+        attribute.name === "lang" &&
+        literalOf(attribute) === undefined
+      )
+        report(
+          document,
+          attribute,
+          "binding-syntax",
+          "A document language binding takes one whole field.",
+          'Write lang="{{ language }}" or a literal tag such as lang="en".',
+        );
       else if (literalOf(attribute) === undefined)
         report(
           document,
@@ -263,7 +295,7 @@ const readShellAttributes = (
         );
     }
   };
-  check(html, ["lang", "dir"]);
+  check(html, ["lang", "dir", "data-input-schema"]);
   check(body, ["class", "style", "bgcolor", "lang", "dir"]);
   const shell = (name: string): HtmlAttribute | undefined =>
     [body, html].flatMap((element) =>
@@ -278,7 +310,7 @@ const readShellAttributes = (
       "A document reads `ltr` or `rtl`.",
       'Write dir="rtl" for a language such as Arabic or Hebrew.',
     );
-  return { lang: shell("lang"), dir };
+  return { lang: shell("lang"), dir, inputSchema: html && attributeOf(html, "data-input-schema") };
 };
 
 /** Separate what describes an email from what it shows. */

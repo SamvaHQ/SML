@@ -136,6 +136,26 @@ component. Check the result in both light and dark modes.
 the class and styles of `<body>` are kept; the compiler writes the rest of the document. A component can
 hold a `<style>` too. A script, a remote stylesheet or font and `<base>` are errors.
 
+Bind a single property on a content element to a field, a component prop or a prepared value.
+This paragraph keeps its static color when the field is absent, null or empty.
+
+```html
+<p style="background-color:#fff;color:#222" data-bind-style-color="order.ink">Ready</p>
+```
+
+A value that is present comes after the static declarations regardless of attribute order.
+CSS `!important` still applies.
+
+| After `data-bind-style-`                    | Allowed values                                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `color`, `background-color`, `border-color` | Hex colors such as `#abc` or `#14532d`                                                    |
+| `border-width`, `border-radius`             | Numbers in pixels or strings like `2px`. Widths run from 0 to 32 and radii from 0 to 256. |
+| `border-style`                              | `none`, `solid`, `dashed`, `dotted` or `double`                                           |
+
+Use a pattern such as `"^#[0-9A-Fa-f]{6}$"` in `schema.json` to restrict the colors a sender
+may supply. The renderer checks each bound property even when it comes from a computation.
+Keep CSS in `style` and stylesheets literal.
+
 Mail clients do not agree on flex and grid, so an email shows them as tables, resolved from the
 project's CSS when it compiles. The web render keeps the CSS as written.
 
@@ -265,7 +285,16 @@ SMS. A union or condition keeps what it says of the fields that channel reads, s
 refuses an input the whole schema allows because of a field it does not read. A `$ref` may recurse
 through a field or `items`, not to itself for the same value.
 
-Some keywords speak of a whole object or list, and carry over like this:
+Write `<html data-input-schema="full">` to require the complete `schema.json` for this email.
+For example, a receipt can show just `{{ name }}` and require a separate reference for every
+delivery. Declare both in `required` and use `additionalProperties: false` to refuse other fields.
+Declare the root and any objects or lists you read with `"type": "object"` or `"type": "array"`.
+Guard optional or nullable fields with `data-if` or give them a fallback in `prepare.js`.
+If a list allows null rows, guard the row itself with `data-if="row"` or read its fields
+with a fallback such as `row?.tag ?? "en"`. A bound style already handles a missing value.
+An SMS beside the email still asks only for the fields it reads.
+
+With the default projection, some keywords speak of a whole object or list:
 
 - `minProperties` and `maxProperties` hold for a message that reads every field the object declares,
   with `additionalProperties: false` where the schema closes it. `uniqueItems` holds where every field
@@ -287,6 +316,12 @@ Adding an optional field can break a sender. If the old schema allowed any extra
 could already supply `{ "code": 123 }`. Declaring `code` as an optional string now rejects that input.
 
 ### Languages
+
+For an email without a fixed locale, `<html lang="{{ language }}">` sets the language of the email
+and web page. List the tags in `inputs.json` as `{ "language": { "enum": ["en", "fr"] } }` or
+declare the field in `schema.json`. A `view` field can pass the value through or choose between
+literal tags in `prepare.js`. Keep `lang` off `<body>` when binding it on `<html>`. This sets the
+document language only. It leaves translations, direction and formatter settings alone.
 
 `email.hi.html`, `whatsapp.hi.html` and `sms.hi.txt` are the message in Hindi. An entry without a
 language is in the one whose file says `"default": true`. Strings that entries share live in
@@ -340,7 +375,8 @@ A template that uses only what every reader knows compiles to version 2. One wit
 email layout, words its styles hide, a time zone of its language, a WhatsApp form beyond text and
 buttons or a `wa-url` that ends in a value compiles to version 3 and names what it needs in
 `requires`. A renderer that does not know the version refuses it with `unsupported-version`, and one
-that lacks a requirement with `unsupported-capability`.
+that lacks a requirement with `unsupported-capability`. Bound document language and style properties
+require `constrained-bindings` in version 3. A full sender schema alone needs no new reader.
 
 The result's `trace` names the file, the range and the component invocations behind each part of the
 message, and the `revision` of the files it was read from. It is beside the compiled template, never

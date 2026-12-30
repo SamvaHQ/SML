@@ -3,6 +3,7 @@ import type { OutputUnit } from "@cfworker/json-schema";
 import type { Channel } from "../compiled-template";
 import { jsonValidator } from "../input-schema";
 import { isObject } from "../internal/guards";
+import { resolvePointer } from "../internal/schema-pointer";
 import type { PrepareNeed } from "../prepare/ir";
 import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
@@ -129,7 +130,7 @@ export const neededPaths = (read: PrepareRead): readonly string[] =>
   );
 
 /** The reads of a message as a tree of the input. */
-export const planReads = (reads: readonly PrepareRead[]): Slot => {
+export const planReads = (reads: readonly PrepareRead[], checkRows = false): Slot => {
   const root = slot([]);
   for (const read of reads) {
     let node = root;
@@ -137,6 +138,7 @@ export const planReads = (reads: readonly PrepareRead[]): Slot => {
       if (segment === "*") {
         node.row ??= slot([...node.path, "*"]);
         node = node.row;
+        if (checkRows && needsSegment(read, index)) node.needed.push(read);
         continue;
       }
       let next = node.children.get(segment);
@@ -517,9 +519,7 @@ const pointed = (schema: Readonly<Record<string, unknown>>, location: string): u
       if (Array.isArray(value)) return value[Number(part)] as unknown;
       if (!isObject(value)) return undefined;
       const next = value[part];
-      return part === "$ref" && typeof next === "string"
-        ? follow(schema, next.split("/").slice(1).map(decodePointer))
-        : next;
+      return part === "$ref" && typeof next === "string" ? resolvePointer(schema, next) : next;
     }, from);
   return follow(schema, location.split("/").slice(1).map(decodePointer));
 };
@@ -562,7 +562,8 @@ export const constraintProblems = (
   schema: Readonly<Record<string, unknown>>,
   value: unknown,
 ): readonly InputProblem[] => {
-  const { errors } = jsonValidator(schema)(value);
+  const { valid, errors } = jsonValidator(schema)(value);
+  if (valid) return [];
   // What a union refuses is the union itself: no one branch is what the author meant.
   const unions = errors.filter((error) => UNIONS.has(error.keyword));
   const outside = errors.filter(
@@ -600,7 +601,36 @@ export const constraintProblems = (
     const key = JSON.stringify([problem.path, problem.expected]);
     if (!found.has(key)) found.set(key, problem);
   }
-  return [...found.values()];
+  // A false subschema forbids a field or a tuple position outright. The validator gives
+  // these errors an instance pointer even in keywordLocation, so match their actual path.
+  const forbidden = errors.flatMap(({ keyword, instanceLocation }) =>
+    keyword === "false" &&
+    !unions.some((union) => instanceLocation.startsWith(`${union.instanceLocation}/`))
+      ? [instanceLocation.split("/").slice(1).map(decodePointer)]
+      : [],
+  );
+  const reported = new Set<string>();
+  if (forbidden.length > 0) {
+    const mark = (path: readonly (string | number)[]) => {
+      for (let i = 0; i <= path.length; i++) reported.add(JSON.stringify(path.slice(0, i)));
+    };
+    for (const { path } of found.values()) mark(path);
+    for (const path of forbidden) if (path.length > 0) mark(path.slice(0, -1));
+  }
+  for (const path of forbidden) {
+    const key = JSON.stringify(path);
+    if (!reported.has(key))
+      found.set(key, {
+        path,
+        kind: "constraint",
+        expected: "no value at this position",
+        actual: "",
+      });
+  }
+  // A failed validator must never become a successful delivery when errors are grouped.
+  return found.size > 0
+    ? [...found.values()]
+    : [{ path: [], kind: "constraint", expected: "an input allowed by the schema", actual: "" }];
 };
 
 const structuralProblems = (
@@ -699,7 +729,8 @@ export const inputUses = (trace: TemplateTrace, path: string): readonly InputUse
   const uses = [
     ...trace.values.flatMap((value) => {
       const { input, guarded, conditions = [] } = value;
-      if (input === undefined || value.field === "condition" || !under(input)) return [];
+      if (input === undefined || value.optional || value.field === "condition" || !under(input))
+        return [];
       if (guarded?.includes(path) === true) return [];
       const { where, callers } = inputSite(value);
       return [{ input, use: { source: where, callers, conditions } }];

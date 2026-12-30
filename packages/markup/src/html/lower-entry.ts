@@ -171,6 +171,7 @@ const readInputContract = (
   files: ProjectFiles,
   entry: string,
   findings: HtmlFindings,
+  full: boolean,
 ): InputContract => {
   const [whole, facts] = [beside(entry, SCHEMA_FILE), beside(entry, INPUTS_FILE)];
   const declared = Object.hasOwn(files, facts)
@@ -189,6 +190,7 @@ const readInputContract = (
       whole,
       (file) => (Object.hasOwn(files, file) ? textOf(files[file]!) : undefined),
       findings,
+      full,
     ),
   };
 };
@@ -261,6 +263,7 @@ const documentProps = (
   document: HtmlDocument,
   findings: HtmlFindings,
   locale: EntryLocale | undefined,
+  lowerer: HtmlLowerer,
 ): Readonly<Record<string, SemanticProp>> => {
   const literal = (attribute: HtmlAttribute | undefined): string | undefined => {
     const value = attribute === undefined ? undefined : literalOf(attribute)?.trim();
@@ -288,8 +291,17 @@ const documentProps = (
       `This document says it is in \`${written}\`, and ${document.file} is the message in \`${own.locale}\`.`,
       `Write lang="${own.locale}", or leave it out.`,
     );
+  const bound =
+    lang === undefined ? undefined : lowerer.documentLanguage(entryScope(document), lang);
+  if (own !== undefined && bound !== undefined)
+    findings.add(
+      document.at(lang!),
+      "invalid-locale",
+      `This entry already has the locale ${own.locale}, so its document language cannot vary by input.`,
+      "Remove the lang binding or use an entry without a fixed locale.",
+    );
   const props = {
-    lang: written ?? own?.locale,
+    lang: bound ?? written ?? own?.locale,
     dir: literal(dir)?.toLowerCase() ?? (own?.direction === "rtl" ? "rtl" : undefined),
     className: literal(set("class"))?.replace(/\s+/g, " "),
     backgroundColor: literal(set("bgcolor")),
@@ -343,12 +355,24 @@ export const lowerHtmlEntry = (
   const sources: string[] = [options.entry];
   const preparationFile = preparationPath(options.entry);
   const written = options.files[preparationFile];
-  const { family, declared } = readInputContract(options.files, options.entry, findings);
+  const mode = metadata?.inputSchema;
+  const full = mode !== undefined && literalOf(mode) === "full";
+  const { family, declared } = readInputContract(options.files, options.entry, findings, full);
+  if (mode !== undefined && (!full || family === undefined))
+    findings.add(
+      document.at(mode),
+      "invalid-input-schema",
+      full
+        ? "A full input contract needs schema.json beside this entry."
+        : 'The only data-input-schema setting is "full".',
+      'Write <html data-input-schema="full"> with schema.json beside this entry, or remove the attribute.',
+    );
   let whole: Preparation | undefined;
   /** Compile the family's preparation once, when the message first reads it. */
   const view = (): Shape => {
     if (whole !== undefined) return whole.view;
     whole = lowerPreparation({
+      nullableRows: full,
       file: preparationFile,
       source: textOf(written!),
       index: sources.push(preparationFile) - 1,
@@ -379,6 +403,7 @@ export const lowerHtmlEntry = (
       : { view, viewed: (shape: Shape, field?: string) => whole?.use(shape, field) }),
     components,
     componentTags: [...componentPaths(options.files).keys()],
+    choices: (path) => family?.choices(path) ?? declared?.find(path)?.values,
     findings,
     brandPlugin,
     brand: options.brand,
@@ -480,7 +505,7 @@ export const lowerHtmlEntry = (
       name: "Email",
       props: {
         ...(subject === undefined ? {} : { title: subject }),
-        ...documentProps(metadata, document, findings, locale),
+        ...documentProps(metadata, document, findings, locale, lowerer),
       },
       children: content,
       src,
@@ -562,7 +587,12 @@ export const lowerHtmlEntry = (
       }
   const tracedInputs: TraceDeclared | undefined =
     family !== undefined
-      ? { file: family.path, kind: "schema", fields: [] }
+      ? {
+          file: family.path,
+          kind: "schema",
+          fields: [],
+          ...(full ? { full: document.at(mode) } : {}),
+        }
       : declared && {
           file: declared.path,
           kind: "inputs",
@@ -576,7 +606,7 @@ export const lowerHtmlEntry = (
       `Add ${beside(options.entry, "examples/standard.json")} with the input a send would carry.`,
       { severity: "warning" },
     );
-  if (!findings.blocking)
+  if (!full && !findings.blocking)
     for (const [name, input] of examples.inputs)
       for (const problem of refused.has(name) ? [] : inputProblems(schema, input, channel)) {
         const promise = declaredPromise(problem, tracedInputs);
@@ -797,7 +827,11 @@ export const checkInput = (
   input: unknown,
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
-  for (const problem of inputProblems(template.schema, input, trace.channel)) {
+  const full = trace.declared?.full;
+  const problems = full
+    ? constraintProblems(template.schema, input)
+    : inputProblems(template.schema, input, trace.channel);
+  for (const problem of problems) {
     const promise =
       inputUses(trace, inputPath(problem.path)).length > 0
         ? undefined
@@ -807,16 +841,18 @@ export const checkInput = (
         ? problemSite(problem, trace.values, trace.preparation)
         : { where: promise.source, callers: [], conditions: [] };
     findings.add(
-      site?.where ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
+      site?.where ?? full ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
       problem.kind === "missing" ? "missing-input" : "invalid-input",
-      `${describeProblem(problem, promise && trace.declared?.file, site?.conditions)}.`.replace(
+      `${describeProblem(problem, (promise ?? full) && trace.declared?.file, site?.conditions)}.`.replace(
         /^the /,
         "The ",
       ),
       problem.kind === "missing"
-        ? promise === undefined
-          ? "Send it, or guard this content with data-if."
-          : "Send it, or take optional out here."
+        ? full
+          ? "Send the field required by schema.json."
+          : promise === undefined
+            ? "Send it, or guard this content with data-if."
+            : "Send it, or take optional out here."
         : problem.kind === "blank"
           ? "Send the text to show."
           : problem.kind === "constraint"

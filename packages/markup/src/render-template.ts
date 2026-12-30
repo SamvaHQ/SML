@@ -3,6 +3,7 @@
 /* oxlint-disable samva/no-try-catch-or-throw, samva/no-error-constructor -- The send-time renderer is a synchronous security boundary: unsafe IR or data rejects the whole render with one RenderError. */
 import { TaggedError } from "better-result";
 
+import { acceptsStyle, isBoundStyle, isLanguageTag, styleExpectation } from "./binding-constraints";
 import { capabilitiesOf } from "./capabilities";
 import type {
   Target,
@@ -38,6 +39,7 @@ import { emailElement, EMAIL_GLOBAL_ATTRIBUTES, type EmailAttributeSpec } from "
 import type { EmailElementSpec, EmailLayout } from "./email/elements";
 import { samvaBrandPlugin } from "./email/samva-brand-plugin";
 import { callFormatter, createFmt, type Fmt } from "./fmt";
+import { resolvePointer } from "./internal/schema-pointer";
 import { applyEmailPresentation } from "./ir/email-presentation";
 import type { WebCssRule } from "./ir/nodes";
 import { validateEmailIr } from "./ir/validate";
@@ -61,7 +63,9 @@ export interface RenderDiagnostic {
   readonly message: string;
   /** The input path the finding is about, with row indexes: `order.items.1.price`. */
   readonly path?: string | undefined;
-  /** The operation of a preparation that was refused, when the template kept its sources. */
+  /** The bound style property that refused the value. */
+  readonly property?: string | undefined;
+  /** The operation or element that refused the value, when the template kept its sources. */
   readonly src?: CompiledSource | undefined;
 }
 
@@ -293,13 +297,13 @@ const inputPath = (scope: Scope, path: string): string | undefined => {
   return base === undefined ? undefined : [base, ...rest].join(".");
 };
 
-/** A schema, or what it names in the `$defs` beside it. */
+/** Follow local references, including the original pointers of a full sender schema. */
 const referred = (ctx: Ctx, schema: unknown): unknown => {
   let next = schema;
   for (let count = 0; count < MAX_DEPTH && isRecord(next); count += 1) {
     const { $ref: reference } = next;
-    if (typeof reference !== "string" || !reference.startsWith("#/$defs/")) return next;
-    next = step(step(ctx.schema, "$defs"), reference.slice("#/$defs/".length));
+    if (typeof reference !== "string") return next;
+    next = resolvePointer(ctx.schema, reference);
   }
   return next;
 };
@@ -511,7 +515,19 @@ const evalValue = (ctx: Ctx, scope: Scope, value: CompiledValue, depth: number):
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return invalid("Unknown value node.");
   const node: Readonly<Record<string, unknown>> = value;
-  if (has(node, "bind")) return readBound(ctx, scope, node.bind);
+  if (has(node, "bind")) {
+    const result = readBound(ctx, scope, node.bind);
+    if (has(node, "languages")) {
+      if (!Array.isArray(node.languages) || !node.languages.every(isLanguageTag))
+        return invalid("A document language binding needs a list of language tags.");
+      if (!isLanguageTag(result) || !node.languages.includes(result))
+        return fail(
+          "invalid-locale",
+          `Document language ${String(node.bind)} must be one of ${node.languages.join(", ")}.`,
+        );
+    }
+    return result;
+  }
   if (has(node, "lit")) return node.lit;
   if (has(node, "concat")) {
     return evalArgs(ctx, scope, node.concat, depth).map(textOf).join("");
@@ -610,6 +626,7 @@ const declarations = (
   scope: Scope,
   entries: readonly (readonly [string, CompiledValue])[],
   depth: number,
+  bound?: CompiledElement,
 ): string => {
   const parts: string[] = [];
   for (const entry of entries) {
@@ -635,6 +652,24 @@ const declarations = (
               return webWidth(width);
             })
             .join(" ");
+    if (bound) {
+      if (!isBoundStyle(property)) return invalid("Unknown bound style property.");
+      if (value === "") continue;
+      if (!acceptsStyle(property, value)) {
+        const path =
+          isRecord(raw) && "bind" in raw && typeof raw.bind === "string"
+            ? (inputPath(scope, raw.bind) ?? raw.bind)
+            : undefined;
+        ctx.diagnostics.push({
+          code: "invalid-style-value",
+          message: `Bound ${property}${path === undefined ? "" : ` from ${path}`} needs ${styleExpectation(property)}.`,
+          property,
+          path,
+          src: bound.styleSource ?? bound.src,
+        });
+        continue;
+      }
+    }
     if (value === undefined || value === null) continue;
     if (typeof property !== "string" || !CSS_PROPERTY.test(property)) {
       report(
@@ -868,13 +903,15 @@ const buildAttributes = (
       report(ctx, "missing-attribute", `<${tag}> requires the ${name} attribute.`);
     }
   }
-  if (node.style !== undefined && ctx.web === undefined) {
-    const css = styleText(ctx, scope, node.style, depth + 1);
-    if (css !== "") emitted.push(` style="${escapeAttribute(css)}"`);
-  }
-  if (node.style !== undefined && ctx.web !== undefined) {
-    const css = styleText(ctx, scope, node.style, depth + 1);
-    if (css !== "") {
+  if (node.style !== undefined || node.styleBindings !== undefined) {
+    const fixed = node.style === undefined ? "" : styleText(ctx, scope, node.style, depth + 1);
+    const bound =
+      node.styleBindings === undefined
+        ? ""
+        : declarations(ctx, scope, node.styleBindings, depth + 1, node);
+    const css = fixed && bound ? `${fixed};${bound}` : fixed || bound;
+    if (css !== "" && ctx.web === undefined) emitted.push(` style="${escapeAttribute(css)}"`);
+    else if (css !== "" && ctx.web !== undefined) {
       let name = ctx.web.styles.get(css);
       if (name === undefined) {
         name = `sml-web-style-${ctx.web.styles.size}`;

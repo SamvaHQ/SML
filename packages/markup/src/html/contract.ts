@@ -1,12 +1,13 @@
 import type { Channel, CompiledTemplate } from "../compiled-template";
 import { isObject } from "../internal/guards";
+import { resolvePointer } from "../internal/schema-pointer";
 import {
   whatsappBindings,
   type WhatsAppBinding,
   type WhatsAppParameterPlace,
 } from "../whatsapp/bindings";
 import type { WhatsAppRegistration } from "../whatsapp/registration";
-import { list, own, resolvePointer } from "./input-types";
+import { list, own } from "./input-types";
 import { byCodeUnit, canonical, literalsOf, stable } from "./schema-values";
 
 // What each entry promises, and to whom: a delivery sends what the schema accepts, a host fills the

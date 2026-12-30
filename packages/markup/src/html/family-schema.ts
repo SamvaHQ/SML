@@ -1,11 +1,15 @@
+import { dereference, encodePointer, initialBaseURI } from "@cfworker/json-schema";
+
 import type { DiagnosticCode } from "../diagnostic-codes";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import { INPUT_SCHEMA_DIALECT, inputSchema, jsonSchema, type InputSchema } from "../input-schema";
 import { isObject } from "../internal/guards";
+import { unescapePointer } from "../internal/schema-pointer";
 import type { HtmlFindings } from "./findings";
 import { jsonSource, parseJson } from "./json";
 import type { InputKind } from "./lower";
 import type { Kind } from "./schema";
+import { literalsOf } from "./schema-values";
 import type { TraceSource } from "./trace";
 
 // `schema.json` beside a message is its input contract: JSON Schema 2020-12, with `$ref` to its own
@@ -73,16 +77,6 @@ const circular = (definitions: Definitions): string | undefined => {
     for (const next of seen) for (const further of reaches.get(next) ?? []) seen.add(further);
     return seen.has(name);
   });
-};
-
-/** One name of a JSON Pointer written in a URI, or `undefined` when its `%` escapes are no text. */
-const unescapePointer = (part: string): string | undefined => {
-  // oxlint-disable-next-line samva/no-try-catch-or-throw -- The platform reports a malformed escape only by throwing.
-  try {
-    return decodeURIComponent(part).replaceAll("~1", "/").replaceAll("~0", "~");
-  } catch {
-    return undefined;
-  }
 };
 
 const step = (value: unknown, part: string): unknown => {
@@ -158,6 +152,8 @@ export class FamilySchema {
     { readonly source: string; readonly value: unknown }
   >();
   private broken = false;
+  private hasFileReferences = false;
+  private readonly references = new Map<string, { where: Located; target: Located }>();
   /** The whole contract as one document, or `undefined` when a finding says why it is none. */
   readonly input: InputSchema<unknown> | undefined;
 
@@ -165,6 +161,7 @@ export class FamilySchema {
     readonly path: string,
     private readonly text: (path: string) => string | undefined,
     private readonly findings: HtmlFindings,
+    readonly full = false,
   ) {
     this.load(path);
     const root = this.root;
@@ -182,7 +179,25 @@ export class FamilySchema {
     }
     // oxlint-disable-next-line samva/no-try-catch-or-throw -- The converter refuses a schema outside the portable subset by throwing; the finding is placed where the schema says it.
     try {
-      this.input = inputSchema(jsonSchema<unknown>(documentOf(schema, definitions)));
+      // A self-contained sender contract keeps even unused definitions, original pointers and
+      // the author's choice to omit $schema. Rewriting any of them changes its validation identity.
+      const original = full && !this.hasFileReferences && isObject(root.schema);
+      const input = inputSchema(
+        jsonSchema<unknown>(original ? root.schema : documentOf(schema, definitions)),
+      );
+      if (original && this.references.size > 0 && !this.resolvable(input.schema)) return;
+      if (full) {
+        const kinds = this.kinds([root]);
+        if (kinds?.length !== 1 || kinds[0] !== "object") {
+          this.refuse(
+            root,
+            "A full sender schema must require an object as the input.",
+            'Set "type": "object" at the root of schema.json.',
+          );
+          return;
+        }
+      }
+      this.input = input;
     } catch (error) {
       if (!(error instanceof TypeError)) throw error; // oxlint-disable-line samva/no-try-catch-or-throw -- Not a statement about the schema.
       const pointer = /#((?:\/[^\s:]+)*)/.exec(error.message)?.[1] ?? "";
@@ -253,6 +268,28 @@ export class FamilySchema {
 
   // ── References ─────────────────────────────────────────────────────────────
 
+  /** The delivery validator indexes schema positions by URI. A pointer can name a JSON value
+   * outside those positions, or spell an indexed name another way (for example, %2B for +). */
+  private resolvable(schema: Schema): boolean {
+    const targets = dereference(schema);
+    for (const [reference, { where, target }] of this.references) {
+      const url = new URL(reference, initialBaseURI);
+      // A reference to "#" names the root URI, without the trailing hash.
+      if (reference === "#") url.hash = "";
+      if (Object.hasOwn(targets, url.href)) continue;
+      const supported = "#/" + target.at.map(encodePointer).join("/");
+      this.refuse(
+        where,
+        `A delivery cannot resolve \`${reference}\` in the preserved schema.`,
+        Object.hasOwn(targets, new URL(supported, initialBaseURI).href)
+          ? `Write \`${supported}\` as the local reference.`
+          : "Refer to a schema such as #/$defs/address.",
+      );
+      return false;
+    }
+    return true;
+  }
+
   /** What a `$ref` names, or nothing after a finding. */
   target(from: Located, reference: unknown): Located | undefined {
     const where = under(from, "$ref");
@@ -262,6 +299,7 @@ export class FamilySchema {
     const [name = "", pointer = ""] = reference.split("#");
     let file = from.file;
     if (name !== "") {
+      this.hasFileReferences = true;
       const path = /^[a-z][a-z0-9+.-]*:/i.test(name)
         ? undefined
         : resolveFromDirectory(projectDirectory(from.file), name);
@@ -376,6 +414,10 @@ export class FamilySchema {
       if (!isObject(next.schema)) return next.schema;
       const result: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(next.schema)) {
+        // A full document can publish an unused definition too. Check its references before
+        // retaining the source document, even when no property leads to it.
+        if (key === "$defs" && this.full && !stripped)
+          for (const [name] of entriesOf(value)) visit(under(next, key, name));
         if (key === "$defs" || key === "$schema" || (stripped && ANNOTATIONS.has(key))) continue;
         const patterns =
           key === "pattern" ? [value] : key === "patternProperties" ? Object.keys(value ?? {}) : [];
@@ -388,7 +430,11 @@ export class FamilySchema {
             );
         if (key === "$ref") {
           const target = this.target(next, value);
-          if (target !== undefined) result.$ref = `#/$defs/${define(target)}`;
+          if (target !== undefined && typeof value === "string") {
+            if (this.full && !stripped)
+              this.references.set(value, { where: under(next, key), target });
+            result.$ref = `#/$defs/${define(target)}`;
+          }
         } else if (MAPS.has(key))
           result[key] = isObject(value)
             ? Object.fromEntries(
@@ -494,6 +540,32 @@ export class FamilySchema {
     return { always, sometimes, covered };
   }
 
+  /** Projection takes direct requirements. Full contracts can also guarantee a field in every branch. */
+  requires(facets: readonly Located[], name: string): boolean {
+    const known = new Map<unknown, boolean>();
+    const required = (item: Located): boolean => {
+      const { schema } = item;
+      if (!isObject(schema)) return false;
+      if (Array.isArray(schema.required) && schema.required.includes(name)) return true;
+      if (!this.full) return false;
+      const found = known.get(schema);
+      if (found !== undefined) return found;
+      known.set(schema, false);
+      const branch = (...at: string[]) => this.conjuncts([under(item, ...at)]).some(required);
+      const promised =
+        ["anyOf", "oneOf"].some((keyword) => {
+          const choices = schema[keyword];
+          return (
+            Array.isArray(choices) && choices.every((_, index) => branch(keyword, String(index)))
+          );
+        }) ||
+        (schema.if !== undefined && branch("then") && branch("else"));
+      known.set(schema, promised);
+      return promised;
+    };
+    return facets.some(required);
+  }
+
   /** Every field name a schema states, for a suggestion. */
   names(located: readonly Located[], depth = 0): readonly string[] {
     if (depth > 4) return [];
@@ -579,23 +651,46 @@ export class FamilySchema {
       }),
     );
     const end = rows.findIndex((row) => row.some(({ schema }) => schema === false));
+    // A tuple without items can still have more rows. Projection supplies their type, but a
+    // preserved contract must check the untyped tail unless a length limit excludes it.
+    if (this.full && end < 0 && rows.length > 1 && rows.at(-1)?.length === 0) {
+      const bounded = lists.some(({ schema }) => {
+        const limit = step(schema, "maxItems");
+        return typeof limit === "number" && limit < rows.length;
+      });
+      if (!bounded) return { rows };
+    }
     return {
       rows: (end < 0 ? rows : rows.slice(0, end)).filter((row) => row.length > 0),
       ...(end < 0 ? {} : { most: end }),
     };
   }
 
-  /** The type the contract gives a field, for a preparation that computes with it. */
-  readonly kindOf = (path: readonly string[]): InputKind | undefined => {
+  private atPath(path: readonly string[], certain: boolean): readonly Located[] {
     let located: readonly Located[] = [this.root];
     for (const segment of path) {
       if (segment === "*") {
-        located = this.rows(located).rows[0] ?? [];
+        const { rows } = this.rows(located);
+        if (certain && rows.length !== 1) return [];
+        located = rows[0] ?? [];
         continue;
       }
       const { always, sometimes } = this.field(located, segment);
-      located = always.length > 0 ? always : sometimes.slice(0, 1);
+      located = certain || always.length > 0 ? always : sometimes.slice(0, 1);
     }
+    return located;
+  }
+
+  /** A finite set stated directly or through a reference. A single union arm proves nothing. */
+  choices(path: readonly string[]): readonly unknown[] | undefined {
+    return this.conjuncts(this.atPath(path, true))
+      .map(({ schema }) => literalsOf(schema))
+      .find((values) => values !== undefined);
+  }
+
+  /** The type the contract gives a field, for a preparation that computes with it. */
+  readonly kindOf = (path: readonly string[]): InputKind | undefined => {
+    const located = this.atPath(path, false);
     return located.length === 0
       ? undefined
       : this.kinds(located)?.find((kind): kind is InputKind => kind !== "null");

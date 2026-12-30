@@ -37,6 +37,8 @@ export const TEMPLATE_CAPABILITIES = [
   "time-zone",
   /** `whatsapp.message` holds a form version 2 has no place for. */
   "whatsapp-message",
+  /** An input used as a document language or style needs a check at render time. */
+  "constrained-bindings",
 ] as const;
 export type TemplateCapability = (typeof TEMPLATE_CAPABILITIES)[number];
 
@@ -67,7 +69,7 @@ export type CompiledValue =
   | number
   | boolean
   | null
-  | { readonly bind: string }
+  | { readonly bind: string; readonly languages?: readonly string[] }
   | { readonly lit: unknown }
   | { readonly concat: readonly CompiledValue[] }
   | { readonly format: CompiledFormatter; readonly args: readonly CompiledValue[] }
@@ -94,13 +96,15 @@ export type CompiledPredicate =
   | { readonly or: readonly CompiledPredicate[] }
   | { readonly cmp: CompiledComparison; readonly args: readonly [CompiledValue, CompiledValue] };
 
+export type StyleDeclarations = readonly (readonly [property: string, value: CompiledValue])[];
+
 /**
  * An element's inline style. A string is fully static and was checked at compile time; a list
  * carries declarations whose values are read at render time; `if` selects between two styles.
  */
 export type CompiledStyle =
   | string
-  | readonly (readonly [property: string, value: CompiledValue])[]
+  | StyleDeclarations
   | { readonly if: CompiledPredicate; readonly then: CompiledStyle; readonly else: CompiledStyle };
 
 /** A part of compatibility markup the primitives emit verbatim. */
@@ -113,6 +117,10 @@ export interface CompiledElement {
   readonly el: string;
   readonly attrs?: Readonly<Record<string, CompiledValue>>;
   readonly style?: CompiledStyle;
+  /** Checked individual declarations applied after the static cascade and layout. */
+  readonly styleBindings?: StyleDeclarations;
+  /** At expansion time, a generated cell keeps its painted child's diagnostic location. */
+  readonly styleSource?: CompiledSource;
   readonly children?: readonly CompiledNode[];
   /**
    * Set by the compiler on the elements `BrandFooter` writes: only they may carry the reserved
