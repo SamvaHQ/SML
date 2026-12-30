@@ -161,16 +161,18 @@ export const present = (shape: Shape): Shape =>
 export const mayBeAbsent = (shape: Shape): boolean =>
   membersOf(shape).some((item) => nothingOf(item) !== undefined);
 
-/** Whether an input can leave the value out: a field no condition proved, and not a row of a list. */
-export const isUnproven = (shape: Shape): boolean =>
+const unproven = (shape: Shape, includeRows: boolean): boolean =>
   shape.kind === "input" &&
   shape.path.length > 0 &&
-  shape.path.at(-1) !== "*" &&
+  (includeRows || shape.path.at(-1) !== "*") &&
   !shape.proven.has(shape.path.join("."));
 
+/** A field can be omitted. A row at a known position can only be null. */
+export const isUnproven = (shape: Shape): boolean => unproven(shape, false);
+
 /** Whether the value is certain to be there, whatever an input leaves out. */
-export const isCertain = (shape: Shape): boolean =>
-  !mayBeAbsent(shape) && !membersOf(shape).some(isUnproven);
+export const isCertain = (shape: Shape, nullableRows = false): boolean =>
+  !mayBeAbsent(shape) && !membersOf(shape).some((item) => unproven(item, nullableRows));
 
 /** The field names a shape is known to have, to suggest one for a misspelling. */
 export const fieldNames = (shape: Shape): readonly string[] => {

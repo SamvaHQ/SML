@@ -130,7 +130,7 @@ export const neededPaths = (read: PrepareRead): readonly string[] =>
   );
 
 /** The reads of a message as a tree of the input. */
-export const planReads = (reads: readonly PrepareRead[]): Slot => {
+export const planReads = (reads: readonly PrepareRead[], checkRows = false): Slot => {
   const root = slot([]);
   for (const read of reads) {
     let node = root;
@@ -138,6 +138,7 @@ export const planReads = (reads: readonly PrepareRead[]): Slot => {
       if (segment === "*") {
         node.row ??= slot([...node.path, "*"]);
         node = node.row;
+        if (checkRows && needsSegment(read, index)) node.needed.push(read);
         continue;
       }
       let next = node.children.get(segment);

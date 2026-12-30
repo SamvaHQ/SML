@@ -255,6 +255,149 @@ describe("what a full sender schema guarantees", () => {
     }
   });
 
+  const user = { type: "object", properties: { tag: tags }, required: ["tag"] };
+  const nullable = { ...user, type: ["object", "null"] };
+  const items = (item: object) => ({ rows: { type: "array", items: item } });
+
+  it("needs a compatible container at every step, even through alternatives", async () => {
+    const { type: _type, ...untyped } = user;
+    const alternative = (properties: object) =>
+      compile({
+        [email]: message("<p>{{ user.tag }}</p>"),
+        [schema]: JSON.stringify({
+          type: "object",
+          required: ["user"],
+          oneOf: [{ properties: { user } }, { properties }],
+        }),
+      });
+    for (const result of [
+      await project(bound("user.tag"), { user: untyped }, ["user"]),
+      await project(bound("user.tag"), { user: { ...user, type: ["object", "string"] } }, ["user"]),
+      await project(message(list), { rows: { items: rows.items } }, ["rows"]),
+      await project(message(list), { rows: { type: "array", prefixItems: [rows.items] } }, [
+        "rows",
+      ]),
+      await project(
+        message("<p>{{ view.tag }}</p>"),
+        items({}),
+        ["rows"],
+        'input.rows.map(r => r.toUpperCase())[0] ?? "none"',
+      ),
+      await project(message(list), { rows: { ...rows, type: ["array", "object"] } }, ["rows"]),
+      await project(
+        message('<p data-each="r in rows">{{ r.user.tag }}</p>'),
+        items({
+          type: "object",
+          required: ["user"],
+          properties: { user: { anyOf: [user, { type: "number" }] } },
+        }),
+        ["rows"],
+      ),
+      await alternative({ user: { type: "string" } }),
+      await alternative({}),
+    ]) {
+      expect(result.template).toBeUndefined();
+      expect(result.diagnostics.map(({ code }) => code)).toContain("invalid-binding-type");
+    }
+    for (const type of [undefined, ["object", "null"]]) {
+      const result = await compile({ [schema]: JSON.stringify({ ...contract, type }) });
+      expect(result.template).toBeUndefined();
+      expect(result.diagnostics.map(({ code }) => code)).toContain("invalid-schema");
+    }
+  });
+
+  it("checks nullable items wherever a row is read, including before a prepared fallback", async () => {
+    const scalar = { type: ["string", "null"] };
+    for (const result of [
+      await project(message(list), items(scalar), ["rows"]),
+      await project(
+        message(list),
+        { rows: { type: "array", prefixItems: [rows.items, scalar], items: false } },
+        ["rows"],
+      ),
+      await project(message('<p data-each="r in rows">{{ r.tag }}</p>'), items(nullable), ["rows"]),
+      await project(
+        message('<p data-each="r in rows">{{ r.tag }}</p>'),
+        items({ anyOf: [user, { type: "null" }] }),
+        ["rows"],
+      ),
+      await project(
+        bound("view.tag"),
+        items(nullable),
+        ["rows"],
+        'input.rows.map(r => r.tag)[0] ?? "en"',
+      ),
+      await compile({
+        [email]: message('<p data-each="tag in view.tags">{{ tag }}</p>'),
+        [schema]: JSON.stringify({
+          type: "object",
+          properties: items(nullable),
+          required: ["rows"],
+        }),
+        "templates/receipt/prepare.js": `export function prepare(input) {
+          const tags = [];
+          for (let i = 0; i < input.rows.length; i++) tags.push(input.rows[i].tag);
+          return { tags };
+        }`,
+      }),
+    ]) {
+      expect(result.template).toBeUndefined();
+      expect(result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "unguarded-optional",
+          message: expect.stringContaining("rows.*"),
+        }),
+      );
+    }
+  });
+
+  it("retains the exact nullable contract for guarded rows and prepared fallbacks", async () => {
+    const input = { rows: [null, { tag: "fr" }] };
+    const declared = { type: "object", properties: items(nullable), required: ["rows"] };
+    const guarded = await compile({
+      [email]: message('<p data-each="r in rows" data-if="r">{{ r.tag }}</p>', "{{ view.tag }}"),
+      [standard]: JSON.stringify(input),
+      [schema]: JSON.stringify(declared),
+      "templates/receipt/prepare.js":
+        'export function prepare(input) { return { tag: input.rows.map(r => r?.tag ?? "en")[0] ?? "en" } }',
+    });
+    expect(guarded.diagnostics).toEqual([]);
+    expect(guarded.template!.schema).toEqual(declared);
+    expect(checkInput(guarded.template!, guarded.trace!, input)).toEqual([]);
+    const output = render(guarded.template!, input, { target: "email" }).html;
+    expect(output).toContain('lang="en"');
+    expect(output).toContain(">fr</p>");
+    const projected = await project(
+      message('<p data-each="r in rows">{{ r.tag }}</p>').replace(' data-input-schema="full"', ""),
+      items(nullable),
+      ["rows"],
+    );
+    expect(checkInput(projected.template!, projected.trace!, input)).not.toEqual([]);
+  });
+
+  it("allows guarded scalar rows and tuples whose length excludes an untyped tail", async () => {
+    for (const [text, field, input] of [
+      [
+        list.replace("<p", '<p data-if="r"'),
+        { type: "array", items: { type: ["string", "null"] } },
+        { rows: [null, "hello"] },
+      ],
+      [list, { type: "array", prefixItems: [rows.items], maxItems: 1 }, { rows: ["hello"] }],
+    ] as const) {
+      const result = await compile({
+        [email]: message(text),
+        [standard]: JSON.stringify(input),
+        [schema]: JSON.stringify({
+          type: "object",
+          properties: { rows: field },
+          required: ["rows"],
+        }),
+      });
+      expect(result.diagnostics).toEqual([]);
+      expect(render(result.template!, input, { target: "email" }).html).toContain(">hello</p>");
+    }
+  });
+
   it("accepts a field required by every alternative", async () => {
     const result = await compile({
       [schema]: JSON.stringify({

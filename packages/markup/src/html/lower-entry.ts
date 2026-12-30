@@ -372,6 +372,7 @@ export const lowerHtmlEntry = (
   const view = (): Shape => {
     if (whole !== undefined) return whole.view;
     whole = lowerPreparation({
+      nullableRows: full,
       file: preparationFile,
       source: textOf(written!),
       index: sources.push(preparationFile) - 1,

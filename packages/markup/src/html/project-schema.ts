@@ -122,7 +122,11 @@ class Projection {
   }
 
   run(): Schema {
-    const root = this.object(planReads(this.options.reads), [this.family.root], false);
+    const root = this.object(
+      planReads(this.options.reads, this.family.full),
+      [this.family.root],
+      false,
+    );
     // Walking the reads above still checks every path and its use against the family.
     return this.family.full ? this.family.input!.schema : documentOf(root, this.definitions);
   }
@@ -158,9 +162,21 @@ class Projection {
     );
   }
 
-  /** Refuse a field whose declared kinds leave out the one the message uses it as. */
+  /** Projection narrows a container to its use. Full contracts must already guarantee that type. */
   private expects(slot: Slot, located: readonly Located[], kind: "object" | "array"): boolean {
     const kinds = this.family.kinds(located);
+    if (
+      this.family.full &&
+      (kinds === undefined || kinds.some((value) => value !== kind && value !== "null"))
+    ) {
+      this.report(
+        slot,
+        "invalid-binding-type",
+        `${this.family.path} does not guarantee that \`${readPath(slot.path)}\` is ${KIND_NAMES[kind]} when present.`,
+        `Declare "type": "${kind}" for this value in every alternative.`,
+      );
+      return false;
+    }
     if (kinds === undefined || kinds.includes(kind)) return true;
     this.report(
       slot,
@@ -190,25 +206,15 @@ class Projection {
       }
       const promised = this.family.requires(facets, name);
       if (child.needed.length > 0 || promised) required.push(name);
-      // Projection can require a read and remove null. A full contract must already guarantee it.
-      if (this.family.full && child.needed.length > 0) {
-        const nullable = candidates.some((item) => this.family.kinds(item)?.includes("null"));
-        if (!promised || nullable)
-          this.report(
-            child,
-            "unguarded-optional",
-            `${this.family.path} lets a sender ${!promised ? "omit" : "send null for"} \`${readPath(child.path)}\`, which this email needs.`,
-            "Require a non-null value in schema.json, guard the read with data-if, or supply a fallback in prepare.js.",
-            child.needed,
-          );
-      }
+      // A silent alternative leaves the field unconstrained, even if it is required.
+      if (this.family.full && always.length === 0 && !covered) candidates.push([]);
       // A field of some branches of a union is what the branches that can be shown say it is.
       const fits =
-        candidates.length === 1
+        this.family.full || candidates.length === 1
           ? candidates
           : candidates.filter((item) => this.fits(child, this.family.kinds(item)));
       const shapes = (fits.length > 0 ? fits : candidates.slice(0, 1)).map((item) =>
-        this.field(child, item),
+        this.field(child, item, promised),
       );
       // An object of a branch that is silent about the field can hold anything there, so it is asked
       // only for what the message needs. What the other branches say of it is in the relation.
@@ -582,7 +588,7 @@ class Projection {
         `${this.family.path} does not say what \`${readPath(slot.path)}\` holds.`,
         "Give the list an `items` schema.",
       );
-    const shown = distinct(reads ? rows.map((items) => this.field(row, items, true)) : []);
+    const shown = distinct(reads ? rows.map((items) => this.field(row, items)) : []);
     // Rows that are all alike are said once, and a tuple of them only has an end.
     const kept = this.relations(
       facets,
@@ -614,9 +620,19 @@ class Projection {
     );
   }
 
-  private field(slot: Slot, located: readonly Located[], row = false): Schema {
+  private field(slot: Slot, located: readonly Located[], promised = true): Schema {
+    const kinds = this.family.kinds(located);
+    // A row always has a position, but like a named property it can hold null.
+    if (this.family.full && slot.needed.length > 0 && (!promised || kinds?.includes("null")))
+      this.report(
+        slot,
+        "unguarded-optional",
+        `${this.family.path} lets a sender ${!promised ? "omit" : "send null for"} \`${readPath(slot.path)}\`, which this email needs.`,
+        "Require a non-null value in schema.json, guard the read with data-if, or supply a fallback in prepare.js.",
+        slot.needed,
+      );
     const defaulted = slot.reads.filter((read) => read.defaulted === true);
-    if (defaulted.length > 0 && this.family.kinds(located)?.includes("null") === true)
+    if (defaulted.length > 0 && kinds?.includes("null") === true)
       this.report(
         slot,
         "unguarded-optional",
@@ -635,9 +651,8 @@ class Projection {
           `Read one of its fields, such as ${readPath(slot.path)}.${[...slot.children.keys()][0]!}.`,
           shown,
         );
-      return this.object(slot, located, !row);
+      return this.object(slot, located, slot.path.at(-1) !== "*");
     }
-    const kinds = this.family.kinds(located);
     const values = slot.reads.filter((read) => read.use === "value");
     // A condition or a row key asks whether the value is there, not what is in it.
     if (shown.length === 0 && values.length === 0) {
@@ -675,16 +690,15 @@ class Projection {
       );
     for (const read of values) {
       const { needs } = read;
-      if (
-        needs === undefined ||
-        present === undefined ||
-        present.every((kind) => needs.includes(kind))
-      )
-        continue;
+      if (needs === undefined) continue;
+      const incompatible = present?.filter((kind) => !needs.includes(kind));
+      if (incompatible === undefined ? !this.family.full : incompatible.length === 0) continue;
       this.report(
         slot,
         "invalid-binding-type",
-        `${this.family.path} says \`${readPath(slot.path)}\` can be ${nameKinds(present.filter((kind) => !needs.includes(kind)))}, and this needs ${nameKinds(needs)}.`,
+        incompatible === undefined
+          ? `${this.family.path} gives \`${readPath(slot.path)}\` no type, and this needs ${nameKinds(needs)}.`
+          : `${this.family.path} says \`${readPath(slot.path)}\` can be ${nameKinds(incompatible)}, and this needs ${nameKinds(needs)}.`,
         "Declare that type, or compute with another field.",
         [read],
       );

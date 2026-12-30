@@ -74,7 +74,7 @@ export interface InputRead {
   readonly input: readonly string[];
   /**
    * For each segment of `input`, whether a condition around this read already proved it present.
-   * A `*` segment is always proven: a loop only runs over rows that exist.
+   * A loop proves the position exists. Only a guard proves the row is non-null.
    */
   readonly proven: readonly boolean[];
   /** `value` is a read by a preparation, which computes with the field instead of showing it. */
@@ -619,13 +619,8 @@ export class HtmlLowerer {
         );
       for (const item of membersOf(shape)) {
         if (item.kind !== "input") continue;
-        const proven = item.path.map((segment, index) => {
-          if (
-            optional ||
-            segment === "*" ||
-            item.proven.has(item.path.slice(0, index + 1).join("."))
-          )
-            return true;
+        const proven = item.path.map((_, index) => {
+          if (optional || item.proven.has(item.path.slice(0, index + 1).join("."))) return true;
           const after = item.path.length - 1 - index;
           return (
             after <= fields &&
@@ -644,11 +639,9 @@ export class HtmlLowerer {
     const compiled = prefixes(place.path);
     // A loop variable stands for the list's path and its row, so the segments before it are proven.
     const offset = place.input.length - compiled.length;
-    const proven = place.input.map((segment, index) => {
-      if (optional || segment === "*" || index < offset) return true;
-      const prefix = compiled[index - offset]!;
-      return prefix.startsWith("$") && !prefix.includes(".") ? true : scope.proven.has(prefix);
-    });
+    const proven = place.input.map(
+      (_, index) => optional || index < offset || scope.proven.has(compiled[index - offset]!),
+    );
     this.reads.push({
       input: place.input,
       proven,

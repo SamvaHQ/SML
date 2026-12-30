@@ -288,8 +288,10 @@ through a field or `items`, not to itself for the same value.
 Write `<html data-input-schema="full">` to require the complete `schema.json` for this email.
 For example, a receipt can show just `{{ name }}` and require a separate reference for every
 delivery. Declare both in `required` and use `additionalProperties: false` to refuse other fields.
-The schema decides what a sender must supply. Guard optional or nullable fields with `data-if`
-or give them a fallback in `prepare.js`. A bound style already handles a missing value.
+Declare the root and any objects or lists you read with `"type": "object"` or `"type": "array"`.
+Guard optional or nullable fields with `data-if` or give them a fallback in `prepare.js`.
+If a list allows null rows, guard the row itself with `data-if="row"` or read its fields
+with a fallback such as `row?.tag ?? "en"`. A bound style already handles a missing value.
 An SMS beside the email still asks only for the fields it reads.
 
 With the default projection, some keywords speak of a whole object or list:

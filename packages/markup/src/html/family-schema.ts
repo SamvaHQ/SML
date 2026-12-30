@@ -186,6 +186,17 @@ export class FamilySchema {
         jsonSchema<unknown>(original ? root.schema : documentOf(schema, definitions)),
       );
       if (original && this.references.size > 0 && !this.resolvable(input.schema)) return;
+      if (full) {
+        const kinds = this.kinds([root]);
+        if (kinds?.length !== 1 || kinds[0] !== "object") {
+          this.refuse(
+            root,
+            "A full sender schema must require an object as the input.",
+            'Set "type": "object" at the root of schema.json.',
+          );
+          return;
+        }
+      }
       this.input = input;
     } catch (error) {
       if (!(error instanceof TypeError)) throw error; // oxlint-disable-line samva/no-try-catch-or-throw -- Not a statement about the schema.
@@ -640,6 +651,15 @@ export class FamilySchema {
       }),
     );
     const end = rows.findIndex((row) => row.some(({ schema }) => schema === false));
+    // A tuple without items can still have more rows. Projection supplies their type, but a
+    // preserved contract must check the untyped tail unless a length limit excludes it.
+    if (this.full && end < 0 && rows.length > 1 && rows.at(-1)?.length === 0) {
+      const bounded = lists.some(({ schema }) => {
+        const limit = step(schema, "maxItems");
+        return typeof limit === "number" && limit < rows.length;
+      });
+      if (!bounded) return { rows };
+    }
     return {
       rows: (end < 0 ? rows : rows.slice(0, end)).filter((row) => row.length > 0),
       ...(end < 0 ? {} : { most: end }),
