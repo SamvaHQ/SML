@@ -23,7 +23,7 @@ import { PRIMITIVE_CLASSES } from "../email/primitive-css";
 import { samvaBrandPlugin } from "../email/samva-brand-plugin";
 import { isValueNode, type SemanticProp } from "../ir/nodes";
 import { emailNodeToIr, propFor, Tokens } from "../ir/tokens";
-import { drawEmailLayout } from "./email-layout";
+import { drawEmailLayout, paintsCell, type CellPaint } from "./email-layout";
 
 const prop = (tokens: Tokens, value: SemanticProp): unknown => {
   if (typeof value === "object" && value !== null && "object" in value)
@@ -60,19 +60,34 @@ export const lowerEmailNodes = (
   // The published compiler/edit entries can enter the renderer through the JSX preview cycle.
   // Read the component bindings only when lowering starts, after module initialization.
   const components = { Email, Section, Columns, Column, Button, Spacer, Divider, Image, Link };
+  const paints = new Map<CompiledNode, CellPaint>();
   const walk = (list: readonly CompiledNode[]): CompiledNode[] =>
     list.flatMap((node): CompiledNode[] => {
       if (isValueNode(node)) return [node];
       if ("type" in node) {
         if (node.type !== "component") {
-          const { type: _type, tag, children, emailLayout, ...rest } = node;
+          const { type: _type, tag, children, emailLayout, emailCellPaint, ...rest } = node;
           void _type;
           const element: CompiledElement = {
             el: tag,
             ...rest,
             ...(children === undefined ? {} : { children: walk(children) }),
           };
-          return [emailLayout === undefined ? element : drawEmailLayout(element, emailLayout)];
+          const drawn =
+            emailLayout === undefined
+              ? element
+              : drawEmailLayout(element, emailLayout, (child) => paints.get(child));
+          if (!emailCellPaint || !drawn.styleBindings) return [drawn];
+          // Moving the expressions keeps evaluation inside the original loop and branch.
+          const inner = {
+            ...drawn,
+            styleBindings: drawn.styleBindings.filter((entry) => !paintsCell(entry)),
+          };
+          paints.set(inner, {
+            styleBindings: drawn.styleBindings.filter(paintsCell),
+            styleSource: drawn.src,
+          });
+          return [inner];
         }
         const kids = walk(node.children ?? []);
         const tokens = new Tokens();

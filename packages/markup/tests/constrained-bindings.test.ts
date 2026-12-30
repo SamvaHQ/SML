@@ -176,6 +176,58 @@ describe("bound style declarations", () => {
     refusesDowngrade(template, input);
   });
 
+  it("moves the bound background and border with a stretched item in email only", async () => {
+    for (const layout of ["display:flex", "display:grid;grid-template-columns:1fr 1fr"]) {
+      const source = `<title>Notice</title><div style="${layout}">
+        <div style="flex:1;border:1px solid #ccc;background-color:#fff" data-bind-style-border-color="edge"
+          data-bind-style-background-color="paper" data-bind-style-color="ink">A</div>
+        <div style="flex:1">B</div></div>`;
+      const { template, trace } = await build(source, palette);
+      expect(template.requires).toContain("email-layout");
+      const css = "border-color:#001122;background-color:#ffFfFf";
+      for (const html of [
+        render(template, palette, { target: "email" }).html,
+        previewEmail(template, palette, { trace }).html,
+      ]) {
+        expect(html).toMatch(
+          /<td[^>]*#ccc[^>]*border-color:#001122;background-color:#ffFfFf[^>]*>/,
+        );
+        expect(html.split(css)).toHaveLength(2);
+        expect(html).toMatch(/<div[^>]*color:#aBc[^>]*>A/);
+      }
+      const fallback = render(template, {}, { target: "email" }).html;
+      expect(fallback).toMatch(/<td[^>]*#ccc[^>]*#fff[^>]*>/);
+      expect(render(template, palette, { target: "web" }).headHints.styles).toContain(
+        css + ";color:#aBc",
+      );
+      expect(() =>
+        render({ ...template, requires: ["email-layout"] }, palette, { target: "email" }),
+      ).toThrow(/constrained-bindings/);
+    }
+  });
+
+  it("paints fully bound grid cells once per row and preserves the binding source", async () => {
+    const source = `<title>Notice</title><div style="display:grid;grid-template-columns:1fr 1fr">
+<div data-each="row in rows" data-bind-style-background-color="row.ink" data-bind-style-border-width="row.width"
+  data-bind-style-border-style="row.line" data-bind-style-border-radius="row.radius" data-bind-style-border-color="row.edge">A</div></div>`;
+    const input = { rows: [palette, { ...palette, ink: "#abc123" }, { ...palette, ink: "#f00" }] };
+    const { template } = await build(source, input);
+    const html = render(template, input, { target: "email" }).html;
+    for (const { ink } of input.rows) {
+      const css = `background-color:${ink};border-width:2px;border-style:solid;border-radius:8px;border-color:#001122`;
+      expect(html.split(css)).toHaveLength(2);
+      expect(html).toMatch(new RegExp(`<td[^>]*${css}`));
+    }
+    const bad = { rows: [palette, { ...palette, ink: "red" }] };
+    expect(() => render(template, bad, { target: "email" })).toThrow(
+      expect.objectContaining({
+        diagnostics: [
+          expect.objectContaining({ code: "invalid-style-value", src: [2, 1], path: "rows.1.ink" }),
+        ],
+      }),
+    );
+  });
+
   it("rejects unsafe CSS, wrong types and out-of-range sizes without a validator", async () => {
     const { template } = await build(message, palette);
     for (const bad of [

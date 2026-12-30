@@ -5,6 +5,7 @@ import type {
   CompiledNode,
   CompiledPredicate,
   CompiledValue,
+  StyleDeclarations,
 } from "../compiled-template";
 import { PRIMITIVE_CLASSES } from "../email/primitive-css";
 import {
@@ -232,9 +233,14 @@ const gapCell = (layout: EmailRowLayout, filler = false): readonly CompiledNode[
 const freeCell = ({ stack }: EmailRowLayout): CompiledElement =>
   element("td", stacks(stack), stack ? "font-size:0;line-height:0" : TINY, [EMPTY_CELL]);
 
+/** Text color stays with the text. Bound backgrounds and borders fill the entire cell. */
+export const paintsCell = ([property]: StyleDeclarations[number]): boolean => property !== "color";
+
 /** What a cell shows of the child it holds: the color and the border a whole cell can fill. */
 export interface CellPaint {
-  readonly style: string;
+  readonly style?: string;
+  readonly styleBindings?: CompiledElement["styleBindings"];
+  readonly styleSource?: CompiledElement["src"];
   readonly class?: string | undefined;
 }
 type Paint = (held: CompiledNode) => CellPaint | undefined;
@@ -252,7 +258,7 @@ const rowCell = (
     ...(layout.stack ? [PRIMITIVE_CLASSES.stack] : []),
     ...(paint?.class?.split(" ") ?? []),
   ];
-  return element(
+  const drawn = element(
     "td",
     {
       ...(names.length === 0 ? {} : { class: names.join(" ") }),
@@ -271,10 +277,17 @@ const rowCell = (
         : []),
       ...(cell.height === undefined ? [] : [`height:${cell.height}px`]),
       ...(cell.nowrap === true ? ["white-space:nowrap"] : []),
-      ...(paint === undefined ? [] : [paint.style]),
+      ...(paint?.style === undefined ? [] : [paint.style]),
     ].join(";"),
     boxed(cell, children),
   );
+  return paint?.styleBindings === undefined
+    ? drawn
+    : {
+        ...drawn,
+        styleBindings: paint.styleBindings,
+        ...(paint.styleSource === undefined ? {} : { styleSource: paint.styleSource }),
+      };
 };
 
 /** One row, or rows of a fixed number of columns. */

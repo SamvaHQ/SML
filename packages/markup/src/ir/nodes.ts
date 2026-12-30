@@ -120,6 +120,8 @@ interface SemanticIntrinsicBase {
   readonly styleBindings?: StyleDeclarations;
   readonly children?: readonly CompiledNode[];
   readonly emailLayout?: EmailLayout;
+  /** The surrounding email table cell fills this item's background and border. */
+  readonly emailCellPaint?: true;
   readonly src?: CompiledSource;
 }
 

@@ -665,7 +665,7 @@ const declarations = (
           message: `Bound ${property}${path === undefined ? "" : ` from ${path}`} needs ${styleExpectation(property)}.`,
           property,
           path,
-          src: bound.src,
+          src: bound.styleSource ?? bound.src,
         });
         continue;
       }

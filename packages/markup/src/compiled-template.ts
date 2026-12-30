@@ -119,6 +119,8 @@ export interface CompiledElement {
   readonly style?: CompiledStyle;
   /** Checked individual declarations applied after the static cascade and layout. */
   readonly styleBindings?: StyleDeclarations;
+  /** At expansion time, a generated cell keeps its painted child's diagnostic location. */
+  readonly styleSource?: CompiledSource;
   readonly children?: readonly CompiledNode[];
   /**
    * Set by the compiler on the elements `BrandFooter` writes: only they may carry the reserved

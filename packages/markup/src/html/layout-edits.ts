@@ -4,7 +4,7 @@ import { DARK_CLASS_PREFIX } from "../email/cascade";
 import { CONDITIONAL_CLASS_PREFIX } from "../email/conditional";
 import type { CssRule, Stylesheet } from "../email/css";
 import type { ImageSize } from "../email/image-size";
-import type { CellPaint } from "../lower/email-layout";
+import { paintsCell, type CellPaint } from "../lower/email-layout";
 import { readDeclarations, type Declarations } from "./declarations";
 import type { Adaptation } from "./trace";
 
@@ -80,7 +80,8 @@ const withStyle = (
 });
 
 /** Whether an element shows a color, a border or a shadow of its own. */
-export const isPainted = (...views: readonly Declarations[]): boolean =>
+export const isPainted = (element: CompiledElement, ...views: readonly Declarations[]): boolean =>
+  element.styleBindings?.some(paintsCell) === true ||
   views.some((style) =>
     [...style].some(
       ([property, value]) =>
