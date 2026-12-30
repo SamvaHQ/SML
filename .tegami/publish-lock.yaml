@@ -1,21 +1,21 @@
 core:changelogs:
-  - content: "---\npackages:\n  group:authoring:\n    type: minor\n---\n\n## Breaking change · SML no longer compiles TSX templates\n\n[Move each message to its own directory](https://github.com/SamvaHQ/SML/blob/e3ff96b1346582b85dd5c2f10f63b380c03c9bac/packages/markup/README.md#move-from-tsx).\nFor example, replace `templates/welcome.tsx` with `templates/welcome/email.html` and put one\nsample input in `templates/welcome/examples/standard.json`. Add `whatsapp.html` or `sms.txt`\nalongside the email for other channels.\n\n**Before you switch**\n\n- Each channel gets its own ID. You can pin the old ID to one channel in `sml.json`. Check the\n  WhatsApp name Meta approved before choosing, then update the other callers.\n- The starter uses `welcome-email`. Supply nonempty `ctaUrl`, `membersUrl` and `trialEndsAt`.\n  The invite link uses `membersUrl`.\n- Upgrade the renderer first. It reads compiled versions 2 and 3. A missing required value now\n  causes `render` and `previewEmail` to throw a `RenderError` with the code `missing-input`.\n\n**What’s new**\n\n- Share layouts, components and translations. Group or sort data in `prepare.js`.\n- Start with inferred inputs. Declare individual fields in `inputs.json` or a full schema in\n  `schema.json`. Generate TypeScript types with `sml types`.\n- Run `sml check --examples` to try missing fields and blank text. Save useful cases as examples.\n- Preview a shared edit in Studio or with `sml edit --dry-run`. See which messages, links and\n  sender requirements change. Studio and the CLI share undo history.\n- Email gets table fallbacks for supported flex and grid layouts. WhatsApp adds authentication\n  templates, media headers and carousels. SMS counts now account for emoji at segment boundaries.\n\n[Host upgrade notes](https://github.com/SamvaHQ/SML/blob/e3ff96b1346582b85dd5c2f10f63b380c03c9bac/.tegami/html-authoring.md#update-a-host-or-integration)\ncover the editor contract, removed exports and updated email parity digests.\n"
-    filename: html-authoring.md
+  - content: "---\npackages:\n  group:authoring:\n    type: minor\n---\n\n## Keep the whole sender contract for an email\n\nWith `schema.json` beside an email, write `<html data-input-schema=\"full\">` to validate every\ndelivery against that schema, including fields the email never displays. Other entries keep their\nown contracts. Rename custom `data-input-schema` attributes on content elements and update their\nCSS selectors.\n\n## Bind an email's language and individual styles\n\nUse `<html lang=\"{{ language }}\">` with a declared list of language tags or choose a tag in\n`prepare.js`. Bind a hex color with `data-bind-style-color=\"ink\"`, or bind the background color,\nborder color, width, radius or style. Empty values leave the static CSS in place.\n\nUpdate renderers before using these bindings. They require the version 3 capability\n`constrained-bindings` so the same limits hold in email, web pages and previews.\n"
+    filename: email-bindings.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - html-authoring.md
-    id: npm:@samva/markup
-    updated: true
-  - changelogIds:
-      - html-authoring.md
+      - email-bindings.md
     id: npm:@samva/editor
     updated: true
   - changelogIds:
-      - html-authoring.md
+      - email-bindings.md
+    id: npm:@samva/markup
+    updated: true
+  - changelogIds:
+      - email-bindings.md
     id: npm:@samva/vite
     updated: true
 npm:packages:
-  - id: npm:@samva/markup
   - id: npm:@samva/editor
+  - id: npm:@samva/markup
   - id: npm:@samva/vite
