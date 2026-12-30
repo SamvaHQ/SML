@@ -263,6 +263,7 @@ const documentProps = (
   document: HtmlDocument,
   findings: HtmlFindings,
   locale: EntryLocale | undefined,
+  lowerer: HtmlLowerer,
 ): Readonly<Record<string, SemanticProp>> => {
   const literal = (attribute: HtmlAttribute | undefined): string | undefined => {
     const value = attribute === undefined ? undefined : literalOf(attribute)?.trim();
@@ -290,8 +291,17 @@ const documentProps = (
       `This document says it is in \`${written}\`, and ${document.file} is the message in \`${own.locale}\`.`,
       `Write lang="${own.locale}", or leave it out.`,
     );
+  const bound =
+    lang === undefined ? undefined : lowerer.documentLanguage(entryScope(document), lang);
+  if (own !== undefined && bound !== undefined)
+    findings.add(
+      document.at(lang!),
+      "invalid-locale",
+      `This entry already has the locale ${own.locale}, so its document language cannot vary by input.`,
+      "Remove the lang binding or use an entry without a fixed locale.",
+    );
   const props = {
-    lang: written ?? own?.locale,
+    lang: bound ?? written ?? own?.locale,
     dir: literal(dir)?.toLowerCase() ?? (own?.direction === "rtl" ? "rtl" : undefined),
     className: literal(set("class"))?.replace(/\s+/g, " "),
     backgroundColor: literal(set("bgcolor")),
@@ -392,6 +402,7 @@ export const lowerHtmlEntry = (
       : { view, viewed: (shape: Shape, field?: string) => whole?.use(shape, field) }),
     components,
     componentTags: [...componentPaths(options.files).keys()],
+    choices: (path) => family?.choices(path) ?? declared?.find(path)?.values,
     findings,
     brandPlugin,
     brand: options.brand,
@@ -493,7 +504,7 @@ export const lowerHtmlEntry = (
       name: "Email",
       props: {
         ...(subject === undefined ? {} : { title: subject }),
-        ...documentProps(metadata, document, findings, locale),
+        ...documentProps(metadata, document, findings, locale, lowerer),
       },
       children: content,
       src,
@@ -816,10 +827,9 @@ export const checkInput = (
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
   const full = trace.declared?.full;
-  const problems =
-    full && isObject(template.schema)
-      ? constraintProblems(template.schema, input)
-      : inputProblems(template.schema, input, trace.channel);
+  const problems = full
+    ? constraintProblems(template.schema, input)
+    : inputProblems(template.schema, input, trace.channel);
   for (const problem of problems) {
     const promise =
       inputUses(trace, inputPath(problem.path)).length > 0

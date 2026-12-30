@@ -75,6 +75,8 @@ export interface TraceValue {
   readonly through?: readonly TraceSource[] | undefined;
   /** `input` and the paths above it that a condition around the value already found present. */
   readonly guarded?: readonly string[] | undefined;
+  /** An empty value leaves the static style alone. */
+  readonly optional?: true;
   /**
    * The conditions an input value is shown under, innermost first, in whichever file each was
    * written. One that checks another path says nothing about whether this one is present.

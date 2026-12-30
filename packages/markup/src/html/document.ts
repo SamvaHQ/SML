@@ -5,6 +5,7 @@ import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import {
   blankNode,
   literalOf,
+  pathOf,
   type HtmlAttribute,
   type HtmlDocument,
   type HtmlElement,
@@ -262,6 +263,27 @@ const readShellAttributes = (
           "unsupported-attribute",
           `<${element!.tag}> does not take \`${attribute.name}\` in a message.`,
           `Remove it. <${element!.tag}> takes ${allowed.join(", ")}.`,
+        );
+      else if (element === html && attribute.name === "lang" && pathOf(attribute) !== undefined) {
+        if (body && attributeOf(body, "lang"))
+          report(
+            document,
+            attribute,
+            "invalid-locale",
+            "A bound document language conflicts with lang on <body>.",
+            "Keep lang on <html> alone.",
+          );
+      } else if (
+        element === html &&
+        attribute.name === "lang" &&
+        literalOf(attribute) === undefined
+      )
+        report(
+          document,
+          attribute,
+          "binding-syntax",
+          "A document language binding takes one whole field.",
+          'Write lang="{{ language }}" or a literal tag such as lang="en".',
         );
       else if (literalOf(attribute) === undefined)
         report(

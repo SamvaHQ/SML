@@ -1,3 +1,12 @@
+// oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
+import {
+  acceptsStyle,
+  BOUND_STYLES,
+  isBoundStyle,
+  isLanguageTag,
+  styleExpectation,
+  type BoundStyle,
+} from "../binding-constraints";
 import type {
   CompiledEach,
   CompiledIf,
@@ -6,7 +15,6 @@ import type {
   CompiledStyle,
   CompiledValue,
 } from "../compiled-template";
-// oxlint-disable samva/no-hand-rolled-object-guard -- IR nodes are this package's own typed data, discriminated structurally; nothing here validates external input.
 import { DIAGNOSTIC_CODES, type DiagnosticCode } from "../diagnostic-codes";
 import { buildLineMap, lineColumn } from "../diagnostic-model";
 import type { EmailBrand } from "../email/brand";
@@ -193,6 +201,8 @@ export interface LowerHtmlOptions {
   readonly view?: (() => Shape) | undefined;
   /** Told of each prepared value the message looks into, and of each field it reads of one. */
   readonly viewed?: ((shape: Shape, field?: string) => void) | undefined;
+  /** The literal choices a declaration gives one field. */
+  readonly choices?: (path: readonly string[]) => readonly unknown[] | undefined;
   /** The caller holds only part of the project: trust a component it cannot see. */
   readonly lenient?: boolean | undefined;
 }
@@ -534,6 +544,7 @@ export class HtmlLowerer {
     use: "text" | "list",
     where: TraceSource,
     callers: readonly TraceSource[],
+    optional: boolean,
   ): void {
     if (place.prepared === undefined) return;
     const { shape, view } = place.prepared;
@@ -542,7 +553,7 @@ export class HtmlLowerer {
       message: string,
       fix: string,
     ) => this.options.findings.add(where, code, message, fix, { callers });
-    if (mayBeAbsent(shape) && !scope.proven.has(place.path))
+    if (!optional && mayBeAbsent(shape) && !scope.proven.has(place.path))
       add(
         "unguarded-optional",
         `prepare.js can leave \`${view.join(".")}\` out, and this always shows it.`,
@@ -591,17 +602,29 @@ export class HtmlLowerer {
     use: InputRead["use"],
     where: TraceSource,
     through: readonly TraceSource[] = [],
+    optional = false,
   ): void {
     const site = inputSite({ source: where, callers: scope.callers, through });
     if (place.prepared !== undefined) {
       const { shape, fields } = place.prepared;
       this.options.viewed?.(shape);
       if (use === "text" || use === "attribute" || use === "list")
-        this.usable(scope, place, use === "list" ? "list" : "text", site.where, site.callers);
+        this.usable(
+          scope,
+          place,
+          use === "list" ? "list" : "text",
+          site.where,
+          site.callers,
+          optional,
+        );
       for (const item of membersOf(shape)) {
         if (item.kind !== "input") continue;
         const proven = item.path.map((segment, index) => {
-          if (segment === "*" || item.proven.has(item.path.slice(0, index + 1).join(".")))
+          if (
+            optional ||
+            segment === "*" ||
+            item.proven.has(item.path.slice(0, index + 1).join("."))
+          )
             return true;
           const after = item.path.length - 1 - index;
           return (
@@ -622,7 +645,7 @@ export class HtmlLowerer {
     // A loop variable stands for the list's path and its row, so the segments before it are proven.
     const offset = place.input.length - compiled.length;
     const proven = place.input.map((segment, index) => {
-      if (segment === "*" || index < offset) return true;
+      if (optional || segment === "*" || index < offset) return true;
       const prefix = compiled[index - offset]!;
       return prefix.startsWith("$") && !prefix.includes(".") ? true : scope.proven.has(prefix);
     });
@@ -634,12 +657,23 @@ export class HtmlLowerer {
     });
   }
 
+  private choices({ prepared, input }: InputPlace): readonly unknown[] | undefined {
+    if (prepared === undefined) return this.options.choices?.(input);
+    return membersOf(prepared.shape).flatMap((item) => {
+      if (item.kind === "input") return this.options.choices?.(item.path) ?? [undefined];
+      if (item.kind === "constant") return [item.value];
+      if (item.kind === "scalar" && item.literals) return item.literals;
+      return [undefined];
+    });
+  }
+
   /** One `{{ path }}` or `data-bind-*` read, as a value. */
   private bound(
     scope: Scope,
     written: string,
     range: { readonly start: number; readonly end: number },
     use: { readonly field: TraceField; readonly attribute?: string | undefined },
+    constraint?: "lang" | BoundStyle,
   ): CompiledValue | undefined {
     const missing = this.missingProp(scope, written);
     if (missing !== undefined) {
@@ -665,14 +699,44 @@ export class HtmlLowerer {
           use.attribute === undefined ? "text" : "attribute",
           source,
           prop.through,
+          isBoundStyle(constraint),
         );
         this.record({
           ...traced,
           ...reading(prop.place),
           ...(prop.through.length === 0 ? {} : { through: prop.through }),
           ...guards(scope, prop.place),
+          ...(isBoundStyle(constraint) ? { optional: true as const } : {}),
           ...conditioned(scope),
         });
+        if (constraint !== undefined) {
+          const choices = this.choices(prop.place);
+          if (constraint === "lang") {
+            if (choices?.length && choices.every(isLanguageTag))
+              return { bind: prop.place.path, languages: choices };
+            this.error(
+              scope,
+              range,
+              "invalid-locale",
+              "The document language needs a fixed list of language tags.",
+              'Declare an enum such as ["en", "fr"] in inputs.json or schema.json, or choose between literal tags in prepare.js.',
+            );
+            return undefined;
+          }
+          if (
+            scope.conditions.length === 0 &&
+            !scope.repeated &&
+            choices?.length &&
+            choices.every((value) => !acceptsStyle(constraint, value))
+          )
+            this.error(
+              scope,
+              range,
+              "invalid-style-value",
+              `None of the choices for ${written} can be used as ${constraint}.`,
+              `Use ${styleExpectation(constraint)}.`,
+            );
+        }
         return { bind: prop.place.path };
       case "text":
         this.record({
@@ -684,10 +748,28 @@ export class HtmlLowerer {
         });
         return prop.text;
       case "value":
+        if (isBoundStyle(constraint)) {
+          this.error(
+            scope,
+            range,
+            "binding-syntax",
+            "A bound style takes a whole value.",
+            "Pass one field to the component or compute the value in prepare.js.",
+          );
+          return undefined;
+        }
         return prop.value;
       case "flag":
         return "";
     }
+  }
+
+  /** Record this read before the preparation is projected to the fields the email uses. */
+  documentLanguage(scope: Scope, attribute: HtmlAttribute): CompiledValue | undefined {
+    const path = pathOf(attribute);
+    return path === undefined
+      ? undefined
+      : this.bound(scope, path, attribute.parts[0]!, { field: "body", attribute: "lang" }, "lang");
   }
 
   private literal(scope: Scope, part: Extract<ValuePart, { kind: "text" }>): string {
@@ -964,6 +1046,7 @@ export class HtmlLowerer {
     const src = this.stamp("element", scope.document.at(element), scope);
     const attrs: Record<string, CompiledValue> = {};
     let style: CompiledStyle | undefined;
+    const styleBindings: [BoundStyle, CompiledValue][] = [];
     for (const attribute of element.attributes) {
       if (STRUCTURAL.has(attribute.name)) continue;
       const bindTo = attribute.name.startsWith("data-bind-")
@@ -971,6 +1054,39 @@ export class HtmlLowerer {
         : undefined;
       const name = bindTo ?? attribute.name;
       if (this.refusedAttribute(element, attribute, name, bindTo !== undefined, scope)) continue;
+      if (bindTo?.startsWith("style-")) {
+        const property = bindTo.slice("style-".length);
+        if (!isBoundStyle(property)) {
+          this.error(
+            scope,
+            attribute,
+            "unsupported-style-property",
+            `Cannot bind ${property} in a style.`,
+            `Bind one of ${BOUND_STYLES.join(", ")}.`,
+          );
+          continue;
+        }
+        const path = this.directivePath(scope, attribute);
+        if (path === undefined) continue;
+        const value = this.bound(
+          scope,
+          path,
+          attribute,
+          { field: "body", attribute: name },
+          property,
+        );
+        if (value === undefined) continue;
+        if (typeof value === "string" && !acceptsStyle(property, value))
+          this.error(
+            scope,
+            attribute,
+            "invalid-style-value",
+            `Invalid ${property} in this component.`,
+            `Use ${styleExpectation(property)}.`,
+          );
+        styleBindings.push([property, value]);
+        continue;
+      }
       if (name === "style") {
         style = readInlineStyle(literalOf(attribute) ?? "", (message) =>
           this.error(scope, attribute, "invalid-style", message, "Write property: value pairs."),
@@ -1018,6 +1134,7 @@ export class HtmlLowerer {
       tag: element.tag,
       ...(Object.keys(attrs).length === 0 ? {} : { attrs }),
       ...(style === undefined ? {} : { style }),
+      ...(styleBindings.length === 0 ? {} : { styleBindings }),
       ...(children.length === 0 ? {} : { children }),
       src,
     } satisfies SemanticIntrinsic;

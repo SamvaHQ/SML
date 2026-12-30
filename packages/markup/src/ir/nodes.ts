@@ -3,6 +3,7 @@ import type {
   CompiledRawPart,
   CompiledSource,
   CompiledStyle,
+  StyleDeclarations,
   CompiledValue,
 } from "../compiled-template";
 import type { EmailBrand } from "../email/brand";
@@ -115,6 +116,8 @@ interface SemanticIntrinsicBase {
   readonly tag: string;
   readonly attrs?: Readonly<Record<string, CompiledValue>>;
   readonly style?: CompiledStyle;
+  /** Checked individual declarations applied after the static cascade and layout. */
+  readonly styleBindings?: StyleDeclarations;
   readonly children?: readonly CompiledNode[];
   readonly emailLayout?: EmailLayout;
   readonly src?: CompiledSource;

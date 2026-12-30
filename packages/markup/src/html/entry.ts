@@ -1,3 +1,4 @@
+import { isLanguageTag } from "../binding-constraints";
 import type { Channel } from "../compiled-template";
 import { TEMPLATE_NAME_PATTERN } from "../template";
 
@@ -10,8 +11,6 @@ const CHANNELS: Readonly<Record<string, Channel>> = {
   whatsapp: "whatsapp",
   sms: "sms",
 };
-/** A language, with a script and a region where they matter: `hi`, `pt-BR`, `zh-Hant-TW`. */
-const LOCALE = /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$/;
 
 /** Where message families live unless a host says otherwise. */
 export const DEFAULT_FAMILIES_DIRECTORY = "templates";
@@ -38,7 +37,7 @@ const channelFile = (
   const match = ENTRY_FILE.exec(file);
   const channel = CHANNELS[match?.[1] ?? match?.[3] ?? ""];
   const locale = match?.[2] ?? match?.[4];
-  return channel === undefined || (locale !== undefined && !LOCALE.test(locale))
+  return channel === undefined || (locale !== undefined && !isLanguageTag(locale))
     ? undefined
     : { channel, locale };
 };

@@ -728,7 +728,8 @@ export const inputUses = (trace: TemplateTrace, path: string): readonly InputUse
   const uses = [
     ...trace.values.flatMap((value) => {
       const { input, guarded, conditions = [] } = value;
-      if (input === undefined || value.field === "condition" || !under(input)) return [];
+      if (input === undefined || value.optional || value.field === "condition" || !under(input))
+        return [];
       if (guarded?.includes(path) === true) return [];
       const { where, callers } = inputSite(value);
       return [{ input, use: { source: where, callers, conditions } }];

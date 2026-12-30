@@ -32,6 +32,8 @@ export type Shape =
   | {
       readonly kind: "scalar";
       readonly type: ScalarType;
+      /** Known only when every path to this value returns literal text. */
+      readonly literals?: readonly string[] | undefined;
       /** The input fields it was computed from. */
       readonly from: ReadonlySet<string>;
       /** Where it is computed. */
@@ -91,14 +93,21 @@ export const signature = (shape: Shape): string =>
   shape.kind === "either"
     ? shape.of.map(signature).toSorted().join("|")
     : shape.kind === "scalar"
-      ? `${identity(shape)}<${[...shape.from].toSorted().join(",")}`
+      ? `${identity(shape)}<${[...shape.from].toSorted().join(",")}:${JSON.stringify(shape.literals)}`
       : shape.kind === "input"
         ? `${identity(shape)}!${[...shape.proven].toSorted().join(",")}`
         : identity(shape);
 
 const merged = (left: Shape, right: Shape): Shape => {
   if (left.kind === "scalar" && right.kind === "scalar")
-    return { ...left, from: new Set([...left.from, ...right.from]) };
+    return {
+      ...left,
+      from: new Set([...left.from, ...right.from]),
+      literals:
+        left.literals && right.literals
+          ? [...new Set([...left.literals, ...right.literals])]
+          : undefined,
+    };
   if (left.kind === "input" && right.kind === "input")
     return { ...left, proven: new Set([...left.proven].filter((path) => right.proven.has(path))) };
   return left;

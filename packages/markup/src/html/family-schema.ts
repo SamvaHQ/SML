@@ -7,6 +7,7 @@ import type { HtmlFindings } from "./findings";
 import { jsonSource, parseJson } from "./json";
 import type { InputKind } from "./lower";
 import type { Kind } from "./schema";
+import { literalsOf } from "./schema-values";
 import type { TraceSource } from "./trace";
 
 // `schema.json` beside a message is its input contract: JSON Schema 2020-12, with `$ref` to its own
@@ -588,17 +589,31 @@ export class FamilySchema {
     };
   }
 
-  /** The type the contract gives a field, for a preparation that computes with it. */
-  readonly kindOf = (path: readonly string[]): InputKind | undefined => {
+  private atPath(path: readonly string[], certain: boolean): readonly Located[] {
     let located: readonly Located[] = [this.root];
     for (const segment of path) {
       if (segment === "*") {
-        located = this.rows(located).rows[0] ?? [];
+        const { rows } = this.rows(located);
+        if (certain && rows.length !== 1) return [];
+        located = rows[0] ?? [];
         continue;
       }
       const { always, sometimes } = this.field(located, segment);
-      located = always.length > 0 ? always : sometimes.slice(0, 1);
+      located = certain || always.length > 0 ? always : sometimes.slice(0, 1);
     }
+    return located;
+  }
+
+  /** A finite set stated directly or through a reference. A single union arm proves nothing. */
+  choices(path: readonly string[]): readonly unknown[] | undefined {
+    return this.conjuncts(this.atPath(path, true))
+      .map(({ schema }) => literalsOf(schema))
+      .find((values) => values !== undefined);
+  }
+
+  /** The type the contract gives a field, for a preparation that computes with it. */
+  readonly kindOf = (path: readonly string[]): InputKind | undefined => {
+    const located = this.atPath(path, false);
     return located.length === 0
       ? undefined
       : this.kinds(located)?.find((kind): kind is InputKind => kind !== "null");

@@ -225,12 +225,12 @@ export const DIAGNOSTIC_CODES = codes({
     fix: "Remove the offending sequence.",
   },
   "unsupported-style-property": {
-    summary: "A style property name is not a CSS property.",
-    fix: "Write camelCase (backgroundColor) or a custom property (--brand).",
+    summary: "A style property is invalid or cannot be bound.",
+    fix: "Bind only color, background-color, border-color, border-width, border-radius or border-style. Write other CSS literally.",
   },
   "invalid-style-value": {
-    summary: "A style value is not a string or number.",
-    fix: "Pass a string or number.",
+    summary: "A style value has the wrong type or is outside the limits of a bound property.",
+    fix: "Use a hex color, a bounded pixel size or a supported border style for a binding.",
   },
   "unsafe-style-value": {
     summary: "A style value contains CSS that could break out of its declaration.",

@@ -456,7 +456,13 @@ class PrepareLowerer {
   }
 
   private scalar(type: ScalarType, node: Node, ...from: readonly Shape[]): Shape {
-    return { kind: "scalar", type, from: new Set(from.flatMap(inputsOf)), at: this.at(node) };
+    return {
+      kind: "scalar",
+      type,
+      from: new Set(from.flatMap(inputsOf)),
+      at: this.at(node),
+      ...(node.type === "StringLiteral" ? { literals: [text(node, "value") ?? ""] } : {}),
+    };
   }
 
   // ── What collections hold ─────────────────────────────────────────────────

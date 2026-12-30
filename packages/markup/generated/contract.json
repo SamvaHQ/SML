@@ -5,7 +5,7 @@
     "files": [
       {
         "path": "templates/<family>/email.html",
-        "note": "The email. `<title>` is the subject."
+        "note": "The email. `<title>` is the subject. <html lang=\"{{ language }}\"> reads one of a fixed set of language tags."
       },
       {
         "path": "templates/<family>/whatsapp.html",
@@ -76,6 +76,11 @@
         "form": "Whole attribute",
         "example": "<a data-bind-href=\"order.trackingUrl\">Track it</a>",
         "note": "data-bind-<attribute> takes the value of one field."
+      },
+      {
+        "form": "Style property",
+        "example": "<p data-bind-style-color=\"order.ink\">On the way</p>",
+        "note": "Bind color, background-color or border-color to a hex color, border-width or border-radius to a pixel size, or border-style to none, solid, dashed, dotted or double. An empty value keeps the static style."
       },
       {
         "form": "Condition",
@@ -2689,8 +2694,8 @@
     },
     {
       "code": "invalid-style-value",
-      "summary": "A style value is not a string or number.",
-      "fix": "Pass a string or number."
+      "summary": "A style value has the wrong type or is outside the limits of a bound property.",
+      "fix": "Use a hex color, a bounded pixel size or a supported border style for a binding."
     },
     {
       "code": "invalid-subject",
@@ -2941,8 +2946,8 @@
     },
     {
       "code": "unsupported-style-property",
-      "summary": "A style property name is not a CSS property.",
-      "fix": "Write camelCase (backgroundColor) or a custom property (--brand)."
+      "summary": "A style property is invalid or cannot be bound.",
+      "fix": "Bind only color, background-color, border-color, border-width, border-radius or border-style. Write other CSS literally."
     },
     {
       "code": "void-element-children",

@@ -6,7 +6,10 @@ import type { DiagnosticCode } from "../diagnostic-codes";
 
 /** The files a project keeps, by what each one is for. */
 export const PROJECT_FILES = [
-  ["templates/<family>/email.html", "The email. `<title>` is the subject."],
+  [
+    "templates/<family>/email.html",
+    'The email. `<title>` is the subject. <html lang="{{ language }}"> reads one of a fixed set of language tags.',
+  ],
   ["templates/<family>/whatsapp.html", "The WhatsApp template."],
   ["templates/<family>/sms.txt", "The SMS, character for character."],
   [
@@ -49,6 +52,11 @@ export const HTML_FORMS = [
     form: "Whole attribute",
     example: '<a data-bind-href="order.trackingUrl">Track it</a>',
     note: "data-bind-<attribute> takes the value of one field.",
+  },
+  {
+    form: "Style property",
+    example: '<p data-bind-style-color="order.ink">On the way</p>',
+    note: "Bind color, background-color or border-color to a hex color, border-width or border-radius to a pixel size, or border-style to none, solid, dashed, dotted or double. An empty value keeps the static style.",
   },
   {
     form: "Condition",
