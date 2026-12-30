@@ -137,9 +137,14 @@ the class and styles of `<body>` are kept; the compiler writes the rest of the d
 hold a `<style>` too. A script, a remote stylesheet or font and `<base>` are errors.
 
 Bind a single property on a content element to a field, a component prop or a prepared value.
-For example, `<p style="color:#222" data-bind-style-color="order.ink">Ready</p>` keeps its
-static color when the field is absent, null or empty. A value that is present comes after the
-static declarations regardless of attribute order. CSS `!important` still applies.
+This paragraph keeps its static color when the field is absent, null or empty.
+
+```html
+<p style="background-color:#fff;color:#222" data-bind-style-color="order.ink">Ready</p>
+```
+
+A value that is present comes after the static declarations regardless of attribute order.
+CSS `!important` still applies.
 
 | After `data-bind-style-`                    | Allowed values                                                                            |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -283,7 +288,8 @@ through a field or `items`, not to itself for the same value.
 Write `<html data-input-schema="full">` to require the complete `schema.json` for this email.
 For example, a receipt can show just `{{ name }}` and require a separate reference for every
 delivery. Declare both in `required` and use `additionalProperties: false` to refuse other fields.
-The compiler checks the paths the email reads. The schema decides what a sender must supply.
+The schema decides what a sender must supply. Guard optional or nullable fields with `data-if`
+or give them a fallback in `prepare.js`. A bound style already handles a missing value.
 An SMS beside the email still asks only for the fields it reads.
 
 With the default projection, some keywords speak of a whole object or list:
