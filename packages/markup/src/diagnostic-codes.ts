@@ -72,6 +72,12 @@ export const DIAGNOSTIC_CODES = codes({
     summary: "The id a path implies, or the project configures, is not lowercase kebab-case.",
     fix: "Name the directory with lowercase letters, digits and single hyphens, such as templates/order-shipped.",
   },
+  "invalid-input-schema": {
+    summary: "An email requests a sender contract in the wrong place or without a schema.",
+    fix: 'Set data-input-schema="full" on <html> with schema.json beside the email.',
+    upgrade:
+      "Rename any custom data-input-schema attribute on a content element, including in CSS selectors that use it.",
+  },
   "invalid-schema": {
     summary: "schema.json uses JSON Schema keywords the compiler cannot validate against.",
     fix: "Use only the JSON Schema keywords the package README lists.",

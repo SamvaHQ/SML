@@ -133,6 +133,8 @@ export interface TraceDeclared {
   readonly file: string;
   /** `schema`: a whole `schema.json`. `inputs`: an `inputs.json` with facts about some fields. */
   readonly kind: "schema" | "inputs";
+  /** The entry requests the complete schema here, including unread fields. */
+  readonly full?: TraceSource;
   readonly fields: readonly TraceDeclaration[];
 }
 

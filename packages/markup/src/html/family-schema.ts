@@ -165,6 +165,7 @@ export class FamilySchema {
     readonly path: string,
     private readonly text: (path: string) => string | undefined,
     private readonly findings: HtmlFindings,
+    readonly full = false,
   ) {
     this.load(path);
     const root = this.root;
@@ -182,7 +183,12 @@ export class FamilySchema {
     }
     // oxlint-disable-next-line samva/no-try-catch-or-throw -- The converter refuses a schema outside the portable subset by throwing; the finding is placed where the schema says it.
     try {
-      this.input = inputSchema(jsonSchema<unknown>(documentOf(schema, definitions)));
+      // A self-contained sender contract keeps even unused definitions, original pointers and
+      // the author's choice to omit $schema. Rewriting any of them changes its validation identity.
+      const original = full && this.documents.size === 1 && isObject(root.schema);
+      this.input = inputSchema(
+        jsonSchema<unknown>(original ? root.schema : documentOf(schema, definitions)),
+      );
     } catch (error) {
       if (!(error instanceof TypeError)) throw error; // oxlint-disable-line samva/no-try-catch-or-throw -- Not a statement about the schema.
       const pointer = /#((?:\/[^\s:]+)*)/.exec(error.message)?.[1] ?? "";
@@ -376,6 +382,10 @@ export class FamilySchema {
       if (!isObject(next.schema)) return next.schema;
       const result: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(next.schema)) {
+        // A full document can publish an unused definition too. Check its references before
+        // retaining the source document, even when no property leads to it.
+        if (key === "$defs" && this.full && !stripped)
+          for (const [name] of entriesOf(value)) visit(under(next, key, name));
         if (key === "$defs" || key === "$schema" || (stripped && ANNOTATIONS.has(key))) continue;
         const patterns =
           key === "pattern" ? [value] : key === "patternProperties" ? Object.keys(value ?? {}) : [];

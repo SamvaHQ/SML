@@ -35,6 +35,7 @@ export interface StyleBlock {
 export interface EmailMetadata {
   readonly title: HtmlElement | undefined;
   readonly preheader: HtmlAttribute | undefined;
+  readonly inputSchema: HtmlAttribute | undefined;
   readonly lang: HtmlAttribute | undefined;
   readonly dir: HtmlAttribute | undefined;
   readonly body: HtmlElement | undefined;
@@ -241,7 +242,7 @@ const readShellAttributes = (
   document: HtmlDocument,
   { html, body }: Shell,
   report: ReportAt,
-): Pick<EmailMetadata, "lang" | "dir"> => {
+): Pick<EmailMetadata, "lang" | "dir" | "inputSchema"> => {
   const check = (element: HtmlElement | undefined, allowed: readonly string[]): void => {
     for (const attribute of element?.attributes ?? []) {
       if (attribute.name.startsWith("xmlns")) continue;
@@ -263,7 +264,7 @@ const readShellAttributes = (
         );
     }
   };
-  check(html, ["lang", "dir"]);
+  check(html, ["lang", "dir", "data-input-schema"]);
   check(body, ["class", "style", "bgcolor", "lang", "dir"]);
   const shell = (name: string): HtmlAttribute | undefined =>
     [body, html].flatMap((element) =>
@@ -278,7 +279,7 @@ const readShellAttributes = (
       "A document reads `ltr` or `rtl`.",
       'Write dir="rtl" for a language such as Arabic or Hebrew.',
     );
-  return { lang: shell("lang"), dir };
+  return { lang: shell("lang"), dir, inputSchema: html && attributeOf(html, "data-input-schema") };
 };
 
 /** Separate what describes an email from what it shows. */

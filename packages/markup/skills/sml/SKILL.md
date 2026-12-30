@@ -60,7 +60,8 @@ See “HTML and text entries” in the package README and the generated referenc
 - The message and its examples say what a sender supplies. State what they cannot in `inputs.json`, one
   field at a time: `{ "order": { "properties": { "note": { "optional": true } } } }`. Where a message
   has a `schema.json`, the whole input is stated there instead, and shared definitions use `$ref`. A
-  message never has both.
+  message never has both. To require even the fields this email leaves unread, write
+  `<html data-input-schema="full">` with `schema.json` beside it.
 - `email.hi.html` is a language of `email.html`. Put its shared words in `locales/hi.json` and read
   them as `strings.*`. Never fill in a translation you cannot vouch for: leave the finding.
 - WhatsApp text is fixed once Meta approves it. Samples for the review go in `whatsapp.review.json`,

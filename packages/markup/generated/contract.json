@@ -25,7 +25,7 @@
       },
       {
         "path": "templates/<family>/schema.json",
-        "note": "The whole input as JSON Schema, in place of inputs.json."
+        "note": "The whole input as JSON Schema, in place of inputs.json. Use <html data-input-schema=\"full\"> to keep it all for one email."
       },
       {
         "path": "templates/<family>/prepare.js",
@@ -2645,6 +2645,12 @@
       "code": "invalid-input",
       "summary": "A delivery sends a field in a type the message cannot show.",
       "fix": "Send the type the examples use."
+    },
+    {
+      "code": "invalid-input-schema",
+      "summary": "An email requests a sender contract in the wrong place or without a schema.",
+      "fix": "Set data-input-schema=\"full\" on <html> with schema.json beside the email.",
+      "upgrade": "Rename any custom data-input-schema attribute on a content element, including in CSS selectors that use it."
     },
     {
       "code": "invalid-inputs",

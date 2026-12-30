@@ -17,7 +17,10 @@ export const PROJECT_FILES = [
     "templates/<family>/inputs.json",
     "Facts the examples cannot show: a description, an enum, a limit, an optional field.",
   ],
-  ["templates/<family>/schema.json", "The whole input as JSON Schema, in place of inputs.json."],
+  [
+    "templates/<family>/schema.json",
+    'The whole input as JSON Schema, in place of inputs.json. Use <html data-input-schema="full"> to keep it all for one email.',
+  ],
   ["templates/<family>/prepare.js", "Computes values the message reads as `view`."],
   ["templates/<family>/whatsapp.review.json", "The examples Meta reviews, shaped like the input."],
   ["components/<name>.html", "A part several messages share. The name has a hyphen."],

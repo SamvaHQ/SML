@@ -6,21 +6,21 @@ template version 2).
 
 ## Files
 
-| File                                      | Holds                                                                                                                    |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `templates/<family>/email.html`           | The email. `<title>` is the subject.                                                                                     |
-| `templates/<family>/whatsapp.html`        | The WhatsApp template.                                                                                                   |
-| `templates/<family>/sms.txt`              | The SMS, character for character.                                                                                        |
-| `templates/<family>/examples/<name>.json` | One input a send could carry. `standard` opens first, and the examples say what types the fields have.                   |
-| `templates/<family>/inputs.json`          | Facts the examples cannot show: a description, an enum, a limit, an optional field.                                      |
-| `templates/<family>/schema.json`          | The whole input as JSON Schema, in place of inputs.json.                                                                 |
-| `templates/<family>/prepare.js`           | Computes values the message reads as `view`.                                                                             |
-| `templates/<family>/whatsapp.review.json` | The examples Meta reviews, shaped like the input.                                                                        |
-| `components/<name>.html`                  | A part several messages share. The name has a hyphen.                                                                    |
-| `locales/<locale>.json`                   | The strings of one language, read as `{{ strings.name }}`.                                                               |
-| `theme.css`                               | The colors, fonts and utilities of every email.                                                                          |
-| `layout.html`                             | The email a Markdown issue is laid out in.                                                                               |
-| `sml.json`                                | Optional. `{ "ids": { "templates/shipped/email.html": "order-shipped" } }` gives an entry another id than its path does. |
+| File                                      | Holds                                                                                                                      |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `templates/<family>/email.html`           | The email. `<title>` is the subject.                                                                                       |
+| `templates/<family>/whatsapp.html`        | The WhatsApp template.                                                                                                     |
+| `templates/<family>/sms.txt`              | The SMS, character for character.                                                                                          |
+| `templates/<family>/examples/<name>.json` | One input a send could carry. `standard` opens first, and the examples say what types the fields have.                     |
+| `templates/<family>/inputs.json`          | Facts the examples cannot show: a description, an enum, a limit, an optional field.                                        |
+| `templates/<family>/schema.json`          | The whole input as JSON Schema, in place of inputs.json. Use <html data-input-schema="full"> to keep it all for one email. |
+| `templates/<family>/prepare.js`           | Computes values the message reads as `view`.                                                                               |
+| `templates/<family>/whatsapp.review.json` | The examples Meta reviews, shaped like the input.                                                                          |
+| `components/<name>.html`                  | A part several messages share. The name has a hyphen.                                                                      |
+| `locales/<locale>.json`                   | The strings of one language, read as `{{ strings.name }}`.                                                                 |
+| `theme.css`                               | The colors, fonts and utilities of every email.                                                                            |
+| `layout.html`                             | The email a Markdown issue is laid out in.                                                                                 |
+| `sml.json`                                | Optional. `{ "ids": { "templates/shipped/email.html": "order-shipped" } }` gives an entry another id than its path does.   |
 
 An entry's id is its directory and channel: templates/shipped/email.html is shipped-email.
 
@@ -879,6 +879,7 @@ Limited-time offer:
 | `invalid-example`             | An example file is not a JSON object.                                                                                                                                                       | Write one JSON object holding the input a send would carry.                                                                                                                         |
 | `invalid-fixture-name`        | An example's file name is not a single path segment.                                                                                                                                        | Use letters, digits, '.', '_' and '-', starting with a letter or digit.                                                                                                             |
 | `invalid-input`               | A delivery sends a field in a type the message cannot show.                                                                                                                                 | Send the type the examples use.                                                                                                                                                     |
+| `invalid-input-schema`        | An email requests a sender contract in the wrong place or without a schema.                                                                                                                 | Set data-input-schema="full" on <html> with schema.json beside the email.                                                                                                           |
 | `invalid-inputs`              | inputs.json says something of a field that it cannot say, or stands beside schema.json.                                                                                                     | Describe a field with type, enum, optional, nullable, limits, properties and items, or write a complete schema.json in its place.                                                   |
 | `invalid-locale`              | A message's language, or a file in locales/, is not written as one.                                                                                                                         | Write lang="en-US" on <html>, and { "strings": { … } } in locales/en.json.                                                                                                          |
 | `invalid-number-prop`         | A component's numeric attribute is not a finite number in range.                                                                                                                            | Write a finite number the message allows.                                                                                                                                           |
@@ -950,6 +951,10 @@ Move each --color-<name>-dark value into @media (prefers-color-scheme: dark) { @
 Then fix what email-contrast still reports at its location: pair each fill with its -foreground token, or give the dark block a value that reaches the ratio. Do not weaken the design to pass: keep the brand's colors and adjust the paired token.
 
 Compile every entry and render every example in light and dark mode; confirm the light render is unchanged apart from fixes. Resolve errors before requesting one saved version for the whole project, approved by the user; do not publish.
+
+### `invalid-input-schema`
+
+Rename any custom data-input-schema attribute on a content element, including in CSS selectors that use it.
 
 ### `legacy-tsx-template`
 

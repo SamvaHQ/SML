@@ -265,7 +265,13 @@ SMS. A union or condition keeps what it says of the fields that channel reads, s
 refuses an input the whole schema allows because of a field it does not read. A `$ref` may recurse
 through a field or `items`, not to itself for the same value.
 
-Some keywords speak of a whole object or list, and carry over like this:
+Write `<html data-input-schema="full">` to require the complete `schema.json` for this email.
+For example, a receipt can show just `{{ name }}` and require a separate reference for every
+delivery. Declare both in `required` and use `additionalProperties: false` to refuse other fields.
+The compiler checks the paths the email reads. The schema decides what a sender must supply.
+An SMS beside the email still asks only for the fields it reads.
+
+With the default projection, some keywords speak of a whole object or list:
 
 - `minProperties` and `maxProperties` hold for a message that reads every field the object declares,
   with `additionalProperties: false` where the schema closes it. `uniqueItems` holds where every field

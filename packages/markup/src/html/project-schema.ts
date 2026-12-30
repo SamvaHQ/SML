@@ -123,7 +123,8 @@ class Projection {
 
   run(): Schema {
     const root = this.object(planReads(this.options.reads), [this.family.root], false);
-    return documentOf(root, this.definitions);
+    // Walking the reads above still checks every path and its use against the family.
+    return this.family.full ? this.family.input!.schema : documentOf(root, this.definitions);
   }
 
   private report(
@@ -276,6 +277,7 @@ class Projection {
 
   /** Report a constraint of the contract that the schema of this message cannot carry. */
   private unchecked(slot: Slot, facet: Located, keyword: string): void {
+    if (this.family.full) return;
     const at = under(facet, keyword);
     if (at.schema === undefined || at.schema === false) return;
     const what = slot.path.length === 0 ? "the input" : `\`${readPath(slot.path)}\``;

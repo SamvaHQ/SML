@@ -1041,6 +1041,12 @@ export class HtmlLowerer {
         `\`${name}\` is an event handler; a message cannot run scripts.`,
         "Remove it.",
       );
+    if (name === "data-input-schema")
+      return refuse(
+        "invalid-input-schema",
+        "Only <html> can select a sender contract.",
+        'Move data-input-schema="full" to <html>, or rename this data attribute.',
+      );
     if (this.reserved.has(name) || name.startsWith("data-samva"))
       return refuse(
         "reserved-attribute",

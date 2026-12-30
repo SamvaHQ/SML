@@ -171,6 +171,7 @@ const readInputContract = (
   files: ProjectFiles,
   entry: string,
   findings: HtmlFindings,
+  full: boolean,
 ): InputContract => {
   const [whole, facts] = [beside(entry, SCHEMA_FILE), beside(entry, INPUTS_FILE)];
   const declared = Object.hasOwn(files, facts)
@@ -189,6 +190,7 @@ const readInputContract = (
       whole,
       (file) => (Object.hasOwn(files, file) ? textOf(files[file]!) : undefined),
       findings,
+      full,
     ),
   };
 };
@@ -343,7 +345,18 @@ export const lowerHtmlEntry = (
   const sources: string[] = [options.entry];
   const preparationFile = preparationPath(options.entry);
   const written = options.files[preparationFile];
-  const { family, declared } = readInputContract(options.files, options.entry, findings);
+  const mode = metadata?.inputSchema;
+  const full = mode !== undefined && literalOf(mode) === "full";
+  const { family, declared } = readInputContract(options.files, options.entry, findings, full);
+  if (mode !== undefined && (!full || family === undefined))
+    findings.add(
+      document.at(mode),
+      "invalid-input-schema",
+      full
+        ? "A full input contract needs schema.json beside this entry."
+        : 'The only data-input-schema setting is "full".',
+      'Write <html data-input-schema="full"> with schema.json beside this entry, or remove the attribute.',
+    );
   let whole: Preparation | undefined;
   /** Compile the family's preparation once, when the message first reads it. */
   const view = (): Shape => {
@@ -562,7 +575,12 @@ export const lowerHtmlEntry = (
       }
   const tracedInputs: TraceDeclared | undefined =
     family !== undefined
-      ? { file: family.path, kind: "schema", fields: [] }
+      ? {
+          file: family.path,
+          kind: "schema",
+          fields: [],
+          ...(full ? { full: document.at(mode) } : {}),
+        }
       : declared && {
           file: declared.path,
           kind: "inputs",
@@ -576,7 +594,7 @@ export const lowerHtmlEntry = (
       `Add ${beside(options.entry, "examples/standard.json")} with the input a send would carry.`,
       { severity: "warning" },
     );
-  if (!findings.blocking)
+  if (!full && !findings.blocking)
     for (const [name, input] of examples.inputs)
       for (const problem of refused.has(name) ? [] : inputProblems(schema, input, channel)) {
         const promise = declaredPromise(problem, tracedInputs);
@@ -797,7 +815,12 @@ export const checkInput = (
   input: unknown,
 ): readonly TemplateDiagnostic[] => {
   const findings = new HtmlFindings();
-  for (const problem of inputProblems(template.schema, input, trace.channel)) {
+  const full = trace.declared?.full;
+  const problems =
+    full && isObject(template.schema)
+      ? constraintProblems(template.schema, input)
+      : inputProblems(template.schema, input, trace.channel);
+  for (const problem of problems) {
     const promise =
       inputUses(trace, inputPath(problem.path)).length > 0
         ? undefined
@@ -807,16 +830,18 @@ export const checkInput = (
         ? problemSite(problem, trace.values, trace.preparation)
         : { where: promise.source, callers: [], conditions: [] };
     findings.add(
-      site?.where ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
+      site?.where ?? full ?? { file: trace.entry, start: 0, end: 0, line: 1, column: 1 },
       problem.kind === "missing" ? "missing-input" : "invalid-input",
-      `${describeProblem(problem, promise && trace.declared?.file, site?.conditions)}.`.replace(
+      `${describeProblem(problem, (promise ?? full) && trace.declared?.file, site?.conditions)}.`.replace(
         /^the /,
         "The ",
       ),
       problem.kind === "missing"
-        ? promise === undefined
-          ? "Send it, or guard this content with data-if."
-          : "Send it, or take optional out here."
+        ? full
+          ? "Send the field required by schema.json."
+          : promise === undefined
+            ? "Send it, or guard this content with data-if."
+            : "Send it, or take optional out here."
         : problem.kind === "blank"
           ? "Send the text to show."
           : problem.kind === "constraint"
