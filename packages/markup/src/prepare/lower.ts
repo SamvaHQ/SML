@@ -166,8 +166,8 @@ interface Linked extends Lowered {
 
 type Binding =
   | { readonly kind: "variable"; readonly id: string; readonly constant: boolean }
-  /** A loop counter, which is always a position while it is compared with a list's length. */
-  | { readonly kind: "counter"; readonly id: string }
+  /** A counting loop can prove a position exists in the list that bounds it. */
+  | { readonly kind: "counter"; readonly id: string; readonly limit: string | undefined }
   | { readonly kind: "function"; readonly node: Node; readonly scope: Scope }
   /** Declared later in the same block. */
   | { readonly kind: "pending" }
@@ -1226,9 +1226,20 @@ class PrepareLowerer {
         () => {
           const inside = this.inner(scope);
           const turn = this.unique(id, name);
-          inside.names.set(name, { kind: "counter", id: turn });
-          this.state = this.state && assign(this.state, turn, this.scalar("number", id));
           const limit = child(test, "right")!;
+          const bounded =
+            this.options.nullableRows &&
+            operator === "<" &&
+            typeof from.ir === "number" &&
+            Number.isInteger(from.ir) &&
+            from.ir >= 0 &&
+            Number.isInteger(by);
+          inside.names.set(name, {
+            kind: "counter",
+            id: turn,
+            limit: bounded ? this.keyOf(limit, scope) : undefined,
+          });
+          this.state = this.state && assign(this.state, turn, this.scalar("number", id));
           const [end, reached] = this.apart(() => {
             const value = this.value(limit, inside);
             this.need(value, limit, ["number"], "a number");
@@ -1806,9 +1817,11 @@ class PrepareLowerer {
         const index = this.value(property, scope);
         this.need(index, property, ["number"], "a position in a list");
         const at = unwrap(property);
+        const binding =
+          at.type === "Identifier" ? this.lookup(scope, text(at, "name") ?? "") : undefined;
         const counter =
-          at.type === "Identifier" &&
-          this.lookup(scope, text(at, "name") ?? "")?.kind === "counter";
+          binding?.kind === "counter" &&
+          (!this.options.nullableRows || binding.limit === `${this.keyOf(object, scope)}.length`);
         const item = this.itemAt(held, index.ir, object);
         result = counter
           ? {

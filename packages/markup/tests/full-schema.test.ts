@@ -375,6 +375,86 @@ describe("what a full sender schema guarantees", () => {
     expect(checkInput(projected.template!, projected.trace!, input)).not.toEqual([]);
   });
 
+  const rowExample = { rows: [null, { tag: "fr" }] };
+  const rowContract = {
+    type: "object",
+    properties: { ...items(nullable), user: nullable },
+    required: ["rows"],
+  };
+  const mapped = (expression: string, guard = false) =>
+    compile({
+      [email]: message(`<p data-each="r in view.rows"${guard ? ' data-if="r"' : ""}>{{ r }}</p>`),
+      [standard]: JSON.stringify(rowExample),
+      [schema]: JSON.stringify(rowContract),
+      "templates/receipt/prepare.js": `export function prepare(input) {
+        return { rows: input.rows.map(r => ${expression}) };
+      }`,
+    });
+
+  it.each(['r === null ? "en" : r.tag', 'r !== null ? r.tag : "en"', 'r == null ? "en" : r.tag'])(
+    "recognizes the row guard in %s",
+    async (expression) => {
+      const result = await mapped(expression);
+      expect(result.diagnostics).toEqual([]);
+      expect(result.template!.schema).toEqual(rowContract);
+      expect(render(result.template!, rowExample, { target: "email" }).text).toBe("en\n\nfr");
+    },
+  );
+
+  it("guards a mapped optional chain only where its result is shown", async () => {
+    const guarded = await mapped("r?.tag", true);
+    expect(guarded.diagnostics).toEqual([]);
+    expect(guarded.template!.schema).toEqual(rowContract);
+    expect(render(guarded.template!, rowExample, { target: "email" }).text).toBe("fr");
+    for (const [result, file] of [
+      [await mapped("r?.tag"), email],
+      [await mapped("r.tag", true), "templates/receipt/prepare.js"],
+    ] as const) {
+      expect(result.template).toBeUndefined();
+      expect(result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "unguarded-optional",
+          origins: [expect.objectContaining({ fileName: file })],
+        }),
+      );
+    }
+  });
+
+  it("distinguishes a missing field or position from a null row", async () => {
+    for (const expression of [
+      'input.user !== null ? input.user.tag : "en"',
+      'input.rows[9] === null ? "en" : input.rows[9].tag',
+      'r === undefined ? "en" : r.tag',
+    ]) {
+      const result = await mapped(expression);
+      expect(result.template, expression).toBeUndefined();
+      expect(result.diagnostics.map(({ code }) => code)).toContain("unguarded-optional");
+    }
+  });
+
+  it("only rules out a missing index when the same list bounds the counter", async () => {
+    const counted = (limit: string) =>
+      compile({
+        [email]: message('<p data-each="r in view.rows">{{ r }}</p>'),
+        [standard]: JSON.stringify(rowExample),
+        [schema]: JSON.stringify(rowContract),
+        "templates/receipt/prepare.js": `export function prepare(input) {
+          const rows = [];
+          for (let i = 0; i < ${limit}; i++) {
+            const r = input.rows[i];
+            rows.push(r !== null ? r.tag : "en");
+          }
+          return { rows };
+        }`,
+      });
+    const unsafe = await counted("5");
+    expect(unsafe.template).toBeUndefined();
+    expect(unsafe.diagnostics.map(({ code }) => code)).toContain("unguarded-optional");
+    const bounded = await counted("input.rows.length");
+    expect(bounded.diagnostics).toEqual([]);
+    expect(render(bounded.template!, rowExample, { target: "email" }).text).toBe("en\n\nfr");
+  });
+
   it("allows guarded scalar rows and tuples whose length excludes an untyped tail", async () => {
     for (const [text, field, input] of [
       [

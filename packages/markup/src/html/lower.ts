@@ -619,8 +619,11 @@ export class HtmlLowerer {
         );
       for (const item of membersOf(shape)) {
         if (item.kind !== "input") continue;
-        const proven = item.path.map((_, index) => {
+        const proven = item.path.map((segment, index) => {
           if (optional || item.proven.has(item.path.slice(0, index + 1).join("."))) return true;
+          // A guarded result of row?.field can only be shown for a present row.
+          // Reads made while computing it are checked separately in prepare.js.
+          if (segment === "*" && scope.proven.has(place.path)) return true;
           const after = item.path.length - 1 - index;
           return (
             after <= fields &&
