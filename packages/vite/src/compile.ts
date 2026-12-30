@@ -18,8 +18,9 @@ import type {
 import { render } from "@samva/markup/render";
 
 import type { ResolvedBrand } from "./brand";
-import { PROJECT_CONFIG, type ProjectFiles } from "./layout";
+import { byFixture } from "./internal/fixture-diagnostics";
 import type { IdentifiedEntry } from "./project-config";
+import { PROJECT_CONFIG, type ProjectFiles } from "./project-files";
 
 // The local build. A message is HTML and text files, so compiling one reads the
 // project's files and never runs them: `compileTemplate` is the same call the
@@ -125,23 +126,6 @@ type Compiled =
   | { readonly kind: "failed"; readonly entry: FailedEntry };
 
 const isError = (item: EmailDiagnostic): boolean => item.severity === "error";
-
-/** Separate what is wrong with single fixtures from what is wrong with the template. */
-const byFixture = (
-  diagnostics: readonly EmailDiagnostic[],
-  fixtures: Readonly<Record<string, unknown>>,
-): Pick<CompiledEntry, "diagnostics" | "fixtureDiagnostics"> => {
-  const scoped = Object.keys(fixtures).flatMap((name) => {
-    const own = diagnostics.filter((item) => item.fixtures?.includes(name) === true);
-    return own.length === 0 ? [] : [[name, own] as const];
-  });
-  if (scoped.length === 0) return { diagnostics };
-  const claimed = new Set(scoped.flatMap(([, own]) => own));
-  return {
-    diagnostics: diagnostics.filter((item) => !claimed.has(item)),
-    fixtureDiagnostics: Object.fromEntries(scoped),
-  };
-};
 
 const compileEntry = async (input: CompileProjectInput, entryPath: string): Promise<Compiled> => {
   const identity = input.identities?.get(entryPath);

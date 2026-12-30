@@ -13,9 +13,9 @@ import {
   projectPath,
   readProjectFiles,
   templateDirectories,
-  type ProjectFiles,
 } from "./layout";
 import { identifyEntries, readProjectConfig, strayPins } from "./project-config";
+import type { ProjectFiles } from "./project-files";
 import {
   PROJECT_THEME_FILE,
   projectThemePath,

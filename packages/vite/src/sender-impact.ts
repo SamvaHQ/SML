@@ -208,10 +208,18 @@ export interface FormerMessage {
   readonly source: string;
 }
 
+/** Compile a repair in the destination project. Return undefined to decline it, or reject to stop. */
+export type CompileChanged = (
+  entryPath: string,
+  source: string,
+) => Promise<CompiledEntry | undefined>;
+
 /** The current side of a change, with what it was compiled from. */
 export interface CurrentMessage {
   readonly entry: CompiledEntry;
   readonly input: CompileProjectInput;
+  /** Replaces the built-in compiler for repair attempts. */
+  readonly compile?: CompileChanged | undefined;
 }
 
 /**

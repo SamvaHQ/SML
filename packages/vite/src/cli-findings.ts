@@ -2,8 +2,8 @@ import { readHtmlEntry, type TemplateTrace } from "@samva/markup/compiler";
 import { DIAGNOSTIC_CODES, type TemplateDiagnostic } from "@samva/markup/diagnostics";
 
 import { COMPILER } from "./build";
+import type { EditWarning, SourceEdit } from "./edit-analysis";
 import type { InputCase } from "./input-cases";
-import type { EditWarning, SourceEdit } from "./project-edit";
 import type { SenderRepair } from "./sender-repair";
 
 // What every `sml` command shares: a finding as it is reported, the names a template answers to,

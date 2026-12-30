@@ -8,6 +8,7 @@ import type { BrandPlugin } from "@samva/markup/brand";
 import type { Connect, Plugin, ResolvedConfig, ViteDevServer } from "vite";
 
 import { type BrandResolution, type BrandResolver } from "./brand";
+import type { ProjectEdit } from "./edit-analysis";
 import {
   EditorFileStore,
   EDITOR_MAX_SOURCE_BYTES,
@@ -19,7 +20,6 @@ import { isObject } from "./internal/guards";
 import { isFromEditor } from "./internal/own-origin";
 import { readSourceEdit } from "./internal/source-edit";
 import { isProjectFile, projectPath, SAMVA_DIR } from "./layout";
-import type { ProjectEdit } from "./project-edit";
 
 // samvaEditor() — the Vite dev-server surface for Samva templates. A message is
 // HTML and text files compiled without running anything, so the plugin owns the

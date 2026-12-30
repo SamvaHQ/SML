@@ -6,7 +6,7 @@ import type { TemplateDiagnostic } from "@samva/markup/diagnostics";
 
 import { finding } from "./compile";
 import { isObject } from "./internal/guards";
-import { PROJECT_CONFIG, type ProjectFiles } from "./layout";
+import { PROJECT_CONFIG, type ProjectFiles } from "./project-files";
 
 // A project's settings, in the optional `sml.json` at its root, and the identity they give its
 // entries. A project without the file pins no ids.

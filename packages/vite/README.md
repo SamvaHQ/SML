@@ -435,6 +435,34 @@ removed after each write and recovered when its process has ended. An edit that 
 in it: a change they make while an edit is checked is noticed and kept, but one made in the instant
 the file is replaced is not.
 
+### Comparing edits in memory
+
+If your editor stores files in memory, import `describeEdit` from `@samva/vite/edit`. Give it the
+files and compiled project from before and after the edit. The report shows which examples changed
+and which senders may need to supply more data. Your editor decides whether to save the change.
+
+```ts
+import { describeEdit, type CompileChanged, type EditSide } from "@samva/vite/edit";
+
+export async function previewEdit(before: EditSide, after: EditSide, compile: CompileChanged) {
+  const written = false;
+  return describeEdit(before, { ...after, compile }, written, after.input.assetBase);
+}
+```
+
+Each `EditSide` pairs the `input` (`CompileProjectInput`) with the `project` (`CompiledProject`)
+compiled from it. Both types come from `@samva/vite/project`. Use the same asset base for both
+versions. With `written` set to `false`, a warning's `patch` combines the edit and repair against
+the original revision. Pass `true` if you already saved the edit and want to apply the repair to
+the new revision. A patch is absent when it would change nothing or require editing another file.
+Neither setting writes files or checks that your stored revision is still current.
+
+To try repairs under your own limits, pass `compile(entryPath, source)` on the new version.
+Compile the proposed source in the same project, with the same assets and brand. Return the
+compiled entry, or return `undefined` to leave the warning without a tested repair. Once you
+supply this function, SML never retries with its own compiler. Reject the promise to stop the
+operation. Omit the function to use SML's compiler with the new version's input.
+
 ## Theme and build
 
 A root `theme.css` uses Tailwind v4 `@theme` syntax and may `@import` other project `.css` files

@@ -14,6 +14,7 @@ import {
   type CompileProjectInput,
   type TemplateChannel,
 } from "./compile";
+import type { ProjectEdit, ProjectEditResult } from "./edit-analysis";
 import {
   channelRender,
   compareBuilds,
@@ -41,8 +42,6 @@ import {
   redoProjectEdit,
   undoProjectEdit,
   type EditHistory,
-  type ProjectEdit,
-  type ProjectEditResult,
 } from "./project-edit";
 import { familyOf, rowKeysOf } from "./row-keys";
 import { senderImpact, senderWarnings, type SenderWarning } from "./sender-impact";

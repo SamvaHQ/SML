@@ -5,7 +5,7 @@ import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import type { RenderedWhatsApp } from "@samva/markup/render";
 
 import { finding, hasErrors } from "./compile";
-import { digestOf } from "./internal/edit-journal";
+import { digestOf } from "./internal/digest";
 import { isObject } from "./internal/guards";
 import { exportFolder } from "./layout";
 import {
