@@ -1,4 +1,5 @@
 import { isObject } from "../internal/guards";
+import { resolvePointer } from "../internal/schema-pointer";
 import { byCodeUnit, literalsOf } from "./schema-values";
 
 // Writes the TypeScript a sender's code checks its input against, from the portable JSON Schema a
@@ -57,23 +58,6 @@ const entries = (value: unknown): readonly (readonly [string, unknown])[] =>
 
 /** A JSON array, or an empty one for anything else. */
 export const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-
-/** The value a local JSON Pointer reference (`#`, `#/$defs/x`) names, or `undefined`. */
-export const resolvePointer = (root: unknown, reference: string): unknown => {
-  if (reference === "#") return root;
-  if (!reference.startsWith("#/")) return undefined;
-  let value = root;
-  for (const segment of reference.slice(2).split("/")) {
-    const key = segment.replaceAll("~1", "/").replaceAll("~0", "~");
-    value = Array.isArray(value)
-      ? /^(0|[1-9][0-9]*)$/.test(key)
-        ? value[Number(key)]
-        : undefined
-      : own(value, key);
-    if (value === undefined) return undefined;
-  }
-  return value;
-};
 
 const quoted = (value: string): string =>
   JSON.stringify(value).replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");

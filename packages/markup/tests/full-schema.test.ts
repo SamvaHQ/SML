@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { checkInput, compileTemplate, entryContract, inputTypes } from "../src/compiler";
 import { inputSchema, jsonSchema } from "../src/input-schema";
+import { render } from "../src/render";
 
 const email = "templates/receipt/email.html";
 const sms = "templates/receipt/sms.txt";
@@ -68,12 +69,53 @@ describe("a complete sender contract", () => {
     );
     for (const entry of [sms, email]) {
       const sibling = await compile(
-        { [email]: source.replace(' data-input-schema="full"', "") },
+        entry === sms ? {} : { [email]: source.replace(' data-input-schema="full"', "") },
         entry,
       );
       expect(sibling.template?.schema).toMatchObject({ required: ["name"] });
       expect(checkInput(sibling.template!, sibling.trace!, { name: "Ada" })).toEqual([]);
       expect(sibling.diagnostics.map(({ code }) => code)).toContain("unchecked-constraint");
+    }
+  });
+
+  it("resolves URI escapes in the preserved schema for input types and diagnostics", async () => {
+    const declared = {
+      ...contract,
+      properties: { ...contract.properties, reference: { $ref: "#/$defs/receipt%20code" } },
+      $defs: { "receipt code": contract.$defs["receipt.code"] },
+    };
+    const result = await compile({ [schema]: JSON.stringify(declared) });
+    expect(result.template?.schema).toEqual(declared);
+    const types = inputTypes([{ name: "receipt", schema: result.template!.schema }]);
+    expect(types).not.toMatch(/does not resolve|unknown/);
+    expect(checkInput(result.template!, result.trace!, { ...valid, reference: "X" })).not.toEqual(
+      [],
+    );
+  });
+
+  it("follows preserved object pointers in render checks and bundles same-file paths", async () => {
+    for (const prefix of ["", "schema.json"]) {
+      const result = await compile({
+        [email]: source.replace("{{ name }}", "{{ user.name }}"),
+        [standard]: '{"user":{"name":"Ana"}}',
+        [schema]: JSON.stringify({
+          type: "object",
+          required: ["user"],
+          properties: { user: { $ref: prefix + "#/$defs/display%20user" } },
+          $defs: {
+            "display user": {
+              type: "object",
+              required: ["name"],
+              properties: { name: { type: "string" } },
+            },
+          },
+        }),
+      });
+      expect(result.diagnostics).toEqual([]);
+      expect(JSON.stringify(result.template!.schema)).not.toContain("schema.json#");
+      expect(() => render(result.template!, { user: {} }, { target: "email" })).toThrow(
+        /user.name/,
+      );
     }
   });
 
@@ -120,6 +162,10 @@ describe("a complete sender contract", () => {
       [source.replace("name", "missing"), "unknown-field"],
       [source.replace("name", "address"), "invalid-binding-type"],
       [source.replace("full", "all"), "invalid-input-schema"],
+      [
+        '<head data-input-schema="full"><title>Receipt</title></head><p>Hi</p>',
+        "invalid-input-schema",
+      ],
       ['<title>Receipt</title><p data-input-schema="full">Hi</p>', "invalid-input-schema"],
     ] as const) {
       expect((await compile({ [email]: text })).diagnostics.map((d) => d.code)).toContain(code);

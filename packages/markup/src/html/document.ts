@@ -181,6 +181,15 @@ const readShell = (document: HtmlDocument, report: ReportAt): Shell => {
   const inside = html === undefined ? document.children : html.children;
   const head = elementOf(inside, "head");
   const body = elementOf(inside, "body");
+  const misplacedMode = head && attributeOf(head, "data-input-schema");
+  if (misplacedMode)
+    report(
+      document,
+      misplacedMode,
+      "invalid-input-schema",
+      "Only <html> sets the sender contract.",
+      'Move data-input-schema="full" to <html>.',
+    );
   const metadata: HtmlElement[] = [];
   for (const node of head?.children ?? []) {
     if (blankNode(node)) continue;

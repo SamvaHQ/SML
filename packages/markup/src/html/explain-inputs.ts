@@ -1,6 +1,6 @@
 import type { CompiledTemplate } from "../compiled-template";
 import { isObject } from "../internal/guards";
-import { resolvePointer } from "./input-types";
+import { resolvePointer } from "../internal/schema-pointer";
 import { exampleKind, inputUses } from "./schema";
 import type { InputUse, TemplateTrace, TraceSource } from "./trace";
 

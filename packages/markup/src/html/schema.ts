@@ -3,6 +3,7 @@ import type { OutputUnit } from "@cfworker/json-schema";
 import type { Channel } from "../compiled-template";
 import { jsonValidator } from "../input-schema";
 import { isObject } from "../internal/guards";
+import { resolvePointer } from "../internal/schema-pointer";
 import type { PrepareNeed } from "../prepare/ir";
 import type { PrepareRead } from "../prepare/lower";
 import { didYouMean } from "../sml/suggest";
@@ -517,9 +518,7 @@ const pointed = (schema: Readonly<Record<string, unknown>>, location: string): u
       if (Array.isArray(value)) return value[Number(part)] as unknown;
       if (!isObject(value)) return undefined;
       const next = value[part];
-      return part === "$ref" && typeof next === "string"
-        ? follow(schema, next.split("/").slice(1).map(decodePointer))
-        : next;
+      return part === "$ref" && typeof next === "string" ? resolvePointer(schema, next) : next;
     }, from);
   return follow(schema, location.split("/").slice(1).map(decodePointer));
 };
@@ -603,16 +602,21 @@ export const constraintProblems = (
   }
   // A false subschema forbids a field or a tuple position outright. The validator gives
   // these errors an instance pointer even in keywordLocation, so match their actual path.
-  const forbidden = errors.filter(({ keyword }) => keyword === "false");
+  const forbidden = errors.flatMap(({ keyword, instanceLocation }) =>
+    keyword === "false" &&
+    !unions.some((union) => instanceLocation.startsWith(`${union.instanceLocation}/`))
+      ? [instanceLocation.split("/").slice(1).map(decodePointer)]
+      : [],
+  );
   const reported = new Set<string>();
-  const mark = (path: readonly (string | number)[], length: number) => {
-    for (let i = 0; i <= length; i++) reported.add(JSON.stringify(path.slice(0, i)));
-  };
-  if (forbidden.length > 0) for (const { path } of found.values()) mark(path, path.length);
-  for (const { instanceLocation } of forbidden) {
-    if (unions.some((union) => instanceLocation.startsWith(`${union.instanceLocation}/`))) continue;
-    const path = instanceLocation.split("/").slice(1).map(decodePointer);
-    mark(path, path.length - 1);
+  if (forbidden.length > 0) {
+    const mark = (path: readonly (string | number)[]) => {
+      for (let i = 0; i <= path.length; i++) reported.add(JSON.stringify(path.slice(0, i)));
+    };
+    for (const { path } of found.values()) mark(path);
+    for (const path of forbidden) if (path.length > 0) mark(path.slice(0, -1));
+  }
+  for (const path of forbidden) {
     const key = JSON.stringify(path);
     if (!reported.has(key))
       found.set(key, {

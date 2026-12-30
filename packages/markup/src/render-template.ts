@@ -38,6 +38,7 @@ import { emailElement, EMAIL_GLOBAL_ATTRIBUTES, type EmailAttributeSpec } from "
 import type { EmailElementSpec, EmailLayout } from "./email/elements";
 import { samvaBrandPlugin } from "./email/samva-brand-plugin";
 import { callFormatter, createFmt, type Fmt } from "./fmt";
+import { resolvePointer } from "./internal/schema-pointer";
 import { applyEmailPresentation } from "./ir/email-presentation";
 import type { WebCssRule } from "./ir/nodes";
 import { validateEmailIr } from "./ir/validate";
@@ -293,13 +294,13 @@ const inputPath = (scope: Scope, path: string): string | undefined => {
   return base === undefined ? undefined : [base, ...rest].join(".");
 };
 
-/** A schema, or what it names in the `$defs` beside it. */
+/** Follow local references, including the original pointers of a full sender schema. */
 const referred = (ctx: Ctx, schema: unknown): unknown => {
   let next = schema;
   for (let count = 0; count < MAX_DEPTH && isRecord(next); count += 1) {
     const { $ref: reference } = next;
-    if (typeof reference !== "string" || !reference.startsWith("#/$defs/")) return next;
-    next = step(step(ctx.schema, "$defs"), reference.slice("#/$defs/".length));
+    if (typeof reference !== "string") return next;
+    next = resolvePointer(ctx.schema, reference);
   }
   return next;
 };

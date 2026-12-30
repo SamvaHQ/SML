@@ -2,6 +2,7 @@ import type { DiagnosticCode } from "../diagnostic-codes";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import { INPUT_SCHEMA_DIALECT, inputSchema, jsonSchema, type InputSchema } from "../input-schema";
 import { isObject } from "../internal/guards";
+import { unescapePointer } from "../internal/schema-pointer";
 import type { HtmlFindings } from "./findings";
 import { jsonSource, parseJson } from "./json";
 import type { InputKind } from "./lower";
@@ -73,16 +74,6 @@ const circular = (definitions: Definitions): string | undefined => {
     for (const next of seen) for (const further of reaches.get(next) ?? []) seen.add(further);
     return seen.has(name);
   });
-};
-
-/** One name of a JSON Pointer written in a URI, or `undefined` when its `%` escapes are no text. */
-const unescapePointer = (part: string): string | undefined => {
-  // oxlint-disable-next-line samva/no-try-catch-or-throw -- The platform reports a malformed escape only by throwing.
-  try {
-    return decodeURIComponent(part).replaceAll("~1", "/").replaceAll("~0", "~");
-  } catch {
-    return undefined;
-  }
 };
 
 const step = (value: unknown, part: string): unknown => {
@@ -158,6 +149,7 @@ export class FamilySchema {
     { readonly source: string; readonly value: unknown }
   >();
   private broken = false;
+  private hasFileReferences = false;
   /** The whole contract as one document, or `undefined` when a finding says why it is none. */
   readonly input: InputSchema<unknown> | undefined;
 
@@ -185,7 +177,7 @@ export class FamilySchema {
     try {
       // A self-contained sender contract keeps even unused definitions, original pointers and
       // the author's choice to omit $schema. Rewriting any of them changes its validation identity.
-      const original = full && this.documents.size === 1 && isObject(root.schema);
+      const original = full && !this.hasFileReferences && isObject(root.schema);
       this.input = inputSchema(
         jsonSchema<unknown>(original ? root.schema : documentOf(schema, definitions)),
       );
@@ -268,6 +260,7 @@ export class FamilySchema {
     const [name = "", pointer = ""] = reference.split("#");
     let file = from.file;
     if (name !== "") {
+      this.hasFileReferences = true;
       const path = /^[a-z][a-z0-9+.-]*:/i.test(name)
         ? undefined
         : resolveFromDirectory(projectDirectory(from.file), name);
