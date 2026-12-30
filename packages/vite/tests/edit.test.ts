@@ -135,15 +135,14 @@ describe("edits in memory", () => {
     const item: CaseResult = results.find((result) => result.outcome === "rendered")!;
     const made = caseFromId(email, item.id, undefined, family);
     expect(made.ok).toBe(true);
-    const edit = { template: email.id, revision: email.trace!.revision, case: item.id };
     const plan = (name: string) =>
-      newExample({ ...edit, name }, email, from.project, from.input.files);
+      newExample({ case: item.id, name }, email, from.project, from.input.files);
     expect(plan("Standard")).toMatchObject({ ok: false, kind: "refused" });
     const added = plan("trial");
     expect(added).toMatchObject({ file: "templates/week/examples/trial.json" });
     if (!("file" in added) || !made.ok) return;
     expect(from.input.files[added.file]).toBeUndefined();
-    expect(JSON.parse(String(added.next))).toEqual(made.input);
+    expect(JSON.parse(added.next)).toEqual(made.input);
     const to = await snapshot({ ...from.input.files, [added.file]: added.next });
     expect(errorsIn(to.project).filter(({ severity }) => severity === "error")).toEqual([]);
     expect(introducedInExamples(from.project, to.project)).toEqual([]);

@@ -16,7 +16,6 @@ import {
   introducedInExamples,
   newExample,
   refusal,
-  type FileChange,
   type FileEdit,
   type ProjectEdit,
   type ProjectEditResult,
@@ -119,6 +118,13 @@ const withFile = (
       : {}),
   };
 };
+
+/** One file an edit writes. `source` is absent for a file it makes. */
+interface FileChange {
+  readonly file: string;
+  readonly source?: string | Uint8Array | undefined;
+  readonly next: string | Uint8Array;
+}
 
 const changeOf = (
   edit: ProjectEdit,

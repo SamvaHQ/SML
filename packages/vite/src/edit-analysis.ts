@@ -212,20 +212,13 @@ export const introducedInExamples = (
   });
 };
 
-/** One file an edit writes. `source` is absent for a file it makes. */
-export interface FileChange {
-  readonly file: string;
-  readonly source?: string | Uint8Array | undefined;
-  readonly next: string | Uint8Array;
-}
-
 /** The example a case would make, in the message's own folder. */
 export const newExample = (
-  edit: ExampleEdit,
+  edit: Pick<ExampleEdit, "case" | "name">,
   entry: CompiledEntry,
   { templates }: CompiledProject,
   files: ProjectFiles,
-): FileChange | Refusal => {
+): { readonly file: string; readonly next: string } | Refusal => {
   if (!TEMPLATE_NAME_PATTERN.test(edit.name))
     return refusal(
       undefined,
