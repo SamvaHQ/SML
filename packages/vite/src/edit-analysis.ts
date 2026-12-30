@@ -111,7 +111,7 @@ export type ProjectEditResult =
       /** False for a dry run, which describes the edit and leaves the files alone. */
       readonly written: boolean;
       readonly file: string;
-      /** Every template or issue whose revision the edit moves. */
+      /** Every template or issue whose revision or sender identity changes. */
       readonly templates: readonly EditedTemplate[];
       /** The ids of the templates and issues it does not reach. */
       readonly unaffected: readonly string[];
@@ -150,6 +150,14 @@ export const refusal = (
 
 const revisionOf = (entry: CompiledEntry): string =>
   entry.trace?.revision ?? digestOf(JSON.stringify([entry.compiled, entry.fixtures]));
+
+// The trace covers the files read, but a host can change the sender contract's identity separately.
+const sameIdentity = (before: CompiledEntry, after: CompiledEntry): boolean =>
+  before.id === after.id &&
+  before.compiled.template === after.compiled.template &&
+  before.locale === after.locale &&
+  before.channels.length === after.channels.length &&
+  before.channels.every((channel, index) => channel === after.channels[index]);
 
 /** Only a template can start an edit, but shared files also reach newsletter issues. */
 const messagesOf = (project: CompiledProject): readonly CompiledEntry[] => [
@@ -200,7 +208,8 @@ export const introducedInExamples = (
   const previous = byPath(before);
   return messagesOf(after).flatMap((now) => {
     const old = previous.get(now.entryPath);
-    if (old !== undefined && revisionOf(old) === revisionOf(now)) return [];
+    if (old !== undefined && revisionOf(old) === revisionOf(now) && sameIdentity(old, now))
+      return [];
     const errors = errorsShown(now);
     if (errors.length === 0) return [];
     const known = old === undefined ? [] : errorsShown(old);
@@ -358,7 +367,7 @@ export const describeEdit = async (
     const entry = now ?? old;
     if (entry === undefined) continue;
     const [was, is] = [old && revisionOf(old), now && revisionOf(now)];
-    if (was === is) {
+    if (was === is && old !== undefined && now !== undefined && sameIdentity(old, now)) {
       unaffected.push(entry.id);
       continue;
     }

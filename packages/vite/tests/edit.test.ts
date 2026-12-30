@@ -4,6 +4,7 @@ import {
   CASE_LIMITS,
   CaseRunner,
   caseFromId,
+  channelsOf,
   describeEdit,
   errorsIn,
   factsOf,
@@ -17,29 +18,92 @@ import {
   type CompileChanged,
   type EditSide,
 } from "../src/edit";
-import { compileProject, type ProjectFiles } from "../src/project";
+import { compileProject, type IdentifiedEntry, type ProjectFiles } from "../src/project";
 import { NOTICE, PREPARED, RAW, walkingClub, WEEK } from "./support/walking-club";
 
 const assetBase = "https://assets.example.com";
-const snapshot = async (files: ProjectFiles): Promise<EditSide> => {
-  const input = { files, entries: [WEEK, NOTICE], assetBase };
+const snapshot = async (files: ProjectFiles, identity?: IdentifiedEntry): Promise<EditSide> => {
+  const identities = identity && new Map([[identity.path, identity]]);
+  const input = { files, entries: [WEEK, NOTICE], assetBase, identities };
   return { input, project: await compileProject(input) };
 };
+
+const emailOf = (side: EditSide) =>
+  side.project.templates.find((entry) => entry.entryPath === WEEK)!;
 
 const change = async () => {
   const files = walkingClub();
   const source = String(files[WEEK]);
   const from = await snapshot(files);
   const to = await snapshot({ ...files, [WEEK]: source.replace(PREPARED, RAW) });
-  const email = (side: EditSide) =>
-    side.project.templates.find((entry) => entry.entryPath === WEEK)!;
-  const before = { entry: email(from), source };
-  const after = { entry: email(to), input: to.input };
+  const before = { entry: emailOf(from), source };
+  const after = { entry: emailOf(to), input: to.input };
   const impact = await senderImpact(before.entry, after.entry);
   return { from, to, before, after, impact };
 };
 
 describe("edits in memory", () => {
+  it.each([
+    { id: "weekly-v2", locale: "en" },
+    { id: "weekly", locale: "fr" },
+  ])(
+    "reports a sender identity change to $id ($locale) at the same revision",
+    async ({ id, locale }) => {
+      const files = walkingClub();
+      const identity: IdentifiedEntry = {
+        path: WEEK,
+        family: "week",
+        channel: "email",
+        pinned: true,
+        id: "weekly",
+        locale: "en",
+      };
+      const from = await snapshot(files, identity);
+      const to = await snapshot(files, { ...identity, id, locale });
+      const before = emailOf(from);
+      const after = emailOf(to);
+      expect(after.trace!.revision).toBe(before.trace!.revision);
+      const sender = await senderImpact(before, after);
+      expect(sender).toMatchObject({
+        status: "changed",
+        changes: [
+          { change: "entry-removed", entry: "weekly", locale: "en", breaking: true },
+          { change: "entry-added", entry: id, locale, breaking: false },
+        ],
+      });
+      const report = await describeEdit(from, to, false, assetBase);
+      expect(report.unaffected).toEqual(["week-sms"]);
+      expect(report.templates).toMatchObject([{ id, locale, sender, examples: [] }]);
+    },
+  );
+
+  it("reports an added sender channel even when the first channel stays the same", async () => {
+    const from = await snapshot(walkingClub());
+    const email = emailOf(from);
+    const notice = from.project.templates.find((entry) => entry.entryPath === NOTICE)!;
+    const compiled = { ...email.compiled, sms: notice.compiled.sms! };
+    const combined = { ...email, compiled, channels: channelsOf(compiled) };
+    const to = { ...from, project: { ...from.project, templates: [combined, notice] } };
+    const report = await describeEdit(from, to, false, assetBase);
+    expect(report.unaffected).toEqual([notice.id]);
+    expect(report.templates).toMatchObject([
+      {
+        id: email.id,
+        sender: { status: "changed", changes: [{ change: "entry-added", channel: "sms" }] },
+      },
+    ]);
+  });
+
+  it("leaves independently compiled entries with the same identity and revision unaffected", async () => {
+    const from = await snapshot(walkingClub());
+    const to = await snapshot(walkingClub());
+    expect(await describeEdit(from, to, false, assetBase)).toMatchObject({
+      unaffected: ["week-email", "week-sms"],
+      templates: [],
+      warnings: [],
+    });
+  });
+
   it("uses the destination compiler for both entry and project warnings", async () => {
     const { from, to, before, after, impact } = await change();
     const tried: string[] = [];
@@ -127,7 +191,7 @@ describe("edits in memory", () => {
   it("plans a case as a shared example without creating or replacing files", async () => {
     const from = await snapshot(walkingClub());
     const { templates } = from.project;
-    const email = templates.find((entry) => entry.entryPath === WEEK)!;
+    const email = emailOf(from);
     const family = familyOf(email, templates);
     expect(family.map((entry) => entry.entryPath).sort()).toEqual([WEEK, NOTICE]);
     const runner = new CaseRunner(email, factsOf(email), rowKeysOf(family));
