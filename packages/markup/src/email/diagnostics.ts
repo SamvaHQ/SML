@@ -40,6 +40,8 @@ export interface EmailDiagnostic {
 
 /** A finding of the static compiler: an `EmailDiagnostic` plus the change that resolves it. */
 export interface TemplateDiagnostic extends EmailDiagnostic {
+  /** The input path of a rejected binding, including row indexes when known. */
+  readonly path?: string | undefined;
   readonly fix?: string | undefined;
   /** JavaScript string offsets of the finding in the file `origins[0]` names. */
   readonly span?: { readonly start: number; readonly end: number } | undefined;

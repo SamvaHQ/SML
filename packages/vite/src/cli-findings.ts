@@ -66,6 +66,7 @@ export const reported = (item: TemplateDiagnostic, trace?: TemplateTrace): Repor
     severity: item.severity,
     code: item.code,
     message: item.message,
+    ...(item.path === undefined ? {} : { path: item.path }),
     ...(fix === undefined ? {} : { fix }),
     ...(origin === undefined
       ? {}

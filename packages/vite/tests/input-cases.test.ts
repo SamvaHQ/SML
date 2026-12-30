@@ -333,6 +333,73 @@ describe("sml check", () => {
     ).toHaveLength(7);
   });
 
+  it("locates a rejected style and suggests a color constraint for generated cases", async () => {
+    const file = "templates/note/email.html";
+    const source =
+      '<title>Sample</title>\n<p style="background-color:#fff;color:#222" data-bind-style-color="order.ink">Ready</p>';
+    const root = await tempProject({
+      [file]: source,
+      "templates/note/examples/standard.json": '{"order":{"ink":"#523284"}}',
+    });
+    const checked = await run(root, "check", "--examples");
+    expect(checked.code).toBe(0);
+    expect(checked.out).toMatch(/order\.ink.*hex color/);
+    expect(checked.out).not.toContain("minLength");
+    const json = await run(root, "check", "--examples", "--json");
+    expect(json.out).not.toContain("minLength");
+    expect(json.out).toContain("hex color");
+
+    await writeFile(join(root, "templates/note/examples/bad.json"), '{"order":{"ink":"red"}}');
+    const rejected = await run(root, "check", "--examples");
+    expect(rejected.code).toBe(1);
+    expect(rejected.out + rejected.err).toContain(file + ":2:");
+    expect(rejected.out + rejected.err).toContain("order.ink");
+    const report = JSON.parse((await run(root, "check", "--examples", "--json")).out);
+    expect(
+      report.templates[0].examples.find((item: { name: string }) => item.name === "bad").findings,
+    ).toContainEqual(
+      expect.objectContaining({
+        code: "invalid-style-value",
+        file,
+        line: 2,
+        path: "order.ink",
+        start: source.indexOf("data-bind-style-color"),
+        examples: ["bad"],
+      }),
+    );
+  });
+
+  it("locates the component call that supplied the rejected color, including in a loop", async () => {
+    const file = "templates/note/email.html";
+    const component = "components/item-label.html";
+    for (const row of [false, true]) {
+      const root = await tempProject({
+        [file]: [
+          "<title>Sample</title>",
+          '<item-label data-bind-ink="first"></item-label>',
+          row
+            ? '<item-label data-each="row in rows" data-bind-ink="row.ink"></item-label>'
+            : '<item-label data-bind-ink="second"></item-label>',
+        ].join("\n"),
+        [component]: '<p style="background-color:#fff" data-bind-style-color="props.ink">Item</p>',
+        "templates/note/examples/standard.json": JSON.stringify({
+          first: "#215487",
+          ...(row ? { rows: [{ ink: "red" }] } : { second: "red" }),
+        }),
+      });
+      const checked = await run(root, "check", "--examples", "--json");
+      expect(checked.code).toBe(1);
+      expect(JSON.parse(checked.out).templates[0].examples[0].findings).toContainEqual(
+        expect.objectContaining({
+          code: "invalid-style-value",
+          file: component,
+          path: row ? "rows.0.ink" : "second",
+          callers: [expect.objectContaining({ file, line: 3 })],
+        }),
+      );
+    }
+  });
+
   it("sums the cases up, and lists them with --examples", async () => {
     const root = await project();
     const brief = await run(root, "check", "week/email");
