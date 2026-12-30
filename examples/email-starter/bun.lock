@@ -5,10 +5,10 @@
     "": {
       "name": "samva-email-starter",
       "dependencies": {
-        "@samva/markup": "0.26.0",
+        "@samva/markup": "0.27.0",
       },
       "devDependencies": {
-        "@samva/vite": "0.26.0",
+        "@samva/vite": "0.27.0",
         "vite": "8.2.2",
       },
     },
@@ -88,9 +88,9 @@
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.2", "", {}, "sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA=="],
 
-    "@samva/markup": ["@samva/markup@0.26.0", "", { "dependencies": { "@babel/parser": "^8.0.4", "@cfworker/json-schema": "4.1.1", "@standard-schema/spec": "1.1.0", "better-result": "3.0.1", "caniemail": "2.0.2", "css-tree": "3.2.1", "mdast-util-from-markdown": "^2.1.0", "mdast-util-mdx-expression": "^2.0.1", "mdast-util-mdx-jsx": "^3.2.0", "micromark-extension-mdx-expression": "^3.0.1", "micromark-extension-mdx-jsx": "^3.0.2", "parse5": "^8.1.1", "tailwindcss": "^4.3.3", "yaml": "^2.9.1" } }, "sha512-ynNoykZfmYuOWSrevC9a6lnbArdi2KzVcoRzR2r/I8r4RjTIj90NfpoMYqkJE8qDWFoD7h7nWoI3ATsDSdHjCA=="],
+    "@samva/markup": ["@samva/markup@0.27.0", "", { "dependencies": { "@babel/parser": "^8.0.4", "@cfworker/json-schema": "4.1.1", "@standard-schema/spec": "1.1.0", "better-result": "3.0.1", "caniemail": "2.0.2", "css-tree": "3.2.1", "mdast-util-from-markdown": "^2.1.0", "mdast-util-mdx-expression": "^2.0.1", "mdast-util-mdx-jsx": "^3.2.0", "micromark-extension-mdx-expression": "^3.0.1", "micromark-extension-mdx-jsx": "^3.0.2", "parse5": "^8.1.1", "tailwindcss": "^4.3.3", "yaml": "^2.9.1" } }, "sha512-LN90kOMhrOgmSffIjtXpQ/MsKKE48kk3OLr2G6fGnu2jv9TuqwtSt15zU6ZM9W+slqgFKw/rYTuzer7S/y0veQ=="],
 
-    "@samva/vite": ["@samva/vite@0.26.0", "", { "dependencies": { "@samva/markup": "^0.26.0" }, "peerDependencies": { "vite": "^8.2.2" }, "bin": { "sml": "dist/sml.js" } }, "sha512-3oIZ58iFnStpbC3FlHeISCLjp5UDvduckbERWQ9FGL05+Ud71aEZDMK2xd+J8TvbYduK+H034Sv4OSNAW1o9cg=="],
+    "@samva/vite": ["@samva/vite@0.27.0", "", { "dependencies": { "@samva/markup": "^0.27.0" }, "peerDependencies": { "vite": "^8.2.2" }, "bin": { "sml": "dist/sml.js" } }, "sha512-YiJ7P40Bib67dJW2H+E9TQuVusBue8LLVixVFuVPJ2s0bvWNjknNDZqXCze/NXb3LHtEYS2UhBGMvwOGNWD3TQ=="],
 
     "@standard-schema/spec": ["@standard-schema/spec@1.1.0", "", {}, "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w=="],
 
