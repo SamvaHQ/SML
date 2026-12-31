@@ -1,13 +1,5 @@
 import { INSTANCE_PATH_ATTRIBUTE } from "@samva/markup/edit";
-import {
-  type ReactNode,
-  useCallback,
-  useContext,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useHotkeys } from "react-hotkeys-hook";
 
@@ -99,8 +91,11 @@ const hasNavigationModifier = (event: MouseEvent): boolean =>
  * iframe unable to shrink. The body's layout box is intrinsic to its flow content
  * because the reset gives html/body no viewport-filling min-height, so it can be
  * measured without collapsing the iframe and disturbing the outer canvas.
+ *
+ * What holds the iframe takes the height too. It outlives the frame, which holds one document, so
+ * a scrolled canvas stays where it is while the next frame takes the last one's place.
  */
-const fitIframeHeight = (iframe: HTMLIFrameElement, onHeight: (height: number) => void): void => {
+const fitIframeHeight = (iframe: HTMLIFrameElement): void => {
   const idoc = iframe.contentDocument;
   if (idoc === null) return;
   const bodyRect = idoc.body.getBoundingClientRect();
@@ -111,7 +106,8 @@ const fitIframeHeight = (iframe: HTMLIFrameElement, onHeight: (height: number) =
       : Math.max(idoc.body.scrollHeight, idoc.documentElement.scrollHeight),
   );
   iframe.style.height = `${height}px`;
-  onHeight(height);
+  const holder = iframe.parentElement;
+  if (holder !== null) holder.style.height = `${height}px`;
 };
 
 /** Text the author is typing into an element of the document, not reported yet. */
@@ -184,8 +180,6 @@ const FrameDocument = ({
   onEditingText,
   title = "Email canvas",
   testId = "canvas.frame",
-  lastHeight,
-  onHeight,
 }: {
   readonly document_: string;
   readonly mount: PreparedPreviewDocument["mount"] | undefined;
@@ -201,9 +195,6 @@ const FrameDocument = ({
   readonly onEditingText?: EmailFrameProps["onEditingText"];
   readonly title?: string | undefined;
   readonly testId?: string | undefined;
-  /** How tall the last document was, for a frame that has not been filled yet. */
-  readonly lastHeight: () => number;
-  readonly onHeight: (height: number) => void;
 }): ReactNode => {
   const ref = useRef<HTMLIFrameElement>(null);
   const [body, setBody] = useState<HTMLElement | null>(null);
@@ -235,9 +226,6 @@ const FrameDocument = ({
   useLayoutEffect(() => {
     const iframe = ref.current;
     if (iframe === null) return;
-    // Before anything measures the page: a frame that starts empty would let a scrolled canvas
-    // jump to its top on every change.
-    iframe.style.height = `${lastHeight()}px`;
     const idoc = iframe.contentDocument;
     if (idoc === null) return;
     let cleanupDocument: (() => void) | undefined;
@@ -251,7 +239,7 @@ const FrameDocument = ({
       if (fitFrame !== null) return;
       fitFrame = requestAnimationFrame(() => {
         fitFrame = null;
-        fitIframeHeight(iframe, onHeight);
+        fitIframeHeight(iframe);
       });
     };
     const observer = new ResizeObserver(scheduleFit);
@@ -283,7 +271,7 @@ const FrameDocument = ({
       observer.observe(idoc.body);
       mutations.disconnect();
       mutations.observe(idoc.body, { childList: true, subtree: true });
-      fitIframeHeight(iframe, onHeight);
+      fitIframeHeight(iframe);
     };
 
     const onClick = (event: MouseEvent) => {
@@ -412,7 +400,7 @@ const FrameDocument = ({
     };
     // The frame key includes source, scheme, and preparation identity so a live
     // portal never survives replacement of its document.
-  }, [document_, mount, lastHeight, onHeight]);
+  }, [document_, mount]);
 
   // A zoom chord typed inside the email zooms the canvas, not the page. This frame writes its
   // document once, so the document the body belongs to is the one to listen on.
@@ -469,22 +457,16 @@ export const EmailFrame = ({
     setPreparation({ prepare, generation: preparation.generation + 1 });
   }
   const document_ = prepared?.html ?? schemeHtml;
-  // Each frame holds one document; what it leaves the next is its height.
-  const height = useRef(0);
-  const lastHeight = useCallback(() => height.current, []);
-  const onHeight = useCallback((next: number) => {
-    height.current = next;
-  }, []);
   return (
-    <FrameDocument
-      // Original HTML remains part of identity even when preparation strips the changed content.
-      key={`${epoch}:${preparation.generation}:${forceColorScheme ?? ""}:${html}`}
-      document_={document_}
-      mount={prepared?.mount}
-      dark={forceColorScheme === "dark"}
-      lastHeight={lastHeight}
-      onHeight={onHeight}
-      {...rest}
-    />
+    <div style={{ width: rest.width }}>
+      <FrameDocument
+        // Original HTML remains part of identity even when preparation strips the changed content.
+        key={`${epoch}:${preparation.generation}:${forceColorScheme ?? ""}:${html}`}
+        document_={document_}
+        mount={prepared?.mount}
+        dark={forceColorScheme === "dark"}
+        {...rest}
+      />
+    </div>
   );
 };
