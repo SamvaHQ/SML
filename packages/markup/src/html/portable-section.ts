@@ -1,4 +1,4 @@
-import { generate, parse, walk, type CssNode, type Rule } from "css-tree";
+import { generate, ident, parse, walk, type CssNode, type Rule } from "css-tree";
 
 import { isAssetPath } from "../email/assets";
 import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
@@ -142,11 +142,12 @@ const readsOf = (source: string, top: readonly HtmlElement[]): readonly Read[] =
   const found: Read[] = [];
   const placeholders = (
     parts: readonly ValuePart[],
+    scope: ReadonlySet<string>,
     use: Read["use"],
     encode: (text: string) => string,
   ): void => {
     for (const part of parts)
-      if (part.kind === "path")
+      if (part.kind === "path" && !scope.has(part.path.split(".")[0]!))
         found.push({
           start: part.start,
           end: part.end,
@@ -188,26 +189,12 @@ const readsOf = (source: string, top: readonly HtmlElement[]): readonly Read[] =
         );
       else if (!STRUCTURAL.has(attribute.name)) {
         const quote = source[attribute.valueStart - 1] === "'" ? "'" : '"';
-        const before = found.length;
-        placeholders(attribute.parts, "attribute", (text) => encodeAttribute(text, quote));
-        found.splice(
-          before,
-          Infinity,
-          ...found.slice(before).filter(({ path }) => !inside.has(path.split(".")[0]!)),
-        );
+        placeholders(attribute.parts, inside, "attribute", (text) => encodeAttribute(text, quote));
       }
     }
     for (const child of element.children)
       if (child.kind === "element") visit(child, inside);
-      else {
-        const before = found.length;
-        placeholders(child.parts, "text", encodeText);
-        found.splice(
-          before,
-          Infinity,
-          ...found.slice(before).filter(({ path }) => !inside.has(path.split(".")[0]!)),
-        );
-      }
+      else placeholders(child.parts, inside, "text", encodeText);
   };
   for (const element of top) visit(element, new Set());
   return found;
@@ -254,25 +241,50 @@ const scopeOf = (path: string, rows: ReadonlySet<string>): SectionInput["scope"]
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 
-const styleSources = ({ files, trace }: SectionProject): readonly (readonly [string, string])[] => [
-  ...Object.entries(files).filter(([path]) => path.endsWith(".css")),
-  ...parseHtml(trace.entry, files[trace.entry] ?? "")
-    .children.flatMap((node) => (node.kind === "element" ? elementsOf([node]) : []))
-    .filter(({ tag }) => tag === "style")
-    .map((element, index): readonly [string, string] => {
-      const css = files[trace.entry]!.slice(element.openEnd, element.contentEnd ?? element.openEnd);
-      const media = element.attributes.find(({ name }) => name === "media");
-      const query = media === undefined ? "" : (literalOf(media) ?? "");
-      return [`${trace.entry}?${index}`, query === "" ? css : `@media ${query} { ${css} }`];
-    }),
-];
+/** The project's stylesheets the message loads. Another one says nothing about how it looks. */
+const styleSheets = ({ files, trace }: SectionProject): readonly (readonly [string, string])[] =>
+  Object.entries(files).filter(([path]) => path.endsWith(".css") && trace.files.includes(path));
+
+const styleSources = (project: SectionProject): readonly (readonly [string, string])[] => {
+  const { files, trace } = project;
+  return [
+    ...styleSheets(project),
+    ...parseHtml(trace.entry, files[trace.entry] ?? "")
+      .children.flatMap((node) => (node.kind === "element" ? elementsOf([node]) : []))
+      .filter(({ tag }) => tag === "style")
+      .map((element, index): readonly [string, string] => {
+        const css = files[trace.entry]!.slice(
+          element.openEnd,
+          element.contentEnd ?? element.openEnd,
+        );
+        const media = element.attributes.find(({ name }) => name === "media");
+        const query = media === undefined ? "" : (literalOf(media) ?? "");
+        return [`${trace.entry}?${index}`, query === "" ? css : `@media ${query} { ${css} }`];
+      }),
+  ];
+};
 
 const selectorClasses = (node: CssNode): readonly string[] => {
   const names: string[] = [];
   walk(node, (part) => {
-    if (part.type === "ClassSelector") names.push(part.name);
+    if (part.type === "ClassSelector") names.push(ident.decode(part.name));
   });
   return names;
+};
+
+/** A selector's classes under other names, and what it names once they are. */
+const renamedSelector = (
+  selector: string,
+  names: ReadonlyMap<string, string>,
+): { readonly text: string; readonly classes: readonly string[] } => {
+  const node = parse(selector, { context: "selector" });
+  const classes = selectorClasses(node);
+  walk(node, (part) => {
+    if (part.type !== "ClassSelector") return;
+    const name = ident.decode(part.name);
+    part.name = ident.encode(names.get(name) ?? name);
+  });
+  return { text: generate(node), classes };
 };
 
 /**
@@ -312,17 +324,26 @@ const localSelector = (selector: CssNode, used: ReadonlySet<string>): string | u
       return `${index === 0 ? "" : join === "" ? " " : ` ${join} `}${compound.map((part) => generate(part)).join("")}`;
     })
     .join("");
-  return `${text}${from > 0 && named[0] !== undefined ? `.${named[0]}`.repeat(from) : ""}`;
+  return `${text}${from > 0 && named[0] !== undefined ? `.${ident.encode(named[0])}`.repeat(from) : ""}`;
 };
 
 interface CarriedRule {
+  /** The classes its selectors name, as the section writes them. */
   readonly classes: readonly string[];
   readonly css: string;
 }
 
+/** What a section's classes and images are called where it goes. */
+interface Renames {
+  readonly classes: ReadonlyMap<string, string>;
+  readonly images: ReadonlyMap<string, string>;
+}
+const NO_RENAMES: Renames = { classes: new Map(), images: new Map() };
+
 const rulesFor = (
   sources: readonly (readonly [string, string])[],
   used: ReadonlySet<string>,
+  { classes: names, images }: Renames = NO_RENAMES,
 ): readonly CarriedRule[] => {
   const rules: CarriedRule[] = [];
   const read = (nodes: Iterable<CssNode>, wrap: (css: string) => string, path: string): void => {
@@ -339,23 +360,22 @@ const rulesFor = (
   };
   const rule = (node: Rule, wrap: (css: string) => string, path: string): void => {
     if (node.prelude.type !== "SelectorList") return;
-    const selectors = [...node.prelude.children].flatMap(
-      (selector) => localSelector(selector, used) ?? [],
-    );
+    const selectors = [...node.prelude.children].flatMap((selector) => {
+      const text = localSelector(selector, used);
+      return text === undefined ? [] : [renamedSelector(text, names)];
+    });
     if (selectors.length === 0) return;
     walk(node.block, (part) => {
-      if (part.type !== "Url" || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(part.value)) return;
-      const target = resolveFromDirectory(projectDirectory(path), part.value);
-      if (target !== undefined) part.value = `/${target}`;
+      if (part.type !== "Url" || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(part.value)) return;
+      const target = part.value.startsWith("/")
+        ? part.value.slice(1)
+        : resolveFromDirectory(projectDirectory(path), part.value);
+      if (target !== undefined) part.value = `/${images.get(target) ?? target}`;
     });
     const body = [...node.block.children].map((part) => generate(part)).join("; ");
     rules.push({
-      classes: [
-        ...new Set(
-          selectors.flatMap((text) => [...text.matchAll(/\.([\w-]+)/g)].map(([, name]) => name!)),
-        ),
-      ],
-      css: wrap(`${selectors.join(", ")} { ${body}; }`),
+      classes: [...new Set(selectors.flatMap(({ classes }) => classes))],
+      css: wrap(`${selectors.map(({ text }) => text).join(", ")} { ${body}; }`),
     });
   };
   for (const [path, source] of sources) {
@@ -373,9 +393,7 @@ const STANDARD_THEME: ReadonlySet<string> = new Set([
 /** Every variable a project's `@theme` blocks set. */
 const themeVariables = (project: SectionProject): ReadonlySet<string> => {
   const names = new Set<string>();
-  const sheets = Object.entries(project.files)
-    .filter(([path]) => path.endsWith(".css"))
-    .map(([, css]) => css);
+  const sheets = styleSheets(project).map(([, css]) => css);
   for (const css of [...sheets, project.brandCss ?? ""])
     walk(parse(css, { parseCustomProperty: false }), {
       visit: "Atrule",
@@ -490,7 +508,9 @@ export const extractSection = (
   const element = source === undefined ? undefined : sectionElement(source, file, range);
   if (source === undefined || element === undefined)
     return refuse("Select this section again. Its source changed.");
-  const indent = lineIndent(source, element.start);
+  // The spaces of preformatted text are its own, so a section that holds some keeps every one.
+  const kept = elementsOf([element]).some(({ tag }) => tag === "pre");
+  const indent = kept ? "" : lineIndent(source, element.start);
   const raw = source
     .slice(element.start, element.end)
     .replace(/\r\n?/g, "\n")
@@ -548,6 +568,7 @@ export const extractSection = (
   ];
   const lost = named.find((path) => !Object.hasOwn(assets, path));
   if (lost !== undefined) return refuse(`${lost} is not in the project.`);
+  if (loadsOutside(css, new Set(named))) return refuse(LOADS_OUTSIDE);
   return {
     ok: true,
     section: {
@@ -592,10 +613,10 @@ const isSupplied = (input: SectionInput, known: ReadonlySet<string>): boolean =>
   known.has(input.path) &&
   (input.fields ?? []).every((field) => known.has(`${input.path}.*.${field}`));
 
-/** A name of the same shape that nothing holds yet: `primary-button-2`. */
-const freeName = (name: string, taken: (name: string) => boolean): string => {
+/** The first name of the same shape that will do: `primary-button-2`. */
+const nextName = (name: string, fits: (name: string) => boolean): string => {
   let index = 2;
-  while (taken(`${name}-${index}`)) index += 1;
+  while (!fits(`${name}-${index}`)) index += 1;
   return `${name}-${index}`;
 };
 
@@ -623,14 +644,12 @@ const renameTags = (source: string, file: string, names: ReadonlyMap<string, str
     elementsOf(parseHtml(file, source).children).flatMap((element) => {
       const after = names.get(element.tag);
       if (after === undefined) return [];
-      const open = element.start + 1;
-      const close = source.lastIndexOf("</", element.end) + 2;
-      return [
-        { start: open, end: open + element.tag.length, after },
-        ...(close > element.openEnd
-          ? [{ start: close, end: close + element.tag.length, after }]
-          : []),
+      const { length } = element.tag;
+      const places = [
+        element.start + 1,
+        ...(element.contentEnd === null ? [] : [element.contentEnd + 2]),
       ];
+      return places.map((start) => ({ start, end: start + length, after }));
     }),
   );
 
@@ -682,8 +701,24 @@ const styleEdit = (source: string, file: string, css: string): SourceReplacement
   return { start: at, end: at, before: "", after: at === 0 ? `${style}\n` : `\n${style}` };
 };
 
+/** Whether styles load anything but the project's own images, however the address is written. */
+const loadsOutside = (css: string, known: ReadonlySet<string>): boolean => {
+  let outside = false;
+  walk(parse(css, { parseCustomProperty: true }), (node) => {
+    if (node.type === "Url") outside ||= !known.has(node.value.replace(/^\//, ""));
+    // These take an address as a plain string, and an escape can spell any of them.
+    else if (node.type === "Function")
+      outside ||= /\\|^(?:-webkit-)?image(?:-set)?$|^src$/i.test(node.name);
+    // What the parser could not read, nobody checked.
+    else if (node.type === "Raw") outside ||= /url|image|src|\\|\/\//i.test(node.value);
+  });
+  return outside;
+};
+const LOADS_OUTSIDE = "Its styles load something from outside the project.";
+
 /** Why a section someone stored cannot be trusted to be one. */
 const malformed = (section: PortableSection): string | undefined => {
+  if (section.version !== 1) return "This section was saved by a version this one cannot read.";
   const component = section.components.find(({ path }) => !COMPONENT_PATH.test(path));
   if (component !== undefined) return `${component.path} is not a component.`;
   const asset = section.assets.find(
@@ -694,10 +729,7 @@ const malformed = (section: PortableSection): string | undefined => {
   if (/<\/?style|@import|expression\s*\(/i.test(section.css))
     return "Its styles hold something a message cannot carry.";
   const known = new Set(section.assets.map(({ path }) => path));
-  const outside = [...section.css.matchAll(/url\((["']?)([^"')]*)\1\)/g)].find(
-    ([, , url]) => !known.has(url!.replace(/^\//, "")),
-  );
-  if (outside !== undefined) return "Its styles load something from outside the project.";
+  if (loadsOutside(section.css, known)) return LOADS_OUTSIDE;
   return [{ path: FRAGMENT, source: section.markup }, ...section.components]
     .map(({ path, source }) => unsafe(source, path))
     .find((reason) => reason !== undefined);
@@ -728,7 +760,13 @@ export const planSection = (
 
   // What the markup reads decides, not what a stored list claims.
   const own = readFragment(section.markup);
-  if (own.top.length !== 1) return refuse("A section is one element.");
+  const [only, ...others] = own.top;
+  if (
+    only === undefined ||
+    others.length > 0 ||
+    section.markup.trim() !== section.markup.slice(only.start, only.end)
+  )
+    return refuse("A section is one element.");
   const used = componentsOf(
     own.elements,
     Object.fromEntries(section.components.map((item) => [item.path, item.source])),
@@ -768,38 +806,9 @@ export const planSection = (
     }),
   );
 
-  // Styles: a class that means the same here is used, and one that differs travels under a new name.
-  const carried = new Set(
-    classesIn([
-      ...own.elements,
-      ...section.components.flatMap((item) =>
-        elementsOf(parseHtml(item.path, item.source).children),
-      ),
-    ]),
-  );
-  const incoming = rulesFor([["/", section.css]], carried);
-  const present = rulesFor(styleSources(at), carried);
-  const about = (rules: readonly CarriedRule[], name: string): string =>
-    rules
-      .filter(({ classes }) => classes.includes(name))
-      .map(({ css }) => css)
-      .toSorted()
-      .join("\n");
-  const everywhere = new Set(
-    styleSources(at).flatMap(([, css]) =>
-      [...css.matchAll(/\.([\w-]+)/g)].map(([, name]) => name!),
-    ),
-  );
-  const classNames = new Map<string, string>();
-  for (const name of new Set(incoming.flatMap(({ classes }) => classes)))
-    if (everywhere.has(name) && about(incoming, name) !== about(present, name))
-      classNames.set(
-        name,
-        freeName(name, (other) => everywhere.has(other) || carried.has(other)),
-      );
-
   // Images: the same bytes at the same path are there already.
   const imageNames = new Map<string, string>();
+  const stated = new Set(section.assets.map(({ path }) => path));
   const copies: { readonly from: string; readonly to: string }[] = [];
   for (const { path, digest } of section.assets) {
     const same =
@@ -810,65 +819,94 @@ export const planSection = (
     const to =
       same ??
       (Object.hasOwn(assets, path)
-        ? `${freeName(path.slice(0, dot), (name) => Object.hasOwn(assets, name + path.slice(dot)))}${path.slice(dot)}`
+        ? `${nextName(path.slice(0, dot), (name) => !Object.hasOwn(assets, name + path.slice(dot)) && !stated.has(name + path.slice(dot)))}${path.slice(dot)}`
         : path);
     if (to !== path) imageNames.set(path, to);
     if (same === undefined) copies.push({ from: path, to });
   }
 
-  // Components: the same source is there already once its own classes and images are settled.
-  const settled = section.components.map((item) => ({
-    path: item.path,
-    tag: COMPONENT_PATH.exec(item.path)![1]!,
-    source: renameImages(
-      renameClasses(item.source, item.path, classNames),
-      item.path,
-      "components",
-      (path) => {
-        const to = imageNames.get(path);
-        return to === undefined ? undefined : relativePath(item.path, to);
-      },
-    ),
-  }));
-  const tagNames = new Map<string, string>();
-  // A renamed component changes the ones that use it, until none is left to rename.
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const { path, tag, source: text } of settled) {
-      const here = files[path];
-      if (tagNames.has(tag) || here === undefined || here === renameTags(text, path, tagNames))
-        continue;
-      tagNames.set(
-        tag,
-        freeName(tag, (name) => Object.hasOwn(files, componentPath(name))),
+  // Styles: a class that means the same here is used, and one that differs travels under a new name.
+  const carried = new Set(
+    classesIn([
+      ...own.elements,
+      ...section.components.flatMap((item) =>
+        elementsOf(parseHtml(item.path, item.source).children),
+      ),
+    ]),
+  );
+  const here = styleSources(at);
+  const incoming = (classes: ReadonlyMap<string, string>) =>
+    rulesFor([["/", section.css]], carried, { classes, images: imageNames });
+  const about = (rules: readonly CarriedRule[], name: string): string =>
+    rules
+      .filter(({ classes }) => classes.includes(name))
+      .map(({ css }) => css)
+      .toSorted()
+      .join("\n");
+  const everywhere = new Set(here.flatMap(([, css]) => selectorClasses(parse(css))));
+  const classNames = new Map<string, string>();
+  for (const name of new Set(incoming(classNames).flatMap(({ classes }) => classes))) {
+    const fits = (to: string): boolean =>
+      !everywhere.has(to) ||
+      about(incoming(new Map([...classNames, [name, to]])), name) ===
+        about(rulesFor(here, new Set([...carried, to])), to);
+    if (!fits(name))
+      classNames.set(
+        name,
+        nextName(name, (to) => !carried.has(to) && fits(to)),
       );
-      changed = true;
-    }
   }
-  const adds = settled.flatMap(({ path, tag, source: text }) => {
-    const to = componentPath(tagNames.get(tag) ?? tag);
-    return Object.hasOwn(files, to)
-      ? []
-      : [{ file: to, content: renameTags(text, path, tagNames) }];
-  });
+
+  // Components: the same source is there already once its own classes, images and components are
+  // settled, so the ones a component uses come first.
+  const settled = new Map(
+    section.components.map(({ path, source: text }) => [
+      COMPONENT_PATH.exec(path)![1]!,
+      renameImages(renameClasses(text, path, classNames), path, "components", (image) => {
+        const to = imageNames.get(image);
+        return to === undefined ? undefined : relativePath(path, to);
+      }),
+    ]),
+  );
+  const inOrder = new Set<string>();
+  const visit = (tag: string, above: readonly string[]): void => {
+    const text = settled.get(tag);
+    if (text === undefined || inOrder.has(tag) || above.includes(tag)) return;
+    for (const inside of elementsOf(parseHtml(componentPath(tag), text).children))
+      visit(inside.tag, [...above, tag]);
+    inOrder.add(tag);
+  };
+  for (const tag of settled.keys()) visit(tag, []);
+  const tagNames = new Map<string, string>();
+  const adds: { readonly file: string; readonly content: string }[] = [];
+  for (const tag of inOrder) {
+    const content = renameTags(settled.get(tag)!, componentPath(tag), tagNames);
+    const fits = (name: string): boolean => {
+      const present = files[componentPath(name)];
+      return present === undefined || present === content;
+    };
+    const chosen = new Set(tagNames.values());
+    const name = fits(tag)
+      ? tag
+      : nextName(tag, (other) => fits(other) && !settled.has(other) && !chosen.has(other));
+    if (name !== tag) tagNames.set(tag, name);
+    const to = componentPath(name);
+    if (!Object.hasOwn(files, to)) adds.push({ file: to, content });
+  }
 
   markup = renameTags(renameClasses(markup, FRAGMENT, classNames), FRAGMENT, tagNames);
   markup = renameImages(markup, FRAGMENT, projectDirectory(FRAGMENT), (path) =>
     relativePath(file, imageNames.get(path) ?? path),
   );
 
-  const css = incoming
-    .filter(({ classes }) => classes.some((name) => classNames.has(name) || !everywhere.has(name)))
+  const css = incoming(classNames)
+    .filter(({ classes }) => classes.some((name) => !everywhere.has(classNames.get(name) ?? name)))
     .map((rule) =>
-      rule.css
-        .replace(/\.([\w-]+)/g, (whole, name: string) =>
-          classNames.has(name) ? `.${classNames.get(name)}` : whole,
-        )
-        .replace(
-          /url\((["']?)\/([^"')]+)\1\)/g,
-          (_, quote: string, path: string) =>
-            `url(${quote}${relativePath(trace.entry, imageNames.get(path) ?? path)}${quote})`,
-        ),
+      rule.css.replace(
+        /url\((["']?)\/([^"')]+)\1\)/g,
+        (_, quote: string, path: string) =>
+          `url(${quote}${relativePath(trace.entry, path)}${quote})`,
+      ),
     )
     .join("\n");
   if (css !== "" && file !== trace.entry)

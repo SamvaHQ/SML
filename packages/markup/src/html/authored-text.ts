@@ -173,6 +173,12 @@ export const elementStarting = (
     : elementsOf(children).find((element) => element.start === start);
 };
 
+/** Written again, braces a message shows as they are would read a field. */
+const LITERAL_BRACES = "These words show double braces as they are.";
+
+const literalBraces = (parts: ReadonlyArray<ReturnType<typeof partsOf>[number]>): boolean =>
+  parts.some((part) => part.kind === "text" && /\{\{|\}\}/.test(part.text));
+
 const textField = (source: string, element: HtmlElement): AuthoredField | undefined => {
   if (element.contentEnd === null) return undefined;
   const range = textRange(source, element);
@@ -196,6 +202,7 @@ const textField = (source: string, element: HtmlElement): AuthoredField | undefi
         };
   if (/<!--/.test(source.slice(range.start, range.end)))
     return { id: "text", ...range, text, refused: "A note in the source sits among these words." };
+  if (literalBraces(parts)) return { id: "text", ...range, text, refused: LITERAL_BRACES };
   return { id: "text", ...range, text };
 };
 
@@ -204,9 +211,10 @@ const attributeField = (element: HtmlElement, id: string): AuthoredField | undef
   if (bound !== undefined)
     return { id, start: bound.start, end: bound.end, text: placeholder(reads(bound.parts)) };
   const attribute = attributeOf(element, id);
-  return attribute === undefined
-    ? undefined
-    : { id, start: attribute.start, end: attribute.end, text: reads(attribute.parts) };
+  if (attribute === undefined) return undefined;
+  const { start, end, parts } = attribute;
+  const field = { id, start, end, text: reads(parts) };
+  return literalBraces(parts) ? { ...field, refused: LITERAL_BRACES } : field;
 };
 
 /**

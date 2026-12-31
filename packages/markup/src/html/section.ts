@@ -258,10 +258,10 @@ export const moveBeside = (
   ].toSorted((left, right) => left.start - right.start);
 };
 
-/** Whether a project component or a brand part supplies this tag. */
+/** Whether the brand supplies this tag. */
 export const isBrandTag = (tag: string): boolean => Object.hasOwn(BRAND_TAGS, tag);
 
-/** The parts an element holds, for a caller that has only its range. */
+/** The element written at exactly this range. */
 export const sectionElement = (
   source: string,
   file: string,

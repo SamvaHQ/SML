@@ -109,6 +109,17 @@ describe("a word for a missing field", () => {
     expect(refused({ path: "item.name" })).toMatchObject({ ok: false });
     expect(refused({ path: "view.total" })).toMatchObject({ ok: false });
     expect(refused({ word: " " })).toMatchObject({ ok: false });
+    const counted = await compile({
+      ...files,
+      "templates/welcome/examples/standard.json":
+        '{"customer":{"firstName":"Asha"},"order":{"id":7}}',
+      "templates/welcome/inputs.json":
+        '{ "order": { "properties": { "id": { "type": "number" } } } }',
+    });
+    expect(refused({ trace: counted.trace })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("zero"),
+    });
     expect(
       refused({ trace: { ...trace, entry: "templates/welcome/whatsapp.html" } }),
     ).toMatchObject({

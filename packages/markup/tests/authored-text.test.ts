@@ -91,6 +91,14 @@ describe("authored text", () => {
     expect(reason(textEdit(source, ENTRY, at(source, "<h1>"), "Hi {{ name"))).toMatch(/braces/);
   });
 
+  it("leaves words that show double braces to the source", () => {
+    const shown = "<p>Type &#123;&#123; code }} now</p>\n";
+    const alt = '<img src="a.png" alt="&#123;&#123; code &#125;&#125;">\n';
+    for (const markup of [shown, alt])
+      expect(authoredFields(markup, ENTRY, { start: 0 }).at(-1)?.refused).toMatch(/double braces/);
+    expect(reason(textEdit(shown, ENTRY, { start: 0 }, "Type it"))).toMatch(/double braces/);
+  });
+
   it("keeps the lines of a WhatsApp body and of an SMS", () => {
     const whatsapp =
       '<wa-template category="utility" language="en">\n  <wa-body>\n    Hi {{ name }},\n    your order left.\n  </wa-body>\n</wa-template>\n';

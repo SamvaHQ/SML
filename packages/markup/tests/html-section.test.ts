@@ -289,8 +289,99 @@ describe("portable sections", () => {
     expect(render(result.template!, {}, { target: "email" }).html).toContain("Find your pack");
 
     // The same section again adds no second copy of anything.
-    const again = planSection(button.section, await place(second));
-    expect(again).toMatchObject({ ok: true });
+    for (const { section } of [button, picture]) {
+      const again = planSection(section, await place(second));
+      expect(again).toMatchObject({ ok: true, adds: [], assets: [] });
+      expect(again.ok && again.replacements).toHaveLength(1);
+    }
+  });
+
+  /** A project whose message is one line, with a component of the section's name that differs. */
+  const placed = async (files: Files, line = "<p>Hello</p>") => {
+    const all = { ...files, [FILE]: files[FILE] ?? `<title>T</title>\n<div>${line}</div>\n` };
+    const at = await project(all, FILE);
+    return {
+      all,
+      at: {
+        ...at,
+        file: FILE,
+        beside: rangeOf(at.files[FILE]!, FILE, line),
+        side: "after" as const,
+      },
+    };
+  };
+  const stored = (change: Partial<PortableSection>): PortableSection => ({
+    version: 1,
+    markup: "<p>x</p>",
+    inputs: [],
+    components: [],
+    css: "",
+    theme: [],
+    assets: [],
+    ...change,
+  });
+
+  it("renames a component without touching the tags around it, or another it brings", async () => {
+    const section = stored({
+      markup: '<div class="x"><my-card>One</my-card><my-card-2>Two</my-card-2></div>',
+      components: [
+        { path: "components/my-card.html", source: "<b><slot></slot></b>\n" },
+        { path: "components/my-card-2.html", source: "<my-card><slot></slot></my-card>\n" },
+      ],
+    });
+    const { all, at } = await placed({ "components/my-card.html": "<i><slot></slot></i>\n" });
+    const next = insert(all, planSection(section, at), {});
+    expect(next[FILE]).toContain(
+      '<div class="x"><my-card-3>One</my-card-3><my-card-2>Two</my-card-2></div>',
+    );
+    expect(next["components/my-card-2.html"]).toBe("<my-card-3><slot></slot></my-card-3>\n");
+    expect(next["components/my-card-3.html"]).toBe("<b><slot></slot></b>\n");
+    const result = await compile(next, FILE);
+    expect(result.errors).toEqual([]);
+    // Pasted again, it uses what the first one brought.
+    const again = planSection(section, (await placed(next)).at);
+    expect(again).toMatchObject({ ok: true, adds: [] });
+  });
+
+  it("carries the styles of the message, whatever a stylesheet it does not load says", async () => {
+    const files: Files = {
+      [FILE]: '<title>T</title>\n<p class="promo a:b">Sale</p>\n',
+      "theme.css": ".promo { color: #a00000 }\n.a\\:b { font-weight: 700 }\n",
+    };
+    const from = await project(files, FILE);
+    const range = rangeOf(from.files[FILE]!, FILE, "<p");
+    const taken = extractSection({ ...from, file: FILE, range });
+    if (!taken.ok) throw new Error(taken.reason);
+    const { all, at } = await placed({ "old/unused.css": ".promo { color: #a00000 }\n" });
+    const next = insert(all, planSection(taken.section, at), {});
+    expect(next[FILE]).toContain(".promo {");
+    expect(next[FILE]).toContain(".a\\:b {");
+  });
+
+  it("keeps every space of preformatted text", async () => {
+    const files: Files = {
+      [FILE]:
+        "<title>T</title>\n<div>\n    <div>\n<pre>      one\n        two</pre>\n    </div>\n</div>\n",
+    };
+    const from = await project(files, FILE);
+    const start = from.files[FILE]!.indexOf("<div>\n<pre>");
+    const end = from.files[FILE]!.indexOf("</div>") + "</div>".length;
+    const taken = extractSection({ ...from, file: FILE, range: { start, end } });
+    if (!taken.ok) throw new Error(taken.reason);
+    const { all, at } = await placed({});
+    expect(insert(all, planSection(taken.section, at), {})[FILE]).toContain(
+      "<pre>      one\n        two</pre>",
+    );
+  });
+
+  it("refuses to keep a section whose styles load something from elsewhere", async () => {
+    const files: Files = {
+      [FILE]: '<title>T</title>\n<p class="q">Sale</p>\n',
+      "theme.css": '.q { background-image: url("https://example.com/a.png") }\n',
+    };
+    const from = await project(files, FILE);
+    const range = rangeOf(from.files[FILE]!, FILE, "<p");
+    expect(extractSection({ ...from, file: FILE, range })).toMatchObject({ ok: false });
   });
 
   it("asks where every field comes from, inside rows too", async () => {
@@ -365,16 +456,6 @@ describe("portable sections", () => {
       beside: rangeOf(welcome, WELCOME, "<h1>"),
       side: "after" as const,
     };
-    const stored = (change: Partial<PortableSection>): PortableSection => ({
-      version: 1,
-      markup: "<p>x</p>",
-      inputs: [],
-      components: [],
-      css: "",
-      theme: [],
-      assets: [],
-      ...change,
-    });
     expect(planSection(stored({}), place).ok).toBe(true);
     for (const change of [
       { markup: "<p>x<script>alert(1)</script></p>" },
@@ -388,6 +469,12 @@ describe("portable sections", () => {
       { markup: "<not-there></not-there>" },
       { css: "p{}</style><script>x</script>" },
       { css: '.a { background: url("https://example.com/x.png") }' },
+      { css: ".a { background: URL(https://example.com/x.gif) }" },
+      { css: ".a { background: url( 'https://example.com/x.gif' ) }" },
+      { css: ".a { background: image-set('https://example.com/x.gif' 1x) }" },
+      { css: ".a { --x: url(https://example.com/x.gif); background: var(--x) }" },
+      { css: ".a { background: u\\72l(https://example.com/x.gif) }" },
+      { markup: "<p>x</p> stray {{ secret.field }}" },
       { components: [{ path: "../evil.html", source: "x" }] },
       { components: [{ path: "components/x-y.html", source: "<script>x</script>" }] },
       { assets: [{ path: "../../secret.png", digest: "x" }] },

@@ -14,8 +14,8 @@ import {
 import type { SourceRange } from "../source-edit";
 
 // The word a message shows when a field is missing: `customer?.firstName || "there"` in the
-// preparation beside it. Only a preparation that states its defaults and nothing else is read or
-// written here. One that computes is its author's, and changes in Source.
+// preparation beside it. Only a value that is one plain default is read here, and only the word is
+// ever changed. A preparation is added when there is none, and never otherwise rewritten.
 
 /** The word a prepared value falls back to, and where it is written. */
 export interface Fallback extends SourceRange {
@@ -86,7 +86,7 @@ const defaultsIn = (file: string, source: string): readonly Fallback[] => {
 
 type Message = {
   readonly files: Readonly<Record<string, string>>;
-  readonly trace: Pick<TemplateTrace, "entry" | "values">;
+  readonly trace: Pick<TemplateTrace, "entry" | "values" | "declared">;
 };
 
 /** The plain defaults the preparation beside a message states, in order. */
@@ -121,8 +121,8 @@ const PLAIN_NAME = /^[A-Za-z_]\w*$/;
 const TAKEN = new Set(["view", "props", "strings"]);
 
 /**
- * A prepared value that shows a field, or a word when the field is left out, null or empty. A
- * message without a preparation gets one that says only this. One whose preparation already gives
+ * A prepared value that shows a field, or a word when the field is left out, null or empty. Zero and
+ * false read as missing too, so a field declared as a number or a yes or no is refused. A message without a preparation gets one that says only this. One whose preparation already gives
  * this field a word uses it. Any other preparation is left as its author wrote it.
  */
 export const withFallback = ({
@@ -147,6 +147,11 @@ export const withFallback = ({
     return refuse(`${path} is not one field of the input here. Set its fallback in Source.`);
   const known = fallbacksOf({ files, trace }).find((fallback) => fallback.path === path);
   if (known !== undefined) return { ok: true, view: known.view, word: known.word, adds: [] };
+  const type = trace.declared?.fields.find((field) => field.path === path)?.type;
+  if (type !== undefined && ["number", "integer", "boolean"].includes(type))
+    return refuse(
+      `${path} is no text, and the word would replace a zero too. Prepare it in Source.`,
+    );
   const file = preparationPath(trace.entry);
   if (Object.hasOwn(files, file))
     return refuse(`${file} already prepares this message. Add the fallback there.`);
