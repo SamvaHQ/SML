@@ -94,6 +94,28 @@ for (const { scheme, query } of [
     await expect(heading).toHaveCSS("text-align", "center");
   });
 
+for (const rule of [
+  ".note { border-radius: 20px }",
+  ".note { border-bottom-right-radius: 20px }",
+  "table { .note { @media (min-width: 1px) { border-radius: 20px } } }",
+])
+  test(`corners show over the project's own ${rule}`, async ({ page }) => {
+    const theme = await read("theme.css");
+    await writeFile(join(root, "theme.css"), `${theme}\n${rule}\n`);
+    const heading = `<h1>${HEADING}</h1>`;
+    const note = '<table><tbody><tr><td class="note">Keep this card</td></tr></tbody></table>';
+    await writeFile(
+      join(root, SHIPPED),
+      (await read(SHIPPED)).replace(heading, `${heading}\n  ${note}`),
+    );
+    const cell = (await openMessage(page)).getByText("Keep this card");
+    await clickRendered(page, cell);
+    await expect(cell).toHaveCSS("border-bottom-right-radius", "20px");
+    await page.getByTestId("design-properties.corners.rounded-none").click();
+    await expect.poll(() => read(SHIPPED)).toContain('"note rounded-none!"');
+    await expect(cell).toHaveCSS("border-bottom-right-radius", "0px");
+  });
+
 test("a section moves by dragging, and by keyboard without losing its place", async ({ page }) => {
   await openMessage(page);
   const row = (words: string) =>

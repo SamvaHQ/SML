@@ -79,19 +79,39 @@ const readStyle = (anchor: Element, instancePath: string): RenderedStyle | null 
   return element === null ? null : renderedStyleOf(element);
 };
 
-/** The rules that count where a document is shown, those inside its media and feature queries too. */
-const activeRules = (rules: CSSRuleList, view: Window): ReadonlyArray<CSSStyleRule> =>
+/** The rules that count where a document is shown, with those inside a query or another rule. */
+const activeRules = (
+  rules: CSSRuleList,
+  view: Window,
+  within?: string,
+): ReadonlyArray<Pick<CSSStyleRule, "selectorText" | "style">> =>
   [...rules].flatMap((rule) => {
-    if ("selectorText" in rule) return [rule as CSSStyleRule];
+    if ("selectorText" in rule) {
+      const { selectorText: own, style, cssRules } = rule as CSSStyleRule;
+      const outer = `:is(${within})`;
+      const selectorText =
+        within === undefined
+          ? own
+          : own.includes("&")
+            ? own.replaceAll("&", outer)
+            : `${outer} ${own}`;
+      return [
+        { selectorText, style },
+        ...(cssRules === undefined ? [] : activeRules(cssRules, view, selectorText)),
+      ];
+    }
     if ("media" in rule && "cssRules" in rule) {
       const { media, cssRules } = rule as CSSMediaRule;
-      return view.matchMedia(media.mediaText).matches ? activeRules(cssRules, view) : [];
+      return view.matchMedia(media.mediaText).matches ? activeRules(cssRules, view, within) : [];
     }
     if (rule.cssText.startsWith("@supports")) {
       const { conditionText, cssRules } = rule as CSSSupportsRule;
-      return CSS.supports(conditionText) ? activeRules(cssRules, view) : [];
+      return CSS.supports(conditionText) ? activeRules(cssRules, view, within) : [];
     }
-    return [];
+    // What a rule says after, or in a query inside, another one belongs to that rule.
+    return within !== undefined && "style" in rule
+      ? [{ selectorText: within, style: rule.style as CSSStyleDeclaration }]
+      : [];
   });
 
 /**

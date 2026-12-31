@@ -378,7 +378,15 @@ export function DesignProperties({
     const element = around === undefined ? shown : (shown?.parentElement?.closest(around) ?? null);
     if (element === null) return "";
     const set = propertiesSetBy(stylesheetsOf(message.files), element, previewScheme);
-    return [...set].some((name) => name === property || name.startsWith(`${property}-`)) ? "!" : "";
+    return [...set].some(
+      (name) =>
+        name === property ||
+        name.startsWith(`${property}-`) ||
+        // Corners are named inside the property: `border-top-left-radius`.
+        (property === "border-radius" && /^border-.+-radius$/.test(name)),
+    )
+      ? "!"
+      : "";
   };
   /** Swap the tokens `owned` matches for `add`, keeping every other class and its order. */
   const swap = (
@@ -980,7 +988,7 @@ export function DesignProperties({
                     swap(
                       (token) => ROUNDED.test(token),
                       [value],
-                      "border-top-left-radius",
+                      "border-radius",
                       "Change corners",
                       "corners",
                     )
