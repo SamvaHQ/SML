@@ -9,16 +9,16 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
+  type Ref,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
-import { useShallow } from "zustand/react/shallow";
 
 import { SmsWorkspace } from "../channels/sms-workspace";
 import { WhatsAppWorkspace } from "../channels/whatsapp-workspace";
 import { useEditorStore, useEditorStoreApi } from "../state/context";
 import { redoAvailable, stepFile, undoAvailable } from "../state/project";
 import type { EditorLayoutMode } from "../state/store";
-import { Button } from "../ui/button";
+import { sheetIsFull, useKeyboardRoom, useRoomAboveKeyboard, useSheetFull } from "./assistant-room";
 import type { EditorBrandSource } from "./brand-chip";
 import {
   ContributionsProvider,
@@ -26,7 +26,6 @@ import {
   useAssistantPlacement,
   type EditorContribution,
 } from "./contributions";
-import { Xmark } from "./editor-icons";
 import { EmailWorkspace } from "./email-workspace";
 import { downloadEmailHtml } from "./export-html";
 import { LeaveDialog } from "./leave-dialog";
@@ -40,8 +39,8 @@ import { ShellChromeProvider, useShellChrome } from "./shell-context";
 import { StatusBar, type StatusBarProps } from "./statusbar";
 import { THEME_PATH, withBrandImport, type EditorBrand } from "./theme-brand";
 import { TopBar, type TopBarActions } from "./topbar";
-import { SHEET_HEIGHT } from "./ui-classes";
 import { AssistantShellProvider } from "./use-assistant";
+import { WorkspaceNotices } from "./workspace-notices";
 
 export interface EditorShellProps {
   /** Frame height; use 100% when the host supplies a bounded area below its own page chrome. */
@@ -93,6 +92,9 @@ export interface EditorLifecycleControls extends EditorHostChrome {
   }) => void;
 }
 
+/** A frame shorter than this has no room for its bars beside a conversation. */
+const SHORT_FRAME = 480;
+
 const NO_CONTRIBUTIONS: ReadonlyArray<EditorContribution> = [];
 
 /** Layout mode for a shell width, widest breakpoint first. */
@@ -102,123 +104,6 @@ const layoutModeForWidth = (width: number): EditorLayoutMode => {
   if (width >= 720) return "compact";
   return "narrow";
 };
-
-/** Non-blocking banner shown when the host reports a foreign change under an in-flight edit. */
-function ConflictBanner() {
-  const conflict = useEditorStore((state) => state.conflict);
-  const { reload } = useEditorStore((state) => state.actions);
-  const editable = useEditorStore((state) => state.editable);
-  if (!editable || !conflict) return null;
-  return (
-    <div className="border-border bg-surface-elevated text-foreground absolute inset-x-0 top-3 z-30 mx-auto flex w-fit items-center gap-3 rounded-lg border px-3.5 py-2 text-[13px] shadow-[var(--shadow-md)]">
-      <span>Document changed elsewhere — your recent edits weren’t saved.</span>
-      <button
-        type="button"
-        onClick={reload}
-        className="bg-primary text-primary-foreground rounded-md px-2.5 py-1 font-medium transition-opacity hover:opacity-90"
-      >
-        Reload
-      </button>
-    </div>
-  );
-}
-
-/**
- * Non-blocking banner for a storage-full/blocked save failure. Unlike the conflict
- * banner, it is non-destructive: the optimistic edit is kept in memory and the only
- * action is a retry, so the user is never nudged to discard their work.
- */
-function StorageBanner() {
-  const storageError = useEditorStore((state) => state.storageError);
-  const conflict = useEditorStore((state) => state.conflict);
-  const { retrySave } = useEditorStore((state) => state.actions);
-  const editable = useEditorStore((state) => state.editable);
-  if (!editable || storageError === null || conflict) return null;
-  return (
-    <div className="border-status-warning/45 bg-surface-elevated text-foreground absolute inset-x-0 top-3 z-30 mx-auto flex w-fit items-center gap-3 rounded-lg border px-3.5 py-2 text-[13px] shadow-[var(--shadow-md)]">
-      <span>{storageError} Your work is kept here; export a copy or retry.</span>
-      <button
-        type="button"
-        data-testid="storage.retry"
-        onClick={retrySave}
-        className="border-border hover:bg-muted rounded-md border px-2.5 py-1 font-medium transition-colors"
-      >
-        Retry
-      </button>
-    </div>
-  );
-}
-
-/** How long a change that worked stays named before the notice clears itself. */
-const NOTICE_MS = 8000;
-
-/** The canvas's place in the workspace, so a notice covers no control beside or under the message. */
-function useCanvasFoot(docked: boolean): CSSProperties | undefined {
-  return useEditorStore(
-    useShallow((state) => {
-      if (docked || state.doc?.channel !== "email" || state.workspaceView !== "visual")
-        return undefined;
-      if (state.layoutMode === "narrow")
-        return state.rightCollapsed ? undefined : { bottom: `calc(${SHEET_HEIGHT} + 12px)` };
-      return {
-        left: state.leftCollapsed ? undefined : state.leftWidth,
-        right: state.rightCollapsed ? undefined : `min(${state.rightWidth}px, 50%)`,
-      };
-    }),
-  );
-}
-
-/**
- * What the last change came to, over the foot of the canvas: which file it was saved to and how
- * many messages it reached, or why it was refused. A refusal stays until it is dismissed.
- */
-function EditNotice({ docked }: { readonly docked: boolean }) {
-  const notice = useEditorStore((state) => state.projectNotice);
-  const refusal = useEditorStore((state) =>
-    // A text or WhatsApp message says why beside its form, and Design beside a docked assistant.
-    state.doc?.channel === "email" && !docked ? state.sourceEditError : null,
-  );
-  const { dismissNotice } = useEditorStore((state) => state.actions);
-  const passing = notice?.tone === "done" ? notice.id : null;
-  useEffect(() => {
-    if (passing === null) return;
-    const timer = setTimeout(dismissNotice, NOTICE_MS);
-    return () => clearTimeout(timer);
-  }, [dismissNotice, passing]);
-  const place = useCanvasFoot(docked);
-  const text = refusal ?? notice?.text ?? null;
-  const refused = refusal !== null || notice?.tone === "refused";
-  return (
-    <div
-      data-slot="editor-notice"
-      style={place}
-      className="pointer-events-none absolute inset-x-0 bottom-16 z-30 flex justify-center px-3"
-    >
-      {/* The live region is there before it says anything, so what it says is announced. */}
-      <div role={refused ? "alert" : "status"} className="contents">
-        {text !== null && (
-          <div
-            data-testid="editor.notice"
-            data-tone={refused ? "refused" : "done"}
-            className="border-border bg-popover text-popover-foreground pointer-events-auto flex max-w-xl items-center gap-2 rounded-lg border py-1.5 pr-1.5 pl-3 text-xs shadow-md"
-          >
-            {refused && <span className="bg-status-error size-1.5 shrink-0 rounded-full" />}
-            <span className="min-w-0">{text}</span>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Dismiss"
-              data-editor-control=""
-              onClick={dismissNotice}
-            >
-              <Xmark />
-            </Button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 /** Direct channel dispatch keeps channel-specific editing rules explicit and exhaustive. */
 function ChannelWorkspace() {
@@ -273,6 +158,8 @@ export function EditorRoot({
     toggleLeft,
     toggleRight,
     setLayoutMode,
+    setFrameShort,
+    setSheetFull,
     undo,
     redo,
     openWorkTab,
@@ -292,6 +179,7 @@ export function EditorRoot({
   const idBase = useId();
   const frameRef = useRef<HTMLDivElement>(null);
   useRailFocus(useCallback(() => frameRef.current, []));
+  useKeyboardRoom(frameRef, assistant?.placement === "panel" && layoutMode === "narrow");
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
 
   const canExport =
@@ -399,19 +287,20 @@ export function EditorRoot({
     // setLayoutMode applies the mode's dock defaults, so it must fire only on
     // zone transitions — an in-zone resize must not clobber a manual rail toggle.
     let appliedMode: EditorLayoutMode | undefined;
-    const updateMode = (width: number) => {
-      const mode = layoutModeForWidth(width);
+    const updateMode = (size: { readonly width: number; readonly height: number }) => {
+      setFrameShort(size.height < SHORT_FRAME);
+      const mode = layoutModeForWidth(size.width);
       if (mode === appliedMode) return;
       appliedMode = mode;
       setLayoutMode(mode);
     };
-    updateMode(frame.getBoundingClientRect().width);
+    updateMode(frame.getBoundingClientRect());
     const observer = new ResizeObserver(([entry]) => {
-      if (entry !== undefined) updateMode(entry.contentRect.width);
+      if (entry !== undefined) updateMode(entry.contentRect);
     });
     observer.observe(frame);
     return () => observer.disconnect();
-  }, [setLayoutMode]);
+  }, [setFrameShort, setLayoutMode]);
 
   // The outline and the panel are an email's. The panel edits what the message shows, so it covers
   // none of it: the message stands above it on a phone and beside it on a tablet. Only the outline
@@ -428,6 +317,9 @@ export function EditorRoot({
   useHotkeys(
     "escape",
     () => {
+      const state = store.getState();
+      // Out of the whole height first, back to the message; then closed.
+      if (state.sheetRoom === "full" && sheetIsFull(state)) return setSheetFull(false);
       if (!leftCollapsed) toggleLeft();
       if (!rightCollapsed) toggleRight();
     },
@@ -466,7 +358,9 @@ export function EditorRoot({
     { ...partProps },
     {
       state: { layout: layoutMode, docked: assistantDocked, busy: lifecycleBusy },
-      className: "samva-editor-shell flex min-w-0 flex-1 flex-col overflow-hidden",
+      // Clipped, not hidden: a phone's touch areas reach past the edge, and focusing a field would
+      // scroll a hidden overflow by that much.
+      className: "samva-editor-shell flex min-w-0 flex-1 flex-col overflow-clip",
       props: {
         "data-samva-editor-theme": "host",
         inert: lifecycleBusy,
@@ -482,7 +376,7 @@ export function EditorRoot({
         <PreviewChromeProvider value={previewChrome}>
           <ShellChromeProvider value={{ topBar, statusBar, outlineOver, idBase }}>
             <EditorPortalProvider container={portalContainer}>
-              <div ref={frameRefs} className="samva-editor-frame flex" style={{ height }}>
+              <Frame ref={frameRefs} height={height}>
                 {frameStart?.render()}
                 {root}
                 <LeaveDialog />
@@ -497,12 +391,38 @@ export function EditorRoot({
                   data-samva-editor-portal-root
                   className="samva-editor-shell"
                 />
-              </div>
+              </Frame>
             </EditorPortalProvider>
           </ShellChromeProvider>
         </PreviewChromeProvider>
       </AssistantShellProvider>
     </ContributionsProvider>
+  );
+}
+
+/** The host's place for the editor, or the part of it a keyboard leaves to somebody writing. */
+function Frame({
+  height,
+  ...props
+}: {
+  readonly height: CSSProperties["height"];
+  readonly ref: Ref<HTMLDivElement>;
+  readonly children: ReactNode;
+}) {
+  const room = useRoomAboveKeyboard();
+  return (
+    <div
+      className="samva-editor-frame flex"
+      style={{
+        height,
+        ...(room !== null && {
+          boxSizing: "border-box",
+          maxHeight: room.top + room.height,
+          paddingTop: room.top,
+        }),
+      }}
+      {...props}
+    />
   );
 }
 
@@ -527,12 +447,13 @@ export function EditorWorkspace(props: PartProps<"div", { readonly layout: Edito
   const assistantDocked = useAssistantPlacement() === "dock";
   const { toggleLeft } = useEditorStore((state) => state.actions);
   const { outlineOver } = useShellChrome();
+  const sheetFull = useSheetFull();
   return usePart(
     "editor-workspace",
     { ...props },
     {
       state: { layout: layoutMode },
-      className: "samva-editor-body relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
+      className: "samva-editor-body relative flex min-h-0 min-w-0 flex-1 overflow-clip",
       props: {
         children: (
           <>
@@ -545,9 +466,8 @@ export function EditorWorkspace(props: PartProps<"div", { readonly layout: Edito
               />
             )}
             <ChannelWorkspace />
-            <ConflictBanner />
-            <StorageBanner />
-            <EditNotice docked={assistantDocked} />
+            {/* Over the message; the sheet that covers the message shows them itself. */}
+            {!sheetFull && <WorkspaceNotices docked={assistantDocked} />}
           </>
         ),
       },

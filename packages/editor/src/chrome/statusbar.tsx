@@ -23,6 +23,7 @@ import {
 } from "../ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Separator } from "../ui/separator";
+import { useBarsAside } from "./assistant-room";
 import { AttentionSummary } from "./compatibility-report";
 import { useAssistantPlacement } from "./contributions";
 import { MoreHorizontal } from "./editor-icons";
@@ -134,14 +135,17 @@ export function StatusBar({
     </>
   );
 
+  const aside = useBarsAside();
   return usePart<StatusBarState>(
     "editor-status-bar",
     { ...part },
     {
       state: { layout: layoutMode, save: saveState },
       tag: "footer",
-      className:
+      className: cn(
         "border-border bg-background text-muted-foreground z-30 flex h-8 shrink-0 items-stretch border-t text-xs whitespace-nowrap",
+        aside && "hidden",
+      ),
       props: {
         children: (
           <>

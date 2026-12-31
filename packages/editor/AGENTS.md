@@ -88,6 +88,13 @@ boundaries—not compiler transforms—provide render isolation.
   tab of `chrome/side-panel.tsx`, beside the outline and the message; on a phone that panel is one
   sheet in the layout under the canvas, so the selected part stays in view and nothing covers it.
   Every tab stays mounted. Move between them with the store's `showPanel` and `openAssistant`.
+- On a phone the assistant can have the whole height (`chrome/assistant-room.ts`): when asked, or
+  while a keyboard is up for it. The message stays laid out under the sheet, inert, so its place is
+  there on the way back; do not unmount or resize it. Some browsers shorten the page for a keyboard
+  and some only the visual viewport, so test both.
+- An SMS or WhatsApp preview is one text (`channels/message-text.tsx`), edited in runs between the
+  locked pieces. The source drops space at a message's ends and around line breaks, so a field keeps
+  what was typed until it is left.
 - A docked assistant (no `placement`) sits beside one work pane; there is no third column.
   Every view beyond Preview (Source, Design, Review, Checks) is a work-pane tab, so each is
   reachable at every frame width. Open a view through the store's `openWorkTab`, and reveal the

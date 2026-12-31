@@ -523,6 +523,12 @@ export interface EditorActions {
   readonly toggleRight: () => void;
   /** Show one tab of the panel beside the message, opening the panel when it is closed. */
   readonly showPanel: (tab: PanelTab) => void;
+  /** Give the assistant's sheet on a phone the message's room too, or give it back. */
+  readonly setSheetFull: (full: boolean) => void;
+  /** Say what an on-screen keyboard leaves of the frame; null when there is none. */
+  readonly setKeyboardRoom: (room: EditorState["keyboardRoom"]) => void;
+  /** Say that the frame is too short for its bars beside a conversation. */
+  readonly setFrameShort: (short: boolean) => void;
   /** Bring the assistant into view, in every layout. */
   readonly openAssistant: () => void;
   /** Say which part of a WhatsApp message somebody is on; null for the message as a whole. */
@@ -702,6 +708,14 @@ export interface EditorState {
   readonly rightCollapsed: boolean;
   /** The tab of the panel beside the message. */
   readonly panelTab: PanelTab;
+  /**
+   * What somebody asked of the assistant's sheet on a phone. `auto` leaves the message in view
+   * until a keyboard needs the room.
+   */
+  readonly sheetRoom: "auto" | "split" | "full";
+  /** What an on-screen keyboard leaves of the frame while somebody writes to the assistant. */
+  readonly keyboardRoom: { readonly top: number; readonly height: number } | null;
+  readonly frameShort: boolean;
   /** The part of a WhatsApp message whose words somebody is on. */
   readonly messagePart: SelectedMessagePart | null;
   /** The work pane's added tabs, in tab-bar order. Preview is always open and not listed. */
@@ -1944,7 +1958,25 @@ export const createEditorBundle = (
         })),
 
       toggleLeft: () => set((current) => ({ leftCollapsed: !current.leftCollapsed })),
-      toggleRight: () => set((current) => ({ rightCollapsed: !current.rightCollapsed })),
+      // Every opening of a phone's sheet starts with the message in view.
+      toggleRight: () =>
+        set((current) => ({ rightCollapsed: !current.rightCollapsed, sheetRoom: "auto" })),
+      setSheetFull: (full) =>
+        set((current) => ({
+          sheetRoom: full ? "full" : current.keyboardRoom === null ? "auto" : "split",
+        })),
+      setKeyboardRoom: (room) => {
+        const { keyboardRoom, sheetRoom } = get();
+        if (keyboardRoom?.top === room?.top && keyboardRoom?.height === room?.height) return;
+        set({
+          keyboardRoom: room,
+          // Asking for the message holds for as long as this keyboard is up.
+          sheetRoom: room === null && sheetRoom === "split" ? "auto" : sheetRoom,
+        });
+      },
+      setFrameShort: (frameShort) => {
+        if (get().frameShort !== frameShort) set({ frameShort });
+      },
       showPanel: (panelTab) => set({ panelTab, rightCollapsed: false }),
       openAssistant: () => set({ rightCollapsed: false, ...revealedChat() }),
       selectMessagePart: (messagePart) => {
@@ -2067,6 +2099,7 @@ export const createEditorBundle = (
           layoutMode: mode,
           leftCollapsed: true,
           rightCollapsed: true,
+          sheetRoom: "auto",
           canvasZoom: "fit",
           previewDevice,
         });
@@ -2307,6 +2340,9 @@ export const createEditorBundle = (
       leftCollapsed: false,
       rightCollapsed: false,
       panelTab: "edit",
+      sheetRoom: "auto",
+      keyboardRoom: null,
+      frameShort: false,
       messagePart: null,
       workTabs: initialWorkTabs,
       activeWorkTab: readStoredWorkTab(initialWorkTabs),

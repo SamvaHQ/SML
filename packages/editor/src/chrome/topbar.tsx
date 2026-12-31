@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { Separator } from "../ui/separator";
+import { useBarsAside } from "./assistant-room";
 import { BrandChip, type EditorBrandSource } from "./brand-chip";
 import { useAssistantPlacement } from "./contributions";
 import { ChevronLeft, Download, Eye, MoreHorizontal, Redo, Undo } from "./editor-icons";
@@ -237,14 +238,17 @@ export function TopBar({
   // so they stand before the host's actions, whose primary one ends the bar instead.
   const actionsEnd = narrow || (lifecycle !== null && !canPublish);
 
+  const aside = useBarsAside();
   return usePart<TopBarState>(
     "editor-top-bar",
     { ...part },
     {
       state: { layout: layoutMode },
       tag: "header",
-      className:
+      className: cn(
         "border-border bg-background z-30 flex h-12 min-w-0 shrink-0 items-center gap-2 border-b px-3",
+        aside && "hidden",
+      ),
       props: {
         children: (
           <>

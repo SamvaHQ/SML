@@ -78,7 +78,8 @@ and one panel. The panel holds what can be changed about the selected part, and 
 `placement: "panel"` the host's assistant behind an **Edit | Assistant** switch. Both tabs stay
 mounted, so a prompt somebody is typing is there when they come back to it. Below 720px the panel is
 one sheet under the message with the outline as its **Sections** tab, and the selected part stays in
-view above it. An SMS or WhatsApp form stands beside its preview, and beside the assistant when there
+view above it. There the assistant has a button for the whole height, and takes it by itself while an
+on-screen keyboard is up; the message, its selection and its scroll are as they were on the way back. An SMS or WhatsApp form stands beside its preview, and beside the assistant when there
 is one; where they do not fit, each is a tab.
 
 A `rail.assistant` contribution without a `placement` puts the host's chat beside one **work pane**. The work pane's
@@ -318,8 +319,9 @@ Every part follows Base UI's and shadcn's conventions:
 | `EditorStatusBar`        | `editor-status-bar`         | `data-layout`, `data-save` (`idle`, `checking`, `saving`, `saved`, `error`, `unavailable`) | `editor-status-bar-start`, `editor-status-bar-end`                                                                                                                                                                                                        |
 
 The panel beside a message is an `editor-side-panel` (`data-tab`: `edit`, `assistant` or `sections`;
-`data-sheet` on a phone; `data-collapsed`); its tabs show when it has more than one. An SMS or WhatsApp form and
-what it makes are `editor-channel-panes` (`data-tabbed`). `editor-saved-sections`,
+`data-sheet` on a phone; `data-full` while it covers the message; `data-collapsed`); its tabs show when it has more than one. An SMS or WhatsApp form and
+what it makes are `editor-channel-panes` (`data-tabbed`). The text of a message in its preview is an
+`editor-message-text`. `editor-saved-sections`,
 `editor-typeface-field` and `editor-image-crop` mark those controls.
 
 In the outline of an HTML message each part is an `editor-outline-part` (`data-part`, `data-owner`,

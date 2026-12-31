@@ -6,13 +6,27 @@ import { useState } from "react";
 // itself: it puts the words somebody types into the selected part, through the same calls a real
 // assistant makes, and says what the editor said.
 
+const EARLIER = [
+  "You asked for a warmer opening. The heading and the line under it are what a reader sees first.",
+  "“Your parcel is ready” says what happened. It could also say what to do next.",
+  "Shorter: “Ready for you”. It leaves the shop out, which the sender name already gives.",
+  "Warmer: “Your parcel is here, come and get it”. It wraps to two lines on a small phone.",
+  "Plainer: “Collect your parcel today”. Use it only if the shop is open when this arrives.",
+  "The greeting shows only when there is a first name, so each of these has to read well without it.",
+  "Select a part of the message, then write its new words below.",
+];
+
+/** `&chat` opens on a conversation long enough to scroll. */
+const STARTED = new URLSearchParams(window.location.search).has("chat");
+
 function MessageAssistant({
   workspace,
   applyEdit,
   undoEdit,
 }: Pick<EditorAssistantControls, "workspace" | "applyEdit" | "undoEdit">) {
   const [words, setWords] = useState("");
-  const [answer, setAnswer] = useState("");
+  const [answers, setAnswers] = useState<ReadonlyArray<string>>(STARTED ? EARLIER : []);
+  const setAnswer = (answer: string) => setAnswers((said) => [...said, answer]);
   const { selected } = workspace;
   const text = selected?.fields.find((field) => field.id === "text" && field.editable);
 
@@ -30,14 +44,16 @@ function MessageAssistant({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-[13px]">
-      <p
+    <div className="flex min-h-0 flex-1 flex-col gap-2 p-3 text-[13px]">
+      <ol
         aria-live="polite"
-        data-testid="message-demo.answer"
-        className="text-muted-foreground mt-auto"
+        data-testid="message-demo.answers"
+        className="text-muted-foreground flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
       >
-        {answer}
-      </p>
+        {answers.map((answer, at) => (
+          <li key={at}>{answer}</li>
+        ))}
+      </ol>
       <p data-testid="message-demo.selected">
         {selected === null
           ? "Select a part of the message."
@@ -49,7 +65,7 @@ function MessageAssistant({
           data-testid="message-demo.words"
           value={words}
           onChange={(event) => setWords(event.target.value)}
-          className="border-input h-20 resize-none rounded-lg border bg-transparent p-2.5"
+          className="border-input h-16 resize-none rounded-lg border bg-transparent p-2.5"
         />
       </label>
       <div className="flex gap-2">

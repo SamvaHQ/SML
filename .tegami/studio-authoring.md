@@ -13,7 +13,10 @@ styles and images. An edit through `@samva/vite` can add the files it needs, as 
 
 `@samva/editor` moves, copies, adds and removes the sections of a message from its outline or its
 panel, and sets typeface, spacing, corners and alignment on the selected part. A text shows its fields
-in place, with what to show when one is missing. On a phone the panel is one sheet under the message.
+in place, with what to show when one is missing. On a phone the panel is one sheet under the message, and
+the assistant in it can take the whole height, as it does while a keyboard is up. A WhatsApp preview
+reads as one message with its fields in place, and typing a space at the end of a WhatsApp or SMS
+message no longer loses it.
 
 A host can put its assistant in that panel with `placement: "panel"`, read the selected part in terms
 of its source from `onSelectContent` or `workspace.selected`, and make edits with `planEdit`,

@@ -1,14 +1,18 @@
+import { useRef } from "react";
+
 import { SourceWorkspace } from "../channels/source-workspace";
 import { WorkspacePanel } from "../channels/workspace-ui";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
 import { EditorAssistantDock } from "./assistant-rail";
+import { useKeptPlaces, useSheetFull } from "./assistant-room";
 import { CanvasPane } from "./canvas-pane";
 import { useAssistantPlacement } from "./contributions";
 import { LeftRail } from "./left-rail";
 import { ResizeHandle } from "./resize";
 import { useShellChrome } from "./shell-context";
 import { SidePanel } from "./side-panel";
+import { SHEET_HEIGHT } from "./ui-classes";
 import { EditorWorkPane } from "./work-pane";
 
 /**
@@ -25,6 +29,9 @@ export function EmailWorkspace() {
   const assistantDocked = useAssistantPlacement() === "dock";
   const view = useEditorStore((state) => state.workspaceView);
   const { idBase: paneBase } = useShellChrome();
+  const sheetFull = useSheetFull();
+  const panesRef = useRef<HTMLDivElement>(null);
+  useKeptPlaces(panesRef);
 
   if (assistantDocked) {
     // One tree for both layouts, so crossing 1280px never remounts the host's assistant.
@@ -68,6 +75,7 @@ export function EmailWorkspace() {
         ) : (
           // On a phone the panel is a sheet under the message, which holds the outline too.
           <div
+            ref={panesRef}
             className={cn(
               "relative flex min-h-0 min-w-0 flex-1",
               layoutMode === "narrow" && "flex-col",
@@ -75,7 +83,9 @@ export function EmailWorkspace() {
           >
             {layoutMode !== "narrow" && <LeftRail />}
             {layoutMode !== "narrow" && !leftCollapsed && <ResizeHandle side="left" />}
-            <CanvasPane />
+            {/* Under a sheet that covers it, the message keeps the size and place it had. */}
+            <CanvasPane inert={sheetFull} />
+            {sheetFull && <div className="shrink-0" style={{ height: SHEET_HEIGHT }} />}
             {layoutMode !== "narrow" && !rightCollapsed && <ResizeHandle side="right" />}
             <SidePanel key="panel" />
           </div>

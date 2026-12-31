@@ -6,8 +6,9 @@ import { useEditorStore } from "../state/context";
 import type { PanelTab } from "../state/store";
 import { Button } from "../ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
+import { useSheetFull } from "./assistant-room";
 import { useAssistantPlacement } from "./contributions";
-import { SidebarRightHide, Sparkle, Xmark } from "./editor-icons";
+import { ArrowsExpand, ArrowsToCenter, SidebarRightHide, Sparkle, Xmark } from "./editor-icons";
 import { Inspector } from "./inspector";
 import { MessageRail } from "./left-rail";
 import { usePart } from "./part";
@@ -15,6 +16,7 @@ import { ReadonlyInspector } from "./readonly-inspector";
 import { Tip } from "./ui";
 import { railHeaderClass, SHEET_HEIGHT } from "./ui-classes";
 import { useAssistant } from "./use-assistant";
+import { WorkspaceNotices } from "./workspace-notices";
 
 const TAB_NAMES = { edit: "Edit", assistant: "Assistant", sections: "Sections" } as const;
 type SideTab = keyof typeof TAB_NAMES;
@@ -37,7 +39,8 @@ const shownTab = (tab: PanelTab, tabs: ReadonlyArray<SideTab>): SideTab =>
 /**
  * The panel beside an email: what can be changed about the selected part, and the host's assistant
  * behind a second tab when it is placed there. On a phone it is a sheet under the message, with
- * the outline as one more tab, and the selected part stays in view above it. Every tab stays
+ * the outline as one more tab, and the selected part stays in view above it; the assistant can have the whole
+ * height. Every tab stays
  * mounted, so a typed prompt or a half-written change is there when its tab comes back, and the tree
  * is the same at every width, so turning a tablet loses neither.
  */
@@ -51,7 +54,7 @@ export function SidePanel() {
       sourceEditable: state.sourceEditable,
     })),
   );
-  const { showPanel, toggleRight } = useEditorStore((state) => state.actions);
+  const { showPanel, toggleRight, setSheetFull } = useEditorStore((state) => state.actions);
   const assisted = useAssistantPlacement() === "panel";
   const sheet = layoutMode === "narrow";
   // On a tablet it stands beside the message, which fits the room it leaves.
@@ -66,16 +69,20 @@ export function SidePanel() {
   );
   const tab = shownTab(panelTab, tabs);
   const tabbed = tabs.length > 1;
+  const full = useSheetFull();
+  const roomLabel = full ? "Show the message" : "Expand the assistant";
   return usePart(
     "editor-side-panel",
     {},
     {
-      state: { tab, sheet, collapsed },
+      state: { tab, sheet, full, collapsed },
       tag: "aside",
       className: cn(
         "bg-background flex shrink-0 flex-col overflow-hidden",
         sheet
-          ? "border-border w-full rounded-t-2xl border-t shadow-[var(--shadow-floating)]"
+          ? full
+            ? "absolute inset-0 z-20"
+            : "border-border w-full rounded-t-2xl border-t shadow-[var(--shadow-floating)]"
           : "border-border h-full border-l transition-[width,transform,box-shadow] duration-180 ease-out",
         collapsed && (sheet ? "hidden" : "border-l-0"),
       ),
@@ -86,7 +93,7 @@ export function SidePanel() {
         "data-editor-rail": "right",
         "data-testid": "side-panel",
         style: sheet
-          ? { height: SHEET_HEIGHT }
+          ? { height: full ? undefined : SHEET_HEIGHT }
           : {
               width: collapsed ? 0 : width,
               maxWidth: shared ? "50%" : undefined,
@@ -117,6 +124,29 @@ export function SidePanel() {
                     </TabsTrigger>
                   ))}
                 </TabsList>
+                {sheet && assisted && (
+                  <Tip label={roomLabel} side="bottom">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={roomLabel}
+                      data-testid="side-panel.expand"
+                      data-editor-control=""
+                      onClick={(event) => {
+                        // Leaving the field puts the keyboard away with the room it took.
+                        if (full) event.currentTarget.focus();
+                        setSheetFull(!full);
+                      }}
+                      // The tabs keep their places when it comes and goes.
+                      className={cn(
+                        "text-muted-foreground mx-1 shrink-0",
+                        tab !== "assistant" && "invisible",
+                      )}
+                    >
+                      {full ? <ArrowsToCenter /> : <ArrowsExpand />}
+                    </Button>
+                  </Tip>
+                )}
                 <Tip label={sheet ? "Close" : "Hide this panel"} side="bottom">
                   <Button
                     variant="ghost"
@@ -132,6 +162,7 @@ export function SidePanel() {
                 </Tip>
               </div>
             )}
+            {full && <WorkspaceNotices inline />}
             {tabs.map((name) => (
               <TabsContent
                 key={name}
