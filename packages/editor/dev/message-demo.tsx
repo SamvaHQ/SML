@@ -69,7 +69,7 @@ function MessageAssistant({
           data-testid="message-demo.words"
           value={words}
           onChange={(event) => setWords(event.target.value)}
-          className="border-input h-16 resize-none rounded-lg border bg-transparent p-2.5"
+          className="border-input h-16 resize-none rounded-lg border bg-transparent p-2.5 text-base md:text-[13px]"
         />
       </label>
       <div className="flex gap-2">

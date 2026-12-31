@@ -22,6 +22,7 @@ const withKeyboard = (page: Page) =>
     });
     Object.defineProperties(viewport, {
       width: { get: () => document.documentElement.clientWidth / viewport.scale },
+      pageTop: { get: () => window.scrollY + viewport.offsetTop },
       height: {
         get: () => (document.documentElement.clientHeight - viewport.hidden) / viewport.scale,
       },

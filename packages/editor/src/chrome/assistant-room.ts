@@ -48,6 +48,29 @@ export const useRoomAboveKeyboard = (): EditorState["keyboardRoom"] => {
 /** Less than this is a browser's own bars coming and going, not a keyboard. */
 const KEYBOARD_MIN = 120;
 
+/** What a browser says of the page, with all lengths in the page's own pixels. */
+export interface Seen {
+  /** The height the page is laid out in. */
+  readonly page: number;
+  /** The visual viewport: how far down the page it starts, its height, and how far it is zoomed. */
+  readonly top: number;
+  readonly height: number;
+  readonly scale: number;
+  /** How far down the page the frame starts. */
+  readonly frame: number;
+}
+
+/** How much of the page can be seen. Zooming in shows less too; its scale tells that apart. */
+const seenHeight = ({ page, height, scale }: Omit<Seen, "top" | "frame">): number =>
+  Math.min(page, Math.round(height * scale));
+
+/** The part of the frame that can be seen above a keyboard. */
+export const roomAbove = (seen: Seen): { readonly top: number; readonly height: number } => {
+  const height = seenHeight(seen);
+  const top = Math.min(seen.top - seen.frame, seen.page - height);
+  return { top: Math.max(0, Math.round(top)), height };
+};
+
 /**
  * Watch for the on-screen keyboard while somebody writes to the assistant, and tell the store which
  * part of the frame it leaves. Some browsers shorten the page for a keyboard and some only what is
@@ -60,15 +83,15 @@ export const useKeyboardRoom = (frame: RefObject<HTMLElement | null>, enabled: b
     const viewport = window.visualViewport;
     const page = document.documentElement;
     const { setKeyboardRoom } = store.getState().actions;
-    // Zooming in makes the visual viewport smaller too; its scale tells that from a keyboard.
-    const seen = () =>
-      Math.min(
-        page.clientHeight,
-        viewport === null ? Infinity : Math.round(viewport.height * viewport.scale),
-      );
-    let rest = { width: page.clientWidth, height: seen() };
+    const measure = () => ({
+      page: page.clientHeight,
+      height: viewport?.height ?? page.clientHeight,
+      scale: viewport?.scale ?? 1,
+    });
+    let rest = { width: page.clientWidth, height: seenHeight(measure()) };
     const update = () => {
-      const height = seen();
+      const seen = measure();
+      const height = seenHeight(seen);
       if (page.clientWidth !== rest.width || height > rest.height)
         rest = { width: page.clientWidth, height };
       const element = frame.current;
@@ -79,9 +102,10 @@ export const useKeyboardRoom = (frame: RefObject<HTMLElement | null>, enabled: b
       const { keyboardRoom, panelTab } = store.getState();
       // Once it is up it stays counted: sending can disable the field that had the focus.
       if (keyboardRoom === null && (writing !== true || panelTab !== "assistant")) return;
-      const above = Math.min(viewport?.offsetTop ?? 0, page.clientHeight - height);
-      const top = Math.max(0, above - element.getBoundingClientRect().top);
-      setKeyboardRoom({ top: Math.round(top), height });
+      // iOS scrolls the window to a field and says so in both places, so both are read off the page.
+      const top = viewport?.pageTop ?? window.scrollY;
+      const start = element.getBoundingClientRect().top + window.scrollY;
+      setKeyboardRoom(roomAbove({ ...seen, top, frame: start }));
     };
     window.addEventListener("resize", update);
     document.addEventListener("focusin", update);

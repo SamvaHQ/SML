@@ -39,10 +39,10 @@ const shownTab = (tab: PanelTab, tabs: ReadonlyArray<SideTab>): SideTab =>
 /**
  * The panel beside an email: what can be changed about the selected part, and the host's assistant
  * behind a second tab when it is placed there. On a phone it is a sheet under the message, with
- * the outline as one more tab, and the selected part stays in view above it; the assistant can have the whole
- * height. Every tab stays
- * mounted, so a typed prompt or a half-written change is there when its tab comes back, and the tree
- * is the same at every width, so turning a tablet loses neither.
+ * the outline as one more tab, and the selected part stays in view above it unless the assistant
+ * has the whole height. Every tab stays mounted, so a typed prompt or a half-written change is there
+ * when its tab comes back, and the tree is the same at every width, so turning a tablet loses
+ * neither.
  */
 export function SidePanel() {
   const { panelTab, collapsed, width, layoutMode, sourceEditable } = useEditorStore(
