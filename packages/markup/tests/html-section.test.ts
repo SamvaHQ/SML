@@ -343,6 +343,43 @@ describe("portable sections", () => {
     expect(again).toMatchObject({ ok: true, adds: [] });
   });
 
+  it.each([
+    {
+      name: "one class",
+      line: '<p class="promo">Sale</p>',
+      rules: [".promo { color: #a00000 }", ".promo { color: #0000a0 }"],
+    },
+    {
+      name: "two classes of one element",
+      line: '<p class="promo loud">Sale</p>',
+      rules: [".promo { margin: 0; color: #a00000 }", ".loud { color: #0000a0 }"],
+    },
+  ])(
+    "keeps which rule wins for $name where the other message has them the other way",
+    async (item) => {
+      const theme = `${item.rules.join("\n")}\n`;
+      const other = `${item.rules.toReversed().join("\n")}\n`;
+      const from = await placed({ "theme.css": theme }, item.line);
+      const taken = extractSection({ ...from.at, range: from.at.beside });
+      if (!taken.ok) throw new Error(taken.reason);
+      const to = await placed({ "theme.css": other });
+      const next = insert(to.all, planSection(taken.section, to.at), {});
+      expect(next["theme.css"]).toBe(other);
+      const result = await compile(next, FILE);
+      expect(result.errors).toEqual([]);
+      const { html } = render(result.template!, {}, { target: "email" });
+      expect(/<p[^>]*>Sale/.exec(html)![0]).toMatch(/color:\s*#0000a0/);
+      // The next copy uses what this one brought, and one where the order is the same brings nothing.
+      const again = insert(next, planSection(taken.section, (await placed(next)).at), {});
+      const styles = (files: Files) => /<style>[^]*?<\/style>/.exec(String(files[FILE]))?.[0];
+      expect(styles(again)).toBe(styles(next));
+      const same = await placed({ "theme.css": theme });
+      expect(insert(same.all, planSection(taken.section, same.at), {})[FILE]).not.toContain(
+        "<style>",
+      );
+    },
+  );
+
   it("carries the styles of the message, whatever a stylesheet it does not load says", async () => {
     const files: Files = {
       [FILE]: '<title>T</title>\n<p class="promo a:b">Sale</p>\n',

@@ -331,7 +331,17 @@ interface CarriedRule {
   /** The classes its selectors name, as the section writes them. */
   readonly classes: readonly string[];
   readonly css: string;
+  /** What it sets, which another rule after it can set again. */
+  readonly properties: readonly string[];
 }
+
+/** Whether two rules may set one thing, so which comes last matters: `margin` and `margin-top`. */
+const overlap = (left: CarriedRule, right: CarriedRule): boolean =>
+  left.properties.some((one) =>
+    right.properties.some(
+      (other) => one === other || one.startsWith(`${other}-`) || other.startsWith(`${one}-`),
+    ),
+  );
 
 /** What a section's classes and images are called where it goes. */
 interface Renames {
@@ -372,10 +382,12 @@ const rulesFor = (
         : resolveFromDirectory(projectDirectory(path), part.value);
       if (target !== undefined) part.value = `/${images.get(target) ?? target}`;
     });
-    const body = [...node.block.children].map((part) => generate(part)).join("; ");
+    const parts = [...node.block.children];
+    const body = parts.map((part) => generate(part)).join("; ");
     rules.push({
       classes: [...new Set(selectors.flatMap(({ classes }) => classes))],
       css: wrap(`${selectors.map(({ text }) => text).join(", ")} { ${body}; }`),
+      properties: parts.flatMap((part) => (part.type === "Declaration" ? [part.property] : [])),
     });
   };
   for (const [path, source] of sources) {
@@ -841,21 +853,45 @@ export const planSection = (
     rules
       .filter(({ classes }) => classes.includes(name))
       .map(({ css }) => css)
-      .toSorted()
       .join("\n");
   const everywhere = new Set(here.flatMap(([, css]) => selectorClasses(parse(css))));
-  const classNames = new Map<string, string>();
-  for (const name of new Set(incoming(classNames).flatMap(({ classes }) => classes))) {
-    const fits = (to: string): boolean =>
-      !everywhere.has(to) ||
-      about(incoming(new Map([...classNames, [name, to]])), name) ===
-        about(rulesFor(here, new Set([...carried, to])), to);
-    if (!fits(name))
-      classNames.set(
-        name,
-        nextName(name, (to) => !carried.has(to) && fits(to)),
-      );
-  }
+  const isNew = ({ classes }: CarriedRule, names: ReadonlyMap<string, string>): boolean =>
+    classes.some((name) => !everywhere.has(names.get(name) ?? name));
+  const named = (mayReuse: (name: string, to: string) => boolean) => {
+    const names = new Map<string, string>();
+    for (const name of new Set(incoming(names).flatMap(({ classes }) => classes))) {
+      const fits = (to: string): boolean =>
+        !everywhere.has(to) ||
+        (mayReuse(name, to) &&
+          about(incoming(new Map([...names, [name, to]])), name) ===
+            about(rulesFor(here, new Set([...carried, to])), to));
+      if (!fits(name))
+        names.set(
+          name,
+          nextName(name, (to) => !carried.has(to) && fits(to)),
+        );
+    }
+    return names;
+  };
+  /** Whether rules that can set one thing would follow each other here as they did there. */
+  const inOrderHere = (names: ReadonlyMap<string, string>): boolean => {
+    const present = rulesFor(here, new Set([...carried, ...names.values()])).map(({ css }) => css);
+    const from = new Map<string, number>();
+    // What is new here is written after everything that is there.
+    const placed = incoming(names).map((rule, index) => {
+      if (isNew(rule, names)) return { rule, line: present.length + index };
+      const line = present.indexOf(rule.css, from.get(rule.css) ?? 0);
+      from.set(rule.css, line + 1);
+      return { rule, line };
+    });
+    return placed.every(({ rule, line }, index) =>
+      placed.slice(index + 1).every((later) => line < later.line || !overlap(rule, later.rule)),
+    );
+  };
+  // Classes that are each the same can still follow each other another way. Then the section uses
+  // the copies an earlier one brought, else copies of its own.
+  const classNames =
+    [named(() => true), named((name, to) => to !== name)].find(inOrderHere) ?? named(() => false);
 
   // Components: the same source is there already once its own classes, images and components are
   // settled, so the ones a component uses come first.
@@ -900,7 +936,7 @@ export const planSection = (
   );
 
   const css = incoming(classNames)
-    .filter(({ classes }) => classes.some((name) => !everywhere.has(classNames.get(name) ?? name)))
+    .filter((rule) => isNew(rule, classNames))
     .map((rule) =>
       rule.css.replace(
         /url\((["']?)\/([^"')]+)\1\)/g,
