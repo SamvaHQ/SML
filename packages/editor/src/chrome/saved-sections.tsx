@@ -82,7 +82,8 @@ function SaveSectionForm({
       <DialogHeader>
         <DialogTitle>Save this section</DialogTitle>
         <DialogDescription>
-          Add a copy of it to any message. Each copy is edited on its own.
+          Add a copy of it to any message. Each copy is edited on its own, and plain text can take
+          on that message’s styling.
         </DialogDescription>
       </DialogHeader>
       <div className="grid gap-1.5">
