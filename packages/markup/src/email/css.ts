@@ -191,7 +191,7 @@ export const compileSelector = (selector: string): CompiledSelector | undefined 
 };
 
 /** Substitute a nested rule's `&` against its parent selector. */
-const nestSelector = (parent: string, child: string): string =>
+export const nestSelector = (parent: string, child: string): string =>
   child.includes("&") ? child.replaceAll("&", parent) : `${parent} ${child}`;
 
 interface ParseContext {

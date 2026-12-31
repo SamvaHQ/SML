@@ -1,7 +1,7 @@
-import { generate, ident, parse, walk, type CssNode, type Rule } from "css-tree";
+import { generate, ident, parse, walk, type CssNode } from "css-tree";
 
 import { isAssetPath } from "../email/assets";
-import { compileSelector } from "../email/css";
+import { compileSelector, nestSelector } from "../email/css";
 import { EmailNode } from "../email/jsx-runtime";
 import { matchesSelector, type Ancestry, type EmailElementNode } from "../email/selectors";
 import { importTarget, projectDirectory, resolveFromDirectory } from "../email/theme-imports";
@@ -54,7 +54,7 @@ export interface PortableSection {
   readonly components: readonly { readonly path: string; readonly source: string }[];
   /** The project's own rules for the classes it uses. */
   readonly css: string;
-  /** Theme variables it reads beyond the ones every project has. */
+  /** What it takes from the theme beyond what every project has: `--color-mint`, `@utility card`. */
   readonly theme: readonly string[];
   /** Images by path, each with the identity its host gave the bytes. */
   readonly assets: readonly { readonly path: string; readonly digest: string }[];
@@ -87,7 +87,7 @@ export type SectionPlan =
       readonly adds: readonly { readonly file: string; readonly content: string }[];
       /** Images to add in the same edit: the section's path, and the path to give it here. */
       readonly assets: readonly { readonly from: string; readonly to: string }[];
-      /** Theme variables the section reads and this project does not set. */
+      /** What the section takes from a theme that this project's does not define. */
       readonly missingTheme: readonly string[];
     }
   /** Fields that need a place to come from. Ask, and plan again with `inputs`. */
@@ -353,10 +353,20 @@ const styleSources = (
   return [...ordered.values()];
 };
 
+/** The parser leaves a rule inside a rule as it is written, unless it starts with `&`. */
+const nestedIn = (node: CssNode): readonly CssNode[] | undefined => {
+  const sheet = node.type === "Raw" && node.value.includes("{") ? parse(node.value) : undefined;
+  const rules = (sheet?.type === "StyleSheet" ? [...sheet.children] : []).filter(
+    ({ type }) => type === "Rule" || type === "Atrule",
+  );
+  return rules.length === 0 ? undefined : rules;
+};
+
 const selectorClasses = (node: CssNode): readonly string[] => {
   const names: string[] = [];
   walk(node, (part) => {
     if (part.type === "ClassSelector") names.push(ident.decode(part.name));
+    else names.push(...(nestedIn(part) ?? []).flatMap(selectorClasses));
   });
   return names;
 };
@@ -561,10 +571,25 @@ interface CarriedRule {
   readonly css: string;
   /** What it sets, which another rule after it can set again. */
   readonly properties: readonly string[];
+  /** The cascade layer it is in, which decides over another layer before any order does. */
+  readonly layer: string | undefined;
 }
+
+/** The layers every project has, in Tailwind's order. Another one is known only where it is named. */
+const LAYERS = ["theme", "base", "components", "utilities"];
+
+/** What only the project's theme file can say, when a rule relies on it. */
+const themeOnly = ({ css, layer }: CarriedRule): string | undefined => {
+  if (layer !== undefined && !LAYERS.includes(layer)) return `@layer ${layer}`.trimEnd();
+  return (
+    /@(?:apply|variant)\b/.exec(css)?.[0] ??
+    (/--(?:alpha|spacing)\(|\btheme\(/.test(css) ? "a theme function" : undefined)
+  );
+};
 
 /** Whether two rules may set one thing, so which comes last matters: `margin` and `margin-top`. */
 const overlap = (left: CarriedRule, right: CarriedRule): boolean =>
+  left.layer === right.layer &&
   left.properties.some((one) =>
     right.properties.some(
       (other) => one === other || one.startsWith(`${other}-`) || other.startsWith(`${one}-`),
@@ -578,6 +603,9 @@ interface Renames {
 }
 const NO_RENAMES: Renames = { classes: new Map(), images: new Map() };
 
+/** At-rules that hold other rules and say when, or over what, those count. */
+const GROUPS: ReadonlySet<string> = new Set(["media", "supports", "container", "layer"]);
+
 const rulesFor = (
   sources: readonly (readonly [string, string])[],
   standing: Standing,
@@ -586,42 +614,80 @@ const rulesFor = (
   known: ReadonlyMap<string, string> = NO_RENAMES.classes,
 ): readonly CarriedRule[] => {
   const rules: CarriedRule[] = [];
-  const read = (nodes: Iterable<CssNode>, wrap: (css: string) => string, path: string): void => {
-    for (const node of nodes) {
-      if (
-        node.type === "Atrule" &&
-        node.block !== null &&
-        ["media", "supports"].includes(node.name)
-      ) {
-        const prelude = node.prelude === null ? "" : generate(node.prelude);
-        read(node.block.children, (css) => wrap(`@${node.name} ${prelude} { ${css} }`), path);
-      } else if (node.type === "Rule") rule(node, wrap, path);
+  /** Where a block stands: its file, the conditions and layer around it, and whose block it is. */
+  interface Within {
+    readonly path: string;
+    readonly wrap: (css: string) => string;
+    readonly layer?: string | undefined;
+    readonly selectors?: readonly string[] | undefined;
+  }
+  const read = (nodes: readonly CssNode[], within: Within): void => {
+    const { path, wrap, layer, selectors } = within;
+    const own: CssNode[] = [];
+    const nested: (() => void)[] = [];
+    for (const node of nodes.flatMap((item) => nestedIn(item) ?? [item])) {
+      if (node.type === "Rule") {
+        const asked =
+          node.prelude.type === "SelectorList"
+            ? [...node.prelude.children].map((item) => generate(item))
+            : [];
+        const { children } = node.block;
+        const inside = selectors?.flatMap((outer) =>
+          asked.map((item) => nestSelector(outer, item)),
+        );
+        nested.push(() => read([...children], { ...within, selectors: inside ?? asked }));
+        continue;
+      }
+      const name = node.type === "Atrule" ? node.name.toLowerCase() : "";
+      if (node.type !== "Atrule" || node.block === null || !GROUPS.has(name)) {
+        own.push(node);
+        continue;
+      }
+      const prelude = node.prelude === null ? "" : generate(node.prelude);
+      const { children } = node.block;
+      nested.push(() =>
+        read([...children], {
+          ...within,
+          wrap: (css) => wrap(`@${name}${prelude === "" ? "" : ` ${prelude}`} { ${css} }`),
+          layer: name === "layer" ? (layer === undefined ? prelude : `${layer}.${prelude}`) : layer,
+        }),
+      );
     }
+    if (selectors !== undefined && own.length > 0) rule(selectors, own, path, wrap, layer);
+    for (const visit of nested) visit();
   };
-  const rule = (node: Rule, wrap: (css: string) => string, path: string): void => {
-    if (node.prelude.type !== "SelectorList") return;
-    const selectors = [...node.prelude.children].flatMap((selector) =>
-      localSelectors(selector, standing, known).map((text) => renamedSelector(text, names)),
+  const rule = (
+    asked: readonly string[],
+    parts: readonly CssNode[],
+    path: string,
+    wrap: (css: string) => string,
+    layer: string | undefined,
+  ): void => {
+    const selectors = asked.flatMap((selector) =>
+      localSelectors(parse(selector, { context: "selector" }), standing, known).map((text) =>
+        renamedSelector(text, names),
+      ),
     );
     if (selectors.length === 0) return;
-    walk(node.block, (part) => {
-      if (part.type !== "Url" || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(part.value)) return;
-      const target = part.value.startsWith("/")
-        ? part.value.slice(1)
-        : resolveFromDirectory(projectDirectory(path), part.value);
-      if (target !== undefined) part.value = `/${images.get(target) ?? target}`;
-    });
-    const parts = [...node.block.children];
-    const body = parts.map((part) => generate(part)).join("; ");
+    for (const node of parts)
+      walk(node, (part) => {
+        if (part.type !== "Url" || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(part.value)) return;
+        const target = part.value.startsWith("/")
+          ? part.value.slice(1)
+          : resolveFromDirectory(projectDirectory(path), part.value);
+        if (target !== undefined) part.value = `/${images.get(target) ?? target}`;
+      });
+    const body = parts.map((part) => generate(part).replace(/;$/, "")).join("; ");
     rules.push({
       classes: [...new Set(selectors.flatMap(({ classes }) => classes))],
       css: wrap(`${selectors.map(({ text }) => text).join(", ")} { ${body}; }`),
       properties: parts.flatMap((part) => (part.type === "Declaration" ? [part.property] : [])),
+      layer,
     });
   };
   for (const [path, source] of sources) {
     const sheet = parse(source, { parseCustomProperty: false });
-    if (sheet.type === "StyleSheet") read(sheet.children, (css) => css, path);
+    if (sheet.type === "StyleSheet") read([...sheet.children], { path, wrap: (css) => css });
   }
   return rules;
 };
@@ -631,7 +697,7 @@ const STANDARD_THEME: ReadonlySet<string> = new Set([
   ...THEME_TOKENS,
 ]);
 
-/** Every variable a project's `@theme` blocks set. */
+/** What a project's theme defines: each variable of `@theme`, and `@utility name`. */
 const themeVariables = (project: SectionProject): ReadonlySet<string> => {
   const names = new Set<string>();
   const sheets = styleSheets(project).map(([, css]) => css);
@@ -639,6 +705,8 @@ const themeVariables = (project: SectionProject): ReadonlySet<string> => {
     walk(parse(css, { parseCustomProperty: false }), {
       visit: "Atrule",
       enter: (node) => {
+        if (node.name === "utility" && node.prelude !== null)
+          names.add(`@utility ${generate(node.prelude)}`);
         if (node.name !== "theme" || node.block === null) return;
         for (const item of node.block.children)
           if (item.type === "Declaration") names.add(item.property);
@@ -647,7 +715,7 @@ const themeVariables = (project: SectionProject): ReadonlySet<string> => {
   return names;
 };
 
-/** The project's own theme variables that a section's utilities and rules read. */
+/** What a section's utilities and rules take from the project's own theme. */
 const themeReads = (
   project: SectionProject,
   classes: ReadonlySet<string>,
@@ -656,6 +724,14 @@ const themeReads = (
   [...themeVariables(project)]
     .filter((name) => {
       if (STANDARD_THEME.has(name)) return false;
+      if (name.startsWith("@utility ")) {
+        const utility = name.slice("@utility ".length);
+        // A variant before it, or `!` after it, is still the same utility.
+        const written = [...classes].map((item) => item.replace(/^.*:/, "").replace(/^!|!$/g, ""));
+        return utility.endsWith("-*")
+          ? written.some((item) => item.startsWith(utility.slice(0, -1)))
+          : written.includes(utility);
+      }
       const token = /^--(?:color|font|text|radius|shadow|leading|tracking)-(.+)$/.exec(name)?.[1];
       return (
         css.includes(`var(${name})`) ||
@@ -955,8 +1031,16 @@ const renameImages = (
     ),
   );
 
-/** Where a message keeps its own styles: after what describes it, or at the end of its last block. */
-const styleEdit = (source: string, file: string, css: string): SourceReplacement => {
+/**
+ * Where a message keeps its own styles: after what describes it, or at the end of its last block.
+ * Those in layers get a block of their own, which puts the layers in the theme's order.
+ */
+const styleEdit = (
+  source: string,
+  file: string,
+  css: string,
+  layered: boolean,
+): SourceReplacement => {
   const top = parseHtml(file, source).children.filter(
     (node): node is HtmlElement => node.kind === "element",
   );
@@ -968,11 +1052,17 @@ const styleEdit = (source: string, file: string, css: string): SourceReplacement
     head?.children.filter((node): node is HtmlElement => node.kind === "element") ?? inside;
   // After everything the message loads: a block with a stylesheet after it is not the place.
   const block = candidates.findLast(({ tag }) => tag === "style" || tag === "link");
-  if (block?.tag === "style" && block.attributes.length === 0 && block.contentEnd != null) {
+  if (
+    !layered &&
+    block?.tag === "style" &&
+    block.attributes.length === 0 &&
+    block.contentEnd != null
+  ) {
     const at = block.contentEnd;
     return { start: at, end: at, before: "", after: `${css}\n` };
   }
-  const style = `<style>\n${css}\n</style>`;
+  const order = layered ? `@layer ${LAYERS.join(", ")};\n` : "";
+  const style = `<style>\n${order}${css}\n</style>`;
   const last = candidates.findLast(({ tag }) => ["title", "meta", "link", "style"].includes(tag));
   const at = last?.end ?? head?.openEnd ?? 0;
   return { start: at, end: at, before: "", after: at === 0 ? `${style}\n` : `\n${style}` };
@@ -1217,8 +1307,13 @@ export const planSection = (
     relativePath(file, imageNames.get(path) ?? path),
   );
 
-  const css = incoming(classNames)
-    .filter((rule) => isNew(rule, classNames))
+  const added = incoming(classNames).filter((rule) => isNew(rule, classNames));
+  const bound = added.flatMap((rule) => themeOnly(rule) ?? [])[0];
+  if (bound !== undefined)
+    return refuse(
+      `Its styles use ${bound}, which only works in the theme they come from. Write them without it, then save the section again.`,
+    );
+  const css = added
     .map((rule) =>
       rule.css.replace(
         /url\((["']?)\/([^"')]+)\1\)/g,
@@ -1233,7 +1328,16 @@ export const planSection = (
     );
 
   const replacements = [
-    ...(css === "" ? [] : [styleEdit(source, file, css)]),
+    ...(css === ""
+      ? []
+      : [
+          styleEdit(
+            source,
+            file,
+            css,
+            added.some(({ layer }) => layer !== undefined),
+          ),
+        ]),
     ...insertBeside(source, beside, side, markup),
   ];
   const result = {

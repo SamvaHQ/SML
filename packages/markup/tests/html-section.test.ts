@@ -584,6 +584,94 @@ describe("portable sections", () => {
     });
   });
 
+  const taking = async (files: Files, line: string) => {
+    const from = await placed(files, line);
+    const taken = extractSection({ ...from.at, range: from.at.beside });
+    if (!taken.ok) throw new Error(taken.reason);
+    return { ...from, section: taken.section };
+  };
+  const styleOf = async (files: Files) => {
+    const result = await compile(files, FILE);
+    expect(result.errors).toEqual([]);
+    const { html } = render(result.template!, {}, { target: "email" });
+    return /<p([^>]*)>Sale/.exec(html)?.[1];
+  };
+
+  it.each([
+    {
+      name: "one layer",
+      css: "@layer components { .promo { color: #a00000 } }\n",
+      wins: "color:#a00000",
+    },
+    {
+      name: "a later layer over an earlier one written after it",
+      css: "@layer components { .promo { color: #a00000 } }\n@layer base { p.promo { color: #0000a0 } }\n",
+      wins: "color:#a00000",
+    },
+    {
+      name: "no layer over one written after it",
+      css: ".promo { color: #a00000 }\n@layer components { p.promo { color: #0000a0 } }\n",
+      wins: "color:#a00000",
+    },
+    {
+      name: "a utility class over the layer below it",
+      css: "@layer components { .promo { text-align: left } }\n",
+      line: '<p class="promo text-center">Sale</p>',
+      wins: "text-align:center",
+    },
+    {
+      name: "a rule inside a rule",
+      css: ".red { .promo { color: #a00000 } }\n.blue { .promo { color: #0000a0 } }\n",
+      wins: "color:#a00000",
+    },
+  ])("keeps $name", async (item) => {
+    const line = item.line ?? '<p class="promo">Sale</p>';
+    const message = { [FILE]: `<title>T</title>\n<div class="red">${line}<p>Other</p></div>\n` };
+    const from = await taking({ "theme.css": item.css, ...message }, line);
+    expect((await styleOf(from.all))?.replaceAll(": ", ":")).toContain(item.wins);
+    // The other message has a style block of its own, with its layers the other way around.
+    const to = await placed({
+      [FILE]:
+        "<title>T</title>\n<style>\n@layer utilities, components, base;\n</style>\n<div><p>Hello</p></div>\n",
+    });
+    const next = insert(to.all, planSection(from.section, to.at), {});
+    expect((await styleOf(next))?.replaceAll(": ", ":")).toContain(item.wins);
+    const again = planSection(from.section, from.at);
+    expect(insert(from.all, again, {})[FILE]).not.toContain("<style>");
+  });
+
+  it.each([
+    { css: ".promo { color: red; @apply font-bold sm:mt-2 w-1/2 mt-[3px] }\n", reason: "@apply" },
+    { css: "@layer brand { .promo { color: #a00000 } }\n", reason: "@layer brand" },
+  ])("says why styles that need $reason stay in their project", async ({ css, reason }) => {
+    const line = '<p class="promo">Sale</p>';
+    const from = await taking({ "theme.css": css }, line);
+    expect(planSection(from.section, from.at)).toMatchObject({ ok: true, replacements: [{}] });
+    expect(planSection(from.section, (await placed({})).at)).toMatchObject({
+      ok: false,
+      kind: "refused",
+      reason: expect.stringContaining(reason),
+    });
+  });
+
+  it("reads styles nobody can parse without following them forever", async () => {
+    const section = stored({
+      markup: '<p class="y">x</p>',
+      css: ".y { {{{ } .y { color: #a00000 }",
+    });
+    expect(planSection(section, (await placed({})).at)).toHaveProperty("ok");
+  });
+
+  it("says which of the project's own utilities another theme lacks", async () => {
+    const theme = "@utility glow { color: #a00000 }\n@utility unused { color: #a00000 }\n";
+    const from = await taking({ "theme.css": theme }, '<p class="sm:glow!">Sale</p>');
+    expect(from.section.theme).toEqual(["@utility glow"]);
+    expect(planSection(from.section, from.at)).toMatchObject({ missingTheme: [] });
+    expect(planSection(from.section, (await placed({})).at)).toMatchObject({
+      missingTheme: ["@utility glow"],
+    });
+  });
+
   it("puts the styles it brings after a stylesheet the message links last", async () => {
     const files: Files = {
       "a.css": "p { color: #a00000 }\n",
