@@ -1,4 +1,8 @@
-import type { EditorAssistantControls, EditorContribution } from "@samva/editor/shell";
+import {
+  EditorToolbarButton,
+  type EditorAssistantControls,
+  type EditorContribution,
+} from "@samva/editor/shell";
 import { escapeText } from "@samva/markup/render";
 import { useState } from "react";
 
@@ -92,7 +96,27 @@ function MessageAssistant({
   );
 }
 
+/** `&host` fills the top bar with the actions a dashboard puts there. */
+const HOST_ACTIONS: ReadonlyArray<EditorContribution> = [
+  { id: "share", label: "Share", icon: <span aria-hidden="true">↗</span> },
+  { id: "approval", label: "WhatsApp approval", icon: <span aria-hidden="true">✓</span> },
+  { id: "send", label: "Send a test", icon: <span aria-hidden="true">✉</span> },
+  { id: "review", label: "Review", icon: <span aria-hidden="true">→</span> },
+].map(({ id, label, icon }) => ({
+  slot: "toolbar.actions",
+  id,
+  render: () => (
+    <EditorToolbarButton
+      icon={icon}
+      label={label}
+      variant={id === "review" ? "default" : "ghost"}
+      data-testid={`message-demo.${id}`}
+    />
+  ),
+}));
+
 export const MESSAGE_CONTRIBUTIONS: ReadonlyArray<EditorContribution> = [
+  ...(new URLSearchParams(window.location.search).has("host") ? HOST_ACTIONS : []),
   {
     slot: "rail.assistant",
     id: "message-assistant",

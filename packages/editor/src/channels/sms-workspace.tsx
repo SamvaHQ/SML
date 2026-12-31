@@ -1,15 +1,11 @@
-import {
-  editSmsChannel,
-  readSmsChannel,
-  type ChannelSegment,
-  type SmsChannelForm,
-} from "@samva/markup/edit";
-import { useMemo, useRef } from "react";
+import { editSmsChannel, readSmsChannel, type SmsChannelForm } from "@samva/markup/edit";
+import { useMemo } from "react";
 
 import { CaseNotice, CaseRefusal } from "../chrome/generated-case";
 import { fieldClass } from "../chrome/ui-classes";
 import { useEditorStore } from "../state/context";
 import { ChannelPanes } from "./channel-panes";
+import { MessageText, SegmentField } from "./message-text";
 import { SourceWorkspace } from "./source-workspace";
 import { useChannelEdit } from "./use-channel-edit";
 import {
@@ -22,59 +18,6 @@ import {
 } from "./workspace-ui";
 
 type SmsChange = Parameters<typeof editSmsChannel>[1];
-
-function SmsPreviewEditor({
-  segments,
-  editable,
-  onChange,
-}: {
-  readonly segments: ReadonlyArray<ChannelSegment>;
-  readonly editable: boolean;
-  readonly onChange: (segment: number, text: string) => void;
-}) {
-  const composing = useRef(false);
-
-  return (
-    <div className="bg-muted text-foreground rounded-[18px] px-4 py-3 text-[14px] whitespace-pre-wrap">
-      {segments.map((segment, index) =>
-        segment.kind === "locked" ? (
-          <span
-            key={`locked-${index}`}
-            contentEditable={false}
-            title="Locked structure — edit in Source"
-            data-testid="sms-workspace.locked-segment"
-            className="border-border bg-surface-inset text-muted-foreground mx-0.5 inline-flex rounded-md border border-dashed px-1.5 py-0.5 font-mono text-[11.5px]"
-          >
-            {segment.summary}
-          </span>
-        ) : (
-          <span
-            key={`text-${index}`}
-            role="textbox"
-            aria-label={`SMS message preview segment ${index + 1}`}
-            data-testid={`sms-workspace.preview-segment.${index + 1}`}
-            aria-multiline="true"
-            contentEditable={editable ? "plaintext-only" : false}
-            suppressContentEditableWarning
-            onCompositionStart={() => {
-              composing.current = true;
-            }}
-            onCompositionEnd={(event) => {
-              composing.current = false;
-              onChange(index, event.currentTarget.textContent ?? "");
-            }}
-            onInput={(event) => {
-              if (!composing.current) onChange(index, event.currentTarget.textContent ?? "");
-            }}
-            className="focus:bg-background focus-visible:ring-ring/50 rounded-sm outline-none focus-visible:ring-[3px]"
-          >
-            {segment.text}
-          </span>
-        ),
-      )}
-    </div>
-  );
-}
 
 function SmsForm({
   form,
@@ -93,16 +36,15 @@ function SmsForm({
           segment.kind === "locked" ? (
             <LockedRegion key={`locked-${index}`} summary={segment.summary} />
           ) : (
-            <textarea
+            <SegmentField
               key={`text-${index}`}
-              aria-label={`Message body segment ${index + 1}`}
-              data-testid={`sms-workspace.body-segment.${index + 1}`}
-              value={segment.text}
-              disabled={!editable}
-              onChange={(event) =>
-                onEdit({ kind: "text", segment: index, text: event.target.value }, `sms-${index}`)
-              }
+              text={segment.text}
+              last={index === form.segments.length - 1}
+              label={`Message body segment ${index + 1}`}
+              testId={`sms-workspace.body-segment.${index + 1}`}
+              editable={editable}
               rows={5}
+              onChange={(text) => onEdit({ kind: "text", segment: index, text }, `sms-${index}`)}
               className={`${fieldClass} resize-y py-2`}
             />
           ),
@@ -154,12 +96,17 @@ export function SmsWorkspace() {
                     >
                       SMS preview
                     </div>
-                    <SmsPreviewEditor
+                    <MessageText
                       segments={form.segments}
                       editable={editable}
+                      label={(index) => `SMS message preview segment ${index + 1}`}
+                      testId={(index) => `sms-workspace.preview-segment.${index + 1}`}
+                      lockedTestId="sms-workspace.locked-segment"
+                      placeholder="Write your message"
                       onChange={(segment, text) =>
                         edit({ kind: "text", segment, text }, `sms-${segment}`)
                       }
+                      className="bg-muted text-foreground rounded-[18px] px-4 py-3 text-[14px]"
                     />
                     {render !== null && (
                       <SmsCounter text={render.text} className="mt-4 text-center text-[11.5px]" />

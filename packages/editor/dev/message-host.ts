@@ -5,7 +5,8 @@ import { markupEditor } from "../tests/markup-host";
 
 // `?demo=message` runs on the project the component tests edit, with the real compiler behind it.
 // It takes new files and keeps sections, so every control a full host offers is on show.
-// `&slow` gives each change the wait of a slow render. `&channel=sms` and `&channel=whatsapp` open a message of that channel.
+// `&slow` gives each change the wait of a slow render. `&channel=sms` and `&channel=whatsapp` open
+// a message of that channel, and `&long` a WhatsApp message of some length.
 
 const THEME = `@theme {
   --color-background: #f7f2e4;
@@ -42,11 +43,52 @@ const REVIEWED = {
   },
 };
 
+const LONG_WHATSAPP = `<wa-template language="en_US" category="utility">
+  <wa-header>Fieldwork order {{ order }}</wa-header>
+  <wa-body>
+    Hi {{ name }}, your order {{ order }} left our workshop on {{ sent }} and should reach {{ place }} by {{ due }}.
+
+    What is in it: a trail pack, a rain cover and the replacement buckle you asked for.
+    Someone has to sign for it. If nobody is in, the courier leaves a card and tries again the next working day.
+
+    Questions? Reply to this message and we will help, {{ name }}.
+  </wa-body>
+  <wa-footer>You ordered from Fieldwork. Reply STOP to hear no more.</wa-footer>
+  <wa-url href="https://example.com/track">Track order</wa-url>
+  <wa-reply>Stop</wa-reply>
+</wa-template>
+`;
+
+const LONG_INPUT = JSON.stringify({
+  name: "Ada",
+  order: "FW-2841",
+  sent: "Monday",
+  place: "Portland",
+  due: "Friday",
+});
+
+/** The same, with fields all through its words and line breaks between them. */
+const LONG = {
+  file: "templates/order/whatsapp.html",
+  beside: {
+    "templates/order/examples/standard.json": LONG_INPUT,
+    "templates/order/examples/returning.json": LONG_INPUT.replace("Ada", "Grace"),
+    "templates/order/whatsapp.review.json": LONG_INPUT,
+  },
+};
+
 export const createMessageHost = async (): Promise<AsyncEditorHost> => {
   const query = new URLSearchParams(window.location.search);
   const channel = query.get("channel");
   if (channel === "sms") return markupEditor(channel).host;
-  if (channel === "whatsapp") return markupEditor(channel, undefined, REVIEWED).host;
+  if (channel === "whatsapp")
+    return query.has("long")
+      ? {
+          ...markupEditor(channel, LONG_WHATSAPP, LONG).host,
+          // Two examples to pick from; both read the same here.
+          fixtures: { status: "ready", api: { view: async () => {} } },
+        }
+      : markupEditor(channel, undefined, REVIEWED).host;
   const { host } = await htmlProjectEditor({
     adds: true,
     sections: true,

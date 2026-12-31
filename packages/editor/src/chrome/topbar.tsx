@@ -383,7 +383,10 @@ export function TopBar({
                   <Redo />
                 </HistoryButton>
               )}
-              {!folded && messageChannel && <FixtureSelect testId="topbar.fixture" />}
+              {/* A host's actions take the room they need; the example's name keeps enough to read. */}
+              {!folded && messageChannel && (
+                <FixtureSelect testId="topbar.fixture" className="min-w-26" />
+              )}
               {!folded && <Separator orientation="vertical" className="mx-1 h-4!" />}
               {!narrow && (
                 <Tip label="Preview template">
@@ -425,7 +428,9 @@ export function TopBar({
                 </Tip>
               )}
               {!actionsEnd && extraActions}
-              {folded && messageChannel && <FixtureSelect testId="topbar.fixture" />}
+              {folded && messageChannel && (
+                <FixtureSelect testId="topbar.fixture" iconOnly className="shrink-0" />
+              )}
               {menuHolds && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
