@@ -515,6 +515,8 @@ export interface EditorActions {
 
   /** Select one rendered instance; an unknown path falls back to document scope. */
   readonly select: (instancePath: string | null) => void;
+  /** Move the selection to what an edit put in. Nobody chose it, so no gesture is reported. */
+  readonly followTo: (instancePath: string) => void;
   readonly selectDocument: () => void;
   readonly selectEnvelope: () => void;
   readonly toggleLeft: () => void;
@@ -1319,6 +1321,41 @@ export const createEditorBundle = (
       return { chatCollapsed: false, focusedPane: "assistant", panelTab: "assistant" };
     };
     const initialWorkTabs = readStoredWorkTabs();
+    const moveSelection = (instancePath: string | null): void => {
+      set((current) => {
+        const cleared = {
+          selection: DOCUMENT_SELECTION,
+          ...(current.canvasMode === "point" ? { assistantTarget: null } : {}),
+        };
+        if (instancePath === null) return cleared;
+        const { render, doc } = current;
+        if (render === null || doc?.channel !== "email" || doc.fixture === null) return cleared;
+        if (!render.selections.some((entry) => entry.instancePath === instancePath)) return cleared;
+        // The layers around a selection open, so the selected row is on screen.
+        const collapsed = new Set(current.collapsedLayers);
+        if (current.outline !== null) {
+          for (const ancestor of outlineAncestry(current.outline, instancePath)) {
+            collapsed.delete(ancestor);
+          }
+        }
+        const selection = {
+          kind: "element" as const,
+          instancePath,
+          revision: render.revision,
+          fixture: doc.fixture,
+        };
+        return {
+          assistantOriginIndex: 0,
+          selection,
+          // Pointing is what a click means in point mode; Design and pins point only on request.
+          ...(current.canvasMode === "point"
+            ? { assistantTarget: { ...selection, originIndex: 0 } }
+            : {}),
+          collapsedLayers: collapsed,
+        };
+      });
+    };
+
     const actions: EditorActions = {
       inspectMarkdown: async (instancePath) => {
         const target = markdownTarget(instancePath, true);
@@ -1883,39 +1920,7 @@ export const createEditorBundle = (
       },
 
       select: (instancePath) => {
-        set((current) => {
-          const cleared = {
-            selection: DOCUMENT_SELECTION,
-            ...(current.canvasMode === "point" ? { assistantTarget: null } : {}),
-          };
-          if (instancePath === null) return cleared;
-          const { render, doc } = current;
-          if (render === null || doc?.channel !== "email" || doc.fixture === null) return cleared;
-          if (!render.selections.some((entry) => entry.instancePath === instancePath))
-            return cleared;
-          // The layers around a selection open, so the selected row is on screen.
-          const collapsed = new Set(current.collapsedLayers);
-          if (current.outline !== null) {
-            for (const ancestor of outlineAncestry(current.outline, instancePath)) {
-              collapsed.delete(ancestor);
-            }
-          }
-          const selection = {
-            kind: "element" as const,
-            instancePath,
-            revision: render.revision,
-            fixture: doc.fixture,
-          };
-          return {
-            assistantOriginIndex: 0,
-            selection,
-            // Pointing is what a click means in point mode; Design and pins point only on request.
-            ...(current.canvasMode === "point"
-              ? { assistantTarget: { ...selection, originIndex: 0 } }
-              : {}),
-            collapsedLayers: collapsed,
-          };
-        });
+        moveSelection(instancePath);
         const { selection } = get();
         if (selection.kind === "element") {
           userSelectListener?.({
@@ -1925,6 +1930,8 @@ export const createEditorBundle = (
           });
         }
       },
+      followTo: moveSelection,
+
       selectDocument: () =>
         set((current) => ({
           selection: DOCUMENT_SELECTION,

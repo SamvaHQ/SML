@@ -21,7 +21,7 @@ import { EditorShell } from "../src/chrome/shell";
 import type { EditorAssistantControls } from "../src/chrome/use-assistant";
 import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
-import type { EditorState, EditorStore } from "../src/state/store";
+import type { EditorState, EditorStore, UserSelection } from "../src/state/store";
 import { stubFrame } from "./frame";
 import { FRAME, htmlProjectEditor, MARK, PARCEL, WITHOUT_CUSTOMER } from "./html-host";
 
@@ -55,9 +55,10 @@ const mounted = async (
   options: Parameters<typeof htmlProjectEditor>[0] & {
     readonly contributions?: ReadonlyArray<EditorContribution>;
     readonly onSelectContent?: (selected: SelectedContent | null) => void;
+    readonly onSelectElement?: (selection: UserSelection) => void;
   } = {},
 ) => {
-  const { contributions, onSelectContent, ...rest } = options;
+  const { contributions, onSelectContent, onSelectElement, ...rest } = options;
   const editor = await htmlProjectEditor({ adds: true, ...rest });
   let store: EditorStore | undefined;
   const Probe = () => {
@@ -65,7 +66,7 @@ const mounted = async (
     return null;
   };
   const tree = (listen: typeof onSelectContent) => (
-    <EditorProvider host={editor.host} onSelectContent={listen}>
+    <EditorProvider host={editor.host} onSelectContent={listen} onSelectElement={onSelectElement}>
       <Probe />
       <EditorShell contributions={contributions} />
     </EditorProvider>
@@ -133,6 +134,20 @@ describe("the sections of a message", () => {
     await press("part.remove");
     await waitFor(() => expect(source().split(HEADING)).toHaveLength(2));
     expect(editor.files[FRAME]).toBe(frame);
+  });
+
+  it("tells the host of what somebody selected, not of what an edit put there", async () => {
+    const chosen = vi.fn();
+    const { select, selected, press, pick } = await mounted({ onSelectElement: chosen });
+    select(HEADING);
+    expect(chosen).toHaveBeenCalledTimes(1);
+    await pick("add-part", "add-part.text");
+    await waitFor(() => expect(selected()).toBeDefined());
+    await waitFor(() => expect(selected()).not.toBe(HEADING));
+    await press("part.move-up");
+    await press("part.duplicate");
+    await press("part.remove");
+    expect(chosen).toHaveBeenCalledTimes(1);
   });
 
   it("adds each kind of part after the selected one and selects it", async () => {
@@ -302,25 +317,51 @@ describe("sections kept for other messages", () => {
 describe("a field somebody has no value for", () => {
   it("shows other words, which the preview without it proves", async () => {
     const { editor, view, state, select, source } = await mounted({ cases: true });
-    // The greeting is left out already, so it is always shown first.
-    editor.files[PARCEL] = source().replace(' data-if="customer"', "");
-    await act(() => editor.change(PARCEL, editor.files[PARCEL]!));
+    // The greeting is left out when there is no name, which the words take the place of.
     select(THANKS);
     const choice = (await view.findByTestId("when-missing.choice")) as HTMLSelectElement;
+    expect(choice.value).toBe("leave-out");
     fireEvent.change(choice, { target: { value: "word" } });
     fireEvent.change(await view.findByTestId("when-missing.word"), {
       target: { value: "friend" },
     });
     fireEvent.click(view.getByTestId("when-missing.save"));
     await waitFor(() => expect(editor.files[PREPARE]).toContain("friend"));
-    expect(source()).toMatch(/Thanks, \{\{ view\.\w+ \}\}\./);
+    expect(source()).toMatch(/<p>Thanks, \{\{ view\.\w+ \}\}\.<\/p>/);
     await waitFor(() => expect(state().doc?.message?.trace.files).toContain(PREPARE));
     await act(() => state().actions.viewFixture(WITHOUT_CUSTOMER.id));
     await waitFor(() => expect(state().render?.html).toContain("Thanks, friend."));
     // One step takes back the words and the file that came with them.
     fireEvent.click(view.getByTestId("topbar.undo"));
     await waitFor(() => expect(editor.files[PREPARE]).toBeUndefined());
-    expect(source()).toContain("Thanks, {{ customer }}.");
+    expect(source()).toContain('<p data-if="customer">Thanks, {{ customer }}.</p>');
+  });
+
+  it("shows words the preparation has already in a part that was left out", async () => {
+    const { editor, view, state, select, source } = await mounted({
+      cases: true,
+      files: {
+        [PREPARE]:
+          'export function prepare({ customer }) {\n  return { name: customer || "friend" };\n}\n',
+      },
+    });
+    const choice = () => view.getByTestId("when-missing.choice") as HTMLSelectElement;
+    const greeting = (words: string) => waitFor(() => expect(source()).toContain(words));
+    // The subject reads the file, so it is one of the message's own.
+    await act(() => editor.change(PARCEL, source().replace("<title>", "<title>{{ view.name }}: ")));
+    select(THANKS);
+    await view.findByTestId("when-missing.choice");
+    fireEvent.change(choice(), { target: { value: "word" } });
+    await greeting("<p>Thanks, {{ view.name }}.</p>");
+    await waitFor(() => expect(choice().value).toBe("word"));
+    // Somebody writes the condition back by hand: the part is left out, whatever it reads.
+    await act(() =>
+      editor.change(PARCEL, source().replace("<p>Thanks", '<p data-if="customer">Thanks')),
+    );
+    await waitFor(() => expect(choice().value).toBe("leave-out"));
+    fireEvent.change(choice(), { target: { value: "word" } });
+    await greeting("<p>Thanks, {{ view.name }}.</p>");
+    await waitFor(() => expect(state().doc?.origin.authoredSource).toBe(source()));
   });
 
   it("keeps the condition a section has already", async () => {

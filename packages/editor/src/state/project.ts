@@ -245,7 +245,7 @@ export const createProjectEdits = (
     const [part] = sectionsOf(message, messageOutline)
       .filter(({ start }) => start >= from)
       .toSorted((left, right) => left.start - right.start);
-    if (part !== undefined) actions.select(part.part.instancePath);
+    if (part !== undefined) actions.followTo(part.part.instancePath);
   };
 
   /** Select what an edit put in, now or when the message that holds it arrives. */

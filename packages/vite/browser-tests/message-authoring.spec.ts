@@ -135,8 +135,7 @@ test("a missing name shows other words, as the preview without it proves", async
   await page.getByTestId("when-missing.word").fill("friend");
   await page.getByTestId("when-missing.save").click();
   await expect.poll(() => read("templates/shipped/prepare.js").catch(() => "")).toContain("friend");
-  // It was left out before, so it has to be shown to everybody for the words to be seen.
-  await page.getByTestId("show-when").selectOption("");
+  // It was left out without a name before, and the words can only show in its place.
   await expect.poll(() => read(SHIPPED)).not.toContain("data-if");
   await page.getByTestId("when-missing.see").click();
   await expect(frame.getByText("Thanks, friend.")).toBeVisible();

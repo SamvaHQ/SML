@@ -1,4 +1,4 @@
-import type { MessageSource, ProjectEdit } from "@samva/editor/host";
+import type { AddedFile, MessageSource, ProjectEdit } from "@samva/editor/host";
 import {
   conditionEdit,
   fallbackWordEdit,
@@ -176,14 +176,17 @@ function MissingField({
   const shownWhen = section === undefined ? null : conditionOf(entrySource, trace.entry, section);
   const conditional = shownWhen === path;
   const own = conditionOf(source, file, element) === path;
-  const now: Missing = fallback !== undefined ? "word" : conditional || own ? "leave-out" : "none";
+  // A part that is left out shows no words, whichever ones its text would have read.
+  const now: Missing = conditional || own ? "leave-out" : fallback !== undefined ? "word" : "none";
   const [asked, setAsked] = useState<"word" | null>(null);
   const [word, setWord] = useState(fallback?.word ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const planned = withFallback({ files, trace, path, word: word.trim() || "word" });
   const offersWord =
-    fallback !== undefined ||
-    (file === trace.entry && planned.ok && (planned.adds.length === 0 || takesFiles));
+    fallback === undefined
+      ? file === trace.entry && planned.ok && (planned.adds.length === 0 || takesFiles)
+      : // One edit is of one file, so a condition in another keeps the part left out.
+        !conditional || file === trace.entry;
   // A section has one condition, and another one stays as its author wrote it.
   const offersLeaving = own || conditional || (section !== undefined && shownWhen === null);
   const shown = asked ?? now;
@@ -215,6 +218,28 @@ function MissingField({
     if (!result.ok) setProblem(result.reason);
     return result.ok ? result.edits : null;
   };
+  /** Other words show only in a part that is not left out for the same field. */
+  const uncovered = (): ReadonlyArray<SourceReplacement> =>
+    [
+      ...new Set([
+        ...(own ? [element.start] : []),
+        ...(conditional && section !== undefined && file === trace.entry ? [section.start] : []),
+      ]),
+    ].flatMap((start) => {
+      const result = conditionEdit(source, file, { start }, null);
+      return result.ok ? result.edits : [];
+    });
+  const showWords = (
+    replacements: ReadonlyArray<SourceReplacement>,
+    adds: ReadonlyArray<AddedFile> = [],
+  ) =>
+    apply({
+      file,
+      replacements: [...uncovered(), ...replacements].toSorted(
+        (left, right) => left.start - right.start,
+      ),
+      ...(adds.length === 0 ? {} : { adds }),
+    });
   const saveWord = () => {
     if (fallback !== undefined) {
       const preparation = files[fallback.file];
@@ -229,11 +254,7 @@ function MissingField({
     if (!made.ok) return setProblem(made.reason);
     const replacements = rewritten(made.view);
     if (replacements === null) return;
-    apply({
-      file,
-      replacements,
-      ...(made.adds.length === 0 ? {} : { adds: made.adds }),
-    });
+    showWords(replacements, made.adds);
   };
   const condition = (value: string | null) => {
     const at = own && !conditional ? { file, source, start: element.start } : null;
@@ -243,7 +264,7 @@ function MissingField({
     const result = conditionEdit(target.source, target.file, target, value);
     if (!result.ok) return setProblem(result.reason);
     // A part that is left out needs no other words, so its text reads the field itself again.
-    const plain = now === "word" && target.file === file ? (rewritten(path) ?? []) : [];
+    const plain = fallback !== undefined && target.file === file ? (rewritten(path) ?? []) : [];
     apply({
       file: target.file,
       replacements: [...result.edits, ...plain].toSorted((left, right) => left.start - right.start),
@@ -253,9 +274,10 @@ function MissingField({
     setProblem(null);
     if (next === "word") {
       // A default the preparation states already is used as it stands; a new one waits for its word.
-      if (planned.ok && planned.adds.length === 0) {
+      if (fallback !== undefined) showWords([]);
+      else if (planned.ok && planned.adds.length === 0) {
         const replacements = rewritten(planned.view);
-        if (replacements !== null) apply({ file, replacements });
+        if (replacements !== null) showWords(replacements);
       } else setAsked("word");
       return;
     }
