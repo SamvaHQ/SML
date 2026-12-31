@@ -644,13 +644,36 @@ describe("portable sections", () => {
       wins: "text-align:center",
     },
     {
+      name: "two classes over a tag around it and one class",
+      css: ".promo.special { color: #a00000 }\ndiv .promo { color: #0000a0 }\n",
+      line: '<p class="promo special">Sale</p>',
+      wins: "color:#a00000",
+    },
+    {
+      name: "a tag around it over the same class written after it",
+      css: "div .promo { color: #a00000 }\n.promo { color: #0000a0 }\n",
+      wins: "color:#a00000",
+    },
+    {
+      name: "a tag around it over the tag it is on",
+      css: "body div .promo { color: #a00000 }\np.promo { color: #0000a0 }\n",
+      wins: "color:#a00000",
+    },
+    {
+      name: "an id around it over the same class written after it",
+      css: "#top .promo { color: #a00000 }\n.promo { color: #0000a0 }\n",
+      wins: "color:#a00000",
+    },
+    {
       name: "a rule inside a rule",
       css: ".red { .promo { color: #a00000 } }\n.blue { .promo { color: #0000a0 } }\n",
       wins: "color:#a00000",
     },
   ])("keeps $name", async (item) => {
     const line = item.line ?? '<p class="promo">Sale</p>';
-    const message = { [FILE]: `<title>T</title>\n<div class="red">${line}<p>Other</p></div>\n` };
+    const message = {
+      [FILE]: `<title>T</title>\n<div id="top" class="red">${line}<p>Other</p></div>\n`,
+    };
     const from = await taking({ "theme.css": item.css, ...message }, line);
     expect((await styleOf(from.all))?.replaceAll(": ", ":")).toContain(item.wins);
     // The other message has a style block of its own, with its layers the other way around.
@@ -676,6 +699,35 @@ describe("portable sections", () => {
       kind: "refused",
       reason: expect.stringContaining(reason),
     });
+  });
+
+  it.each([
+    {
+      name: "an id over more classes",
+      css: "#top .promo { color: #a00000 }\n.promo.promo.promo { color: #0000a0 }\n",
+    },
+    {
+      name: "three tags over two",
+      css: "html body div .promo { color: #a00000 }\np b.promo { color: #0000a0 }\n",
+    },
+  ])("refuses when $name around it is all that says which style wins", async ({ css }) => {
+    const line = '<p>A <b class="promo">Sale</b></p>';
+    const range = async (theme: string) => {
+      const { at } = await placed(
+        {
+          "theme.css": theme,
+          [FILE]: `<title>T</title>\n<div id="top">${line}<p>Other</p></div>\n`,
+        },
+        line,
+      );
+      return extractSection({ ...at, range: at.beside });
+    };
+    expect(await range(css)).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("which wins"),
+    });
+    // Rules that set different things have nothing to win.
+    expect(await range(css.replace("color", "padding"))).toMatchObject({ ok: true });
   });
 
   it("says which variables another project lacks, wherever they are set", async () => {

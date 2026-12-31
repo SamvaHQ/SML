@@ -400,6 +400,10 @@ interface Standing {
   readonly used: ReadonlySet<string>;
   /** The tags it draws, or undefined when a part of it is drawn by the compiler. */
   readonly tags: ReadonlySet<string> | undefined;
+  /** The ids it writes. */
+  readonly ids: ReadonlySet<string>;
+  /** The tags each class is on. */
+  readonly tagged: ReadonlyMap<string, ReadonlySet<string>>;
   /** Its outermost element, or undefined when a component draws that. */
   readonly root: HtmlElement | undefined;
   /** Absent for rules that came with the section, which ask for nothing outside it. */
@@ -630,6 +634,44 @@ const standsIn = (
   });
 };
 
+/** What decides between two rules before their order does: ids, then classes, then tags. */
+type Weight = readonly [ids: number, classes: number, tags: number];
+
+const compareWeights = (left: Weight, right: Weight): number =>
+  left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+
+const sumOf = (weights: readonly Weight[]): Weight =>
+  weights.reduce<Weight>(
+    (sum, item) => [sum[0] + item[0], sum[1] + item[1], sum[2] + item[2]],
+    [0, 0, 0],
+  );
+
+const weightOf = (part: CssNode): Weight => {
+  switch (part.type) {
+    case "Selector":
+      return sumOf([...part.children].map(weightOf));
+    case "IdSelector":
+      return [1, 0, 0];
+    case "ClassSelector":
+    case "AttributeSelector":
+      return [0, 1, 0];
+    case "TypeSelector":
+      return [0, 0, part.name === "*" ? 0 : 1];
+    case "PseudoElementSelector":
+      return [0, 0, 1];
+    case "PseudoClassSelector": {
+      const name = part.name.toLowerCase();
+      if (name === "where") return [0, 0, 0];
+      // These weigh as much as the heaviest selector they list.
+      return ["is", "not", "has"].includes(name)
+        ? (listed(part).map(weightOf).toSorted(compareWeights).at(-1) ?? [0, 0, 0])
+        : [0, 1, 0];
+    }
+    default:
+      return [0, 0, 0];
+  }
+};
+
 /** The classes a part of a selector wants an element to have, not those it must be without. */
 const classesAsked = (part: CssNode): readonly string[] =>
   part.type === "PseudoClassSelector" && part.name.toLowerCase() === "not"
@@ -649,21 +691,27 @@ const namesUsed = (part: CssNode, used: ReadonlySet<string>): boolean => {
 
 /**
  * A selector as it reads inside the section, once for each way it can hold there. What it asks of
- * the elements around the section is left behind when they are that, and the class it ends in is
- * repeated in its place, so the rule keeps its weight against the destination's. When they are not,
- * the rule never styled this section.
+ * the elements around the section is left behind when they are that. When they are not, the rule
+ * never styled this section.
+ *
+ * What is left behind had weight. A class of the section is repeated for each class, and the tag it
+ * is on stands for any tags. Nothing stands for an id. `weight` is what the whole selector had, so
+ * that rules are put in that order, and a section where that is not enough is refused.
  */
 const localSelectors = (
   selector: CssNode,
   standing: Standing,
   names: ReadonlyMap<string, string>,
-): readonly string[] => {
+): readonly { readonly text: string; readonly weight: Weight }[] => {
   if (selector.type !== "Selector") return [];
   const [compounds, joins] = compoundsOf(selector);
-  const { used, tags } = standing;
+  const { used, tags, ids, tagged } = standing;
+  const written = new Map([...names].map(([name, to]) => [to, name]));
   const inside = compounds.map(
     (compound) =>
-      compound.every((part) => namesUsed(part, used)) &&
+      compound.every((part) =>
+        part.type === "IdSelector" ? ids.has(part.name) : namesUsed(part, used),
+      ) &&
       (tags === undefined ||
         compound.every(
           (part) =>
@@ -671,27 +719,40 @@ const localSelectors = (
         )),
   );
   if (!inside.at(-1)) return [];
-  const found: string[] = [];
+  const found: { readonly text: string; readonly weight: Weight }[] = [];
   for (let from = inside.lastIndexOf(false) + 1; from < compounds.length; from += 1) {
     const kept = compounds.slice(from);
     // Without a class of its own, what the rule meant depends on what it was inside of.
     if (kept.flat().flatMap(classesAsked).length === 0) break;
     const outer = compounds.slice(0, from);
     if (from > 0 && !standsIn(outer, joins.slice(0, from), kept[0]!, standing, names)) continue;
-    const text = kept
-      .map((compound, index) => {
-        const join = index === 0 ? "" : joins[from + index - 1]!;
-        return `${index === 0 ? "" : join === "" ? " " : ` ${join} `}${compound.map((part) => generate(part)).join("")}`;
-      })
-      .join("");
-    const [end] = compounds
-      .at(-1)!
+    const weight = weightOf(selector);
+    const [, classes, types] = sumOf(outer.flat().map(weightOf));
+    const bearer = kept.findLastIndex((compound) =>
+      compound.some(({ type }) => type === "ClassSelector"),
+    );
+    const [name] = (kept[bearer] ?? [])
       .filter(({ type }) => type === "ClassSelector")
       .flatMap(selectorClasses);
-    const weight = Math.max(from, outer.flat().flatMap(selectorClasses).length);
-    found.push(
-      `${text}${from > 0 && end !== undefined ? `.${ident.encode(end)}`.repeat(weight) : ""}`,
-    );
+    const on = [...(tagged.get(written.get(name ?? "") ?? name ?? "") ?? [])];
+    const plain = kept[bearer]?.some(({ type }) => type === "TypeSelector") === false;
+    // A component's tag is not what it draws.
+    const prefixes = types > 0 && plain && !on.some(isComponentTag) ? on : [""];
+    for (const prefix of prefixes.length === 0 ? [""] : prefixes)
+      found.push({
+        text: kept
+          .map((compound, index) => {
+            const join = index === 0 ? "" : joins[from + index - 1]!;
+            const own = compound.map((part) => generate(part)).join("");
+            const more =
+              index === bearer && name !== undefined
+                ? `.${ident.encode(name)}`.repeat(classes)
+                : "";
+            return `${index === 0 ? "" : join === "" ? " " : ` ${join} `}${index === bearer ? prefix : ""}${own}${more}`;
+          })
+          .join(""),
+        weight,
+      });
   }
   return found;
 };
@@ -704,6 +765,12 @@ interface CarriedRule {
   readonly properties: readonly string[];
   /** The cascade layer it is in, which decides over another layer before any order does. */
   readonly layer: string | undefined;
+  /** What its selector weighs where it was read. */
+  readonly weight: Weight;
+  /** What it weighs as `css` writes it, which can be less than that. */
+  readonly written: Weight;
+  /** What it says. Two that share it are one authored rule, so neither has to win. */
+  readonly says: readonly CssNode[];
 }
 
 /** The layers every project has, in Tailwind's order. Another one is known only where it is named. */
@@ -721,6 +788,7 @@ const themeOnly = ({ css, layer }: CarriedRule): string | undefined => {
 /** Whether two rules may set one thing, so which comes last matters: `margin` and `margin-top`. */
 const overlap = (left: CarriedRule, right: CarriedRule): boolean =>
   left.layer === right.layer &&
+  left.says !== right.says &&
   left.properties.some((one) =>
     right.properties.some(
       (other) => one === other || one.startsWith(`${other}-`) || other.startsWith(`${one}-`),
@@ -795,9 +863,11 @@ const rulesFor = (
     layer: string | undefined,
   ): void => {
     const selectors = asked.flatMap((selector) =>
-      localSelectors(parse(selector, { context: "selector" }), standing, known).map((text) =>
-        renamedSelector(text, names),
-      ),
+      localSelectors(parse(selector, { context: "selector" }), standing, known).map((item) => ({
+        ...renamedSelector(item.text, names),
+        weight: item.weight,
+        written: weightOf(parse(item.text, { context: "selector" })),
+      })),
     );
     if (selectors.length === 0) return;
     for (const node of parts)
@@ -809,18 +879,28 @@ const rulesFor = (
         if (target !== undefined) part.value = `/${images.get(target) ?? target}`;
       });
     const body = parts.map((part) => generate(part).replace(/;$/, "")).join("; ");
-    rules.push({
-      classes: [...new Set(selectors.flatMap(({ classes }) => classes))],
-      css: wrap(`${selectors.map(({ text }) => text).join(", ")} { ${body}; }`),
-      properties: parts.flatMap((part) => (part.type === "Declaration" ? [part.property] : [])),
-      layer,
-    });
+    const properties = parts.flatMap((part) =>
+      part.type === "Declaration" ? [part.property] : [],
+    );
+    // Each weight is a rule of its own, so that they can be put in order.
+    const groups = Map.groupBy(selectors, ({ weight, written }) => [...weight, ...written].join());
+    for (const group of groups.values())
+      rules.push({
+        classes: [...new Set(group.flatMap(({ classes }) => classes))],
+        css: wrap(`${group.map(({ text }) => text).join(", ")} { ${body}; }`),
+        properties,
+        layer,
+        weight: group[0]!.weight,
+        written: group[0]!.written,
+        says: parts,
+      });
   };
   for (const [path, source] of sources) {
     const sheet = parse(source, { parseCustomProperty: false });
     if (sheet.type === "StyleSheet") read([...sheet.children], { path, wrap: (css) => css });
   }
-  return rules;
+  // The one that wins comes last, so it still does where only the order tells two apart.
+  return rules.toSorted((left, right) => compareWeights(left.weight, right.weight));
 };
 
 const STANDARD_THEME: ReadonlySet<string> = new Set([
@@ -937,12 +1017,24 @@ const standingOf = (
     ...components.flatMap(({ path, source }) => elementsOf(parseHtml(path, source).children)),
   ];
   const brought = new Set(components.map(({ path }) => path));
+  const tagged = new Map<string, Set<string>>();
+  for (const element of all)
+    for (const name of classesIn([element]))
+      tagged.set(name, (tagged.get(name) ?? new Set()).add(element.tag));
   const [root] = top;
   return {
     used: new Set(classesIn(all)),
     tags: all.some(({ tag }) => isComponentTag(tag) && !brought.has(componentPath(tag)))
       ? undefined
       : new Set(all.map(({ tag }) => tag)),
+    ids: new Set(
+      all.flatMap(({ attributes }) =>
+        attributes.flatMap((attribute) =>
+          attribute.name === "id" ? [literalOf(attribute) ?? ""] : [],
+        ),
+      ),
+    ),
+    tagged,
     root: root === undefined || isComponentTag(root.tag) ? undefined : root,
     around,
   };
@@ -970,7 +1062,11 @@ const componentsOf = (
   return { paths: [...paths].toSorted() };
 };
 
-/** Take an authored section out of a message with everything it needs to stand in another. */
+/**
+ * Take an authored section out of a message with everything it needs to stand in another. A project's
+ * rule for a bare tag, such as `p` or `.content p`, is the look of the text around it and stays
+ * there: the section takes the one of the message it goes into.
+ */
 export const extractSection = (
   project: SectionProject & { readonly file: string; readonly range: SourceRange },
 ): SectionExtraction => {
@@ -1021,9 +1117,18 @@ export const extractSection = (
       };
     });
   const standing = standingOf(own, components, placeOf(project, file, element));
-  const css = rulesFor(styleSources(project, new Set(used.paths)), standing)
-    .map((rule) => rule.css)
-    .join("\n");
+  const rules = rulesFor(styleSources(project, new Set(used.paths)), standing);
+  if (
+    rules.some((rule, index) =>
+      rules
+        .slice(index + 1)
+        .some((later) => overlap(rule, later) && compareWeights(rule.written, later.written) > 0),
+    )
+  )
+    return refuse(
+      "Two of its styles set the same thing, and only what is around the section says which wins. Give the one that should win a class of its own.",
+    );
+  const css = rules.map((rule) => rule.css).join("\n");
   const images = imagesIn(own.elements, projectDirectory(file));
   const named = [
     ...images.map(({ path }) => path),
@@ -1383,19 +1488,35 @@ export const planSection = (
     }
     return names;
   };
-  /** Whether rules that can set one thing would follow each other here as they did there. */
+  /** Whether, of two rules that can set one thing, the one that won there wins here. */
   const inOrderHere = (names: ReadonlyMap<string, string>): boolean => {
-    const lines = present(names).map(({ css }) => css);
+    const lines = present(names);
     const from = new Map<string, number>();
-    // What is new here is written after everything that is there.
-    const placed = incoming(names).map((rule, index) => {
-      if (isNew(rule, names)) return { rule, line: lines.length + index };
-      const line = lines.indexOf(rule.css, from.get(rule.css) ?? 0);
+    const placed = incoming(names).map((rule) => {
+      if (isNew(rule, names)) return { rule, line: undefined };
+      const line = lines.findIndex(
+        ({ css }, index) => css === rule.css && index >= (from.get(rule.css) ?? 0),
+      );
       from.set(rule.css, line + 1);
       return { rule, line };
     });
-    return placed.every(({ rule, line }, index) =>
-      placed.slice(index + 1).every((later) => line < later.line || !overlap(rule, later.rule)),
+    type Placed = (typeof placed)[number];
+    const winsOver = (later: Placed, earlier: Placed): boolean => {
+      if (later.line !== undefined && earlier.line !== undefined)
+        return earlier.line >= 0 && later.line > earlier.line;
+      // What is new is written after everything that is there, so it wins when it weighs as much.
+      if (later.line === undefined)
+        return (
+          earlier.line === undefined ||
+          compareWeights(later.rule.weight, lines[earlier.line]?.weight ?? later.rule.weight) >= 0
+        );
+      const there = lines[later.line];
+      return there !== undefined && compareWeights(there.weight, earlier.rule.weight) > 0;
+    };
+    return placed.every((rule, index) =>
+      placed
+        .slice(index + 1)
+        .every((later) => !overlap(rule.rule, later.rule) || winsOver(later, rule)),
     );
   };
   // Classes that are each the same can still follow each other another way. Then the section uses
