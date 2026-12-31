@@ -428,6 +428,13 @@ one name a single step to undo. An edit with `content`, the new bytes, in place 
 senders. `undoProjectEdit` and `redoProjectEdit` are `sml undo`,
 and `compareExports` is `sml compare`.
 
+An edit with `replacements` can also make files, as one change and one step to undo: `adds` is a list
+of `{ file, content }`, with text for a `components/<name>.html` or for the `prepare.js` beside the
+edited message's entry, and bytes for an image or font. It never overwrites a file: one that is there
+with the same bytes is left alone, and other bytes are refused. Undo takes away the files the edit
+made, except one that another message or component has come to read, and is `"stale"` when one of
+them changed since. In a `sml edit --patch` file, give an image or font as `contentBase64`.
+
 Edits and the local editor's saves take turns on one project root, across processes, through
 `.samva/edit.lock`. Of two edits read from the same revision, the second is `"stale"`. The lock is
 removed after each write and recovered when its process has ended. An edit that cannot have it within

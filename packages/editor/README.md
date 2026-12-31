@@ -20,7 +20,7 @@ to the HTML, SMS text or Markdown issue that the host allows the author to edit.
 
 A host is plain promises and callbacks. `document.open` subscribes to changes before it returns
 the snapshot, `writer.save` resolves the new revision or rejects with `DocumentConflict`, and
-every other capability (`fixtures`, `assets`, `lifecycle`, `versions`, `theme`, `project`) is optional. `dev/promise-host.ts`
+every other capability (`fixtures`, `assets`, `lifecycle`, `versions`, `theme`, `project`, `sections`) is optional. `dev/promise-host.ts`
 is a complete one in under a hundred lines. A host already built on Effect implements
 `EditorHost` from `@samva/editor/host/effect` and passes `toAsyncHost(host)`.
 
@@ -62,7 +62,8 @@ buttons: it takes an `icon`, a `label` and the usual button props (`onClick`, `d
 `data-testid`), draws a ghost button at Preview's height, radius, type and icon size, and folds to
 the icon with the label as its tooltip and accessible name exactly when the top bar folds its own
 labels (every frame narrower than 1280px). It forwards its ref and props, so a Base UI `render`
-target such as a popover trigger can use it:
+target such as a popover trigger can use it. **Publish** ends the bar. Without a
+`publish` the saved versions come before the host's actions, so the last of those ends it:
 
 ```tsx
 import { EditorToolbarButton } from "@samva/editor/shell";
@@ -72,7 +73,16 @@ import { EditorToolbarButton } from "@samva/editor/shell";
 
 ### Layout
 
-A `rail.assistant` contribution puts the host's chat beside one **work pane**. The work pane's
+Without an assistant, or with one that has `placement: "panel"`, a message stands between its outline
+and one panel. The panel holds what can be changed about the selected part, and with
+`placement: "panel"` the host's assistant behind an **Edit | Assistant** switch. Both tabs stay
+mounted, so a prompt somebody is typing is there when they come back to it. Below 720px the panel is
+one sheet under the message with the outline as its **Sections** tab, and the selected part stays in
+view above it. There the assistant has a button for the whole height, and takes it by itself while an
+on-screen keyboard is up; the message, its selection and its scroll are as they were on the way back. An SMS or WhatsApp form stands beside its preview, and beside the assistant when there
+is one; where they do not fit, each is a tab.
+
+A `rail.assistant` contribution without a `placement` puts the host's chat beside one **work pane**. The work pane's
 tab bar always has Preview; the author adds Source, Design (layers beside the inspector),
 Review (the `rail.review` content, offered only when the host contributes one) and Checks from
 its "+" menu and closes them again. The open tabs, the shown tab, the chat width and whether the
@@ -85,8 +95,7 @@ chat was shown. The host's
 assistant stays mounted across those changes. Without an assistant the shell keeps the outline,
 canvas and inspector, and the top bar holds a Visual | Source switch. A host that composes its own
 top bar without `EditorTopBar` places `EditorViewSwitch` in it. Below 720px the preview starts at
-phone width, the outline and inspector open over the message, and focus returns to the button that
-opened them.
+phone width, and focus returns to the button that opened a panel when it closes.
 
 Above the canvas, the preview bar holds the version picker (with the `lifecycle` capability; an
 older version is restored only after the author confirms), the desktop/phone width, the fixture
@@ -138,6 +147,32 @@ reports that as `warnings` on the result of `plan` and `apply`, and as `sender` 
 `compared` with its warnings, or `unknown` with the reason when one version does not compile. The editor
 shows them before Save, under Checks and in Compare, and never holds an edit back for one. A change
 carries `variables` when the inputs of the message are not the ones it was opened with.
+
+#### Sections, typefaces and missing fields
+
+With `project`, the sections a message writes itself can be moved, copied, removed and added to: by
+dragging a row of the outline, with its up and down buttons, or from the panel. A new heading, text,
+button, note or divider starts in the theme's own colors and type. Whatever a shared component or a
+layout holds is edited there, after the editor says which messages read it.
+
+- **Text** is edited whole, with its fields as `{{ customer.firstName }}`. **When a field is missing**
+  chooses between showing nothing, other words, and leaving the part out. Other words are a default in
+  the message's `prepare.js`; the editor writes one only where it can read back what it wrote, and
+  otherwise says why and leaves the file alone.
+- **Typeface** offers the theme's roles, which change with the theme, and fixed faces, which are written
+  on the part with what to show without them. Each is sampled in the part's own words, long words or
+  other scripts, and the panel names what a mail app without the face shows.
+- **Alignment, spacing, corners and color** are utility classes on the part. A class is written as
+  important (`text-center!`) only where the project's own CSS already sets that property on the part.
+
+A host adds to this with two flags, and leaves out what it does not support:
+
+- `project.addsFiles: true` says that `plan`, `apply`, `undo` and `redo` take the new files an edit
+  brings in `adds`, all or none. It turns on adding and cropping images and a first `prepare.js`.
+- The `sections` capability keeps sections for other messages. `save` takes a range of the open
+  message, `plan` and `insert` put a copy beside a section, and answer `kind: "inputs"` for fields the
+  message lacks, which the editor then asks about. Build them on `extractSection` and `planSection`
+  from `@samva/markup/edit`; a host decides where sections are stored and who sees them.
 
 While a file the message reads is broken, the host keeps sending the last good render and
 `message` with `preview.status` `"stale"`. The message stays on screen, visual edits wait, and
@@ -282,6 +317,12 @@ Every part follows Base UI's and shadcn's conventions:
 | `EditorViewSwitch`       | `editor-workspace-view`     | `data-view` (`visual`, `source`)                                                           |                                                                                                                                                                                                                                                           |
 | `EditorMessageSwitch`    | `editor-message-switch`     |                                                                                            |                                                                                                                                                                                                                                                           |
 | `EditorStatusBar`        | `editor-status-bar`         | `data-layout`, `data-save` (`idle`, `checking`, `saving`, `saved`, `error`, `unavailable`) | `editor-status-bar-start`, `editor-status-bar-end`                                                                                                                                                                                                        |
+
+The panel beside a message is an `editor-side-panel` (`data-tab`: `edit`, `assistant` or `sections`;
+`data-sheet` on a phone; `data-full` while it covers the message; `data-collapsed`); its tabs show when it has more than one. An SMS or WhatsApp form and
+what it makes are `editor-channel-panes` (`data-tabbed`). The text of a message in its preview is an
+`editor-message-text`. `editor-saved-sections`,
+`editor-typeface-field` and `editor-image-crop` mark those controls.
 
 In the outline of an HTML message each part is an `editor-outline-part` (`data-part`, `data-owner`,
 `data-selected`), and in its inspector each value is an `editor-message-value` (`data-kind`:
@@ -445,6 +486,42 @@ const selectElement = (selection: UserSelection) => {
   <EditorShell />
 </EditorProvider>;
 ```
+
+`onSelectContent` reports what is selected in terms of its source, for a host that edits it: a
+`SelectedContent` with the template, revision and example, the authored element and its section, each
+text with its exact range and whether it can be edited, the `actions` allowed there, the typeface and
+who decides it, and the other messages that read the file. It is null while nothing is selected, while
+the preview is behind the files, and for a message without a trace. `excerpt` is what the example
+shows; never write it back.
+
+A field's `text` is what it says; its `source` is what the file holds at `start` and `end`, which can
+differ by an entity, a line break or, for `href`, `src` and `alt`, the whole attribute. A replacement
+takes `source` as `before`, and its `after` is markup as well, so escape the words a person or a model
+wrote with `escapeText` from `@samva/markup/render`.
+
+An assistant gets the same value as `workspace.selected`. With `project` its controls also hold
+`planEdit`, `applyEdit` and `undoEdit`, which make an edit as the author's own controls do, as one step
+to undo:
+
+```tsx
+const suggest = async (controls: EditorAssistantControls, words: string) => {
+  const selected = controls.workspace.selected;
+  const text = selected?.fields.find((field) => field.id === "text" && field.editable);
+  if (selected === null || text === undefined) return;
+  const result = await controls.applyEdit?.({
+    template: selected.template,
+    revision: selected.revision,
+    file: text.file,
+    replacements: [
+      { start: text.start, end: text.end, before: text.source, after: escapeText(words) },
+    ],
+  });
+  // `stale`: something changed since the selection was read. Read it again rather than retry.
+  if (result?.ok === false) report(result.diagnostics);
+};
+```
+
+`openAssistant()` brings the assistant into view in every layout.
 
 Pins reach the host two ways. `EditorProvider`'s `onPinsChange` is called with every pin, in
 tray order, whenever one is dropped, noted, removed or cleared. The `rail.assistant` contribution

@@ -1,5 +1,6 @@
 import type {
   AsyncProjectApi,
+  AsyncSectionsApi,
   EarlierMessage,
   ProjectEdit,
   ProjectEditResult,
@@ -7,10 +8,14 @@ import type {
   ProjectHistoryStep,
   MessageComparison,
   RevisionToken,
+  SectionPlacement,
+  SectionResult,
 } from "@samva/editor/host";
 import { DocumentConflict, DocumentUnavailable } from "@samva/editor/host";
+import type { SourceRange } from "@samva/markup/edit";
 import { Predicate } from "effect";
 
+import { sectionsOf } from "../chrome/message-parts";
 import { withoutApplied, type ShownMessage } from "../chrome/message-values";
 import { createPickedImages, type PickedImageActions } from "./picked-images";
 import type { EditorSpine, SourceSave } from "./spine";
@@ -103,7 +108,9 @@ const doneText = (
   return `${DONE[kind]} ${result.file}. ${changed === 0 ? "No message reads differently" : `${countOf(changed, "message")} changed`}.${sender}`;
 };
 
-const refused = (message: string): ProjectEditResult => ({
+type Refused = Extract<ProjectEditResult, { readonly ok: false }>;
+
+const refused = (message: string): Refused => ({
   ok: false,
   kind: "refused",
   diagnostics: [{ code: "edit-refused", severity: "error", message, origins: [] }],
@@ -119,17 +126,39 @@ const shownIn = (doc: EditorState["doc"]): ShownMessage | undefined =>
       };
 
 /** The refusal of an edit the host could not be asked about. */
-const unavailable = (cause: unknown): ProjectEditResult =>
+const unavailable = (cause: unknown): Refused =>
   refused(
     Predicate.hasProperty(cause, "reason") && typeof cause.reason === "string"
       ? cause.reason
       : "The change could not be sent. Try again.",
   );
 
+/**
+ * Where an edit puts a part, once it is made: the first section of the file at or after a place, or
+ * how many come before it when only the host knows what else the edit writes above it.
+ */
+export type EditedPart = { readonly file: string } & (
+  | { readonly from: number }
+  | { readonly following: number }
+);
+
+/** The host did not take the fields that were given for a saved section. */
+const sectionResult = (result: SectionResult): ProjectEditResult =>
+  result.ok || result.kind !== "inputs"
+    ? result
+    : refused(
+        `Say what to show for ${result.missing.map(({ path }) => path).join(", ")} before adding this section.`,
+      );
+
 export interface ProjectEdits {
   readonly plan: (edit: ProjectEdit) => Promise<ProjectEditResult>;
   /** Make an edit. The draft it saves, when it is one, stands in until the message holds it. */
-  readonly apply: (edit: ProjectEdit, draft?: string) => Promise<ProjectEditResult>;
+  readonly apply: (
+    edit: ProjectEdit,
+    draft?: string,
+    /** The part to select once the message on screen holds the edit. */
+    reveal?: EditedPart,
+  ) => Promise<ProjectEditResult>;
   /**
    * Store the open file as somebody types in it. A refusal leaves the text unsaved, as a store that
    * is full does, and the next text is tried again.
@@ -137,8 +166,20 @@ export interface ProjectEdits {
   readonly typed: (source: string) => SourceSave;
   /** Keep the generated input on show as an example with this name, or say what that would write. */
   readonly example: (name: string, how: "plan" | "apply") => Promise<ProjectEditResult>;
+  /** Say what putting a saved section here would change, or which fields it needs first. */
+  readonly planSection: (placement: SectionPlacement) => Promise<SectionResult>;
+  /** Put a saved section in as one step of the project's history. */
+  readonly insertSection: (placement: SectionPlacement) => Promise<ProjectEditResult>;
   readonly images: PickedImageActions;
-  readonly step: (direction: "undo" | "redo") => void;
+  /** Read the sections that were kept, once somebody looks for them. */
+  readonly listSections: () => void;
+  /** Keep a section of the open message for others. */
+  readonly saveSection: (
+    range: SourceRange,
+    name: string,
+  ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+  readonly removeSection: (id: string) => Promise<void>;
+  readonly step: (direction: "undo" | "redo") => Promise<ProjectEditResult>;
   readonly compareWith: (revision: RevisionToken | null) => void;
   /** Follow the document as it moves: its drafts, its history and what it is compared with. */
   readonly follow: (state: EditorState, previous: EditorState) => void;
@@ -148,12 +189,15 @@ export const createProjectEdits = (
   api: AsyncProjectApi,
   store: EditorStore,
   spine: Pick<EditorSpine, "flushSaves" | "adoptRev">,
+  sections?: AsyncSectionsApi | undefined,
 ): ProjectEdits => {
   let noticeId = 0;
   let historyRequest = 0;
   let compareRequest = 0;
   /** A new example to show once the message has it. */
   let added: string | undefined;
+  /** A part to select once the message that holds it is on screen. */
+  let revealing: (EditedPart & { readonly rev: RevisionToken }) | undefined;
   /** The open file as the last typed save left it, until the message that follows it arrives. */
   let stored: { readonly rev: RevisionToken; readonly source: string } | undefined;
 
@@ -191,6 +235,34 @@ export const createProjectEdits = (
           problem: "The earlier message is no longer available.",
         }),
     );
+  };
+
+  const reveal = (): void => {
+    const { doc, messageOutline, render, actions } = store.getState();
+    if (revealing === undefined || doc?.rev !== revealing.rev || render?.revision !== doc.rev)
+      return;
+    const edited = revealing;
+    revealing = undefined;
+    const { message } = doc;
+    if (message === undefined || messageOutline === null || edited.file !== message.trace.entry)
+      return;
+    const inOrder = sectionsOf(message, messageOutline).toSorted(
+      (left, right) => left.start - right.start,
+    );
+    const part =
+      "from" in edited
+        ? inOrder.find(({ start }) => start >= edited.from)
+        : inOrder[edited.following];
+    if (part !== undefined) actions.followTo(part.part.instancePath);
+  };
+
+  /** Select what an edit put in, now or when the message that holds it arrives. */
+  const revealed = (result: ProjectEditResult, part: EditedPart | undefined): ProjectEditResult => {
+    if (result.ok && part !== undefined) {
+      revealing = { ...part, rev: result.rev };
+      reveal();
+    }
+    return result;
   };
 
   const refresh = (): void => {
@@ -243,6 +315,17 @@ export const createProjectEdits = (
     return result;
   };
 
+  let sectionsRequest = 0;
+  const listSections = (): void => {
+    if (sections === undefined) return;
+    sectionsRequest += 1;
+    const request = sectionsRequest;
+    const settle = (savedSections: EditorState["savedSections"]): void => {
+      if (request === sectionsRequest) store.setState({ savedSections });
+    };
+    void sections.list().then(settle, () => settle("failed"));
+  };
+
   return {
     images: createPickedImages({
       store,
@@ -250,8 +333,32 @@ export const createProjectEdits = (
       unreadable: (name) => notice("refused", `${name} could not be read. Choose it again.`),
     }),
     plan: (edit) => api.plan(edit).catch(unavailable),
-    apply: async (edit, draft) => {
-      const result = await run("apply", () => api.apply(edit));
+    planSection: (placement) =>
+      sections === undefined
+        ? Promise.resolve(refused("This project keeps no sections."))
+        : sections.plan(placement).catch(unavailable),
+    insertSection: async (placement) => {
+      if (sections === undefined) return refused("This project keeps no sections.");
+      const { doc, messageOutline } = store.getState();
+      const { file, beside, side } = placement;
+      const place = side === "after" ? beside.end : beside.start;
+      // The section's own styles may go in above it, so its place is told by what it follows.
+      const part =
+        doc?.message === undefined || messageOutline === null
+          ? undefined
+          : {
+              file,
+              following: sectionsOf(doc.message, messageOutline).filter(
+                ({ start }) => start < place,
+              ).length,
+            };
+      return revealed(
+        await run("apply", () => sections.insert(placement).then(sectionResult)),
+        part,
+      );
+    },
+    apply: async (edit, draft, part) => {
+      const result = revealed(await run("apply", () => api.apply(edit)), part);
       const { valueDrafts, doc } = store.getState();
       const saved = draft === undefined ? undefined : valueDrafts.get(draft);
       if (!result.ok || draft === undefined || saved === undefined) return result;
@@ -307,11 +414,35 @@ export const createProjectEdits = (
       stored = { rev: result.rev, source };
       return { rev: result.rev };
     },
+    listSections,
+    saveSection: async (range, name) => {
+      const message = store.getState().doc?.message;
+      const { save } = sections ?? {};
+      if (save === undefined || message === undefined)
+        return { ok: false, reason: "This project keeps no sections." };
+      const { template, trace } = message;
+      return save({ template, revision: trace.revision, file: trace.entry, range, name }).then(
+        () => {
+          listSections();
+          notice("done", `Saved “${name}”. Add it to any message from Saved sections.`);
+          return { ok: true } as const;
+        },
+        (cause: unknown) => ({ ok: false, reason: refusalText(unavailable(cause)) }) as const,
+      );
+    },
+    removeSection: async (id) => {
+      const { remove } = sections ?? {};
+      if (remove === undefined) return;
+      await remove({ id }).then(listSections, (cause: unknown) =>
+        notice("refused", refusalText(unavailable(cause))),
+      );
+    },
     step: (direction) => {
       const state = store.getState();
       const step = visibleStep(state, direction);
-      if (step === undefined || !canStep(state, direction)) return;
-      void run(direction, () => api[direction](step.id));
+      return step === undefined || !canStep(state, direction)
+        ? Promise.resolve(refused(`There is nothing to ${direction}.`))
+        : run(direction, () => api[direction](step.id));
     },
     compareWith: (revision) => {
       if (revision === null) {
@@ -322,6 +453,7 @@ export const createProjectEdits = (
       compare(revision);
     },
     follow: (state, previous) => {
+      reveal();
       const [now, before] = [state.doc, previous.doc];
       if (now?.rev === before?.rev && now?.fixture === before?.fixture) return;
       if (added !== undefined && now?.fixtures.includes(added) === true) {

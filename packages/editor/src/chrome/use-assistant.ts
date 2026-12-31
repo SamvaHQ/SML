@@ -1,4 +1,9 @@
-import type { RevisionToken } from "@samva/editor/host";
+import type {
+  ProjectEdit,
+  ProjectEditResult,
+  RevisionToken,
+  SelectedContent,
+} from "@samva/editor/host";
 import { createContext, useContext, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -13,6 +18,7 @@ import {
   selectionLabel,
   selectionTextExcerpt,
 } from "./email-outline";
+import { useSelectedContent } from "./use-selected-content";
 
 /** What the `rail.assistant` contribution may call. */
 export interface EditorAssistantControls {
@@ -39,6 +45,21 @@ export interface EditorAssistantControls {
   readonly openReview?: (() => void) | undefined;
   /** Remove one pin, as the tray's × does. */
   readonly removePin: (id: string) => void;
+  /**
+   * Say which messages an edit would change, or why it cannot be made. Build one from
+   * `workspace.selected`: its `template` and `revision`, a field's file and exact replacements.
+   * Absent for a host without `project`, as the two below are.
+   */
+  readonly planEdit?: ((edit: ProjectEdit) => Promise<ProjectEditResult>) | undefined;
+  /**
+   * Make that edit, as the author's own controls do: one step of the project's history, and the
+   * preview follows. A refusal of kind `stale` means something moved since the selection was read.
+   */
+  readonly applyEdit?: ((edit: ProjectEdit) => Promise<ProjectEditResult>) | undefined;
+  /** Take back the project's last edit. */
+  readonly undoEdit?: (() => Promise<ProjectEditResult>) | undefined;
+  /** Bring this assistant into view, wherever it is placed. */
+  readonly openAssistant: () => void;
   /** Remove every pin, such as once the message they were attached to is sent. */
   readonly clearPins: () => void;
 }
@@ -83,6 +104,12 @@ export interface EditorAssistantWorkspace {
     readonly fixture: string;
     readonly label: string;
   } | null;
+  /**
+   * The part the author has selected, in terms of its source: what it says with its fields, where
+   * that is written, and what may be done with it. Null while nothing is selected or the preview
+   * is behind the files, and for a message whose words the host does not trace.
+   */
+  readonly selected: SelectedContent | null;
   /**
    * Design is the canvas's mode. Its edits are ordinary changes to the draft; they never hold
    * the chat, and `saveVersion` keeps them before a turn.
@@ -190,6 +217,8 @@ export function useAssistant(): {
     })),
   );
   const status = useEditorStore(useShallow(saveStatus));
+  const editsProject = useEditorStore((state) => state.projectHistory !== null);
+  const selected = useSelectedContent();
   if (assistant === undefined || shell === null) return null;
 
   const checkSummary = summarizeChecks(checks);
@@ -228,6 +257,14 @@ export function useAssistant(): {
     openReview: review === undefined ? undefined : () => store.getState().actions.openReview(),
     removePin: (id) => store.getState().actions.removePin(id),
     clearPins: () => store.getState().actions.clearPins(),
+    openAssistant: () => store.getState().actions.openAssistant(),
+    ...(editsProject
+      ? {
+          planEdit: (edit) => store.getState().actions.planProjectEdit(edit),
+          applyEdit: (edit) => store.getState().actions.applyProjectEdit(edit),
+          undoEdit: () => store.getState().actions.undoProjectEdit(),
+        }
+      : {}),
     workspace: {
       draftRevision: doc?.rev ?? null,
       version: versionOf(status, versioned, changes),
@@ -241,6 +278,7 @@ export function useAssistant(): {
       design: { on: designOn },
       pins,
       pointedElement,
+      selected,
       availableInstancePaths: outline === null ? [] : [...outline.index.keys()],
       layout,
       layers,

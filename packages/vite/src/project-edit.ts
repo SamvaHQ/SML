@@ -16,12 +16,20 @@ import {
   introducedInExamples,
   newExample,
   refusal,
+  type AddedFile,
   type FileEdit,
   type ProjectEdit,
   type ProjectEditResult,
   type Refusal,
   type SourceEdit,
 } from "./edit-analysis";
+import {
+  placeOf,
+  plannedAdds,
+  projectContent,
+  unreadAdds,
+  writeWithAdded,
+} from "./internal/added-files";
 import { digestOf } from "./internal/digest";
 import {
   journalContent,
@@ -141,6 +149,42 @@ const changeOf = (
   return "next" in change ? { file, source, next: change.next } : change;
 };
 
+/**
+ * The added files a step has to act on: going back, those still there; going forward, those to make
+ * again. One that changed since stops the step.
+ */
+const addedToStep = async (
+  root: string,
+  { added = [] }: JournalEntry,
+  back: boolean,
+): Promise<readonly AddedFile[] | Refusal> => {
+  const changed = (file: string): Refusal =>
+    refusal(
+      file,
+      "stale",
+      `${file} changed after that edit, so ${back ? "undoing" : "redoing"} it would lose the newer change. Edit the file instead.`,
+    );
+  const found = await Promise.all(
+    added.map(async ({ file, digest }): Promise<AddedFile | Refusal | undefined> => {
+      if (back) {
+        const disk = await readFile(join(root, file)).catch(() => undefined);
+        if (disk === undefined) return undefined;
+        return digestOf(disk) === digest ? { file, content: disk } : changed(file);
+      }
+      const content = await journalContent(root, digest);
+      if (content === undefined)
+        return refusal(file, "refused", `The other side of that edit is no longer kept.`);
+      const place = await placeOf(root, file, content);
+      if (typeof place !== "string") return changed(place.taken);
+      return place === "free" ? { file, content } : undefined;
+    }),
+  );
+  return (
+    found.find((item) => item !== undefined && "ok" in item) ??
+    found.filter((item) => item !== undefined && "content" in item)
+  );
+};
+
 const LOCAL_ASSETS = "/assets";
 
 /** Where images are served from is no part of a revision, so an edit needs no base to be checked. */
@@ -170,24 +214,43 @@ const applyEdit = async (
   const change = changeOf(edit, target, before, input.files);
   if ("ok" in change) return change;
   const { file, source, next: content } = change;
-  const next = withFile(input, file, content);
+  const adds = "replacements" in edit ? (edit.adds ?? []) : [];
+  const planned = await plannedAdds(root, file, target.entryPath, adds);
+  if ("ok" in planned) return planned;
+  const { made, there } = planned;
+  const next = made.reduce(
+    (project, add) => withFile(project, add.file, add.content),
+    withFile(input, file, content),
+  );
   const after = await compileProject(next);
   const introduced = [
     ...introducedErrors(errorsIn(before), errorsIn(after)),
     ...introducedInExamples(before, after),
   ];
   if (introduced.length > 0) return { ok: false, kind: "refused", diagnostics: introduced };
-  const moved = await changedFile(root, input.files, target.trace.files);
+  const moved = await changedFile(root, input.files, [...target.trace.files, ...there]);
   if (moved !== undefined)
     return refuse("stale", `${moved} changed while the edit was checked. Read it again.`);
   if (writer !== undefined) {
     const path = join(root, file);
+    const write = (): Promise<boolean> =>
+      source === undefined ? writer.create(path, content) : writer.replace(path, source, content);
     const done =
-      source === undefined
-        ? await writer.create(path, content)
-        : await writer.replace(path, source, content);
-    if (!done) return refuse("stale", `${file} changed while the edit was checked. Read it again.`);
-    await noteEdit(root, { file, before: source, after: content, burst });
+      made.length === 0 ? await write() : await writeWithAdded(writer, root, made, write);
+    if (!done)
+      return refuse(
+        "stale",
+        made.length === 0
+          ? `${file} changed while the edit was checked. Read it again.`
+          : "A file of this edit could not be written, so the edit was not made. Read the source again.",
+      );
+    await noteEdit(root, {
+      file,
+      before: source,
+      after: content,
+      burst: adds.length === 0 ? burst : undefined,
+      added: made,
+    });
   }
   return {
     ok: true,
@@ -204,7 +267,7 @@ const applyEdit = async (
 };
 
 /**
- * Write one edit to disk, after proving it is still about the file its author saw and leaves every
+ * Write one edit to disk, with the files it adds, after proving it is still about the file its author saw and leaves every
  * template of the project compiling as well as it did. Nothing is written otherwise, nor for a
  * dry run, whose result says what the edit would do.
  *
@@ -272,6 +335,8 @@ const step = async (
       "stale",
       `${file} changed after that edit, so ${back ? "undoing" : "redoing"} it would lose the newer change. Edit the file instead.`,
     );
+  const added = await addedToStep(root, entry, back);
+  if ("ok" in added) return added;
   const { input } = await readProject(checked(options), undefined);
   const known = input.files[file];
   const moving = (): Refusal => refusal(file, "stale", `${file} is changing now. Try again.`);
@@ -281,16 +346,35 @@ const step = async (
     kept !== undefined && (typeof known === "string" || entry.created === true)
       ? Buffer.from(kept).toString("utf8")
       : kept;
-  const next = withFile(input, file, content);
+  const restored = withFile(input, file, content);
+  // Going back takes away only what nothing else has come to read.
+  const removed =
+    back && added.length > 0
+      ? unreadAdds(added, restored.files, await compileProject(restored))
+      : [];
+  const made = back ? [] : added;
+  const next = made.reduce(
+    (project, add) =>
+      withFile(project, add.file, projectContent(add.file, Buffer.from(add.content))),
+    removed.reduce((project, add) => withFile(project, add.file, undefined), restored),
+  );
   const [before, after] = await Promise.all([compileProject(input), compileProject(next)]);
   if (writer !== undefined) {
-    const done =
+    const write = (): Promise<boolean> =>
       kept === undefined
-        ? await writer.remove(path, disk ?? "")
+        ? writer.remove(path, disk ?? "")
         : disk === undefined
-          ? await writer.create(path, kept)
-          : await writer.replace(path, disk, kept);
+          ? writer.create(path, kept)
+          : writer.replace(path, disk, kept);
+    const done =
+      made.length === 0 ? await write() : await writeWithAdded(writer, root, made, write);
     if (!done) return moving();
+    // The source no longer names these, and one that cannot be taken away now is left in place.
+    await Promise.all(
+      removed.map((add) =>
+        writer.remove(join(root, add.file), Buffer.from(add.content)).catch(() => false),
+      ),
+    );
     await noteStep(root, direction);
   }
   return {
@@ -320,8 +404,9 @@ const stepped = async (
 
 /**
  * Take back the last edit this project's tools made, from any process and after any restart. It
- * happens only while the file still holds what that edit wrote, and is `stale` otherwise. A step
- * back to source that did not compile is allowed: that is what the author had.
+ * happens only while the files still hold what that edit wrote, and is `stale` otherwise. A file the
+ * edit added that another message or component has come to read is left in place. A step back to
+ * source that did not compile is allowed: that is what the author had.
  */
 export const undoProjectEdit = (
   options: ProjectOptions,

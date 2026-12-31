@@ -12,6 +12,39 @@ export {
   type ElementValue,
   type JsonScalar,
 } from "./html/element-values";
+export {
+  attributeEdit,
+  authoredFields,
+  conditionEdit,
+  textEdit,
+  type AuthoredField,
+} from "./html/authored-text";
+export {
+  extractSection,
+  planSection,
+  type PortableSection,
+  type SectionExtraction,
+  type SectionInput,
+  type SectionPlan,
+  type SectionProject,
+  type SectionValue,
+} from "./html/portable-section";
+export {
+  blockMarkup,
+  boxHolding,
+  imageMarkup,
+  insertBeside,
+  moveBeside,
+  sectionAround,
+  type BlockKind,
+} from "./html/section";
+export {
+  fallbacksOf,
+  fallbackWordEdit,
+  withFallback,
+  type Fallback,
+  type FallbackResult,
+} from "./prepare/fallback";
 export type {
   TemplateTrace,
   TraceComputed,

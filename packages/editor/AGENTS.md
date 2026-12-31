@@ -53,6 +53,16 @@ boundaries—not compiler transforms—provide render isolation.
   saved, dropped or the document closes (`state/picked-images.ts`). Undo names the step the author was shown. A control that closes the
   document goes through the `leave` action, and one that holds typed text itself reports it with
   `useHeldText`, so leaving asks about it.
+- A section is a whole element the message's own entry writes (`chrome/message-parts.ts`). Every
+  control that moves, copies, adds or keeps one goes through `chrome/use-section-edits.ts`, and names
+  the part to select once the message holds the edit. A part of a component or a layout is no section.
+- A capability the host leaves out leaves its controls out: `projectAddsFiles` for anything that needs
+  a new file, `sectionsCapability` for saved sections. Extend the test of the host with neither.
+- The panel's style controls work on the selected element itself, warning first when it is shared.
+  A project's own rule beats a utility class, so `propertiesSetBy` decides when a class is written as
+  important. A control that is saved but not seen is a bug: prove it in the browser.
+- What a host is told of the selection (`chrome/selected-content.ts`) comes from the source and the
+  trace, never from the rendered words. `useSelectedContent` is null while the preview is behind.
 - `chrome/message-outline.ts` and `chrome/message-values.ts` are pure: the outline, the inspector
   and the request copied for an agent read the same answers. Say who owns a value and who else reads
   its file there, not in a component.
@@ -74,7 +84,18 @@ boundaries—not compiler transforms—provide render isolation.
 
 ## Layout
 
-- A docked assistant (`rail.assistant`) sits beside one work pane; there is no third column.
+- `useAssistantPlacement` says where the host's assistant stands. With `placement: "panel"` it is a
+  tab of `chrome/side-panel.tsx`, beside the outline and the message; on a phone that panel is one
+  sheet in the layout under the canvas, so the selected part stays in view and nothing covers it.
+  Every tab stays mounted. Move between them with the store's `showPanel` and `openAssistant`.
+- On a phone the assistant can have the whole height (`chrome/assistant-room.ts`): when asked, or
+  while a keyboard is up for it. The message stays laid out under the sheet, inert, so its place is
+  there on the way back; do not unmount or resize it. Some browsers shorten the page for a keyboard
+  and some only the visual viewport, so test both.
+- An SMS or WhatsApp preview is one text (`channels/message-text.tsx`), edited in runs between the
+  locked pieces. The source drops space at a message's ends and around line breaks, so a field keeps
+  what was typed until it is left.
+- A docked assistant (no `placement`) sits beside one work pane; there is no third column.
   Every view beyond Preview (Source, Design, Review, Checks) is a work-pane tab, so each is
   reachable at every frame width. Open a view through the store's `openWorkTab`, and reveal the
   host's review through `openReview`, never by writing layout state from a component.
@@ -82,7 +103,8 @@ boundaries—not compiler transforms—provide render isolation.
   pair; the preview bar owns target, width, appearance, example and compare, and folds the rest into
   its More menu for an HTML message. Do not add a second bar.
 - A rail that closes gives focus back to its toggle (`chrome/rail-focus.ts`), and a control that
-  leaves with its action hands focus on before it goes.
+  leaves with its action hands focus on before it goes. The inspector is drawn again for each
+  selection, and `useKeptFocus` gives the keyboard the same control there.
 - The split needs 1280px of editor frame width (`layoutMode === "wide"`); below it the docked
   workspace is a Chat | Preview switch. Both layouts render one tree, so crossing the threshold
   never remounts the host's assistant. Measure against the frame, never the window.
@@ -119,7 +141,7 @@ never hard-coded. Host panels own their transport copy under the same rules.
   `tests/facade.test.ts` for the host facade lifecycle, and `tests/contract.test.ts` for the shapes the
   host contract refuses.
 - Test an HTML message on `tests/html-host.ts`, which compiles a small two-message project and keeps
-  its history as a real host does.
+  its history as a real host does. It takes new files and keeps sections when asked to.
 
 Use the real `EditorProvider` with a controlled `AsyncEditorHost` in component tests; do not replace
 the package boundary with a second mock state model.

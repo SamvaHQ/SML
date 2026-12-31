@@ -10,13 +10,16 @@ import { Button } from "../ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { Separator } from "../ui/separator";
+import { useBarsAside } from "./assistant-room";
 import { BrandChip, type EditorBrandSource } from "./brand-chip";
-import { useContribution } from "./contributions";
+import { useAssistantPlacement } from "./contributions";
 import { ChevronLeft, Download, Eye, MoreHorizontal, Redo, Undo } from "./editor-icons";
 import { downloadEmailHtml } from "./export-html";
 import { EditorPaneSwitch } from "./pane-switch";
@@ -199,7 +202,7 @@ export function TopBar({
     onExport?.();
   };
 
-  const docked = useContribution("rail.assistant") !== undefined;
+  const docked = useAssistantPlacement() === "dock";
   const narrow = layoutMode === "narrow";
   // Export folds into a menu once the bar cannot hold it as a button; on a phone the rest joins it.
   const folded = compact;
@@ -231,14 +234,21 @@ export function TopBar({
       </Tip>
     ) : null;
 
+  // Publish is the bar's primary action and ends it. Without it the versions are only a look back,
+  // so they stand before the host's actions, whose primary one ends the bar instead.
+  const actionsEnd = narrow || (lifecycle !== null && !canPublish);
+
+  const aside = useBarsAside();
   return usePart<TopBarState>(
     "editor-top-bar",
     { ...part },
     {
       state: { layout: layoutMode },
       tag: "header",
-      className:
+      className: cn(
         "border-border bg-background z-30 flex h-12 min-w-0 shrink-0 items-center gap-2 border-b px-3",
+        aside && "hidden",
+      ),
       props: {
         children: (
           <>
@@ -273,11 +283,12 @@ export function TopBar({
                 contentEditable={editable && renameEnabled}
                 suppressContentEditableWarning
                 spellCheck={false}
-                title={
+                // The bar cuts a long name short, so the whole of it is here and in the menu.
+                title={`${name}\n${
                   editable && renameEnabled
                     ? "Click to rename"
                     : (readonlyReason ?? "This template name is fixed.")
-                }
+                }`}
                 className={cn(
                   "min-w-0 truncate rounded-md px-1.5 py-1 text-sm font-medium whitespace-nowrap outline-none",
                   narrow ? "max-w-full" : "max-w-72 min-w-24",
@@ -372,7 +383,10 @@ export function TopBar({
                   <Redo />
                 </HistoryButton>
               )}
-              {!folded && messageChannel && <FixtureSelect testId="topbar.fixture" />}
+              {/* A host's actions take the room they need; the example's name keeps enough to read. */}
+              {!folded && messageChannel && (
+                <FixtureSelect testId="topbar.fixture" className="min-w-26" />
+              )}
               {!folded && <Separator orientation="vertical" className="mx-1 h-4!" />}
               {!narrow && (
                 <Tip label="Preview template">
@@ -413,8 +427,10 @@ export function TopBar({
                   </Button>
                 </Tip>
               )}
-              {!narrow && extraActions}
-              {folded && messageChannel && <FixtureSelect testId="topbar.fixture" />}
+              {!actionsEnd && extraActions}
+              {folded && messageChannel && (
+                <FixtureSelect testId="topbar.fixture" iconOnly className="shrink-0" />
+              )}
               {menuHolds && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -431,6 +447,16 @@ export function TopBar({
                     <MoreHorizontal />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-60">
+                    {narrow && (
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel
+                          data-testid="topbar.full-name"
+                          className="text-foreground text-sm break-words"
+                        >
+                          {name}
+                        </DropdownMenuLabel>
+                      </DropdownMenuGroup>
+                    )}
                     {narrow && onUndo !== undefined && (
                       <DropdownMenuItem
                         data-testid="topbar.undo"
@@ -474,8 +500,9 @@ export function TopBar({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              {narrow && extraActions}
-              {lifecycle}
+              {!canPublish && lifecycle}
+              {actionsEnd && extraActions}
+              {canPublish && lifecycle}
             </div>
           </>
         ),

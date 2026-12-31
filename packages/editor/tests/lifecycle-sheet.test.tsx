@@ -200,6 +200,41 @@ describe("LifecycleSheet", () => {
     },
   );
 
+  it.each([1440, 1000, 768, 390])(
+    "ends the bar with the primary action, %ipx wide",
+    async (width) => {
+      stubFrame(width);
+      const { publish, ...history } = lifecycleApi({ inspect: () => Promise.resolve(state()) });
+      for (const publishing of [true, false]) {
+        const view = render(
+          <EditorProvider
+            host={hostFor(publishing && publish !== undefined ? { ...history, publish } : history)}
+          >
+            <EditorRoot>
+              <TopBar
+                exportEnabled
+                extraActions={
+                  <EditorToolbarButton
+                    variant="default"
+                    label="Review"
+                    data-testid="test.review"
+                    icon={<span />}
+                  />
+                }
+              />
+            </EditorRoot>
+          </EditorProvider>,
+        );
+        await view.findByTestId(publishing ? "topbar.publish" : "topbar.history");
+        const bar = [...view.container.querySelectorAll<HTMLElement>("header button")];
+        const [last, before] = bar.map((button) => button.dataset["testid"]).toReversed();
+        expect(last).toBe(publishing ? "topbar.publish" : "test.review");
+        if (!publishing) expect(before).toBe("topbar.history");
+        view.unmount();
+      }
+    },
+  );
+
   it("holds the saved versions' place with a skeleton while they load", async () => {
     let finish: (value: ReturnType<typeof state>) => void = () => {};
     const inspect = vi.fn(

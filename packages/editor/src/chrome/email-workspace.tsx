@@ -1,32 +1,37 @@
+import { useRef } from "react";
+
 import { SourceWorkspace } from "../channels/source-workspace";
 import { WorkspacePanel } from "../channels/workspace-ui";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
 import { EditorAssistantDock } from "./assistant-rail";
+import { useKeptPlaces, useSheetFull } from "./assistant-room";
 import { CanvasPane } from "./canvas-pane";
-import { useContribution } from "./contributions";
-import { Inspector } from "./inspector";
+import { useAssistantPlacement } from "./contributions";
 import { LeftRail } from "./left-rail";
-import { ReadonlyInspector } from "./readonly-inspector";
 import { ResizeHandle } from "./resize";
 import { useShellChrome } from "./shell-context";
+import { SidePanel } from "./side-panel";
+import { SHEET_HEIGHT } from "./ui-classes";
 import { EditorWorkPane } from "./work-pane";
 
 /**
  * The email workspace. With a docked assistant: chat and a tabbed work pane side by side from
- * 1280px of frame width, a Chat | Preview switch below it. Without one: layers, canvas and
- * inspector, or the source, as the top bar's Visual and Source switch says.
+ * 1280px of frame width, a Chat | Preview switch below it. Without one: the outline, the canvas and
+ * the side panel, or the source, as the top bar's Visual and Source switch says.
  */
 export function EmailWorkspace() {
-  const sourceEditable = useEditorStore((state) => state.sourceEditable);
   const leftCollapsed = useEditorStore((state) => state.leftCollapsed);
   const rightCollapsed = useEditorStore((state) => state.rightCollapsed);
   const layoutMode = useEditorStore((state) => state.layoutMode);
   const chatCollapsed = useEditorStore((state) => state.chatCollapsed);
   const focusedPane = useEditorStore((state) => state.focusedPane);
-  const assistantDocked = useContribution("rail.assistant") !== undefined;
+  const assistantDocked = useAssistantPlacement() === "dock";
   const view = useEditorStore((state) => state.workspaceView);
   const { idBase: paneBase } = useShellChrome();
+  const sheetFull = useSheetFull();
+  const panesRef = useRef<HTMLDivElement>(null);
+  useKeptPlaces(panesRef);
 
   if (assistantDocked) {
     // One tree for both layouts, so crossing 1280px never remounts the host's assistant.
@@ -68,12 +73,21 @@ export function EmailWorkspace() {
         {view === "source" ? (
           <SourceWorkspace />
         ) : (
-          <div className="relative flex min-h-0 min-w-0 flex-1">
-            <LeftRail />
-            {!leftCollapsed && <ResizeHandle side="left" />}
-            <CanvasPane />
-            {!rightCollapsed && <ResizeHandle side="right" />}
-            {sourceEditable ? <Inspector /> : <ReadonlyInspector />}
+          // On a phone the panel is a sheet under the message, which holds the outline too.
+          <div
+            ref={panesRef}
+            className={cn(
+              "relative flex min-h-0 min-w-0 flex-1",
+              layoutMode === "narrow" && "flex-col",
+            )}
+          >
+            {layoutMode !== "narrow" && <LeftRail />}
+            {layoutMode !== "narrow" && !leftCollapsed && <ResizeHandle side="left" />}
+            {/* Under a sheet that covers it, the message keeps the size and place it had. */}
+            <CanvasPane inert={sheetFull} />
+            {sheetFull && <div className="shrink-0" style={{ height: SHEET_HEIGHT }} />}
+            {layoutMode !== "narrow" && !rightCollapsed && <ResizeHandle side="right" />}
+            <SidePanel key="panel" />
           </div>
         )}
       </WorkspacePanel>

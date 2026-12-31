@@ -60,7 +60,7 @@ export const besidePlaceholder = (encoded: string): string =>
   encoded.replace(/^\}/, "&#125;").replace(/\{$/, "&#123;");
 
 /** Whether an element is part of what the message shows, and so can move, be copied or go. */
-const isContent = (element: HtmlElement): boolean =>
+export const isContent = (element: HtmlElement): boolean =>
   !METADATA_TAGS.has(element.tag) && !SHELL_TAGS.has(element.tag) && element.tag !== "style";
 
 /** The characters around an attribute value, or `undefined` for an unquoted one. */
@@ -322,7 +322,7 @@ const smsParts = (
   return { parts: readParts(source, 0, end, plainText, () => {}), end };
 };
 
-const newlineOf = (source: string): string => (source.includes("\r\n") ? "\r\n" : "\n");
+export const newlineOf = (source: string): string => (source.includes("\r\n") ? "\r\n" : "\n");
 
 /** The form model of an `sms.txt`. */
 export const readTextSms = (source: string): SmsChannelForm => {
@@ -387,11 +387,11 @@ const whatsappParts = (source: string, file: string): WhatsAppParts | undefined 
   };
 };
 
-const partsOf = (element: HtmlElement): readonly ValuePart[] =>
+export const partsOf = (element: HtmlElement): readonly ValuePart[] =>
   element.children.flatMap((node) => (node.kind === "text" ? node.parts : []));
 
 /** Where an element's text sits, inside the whitespace that lays the file out. */
-const textRange = (source: string, element: HtmlElement): SourceRange => {
+export const textRange = (source: string, element: HtmlElement): SourceRange => {
   const end = element.contentEnd ?? element.openEnd;
   const raw = source.slice(element.openEnd, end);
   if (raw.trim() === "") return { start: element.openEnd, end };
@@ -438,7 +438,7 @@ const trimEdge = (
   }
 };
 
-const attributeOf = (element: HtmlElement, name: string): HtmlAttribute | undefined =>
+export const attributeOf = (element: HtmlElement, name: string): HtmlAttribute | undefined =>
   element.attributes.find((attribute) => attribute.name === name);
 
 const attributeState = (source: string, element: HtmlElement, name: string): AttributeState => {
@@ -477,7 +477,8 @@ const setAttribute = (
     : replace(source, attribute, `${name}="${encodeAttribute(value, '"')}"`);
 };
 
-const lineIndent = (source: string, offset: number): string =>
+/** The whitespace the line of `offset` starts with. */
+export const lineIndent = (source: string, offset: number): string =>
   /(?:^|[\r\n])([ \t]*)[^\r\n]*$/.exec(source.slice(0, offset))?.[1] ?? "";
 
 const writeText = (

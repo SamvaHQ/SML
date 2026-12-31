@@ -3,6 +3,7 @@ import { type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState 
 import { createPortal } from "react-dom";
 import { useHotkeys } from "react-hotkeys-hook";
 
+import { forceScheme } from "./force-scheme";
 import { inertDocument } from "./inert-document";
 import { isCanvasActivationTarget, resolveInstancePath } from "./instance-dom";
 import { PreviewDocumentContext, type PreparedPreviewDocument } from "./preview-document";
@@ -69,18 +70,6 @@ const resolvedChromeTokens = (iframe: HTMLIFrameElement): Record<string, string>
   return values;
 };
 
-/**
- * Simulate a `prefers-color-scheme` regardless of the OS theme by rewriting the
- * rendered `@media (prefers-color-scheme: dark)` gate: "dark" → `@media all` (the
- * dark rules always match), "light" → `@media not all` (they never match). There
- * is no browser API to set an iframe's effective prefers-color-scheme, which is
- * why the document itself is transformed. Callers pass the ORIGINAL html each
- * time, never a prior rewrite, so toggling is symmetric and reversible.
- */
-const DARK_GATE = /@media\s*\(\s*prefers-color-scheme:\s*dark\s*\)/g;
-const forceScheme = (html: string, scheme: "light" | "dark"): string =>
-  html.replace(DARK_GATE, scheme === "dark" ? "@media all" : "@media not all");
-
 const hasNavigationModifier = (event: MouseEvent): boolean =>
   event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0;
 
@@ -91,10 +80,13 @@ const hasNavigationModifier = (event: MouseEvent): boolean =>
  * iframe unable to shrink. The body's layout box is intrinsic to its flow content
  * because the reset gives html/body no viewport-filling min-height, so it can be
  * measured without collapsing the iframe and disturbing the outer canvas.
+ *
+ * What holds the iframe takes the height too. It outlives the frame, which holds one document, so
+ * a scrolled canvas stays where it is while the next frame takes the last one's place.
  */
-const fitIframeHeight = (iframe: HTMLIFrameElement): number | null => {
+const fitIframeHeight = (iframe: HTMLIFrameElement): void => {
   const idoc = iframe.contentDocument;
-  if (idoc === null) return null;
+  if (idoc === null) return;
   const bodyRect = idoc.body.getBoundingClientRect();
   const bodyHeight = Math.max(bodyRect.height, idoc.body.offsetHeight);
   const height = Math.ceil(
@@ -103,7 +95,8 @@ const fitIframeHeight = (iframe: HTMLIFrameElement): number | null => {
       : Math.max(idoc.body.scrollHeight, idoc.documentElement.scrollHeight),
   );
   iframe.style.height = `${height}px`;
-  return height;
+  const holder = iframe.parentElement;
+  if (holder !== null) holder.style.height = `${height}px`;
 };
 
 /** Text the author is typing into an element of the document, not reported yet. */
@@ -454,13 +447,15 @@ export const EmailFrame = ({
   }
   const document_ = prepared?.html ?? schemeHtml;
   return (
-    <FrameDocument
-      // Original HTML remains part of identity even when preparation strips the changed content.
-      key={`${epoch}:${preparation.generation}:${forceColorScheme ?? ""}:${html}`}
-      document_={document_}
-      mount={prepared?.mount}
-      dark={forceColorScheme === "dark"}
-      {...rest}
-    />
+    <div style={{ width: rest.width }}>
+      <FrameDocument
+        // Original HTML remains part of identity even when preparation strips the changed content.
+        key={`${epoch}:${preparation.generation}:${forceColorScheme ?? ""}:${html}`}
+        document_={document_}
+        mount={prepared?.mount}
+        dark={forceColorScheme === "dark"}
+        {...rest}
+      />
+    </div>
   );
 };

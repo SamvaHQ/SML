@@ -31,6 +31,7 @@ export {
   type StepOptions,
 } from "./project-edit";
 export type {
+  AddedFile,
   EditedExample,
   EditedTemplate,
   EditWarning,

@@ -5,14 +5,15 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
   applySourceReplacements,
+  boxHolding,
   INSTANCE_PATH_ATTRIBUTE,
-  inspectSourceElement,
   type SourceReplacement,
 } from "@samva/markup/edit";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { useLayoutEffect, useRef } from "react";
 
 import { DesignProperties } from "../src/chrome/design-properties";
+import { elementAt } from "../src/chrome/message-parts";
 import type { AsyncEditorHost, AsyncLifecycleApi, ThemeTokens } from "../src/host/types";
 import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
@@ -109,14 +110,14 @@ const mount = async (
     readonly host?: (host: AsyncEditorHost) => AsyncEditorHost;
     readonly rendered?: string;
     readonly pendingField?: string;
+    /** The element is part of a traced message: the markup it starts with, inside `element`. */
+    readonly traced?: string;
   } = {},
 ) => {
   const source = `${element}\n`;
-  const target = inspectSourceElement(source, FILE, {
-    fileName: FILE,
-    lineNumber: 1,
-    columnNumber: 1,
-  });
+  const start = options.traced === undefined ? 0 : source.indexOf(options.traced);
+  const target = elementAt(source, FILE, start);
+  const holder = options.traced === undefined ? undefined : boxHolding(source, FILE, { start });
   if (target === null) throw new Error("the element did not parse");
   const staged: Array<{ readonly label: string; readonly field: string; readonly after: string }> =
     [];
@@ -146,6 +147,8 @@ const mount = async (
           pendingField={options.pendingField ?? null}
           commit={commit}
           onRefused={(reason) => refused.push(reason)}
+          traced={options.traced !== undefined}
+          box={holder === undefined ? undefined : elementAt(source, FILE, holder.start)!}
         />
       </div>
     </EditorProvider>,
@@ -467,5 +470,96 @@ describe("Design properties", () => {
     const { view } = await mount('<p class="{{ tone }}">Hi</p>');
     expect(view.getByTestId("design-properties.computed").textContent).toContain("Source");
     expect(view.queryByTestId("design-properties.color.text")).toBeNull();
+  });
+});
+
+describe("the style of a part of a message", () => {
+  const press = (view: Awaited<ReturnType<typeof mount>>["view"], id: string) =>
+    fireEvent.click(view.getByTestId(id));
+
+  it("leaves words, links and descriptions to the fields that hold them", async () => {
+    const { view } = await mount('<p><a href="https://example.com">Go</a></p>', { traced: "<a" });
+    expect(view.queryByTestId("design-properties.content")).toBeNull();
+    expect(view.queryByTestId("design-properties.prop.href")).toBeNull();
+    expect(view.getByTestId("design-properties.size")).toBeTruthy();
+  });
+
+  it("writes a fixed typeface with its fallbacks in place of the theme's", async () => {
+    const { view, staged } = await mount(
+      '<h1 class="font-heading mt-3 dark:font-sans">See you there</h1>',
+      { traced: "<h1", host: (host) => withTheme(host) },
+    );
+    const role = await view.findByTestId("typeface.font-heading");
+    await waitFor(() => expect(role.getAttribute("aria-pressed")).toBe("true"));
+    expect(role.textContent).toContain("Brand heading · Barlow Semi Condensed");
+    press(view, "typeface.fixed");
+    fireEvent.click(await view.findByTestId("typeface.font-[Georgia,'Times_New_Roman',serif]"));
+    expect(staged.at(-1)).toMatchObject({
+      field: "font",
+      after: expect.stringContaining(
+        `class="mt-3 dark:font-sans font-[Georgia,'Times_New_Roman',serif]"`,
+      ),
+    });
+  });
+
+  it("goes back from a fixed typeface to the theme's, or to the text around it", async () => {
+    const { view, staged } = await mount(
+      `<h1 class="font-[Georgia,serif] mt-3">See you there</h1>`,
+      { traced: "<h1", host: (host) => withTheme(host) },
+    );
+    expect(view.getByTestId("typeface.fallback").textContent).toContain(
+      "Mail apps without Georgia show the app’s own serif typeface.",
+    );
+    fireEvent.click(await view.findByTestId("typeface.font-sans"));
+    expect(staged.at(-1)?.after).toContain('class="mt-3 font-sans"');
+    press(view, "typeface.inherited");
+    expect(staged.at(-1)?.after).toContain('class="mt-3"');
+  });
+
+  it("samples a typeface with the part's words, long ones and other scripts", async () => {
+    const { view } = await mount("<h1>See you there</h1>", {
+      traced: "<h1",
+      host: (host) => withTheme(host),
+      rendered: rendered("font-family: Inter", "See you there"),
+    });
+    const card = await view.findByTestId("typeface.font-sans");
+    await waitFor(() => expect(card.textContent).toContain("See you there"));
+    const sample = view.getByTestId("typeface.sample");
+    fireEvent.change(sample, { target: { value: "scripts" } });
+    expect(card.textContent).toContain("हिन्दी");
+    expect(card.textContent).toContain("العربية");
+    fireEvent.change(sample, { target: { value: "long" } });
+    expect(card.textContent).toContain("neighbourhood");
+  });
+
+  it("sets a button's fill, corners and room, and places it by the block around it", async () => {
+    const button =
+      '<p class="my-6"><a class="bg-accent rounded-lg px-6 py-3 font-bold" href="#">Go</a></p>';
+    const { view, staged } = await mount(button, {
+      traced: "<a",
+      host: (host) => withTheme(host),
+    });
+    expect(view.getByTestId("design-properties.color.bg")).toBeTruthy();
+    const pressed = (id: string) => view.getByTestId(id).getAttribute("aria-pressed");
+    expect(pressed("design-properties.corners.rounded")).toBe("true");
+    expect(pressed("design-properties.spacing.normal")).toBe("true");
+    press(view, "design-properties.corners.rounded-full");
+    expect(staged.at(-1)?.after).toContain('class="bg-accent px-6 py-3 font-bold rounded-full"');
+    press(view, "design-properties.spacing.airy");
+    expect(staged.at(-1)?.after).toContain('class="bg-accent rounded-lg font-bold py-4 px-8"');
+    press(view, "design-properties.align.center");
+    expect(staged.at(-1)?.after).toContain('<p class="my-6 text-center"><a class="bg-accent');
+  });
+
+  it("offers no alignment to a link inside a sentence", async () => {
+    const { view } = await mount('<p>Read <a href="#">this</a> first.</p>', { traced: "<a" });
+    expect(view.queryByTestId("design-properties.align")).toBeNull();
+  });
+
+  it("gives text room above and below, and keeps its sides", async () => {
+    const { view, staged } = await mount('<p class="m-0 text-sm">Hi</p>', { traced: "<p" });
+    expect(view.queryByTestId("design-properties.corners")).toBeNull();
+    press(view, "design-properties.spacing.tight");
+    expect(staged.at(-1)?.after).toContain('class="text-sm mx-0 my-2"');
   });
 });

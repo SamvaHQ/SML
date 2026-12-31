@@ -1,7 +1,9 @@
 import type { TemplateChannel } from "@samva/editor/host";
+import type { ComponentProps, ReactNode } from "react";
 
 import { useEditorStore } from "../state/context";
 import { NativeSelect, NativeSelectOption } from "../ui/native-select";
+import { ChatBubble, ChevronDown, Envelope, Message } from "./editor-icons";
 import { Segmented } from "./ui";
 
 /** One channel and language of a message, as a host's catalog names it. */
@@ -30,6 +32,25 @@ const languages = new Intl.DisplayNames("en", { type: "language", fallback: "cod
 const languageName = (locale: string | undefined): string =>
   locale === undefined ? "Default language" : (languages.of(locale) ?? locale);
 
+const CHANNEL_ICONS = { email: Envelope, sms: Message, whatsapp: ChatBubble } as const;
+
+/** A choice drawn as small as its face, so the name of the message keeps its room on a phone. */
+function SmallChoice({
+  face,
+  ...select
+}: { readonly face: ReactNode } & Omit<ComponentProps<"select">, "className">) {
+  return (
+    <span
+      data-editor-control=""
+      className="text-muted-foreground hover:bg-muted has-focus-visible:ring-ring/50 relative inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg px-1 text-[11.5px] font-medium has-focus-visible:ring-3"
+    >
+      {face}
+      <ChevronDown className="size-3" />
+      <select {...select} className="absolute inset-0 w-full cursor-pointer opacity-0" />
+    </span>
+  );
+}
+
 /**
  * The channels and languages of one message, for the `document.switcher` slot. Changing the channel
  * keeps the language where the other channel has it. A message with one of each needs no switch and
@@ -56,29 +77,32 @@ export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessage
       there[0];
     if (next !== undefined) show(next.id);
   };
+  const ChannelIcon = CHANNEL_ICONS[open.channel];
+  const languageOptions = inChannel.map((variant) => (
+    <NativeSelectOption key={variant.id} value={variant.id}>
+      {languageName(variant.locale)}
+    </NativeSelectOption>
+  ));
   return (
     <div data-slot="editor-message-switch" className="flex min-w-0 items-center gap-1.5">
       {channels.length > 1 &&
         (narrow ? (
-          <span data-editor-control="" className="inline-flex">
-            <NativeSelect
-              size="sm"
-              aria-label="Channel"
-              data-testid="message-switch.channel"
-              value={open.channel}
-              onChange={(event) => {
-                const next = CHANNELS.find((channel) => channel.value === event.target.value);
-                if (next !== undefined) choose(next.value);
-              }}
-              className="[&_select]:text-xs"
-            >
-              {channels.map((channel) => (
-                <NativeSelectOption key={channel.value} value={channel.value}>
-                  {channel.label}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </span>
+          <SmallChoice
+            face={<ChannelIcon className="size-4" />}
+            aria-label="Channel"
+            data-testid="message-switch.channel"
+            value={open.channel}
+            onChange={(event) => {
+              const next = CHANNELS.find((channel) => channel.value === event.target.value);
+              if (next !== undefined) choose(next.value);
+            }}
+          >
+            {channels.map((channel) => (
+              <NativeSelectOption key={channel.value} value={channel.value}>
+                {channel.label}
+              </NativeSelectOption>
+            ))}
+          </SmallChoice>
         ) : (
           <Segmented<TemplateChannel>
             ariaLabel="Channel"
@@ -91,24 +115,31 @@ export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessage
             }))}
           />
         ))}
-      {inChannel.length > 1 && (
-        <span data-editor-control="" className="inline-flex min-w-0">
-          <NativeSelect
-            size="sm"
+      {inChannel.length > 1 &&
+        (narrow ? (
+          <SmallChoice
+            face={open.locale === undefined ? "Default" : open.locale}
             aria-label="Language"
             data-testid="message-switch.language"
             value={open.id}
             onChange={(event) => show(event.target.value)}
-            className="max-w-36 min-w-0 [&_select]:text-xs"
           >
-            {inChannel.map((variant) => (
-              <NativeSelectOption key={variant.id} value={variant.id}>
-                {languageName(variant.locale)}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </span>
-      )}
+            {languageOptions}
+          </SmallChoice>
+        ) : (
+          <span data-editor-control="" className="inline-flex min-w-0">
+            <NativeSelect
+              size="sm"
+              aria-label="Language"
+              data-testid="message-switch.language"
+              value={open.id}
+              onChange={(event) => show(event.target.value)}
+              className="max-w-36 min-w-0 [&_select]:text-xs"
+            >
+              {languageOptions}
+            </NativeSelect>
+          </span>
+        ))}
     </div>
   );
 }

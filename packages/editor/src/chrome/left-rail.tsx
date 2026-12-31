@@ -5,7 +5,8 @@ import { useShallow } from "zustand/react/shallow";
 import { useEditorStore } from "../state/context";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
-import { ChevronRight, SidebarLeftHide } from "./editor-icons";
+import { AddPart } from "./add-part";
+import { ChevronRight, Envelope, Grip, SidebarLeftHide } from "./editor-icons";
 import { selectionTextExcerpt } from "./email-outline";
 import { authoredTree, friendlyName, type AuthoredNode } from "./friendly";
 import { iconForLayer } from "./icons";
@@ -15,8 +16,12 @@ import {
   type MessageOutline,
   type MessagePart,
 } from "./message-outline";
+import { SavedSections } from "./saved-sections";
+import { MoveControls } from "./section-moves";
 import { Tip } from "./ui";
 import { cn, railHeaderClass } from "./ui-classes";
+import { useSectionEdits, type SectionEdits } from "./use-section-edits";
+import { useSectionMoves, type SectionMoves } from "./use-section-moves";
 
 // ---------------------------------------------------------------------------
 // Layers — the blocks and elements the author wrote, by the names they wrote them with
@@ -157,12 +162,16 @@ function PartRow({
   node,
   depth,
   within,
+  moves,
 }: {
   readonly node: MessageNode;
   readonly depth: number;
   /** Whose words the part around it shows; saying it again on each child adds nothing. */
   readonly within?: MessageNode["owner"];
+  /** The parts that can move, by the row that stands for each. */
+  readonly moves: SectionMoves | null;
 }) {
+  const section = moves?.byPath.get(node.instancePath);
   const { selected, closed } = useEditorStore(
     useShallow((state) => ({
       selected:
@@ -185,9 +194,12 @@ function PartRow({
         style={{ paddingLeft: depth * 12 + 4 }}
         onMouseEnter={() => setHovered(node.instancePath)}
         onMouseLeave={() => setHovered(null)}
+        {...(section === undefined ? {} : moves?.dropOn(section))}
         className={cn(
-          "flex min-h-[30px] items-center gap-1 rounded-md pr-2 transition-colors",
+          "group/row relative flex min-h-[30px] items-center gap-1 rounded-md pr-1 transition-colors",
           selected ? "bg-muted" : "hover:bg-muted/60",
+          "data-[drop=before]:before:bg-primary data-[drop=before]:before:absolute data-[drop=before]:before:inset-x-0 data-[drop=before]:before:-top-px data-[drop=before]:before:h-0.5",
+          "data-[drop=after]:after:bg-primary data-[drop=after]:after:absolute data-[drop=after]:after:inset-x-0 data-[drop=after]:after:-bottom-px data-[drop=after]:after:h-0.5",
         )}
       >
         {opens ? (
@@ -205,14 +217,17 @@ function PartRow({
           >
             <ChevronRight className="size-3" />
           </Button>
-        ) : (
+        ) : section === undefined ? (
           <span aria-hidden className="size-5 shrink-0" />
+        ) : (
+          <Grip aria-hidden className="text-muted-foreground/70 size-4 shrink-0 cursor-grab" />
         )}
         <Button
           variant="ghost"
           size="sm"
           aria-current={selected || undefined}
           data-testid={`outline.part.${node.instancePath}`}
+          data-outline-row=""
           data-editor-control=""
           title={node.label}
           onClick={() => select(node.instancePath)}
@@ -230,6 +245,9 @@ function PartRow({
             <span className="text-muted-foreground shrink-0 text-[11px]">{tag}</span>
           )}
         </Button>
+        {section !== undefined && moves !== null && (
+          <MoveControls section={section} label={node.label} moves={moves} />
+        )}
       </div>
       {opens && !closed && (
         <ul className="m-0 list-none p-0">
@@ -239,6 +257,7 @@ function PartRow({
               node={child}
               depth={depth + 1}
               within={node.owner ?? within}
+              moves={moves}
             />
           ))}
         </ul>
@@ -248,11 +267,18 @@ function PartRow({
 }
 
 /** The parts a reader meets, for a message whose words the editor can trace. */
-function PartsPane({ message }: { readonly message: MessageOutline }) {
+function PartsPane({
+  message,
+  edits,
+}: {
+  readonly message: MessageOutline;
+  readonly edits: SectionEdits | null;
+}) {
+  const moves = useSectionMoves(edits);
   return (
     <ul aria-label="Message" className="m-0 list-none p-0">
       {message.roots.map((node) => (
-        <PartRow key={node.instancePath} node={node} depth={0} />
+        <PartRow key={node.instancePath} node={node} depth={0} moves={moves} />
       ))}
     </ul>
   );
@@ -279,24 +305,138 @@ export function LayersPane() {
   );
 }
 
+/** The subject and preview text, which an inbox shows before the message. */
+function InboxRow() {
+  const selected = useEditorStore((state) => state.selection.kind === "envelope");
+  const { selectEnvelope } = useEditorStore((state) => state.actions);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-current={selected || undefined}
+      data-testid="outline.inbox"
+      data-outline-row=""
+      data-editor-control=""
+      onClick={selectEnvelope}
+      className={cn(
+        "h-[30px] w-full justify-start gap-2 rounded-md px-2 text-[12.5px] font-normal",
+        selected && "bg-muted",
+      )}
+    >
+      <Envelope
+        className={cn(
+          "size-[15px] shrink-0",
+          selected ? "text-foreground" : "text-muted-foreground",
+        )}
+      />
+      Inbox details
+    </Button>
+  );
+}
+
+/**
+ * The outline of an email: the parts a reader meets, which can be moved, added and kept for other
+ * messages, or every layer for a message whose words are not traced.
+ */
+export function MessageRail({
+  onPick,
+  onClose,
+}: {
+  /** The reader chose a row. */
+  readonly onPick?: (() => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
+}) {
+  const message = useEditorStore((state) => state.messageOutline);
+  const edits = useSectionEdits();
+  const [everything, setEverything] = useState(false);
+  const parts = message !== null && !everything ? message : null;
+  const title = message === null ? "Layers" : "Outline";
+  return (
+    <>
+      <div className={cn(railHeaderClass, "gap-1 pr-2 pl-3")}>
+        <span className="text-foreground min-w-0 flex-1 truncate text-[12.5px] font-medium">
+          {title}
+        </span>
+        {message !== null && (
+          <Tip label={everything ? "Show what a reader sees" : "Show every element"}>
+            <Toggle
+              size="sm"
+              pressed={everything}
+              onPressedChange={setEverything}
+              data-testid="outline.everything"
+              data-editor-control=""
+              className="text-muted-foreground aria-pressed:text-foreground h-7 px-2 text-xs font-normal"
+            >
+              All elements
+            </Toggle>
+          </Tip>
+        )}
+        {onClose !== undefined && (
+          <Tip label={`Hide the ${title.toLowerCase()}`} side="bottom">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`Hide the ${title.toLowerCase()}`}
+              data-testid="left-rail.collapse"
+              data-editor-control=""
+              onClick={onClose}
+              className="text-muted-foreground"
+            >
+              <SidebarLeftHide />
+            </Button>
+          </Tip>
+        )}
+      </div>
+
+      <ScrollArea.Root data-samva-scroll-area="layers" className="relative min-h-0 flex-1">
+        <ScrollArea.Viewport className="size-full">
+          <div
+            className="px-2 pt-2 pb-5"
+            onClick={(event) => {
+              const row =
+                event.target instanceof Element &&
+                event.target.closest("[data-outline-row],[data-layer-instance-path]");
+              if (row) onPick?.();
+            }}
+          >
+            {parts === null ? (
+              <LayersPane />
+            ) : (
+              <>
+                <InboxRow />
+                <div className="border-border-subtle my-2 border-b" />
+                <PartsPane message={parts} edits={edits} />
+                {edits !== null && edits.sections.length > 0 && <AddPart edits={edits} />}
+              </>
+            )}
+            {edits !== null && <SavedSections edits={edits} />}
+          </div>
+        </ScrollArea.Viewport>
+        <ScrollArea.Scrollbar
+          orientation="vertical"
+          className="absolute top-0 right-0 bottom-0 flex w-2.5 touch-none p-0.5 select-none"
+        >
+          <ScrollArea.Thumb className="relative flex-1 rounded-full bg-[var(--editor-scrollbar-thumb)] hover:bg-[var(--editor-scrollbar-thumb-hover)]" />
+        </ScrollArea.Scrollbar>
+      </ScrollArea.Root>
+    </>
+  );
+}
+
 export function LeftRail() {
-  const { leftCollapsed, leftWidth, layoutMode, message } = useEditorStore(
+  const { leftCollapsed, leftWidth, layoutMode, traced } = useEditorStore(
     useShallow((state) => ({
       leftCollapsed: state.leftCollapsed,
       leftWidth: state.leftWidth,
       layoutMode: state.layoutMode,
-      message: state.messageOutline,
+      traced: state.messageOutline !== null,
     })),
   );
   const { toggleLeft } = useEditorStore((state) => state.actions);
-  const [everything, setEverything] = useState(false);
   const overlay = layoutMode === "compact" || layoutMode === "narrow";
-  const parts = message !== null && !everything ? message : null;
-  const title = message === null ? "Layers" : "Outline";
-
   return (
     <aside
-      aria-label={title}
+      aria-label={traced ? "Outline" : "Layers"}
       aria-hidden={leftCollapsed || undefined}
       inert={leftCollapsed || undefined}
       data-editor-rail="left"
@@ -311,52 +451,7 @@ export function LeftRail() {
       )}
     >
       <div className="flex h-full min-w-0 flex-col" style={{ width: leftWidth, maxWidth: "100%" }}>
-        <div className={cn(railHeaderClass, "gap-1 pr-2 pl-3")}>
-          <span className="text-foreground min-w-0 flex-1 truncate text-[12.5px] font-medium">
-            {title}
-          </span>
-          {message !== null && (
-            <Tip label={everything ? "Show what a reader sees" : "Show every element"}>
-              <Toggle
-                size="sm"
-                pressed={everything}
-                onPressedChange={setEverything}
-                data-testid="outline.everything"
-                data-editor-control=""
-                className="text-muted-foreground aria-pressed:text-foreground h-7 px-2 text-xs font-normal"
-              >
-                All elements
-              </Toggle>
-            </Tip>
-          )}
-          <Tip label={`Hide the ${title.toLowerCase()}`} side="bottom">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Hide the ${title.toLowerCase()}`}
-              data-testid="left-rail.collapse"
-              data-editor-control=""
-              onClick={toggleLeft}
-              className="text-muted-foreground"
-            >
-              <SidebarLeftHide />
-            </Button>
-          </Tip>
-        </div>
-
-        <ScrollArea.Root data-samva-scroll-area="layers" className="relative min-h-0 flex-1">
-          <ScrollArea.Viewport className="size-full">
-            <div className="px-2 pt-2 pb-5">
-              {parts === null ? <LayersPane /> : <PartsPane message={parts} />}
-            </div>
-          </ScrollArea.Viewport>
-          <ScrollArea.Scrollbar
-            orientation="vertical"
-            className="absolute top-0 right-0 bottom-0 flex w-2.5 touch-none p-0.5 select-none"
-          >
-            <ScrollArea.Thumb className="relative flex-1 rounded-full bg-[var(--editor-scrollbar-thumb)] hover:bg-[var(--editor-scrollbar-thumb-hover)]" />
-          </ScrollArea.Scrollbar>
-        </ScrollArea.Root>
+        <MessageRail onClose={toggleLeft} />
       </div>
     </aside>
   );

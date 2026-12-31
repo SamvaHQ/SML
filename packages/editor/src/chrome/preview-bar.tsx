@@ -23,6 +23,7 @@ import { earlierName } from "./compare-pane";
 import { EditorCanvasModeSwitch } from "./design-controls";
 import {
   Compare,
+  Files,
   Mobile,
   Monitor,
   Moon,
@@ -67,13 +68,15 @@ const caseName = ({ label, example, outcome }: GeneratedCase, of: boolean): stri
  * Switching shows the same draft with other sample
  * data, so it changes what is on screen and never the template. Hidden when the host cannot
  * switch or there is one input to show. The email preview bar carries it; the message
- * channels show it in the toolbar.
+ * channels show it in the toolbar, as an icon where the bar has no room for a name.
  */
 export function FixtureSelect({
   testId,
+  iconOnly = false,
   className,
 }: {
   readonly testId: string;
+  readonly iconOnly?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
   const { fixtures, fixture, busy, available } = useEditorStore(
@@ -95,7 +98,10 @@ export function FixtureSelect({
   return (
     <Tip label="The example the preview shows">
       {/* A select draws no ::after, so its wrapper carries the touch target. */}
-      <span data-editor-control="" className="inline-flex min-w-0">
+      <span data-editor-control="" className={cn("relative inline-flex min-w-0", className)}>
+        {iconOnly && (
+          <Files className="text-muted-foreground pointer-events-none absolute inset-0 m-auto size-4" />
+        )}
         <NativeSelect
           size="sm"
           aria-label="Example"
@@ -104,7 +110,12 @@ export function FixtureSelect({
           value={fixture}
           disabled={busy}
           onChange={(event) => viewFixture(event.target.value)}
-          className={cn("max-w-40 min-w-0 [&_select]:text-xs [&_select]:font-medium", className)}
+          className={
+            iconOnly
+              ? // The select is all there, value and list; only its words are not drawn.
+                "size-7 [&_[data-slot=native-select-icon]]:hidden [&_select]:cursor-pointer [&_select]:border-transparent [&_select]:p-0 [&_select]:text-transparent"
+              : "max-w-40 min-w-0 flex-1 [&_select]:text-xs [&_select]:font-medium"
+          }
         >
           {cases.length === 0 ? (
             examples

@@ -88,17 +88,18 @@ export function EditorAssistantDock({
  * (SMS, WhatsApp) that dock no inspector. Renders nothing when the host contributes no assistant;
  * the workspace's own form stays put beside it.
  */
-export function AssistantRail() {
+export function AssistantRail({
+  fill = false,
+}: {
+  /** It has the pane to itself, behind a tab, rather than a column that can close. */
+  readonly fill?: boolean | undefined;
+}) {
   const assistant = useAssistant();
-  const { rightCollapsed, rightWidth, layoutMode } = useEditorStore(
-    useShallow((state) => ({
-      rightCollapsed: state.rightCollapsed,
-      rightWidth: state.rightWidth,
-      layoutMode: state.layoutMode,
-    })),
+  const { collapsed, rightWidth } = useEditorStore(
+    useShallow((state) => ({ collapsed: state.rightCollapsed, rightWidth: state.rightWidth })),
   );
   if (assistant === null) return null;
-  const overlay = layoutMode === "compact" || layoutMode === "narrow";
+  const rightCollapsed = collapsed && !fill;
 
   return (
     <aside
@@ -106,17 +107,16 @@ export function AssistantRail() {
       aria-hidden={rightCollapsed || undefined}
       inert={rightCollapsed || undefined}
       data-editor-rail="right"
-      style={{
-        width: rightCollapsed ? 0 : rightWidth,
-        maxWidth: overlay ? "calc(100% - 48px)" : undefined,
-      }}
+      style={{ width: fill ? "100%" : rightCollapsed ? 0 : rightWidth }}
       className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-background transition-[width,transform,box-shadow] duration-180 ease-out",
-        overlay && "absolute inset-y-0 right-0 z-40 shadow-[var(--shadow-floating)]",
-        rightCollapsed && "border-l-0",
+        "flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-background transition-[width] duration-180 ease-out",
+        (rightCollapsed || fill) && "border-l-0",
       )}
     >
-      <div className="flex h-full min-w-0 flex-col" style={{ width: rightWidth, maxWidth: "100%" }}>
+      <div
+        className="flex h-full min-w-0 flex-col"
+        style={{ width: fill ? "100%" : rightWidth, maxWidth: "100%" }}
+      >
         <div className="flex min-h-0 flex-1 flex-col">{assistant.panel}</div>
       </div>
     </aside>

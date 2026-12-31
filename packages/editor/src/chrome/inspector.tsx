@@ -5,7 +5,7 @@ import {
   emailSelectionSiblings,
   type EmailElementSelection,
 } from "@samva/markup/edit";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
@@ -22,6 +22,7 @@ import { SourceControls } from "./source-controls";
 import { GroupLabel, Value, VarChip } from "./ui";
 import { Tip } from "./ui";
 import { cn, focusRing } from "./ui-classes";
+import { useKeptFocus } from "./use-kept-focus";
 import { useSelectedPart } from "./use-selected-part";
 
 /** Stable empty lists, so a selector that falls back never mints a fresh snapshot. */
@@ -370,24 +371,21 @@ const useTracedMessage = () =>
 
 /** The contextual inspector: which scope is selected, and what that scope is. */
 export function Inspector({
-  embedded = false,
+  closes = false,
   checks = true,
 }: {
-  readonly embedded?: boolean | undefined;
+  /** Its panel has no tabs of its own, so the button that hides the panel is here. */
+  readonly closes?: boolean | undefined;
   /** Show the checks in document scope. Off where the layout gives checks a tab of their own. */
   readonly checks?: boolean | undefined;
 } = {}) {
-  const { outline, selection, rightCollapsed, rightWidth, layoutMode } = useEditorStore(
-    useShallow((state) => ({
-      outline: state.outline,
-      selection: state.selection,
-      rightCollapsed: state.rightCollapsed,
-      rightWidth: state.rightWidth,
-      layoutMode: state.layoutMode,
-    })),
+  const { outline, selection } = useEditorStore(
+    useShallow((state) => ({ outline: state.outline, selection: state.selection })),
   );
   const { select, selectDocument, toggleRight } = useEditorStore((state) => state.actions);
   const message = useTracedMessage();
+  const content = useRef<HTMLDivElement>(null);
+  const keptFocus = useKeptFocus(content);
 
   const selected =
     selection.kind === "element" ? (outline?.index.get(selection.instancePath) ?? null) : null;
@@ -411,30 +409,14 @@ export function Inspector({
   );
   const selectedPart = useSelectedPart(selected);
   const repeat = selected === null ? undefined : occurrenceNote(selected);
-  const overlay = !embedded && (layoutMode === "compact" || layoutMode === "narrow");
 
   return (
     <aside
       aria-label="Inspector"
       data-testid="inspector"
-      aria-hidden={!embedded && rightCollapsed ? true : undefined}
-      inert={!embedded && rightCollapsed ? true : undefined}
-      data-editor-rail="right"
-      style={{
-        width: embedded ? "100%" : rightCollapsed ? 0 : rightWidth,
-        maxWidth: overlay ? "calc(100% - 48px)" : undefined,
-      }}
-      className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden bg-background transition-[width,transform,box-shadow] duration-180 ease-out",
-        !embedded && "border-l border-border",
-        overlay && "absolute inset-y-0 right-0 z-40 shadow-[var(--shadow-floating)]",
-        !embedded && rightCollapsed && "border-l-0",
-      )}
+      className="bg-background flex h-full w-full shrink-0 flex-col overflow-hidden"
     >
-      <div
-        className="flex h-full min-w-0 flex-col"
-        style={{ width: embedded ? "100%" : rightWidth, maxWidth: "100%" }}
-      >
+      <div className="flex h-full min-w-0 flex-col">
         <div className="border-border bg-background/95 sticky top-0 z-10 border-b backdrop-blur-md">
           <div className="flex h-11 items-center gap-2 px-3">
             <div className="text-muted-foreground flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-xs">
@@ -493,7 +475,7 @@ export function Inspector({
                   {selected.authored ? repeat : "Generated"}
                 </span>
               )}
-            {!embedded && (
+            {closes && (
               <Tip label="Collapse inspector" side="bottom">
                 <Button
                   variant="ghost"
@@ -512,7 +494,7 @@ export function Inspector({
 
         <ScrollArea.Root data-samva-scroll-area="inspector" className="relative min-h-0 flex-1">
           <ScrollArea.Viewport className="size-full">
-            <div className="samva-inspector-content pb-4">
+            <div ref={content} {...keptFocus} className="samva-inspector-content pb-4">
               {scope === "document" && <DocumentInspector checks={checks} />}
               {scope === "envelope" && <EnvelopeInspector />}
               {selected !== null &&

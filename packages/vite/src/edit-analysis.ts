@@ -43,10 +43,22 @@ interface EditTarget {
   readonly file: string;
 }
 
+/** A file an edit makes: the text of a component or `prepare.js`, or an image's or font's bytes. */
+export interface AddedFile {
+  /** Project-relative. */
+  readonly file: string;
+  readonly content: string | Uint8Array;
+}
+
 /** Exact replacements in one text file: markup, a theme, an example or a language's strings. */
 export interface SourceEdit extends EditTarget {
   /** Offsets into the file as it was at that revision, each with the text it replaces. */
   readonly replacements: readonly SourceReplacement[];
+  /**
+   * Files made with the replacements, as one edit and one step to undo. One that is there with the
+   * same bytes is left as it is; nothing is overwritten.
+   */
+  readonly adds?: ReadonlyArray<AddedFile> | undefined;
 }
 
 /** New bytes for one image or font the template reads. */
@@ -62,7 +74,7 @@ export interface ExampleEdit extends Omit<EditTarget, "file"> {
   readonly name: string;
 }
 
-/** An edit of one file of a project, bound to what its author was looking at. */
+/** An edit of a project, bound to what its author was looking at. */
 export type ProjectEdit = SourceEdit | FileEdit | ExampleEdit;
 
 /** What one example of a message says differently. */

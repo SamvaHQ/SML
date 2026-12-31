@@ -1,5 +1,5 @@
 import type { MessageSource, ProjectEdit } from "@samva/editor/host";
-import type { EmailElementSelection } from "@samva/markup/edit";
+import { fallbacksOf, type EmailElementSelection, type SourceRange } from "@samva/markup/edit";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
@@ -8,11 +8,15 @@ import { useEditorStore } from "../state/context";
 import { countOf } from "../state/project";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { Input } from "../ui/input";
+import { AddPart } from "./add-part";
 import { CheckLine } from "./check-line";
-import { ChevronRight, Duplicate } from "./editor-icons";
+import { useContribution } from "./contributions";
+import { ChevronRight, Duplicate, Sparkle } from "./editor-icons";
+import { InsertField, ShowWhen, WhenMissing } from "./field-controls";
+import { ImageCrop } from "./image-crop";
 import { partName, placeInMessage, shortPlace } from "./message-outline";
+import { pictureAt, authoredElement, sectionOf, type AuthoredElement } from "./message-parts";
 import {
   agentRequest,
   envelopeValues,
@@ -21,10 +25,12 @@ import {
   type EditableValue,
   type MessageValue,
 } from "./message-values";
+import { PartActions } from "./part-actions";
 import { SourceControls } from "./source-controls";
 import { Tip } from "./ui";
 import { cn, fieldClass } from "./ui-classes";
 import { useCheck, useEditBlock } from "./use-check";
+import { useSectionEdits } from "./use-section-edits";
 import { rowChanged, useValueDraft } from "./use-value-draft";
 
 // What a selected part of an HTML message shows, one value at a time: where each comes from, who
@@ -51,18 +57,31 @@ function PlaceLink({ value }: { readonly value: MessageValue }) {
   );
 }
 
+/** Why typed text cannot be saved; null when it says what is there already. */
+const refusalOf = (value: MessageValue, edit: EditableValue, text: string): string | null => {
+  if (edit.refusal !== undefined) return edit.refusal(text) ?? null;
+  return value.kind === "sent"
+    ? "Your app sends a number or yes/no here. Write the same kind of value."
+    : "That cannot be written here.";
+};
+
 function EditableText({
   message,
   value,
   edit,
   block,
+  section,
 }: {
   readonly message: MessageSource;
   readonly value: MessageValue;
   readonly edit: EditableValue;
   readonly block: string | null;
+  /** The section the text is in, which can be left out as a whole. */
+  readonly section: SourceRange | undefined;
 }) {
   const id = useId();
+  const assisted = useContribution("rail.assistant") !== undefined;
+  const { requestSourceAssistance } = useEditorStore((state) => state.actions);
   const { applyProjectEdit } = useEditorStore((state) => state.actions);
   const busy = useEditorStore((state) => state.projectBusy);
   const { text, waiting, dirty, moved, unsure, write, keep, discard } = useValueDraft(
@@ -71,12 +90,7 @@ function EditableText({
     value.rowSource,
   );
   const replacement = dirty ? edit.replace(text) : null;
-  const invalid =
-    dirty && replacement === null
-      ? value.kind === "sent"
-        ? "Your app sends a number or yes/no here. Write the same kind of value."
-        : "That cannot be written here."
-      : null;
+  const invalid = dirty && replacement === null ? refusalOf(value, edit, text) : null;
   const project: ProjectEdit | null =
     replacement === null || moved || block !== null
       ? null
@@ -146,6 +160,30 @@ function EditableText({
           className="text-[13px] md:text-[13px]"
         />
       )}
+      {edit.whole !== undefined && (
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <InsertField
+            message={message}
+            target={field}
+            text={text}
+            onChange={write}
+            disabled={block !== null || busy || waiting}
+          />
+          {assisted && (
+            <Button
+              variant="ghost"
+              size="xs"
+              data-testid="message-value.ask"
+              data-editor-control=""
+              onClick={() => requestSourceAssistance(0)}
+              className="text-muted-foreground ml-auto"
+            >
+              <Sparkle />
+              Ask assistant
+            </Button>
+          )}
+        </div>
+      )}
       <p
         id={`${id}-scope`}
         data-testid="message-value.scope"
@@ -205,17 +243,31 @@ function EditableText({
           </>
         )
       )}
+      {edit.whole !== undefined && (
+        <WhenMissing
+          message={message}
+          element={edit.whole}
+          text={edit.text}
+          section={section}
+          blocked={block !== null || busy || dirty}
+        />
+      )}
     </div>
   );
 }
 
 function EditableImage({
   message,
+  picture,
+  readdress,
   file,
   shown,
   block,
 }: {
   readonly message: MessageSource;
+  /** The picture that writes the image's address itself, which is one a crop can replace. */
+  readonly picture: AuthoredElement | undefined;
+  readonly readdress: MessageValue["readdress"];
   readonly file: string;
   /** The address the preview loads the image from. */
   readonly shown: string | undefined;
@@ -307,7 +359,22 @@ function EditableImage({
         >
           Choose a new image…
         </Button>
-      ) : moved ? (
+      ) : null}
+      {picked === undefined &&
+        picture !== undefined &&
+        readdress !== undefined &&
+        shown !== undefined && (
+          <ImageCrop
+            key={file}
+            message={message}
+            element={picture}
+            readdress={readdress}
+            file={file}
+            shown={shown}
+            blocked={block !== null || busy}
+          />
+        )}
+      {picked === undefined ? null : moved ? (
         <div role="alert" data-testid="message-value.moved" className="grid gap-1.5 text-xs">
           <p>This image changed while you were choosing a replacement.</p>
           <div className="flex gap-1.5">
@@ -390,9 +457,13 @@ function ValueCard({
   message,
   value,
   image,
+  element,
+  section,
   block,
   inRow,
 }: {
+  readonly element: AuthoredElement | undefined;
+  readonly section: SourceRange | undefined;
   readonly message: MessageSource;
   readonly value: MessageValue;
   readonly image: string | undefined;
@@ -422,11 +493,19 @@ function ValueCard({
         <p className="text-muted-foreground text-xs">Every row shows these words.</p>
       )}
       {value.edit !== undefined ? (
-        <EditableText message={message} value={value} edit={value.edit} block={block} />
+        <EditableText
+          message={message}
+          value={value}
+          edit={value.edit}
+          block={block}
+          section={section}
+        />
       ) : value.image !== undefined ? (
         <EditableImage
           key={value.image}
           message={message}
+          picture={pictureAt(element, value.place)}
+          readdress={value.readdress}
           file={value.image}
           shown={image}
           block={block}
@@ -527,8 +606,12 @@ function Values({
   message,
   values,
   image,
+  element,
+  section,
   inRow = false,
 }: {
+  readonly element?: AuthoredElement | undefined;
+  readonly section?: SourceRange | undefined;
   readonly message: MessageSource;
   readonly values: ReadonlyArray<MessageValue>;
   readonly image?: string | undefined;
@@ -552,6 +635,8 @@ function Values({
           message={message}
           value={value}
           image={image}
+          element={element}
+          section={section}
           block={block}
           inRow={inRow}
         />
@@ -564,6 +649,22 @@ const OWNER_NAMES = { shared: "Shared", row: "From the example", computed: "Work
 
 /** Past this many values an element is a frame around others, and its parts say more. */
 const MOST_VALUES = 6;
+
+/**
+ * What another control of the panel shows and changes already: whether the section is there, and a
+ * field whose fallback words are plain.
+ */
+const saidElsewhere = (
+  message: MessageSource,
+  { kind, label, name, place }: MessageValue,
+  section: SourceRange | undefined,
+): boolean =>
+  (kind === "rule" &&
+    label === "Shown when" &&
+    section !== undefined &&
+    place.file === message.trace.entry &&
+    message.files[place.file]?.lastIndexOf("<", place.start) === section.start) ||
+  (kind === "computed" && fallbacksOf(message).some(({ view }) => view === name));
 
 /** The inspector for one element of an HTML message. */
 export function MessageElementInspector({
@@ -598,21 +699,33 @@ export function MessageElementInspector({
       ),
     [message, selection, example, part],
   );
+  const section = useMemo(() => sectionOf(message, selection), [message, selection]);
+  const element = useMemo(() => authoredElement(message, selection), [message, selection]);
+  const edits = useSectionEdits();
+  const shownValues = useMemo(
+    () => values.filter((value) => !saidElsewhere(message, value, section)),
+    [values, message, section],
+  );
   const node = parts?.index.get(selection.instancePath)?.node;
   const image =
     selection.tag === "img"
       ? /\ssrc="([^"]*)"/.exec(html.slice(selection.start, selection.end))?.[1]
       : undefined;
   const label = at?.label ?? partName("layout");
-  const crowded = values.length > MOST_VALUES;
+  const crowded = shownValues.length > MOST_VALUES;
 
   return (
     <div data-slot="editor-element-inspector" data-instance-path={selection.instancePath}>
       <div className="border-border-subtle border-b py-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-muted-foreground text-xs">{partName(part)}</span>
+        <div className="flex min-h-7 items-center gap-1.5">
+          <span className="text-muted-foreground min-w-0 truncate text-xs">{partName(part)}</span>
           {node?.owner !== undefined && (
             <Badge variant="secondary">{OWNER_NAMES[node.owner]}</Badge>
+          )}
+          {edits !== null && section !== undefined && (
+            <div className="ml-auto">
+              <PartActions edits={edits} section={section} name={label} />
+            </div>
           )}
         </div>
         <h2
@@ -639,47 +752,51 @@ export function MessageElementInspector({
           </p>
         )}
       </div>
-      {values.length === 0 ? (
+      {shownValues.length === 0 ? (
         <p className="text-muted-foreground py-3 text-xs">
           This part only lays out what is inside it. Select words, a link or an image to change
           them.
         </p>
       ) : crowded ? (
         <p className="text-muted-foreground py-3 text-xs">
-          {countOf(values.length, "value")} sit inside this part. Select one of them to change it.
+          {countOf(shownValues.length, "value")} sit inside this part. Select one of them to change
+          it.
         </p>
       ) : (
         <Values
           message={message}
-          values={values}
+          values={shownValues}
           image={image}
+          element={element}
+          section={section}
           inRow={selection.row !== undefined}
         />
+      )}
+      <SourceControls
+        key={`${selection.instancePath}:${selection.start}:${selection.end}`}
+        selection={selection}
+      />
+      {edits !== null && section !== undefined && (
+        <>
+          <ShowWhen
+            message={message}
+            section={section}
+            blocked={edits.blocked !== null || edits.busy}
+          />
+          <div className="border-border/70 border-b pb-3.5">
+            <AddPart
+              edits={edits}
+              label={`Insert after this ${partName(part).toLowerCase()}`}
+              testId="insert-part"
+            />
+          </div>
+        </>
       )}
       <CopyForAgent
         message={message}
         element={`${partName(part)}: ${label}`}
         values={crowded ? [] : values}
       />
-      <Collapsible
-        data-slot="editor-element-details"
-        className="border-border-subtle border-t py-1"
-      >
-        <CollapsibleTrigger
-          data-testid="message-inspector.appearance"
-          data-editor-control=""
-          className="text-foreground group/details flex w-full items-center gap-1.5 py-2 text-[12.5px] font-medium outline-none"
-        >
-          <ChevronRight className="text-muted-foreground size-3 transition-transform group-data-[panel-open]/details:rotate-90" />
-          Appearance and markup
-        </CollapsibleTrigger>
-        <CollapsibleContent className="pb-3">
-          <SourceControls
-            key={`${selection.instancePath}:${selection.start}:${selection.end}`}
-            selection={selection}
-          />
-        </CollapsibleContent>
-      </Collapsible>
     </div>
   );
 }

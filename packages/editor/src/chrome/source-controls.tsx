@@ -1,6 +1,7 @@
 import type { EditorDocument, ProjectEdit } from "@samva/editor/host";
 import {
   applySourceReplacements,
+  boxHolding,
   classNameEdit,
   expressionReplacement,
   structuralReplacements,
@@ -28,6 +29,7 @@ import { ChevronRight } from "./editor-icons";
 import { formatOrigin } from "./email-outline";
 import { friendlyName } from "./friendly";
 import { MarkdownControls } from "./markdown-controls";
+import { elementAt } from "./message-parts";
 import { scopeOf } from "./message-values";
 import { cn, focusRing } from "./ui-classes";
 import { useCheck } from "./use-check";
@@ -328,7 +330,8 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
   const { flushSaves } = useEditorStore((state) => state.actions);
   const assistantDocked = useContribution("rail.assistant") !== undefined;
   const [scope, setScope] = useState(() =>
-    doc === null ? 0 : openingScope(selection, doc.origin),
+    // What a traced part says has fields of its own, so these controls open on the part itself.
+    doc === null || message !== undefined ? 0 : openingScope(selection, doc.origin),
   );
   const [structureError, setStructureError] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -354,6 +357,11 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
     origin === undefined || source === null
       ? null
       : inspectSourceElement(source, origin.fileName, origin);
+  const holder =
+    message === undefined || target === null || source === null
+      ? undefined
+      : boxHolding(source, origin!.fileName, target);
+  const box = holder === undefined ? null : elementAt(source!, origin!.fileName, holder.start);
   const guard: ProfileGuard = foreign
     ? {
         entry: entryFile,
@@ -513,6 +521,8 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
           available={available}
           commit={commit}
           onRefused={setLocalError}
+          traced={message !== undefined}
+          box={box ?? undefined}
         />
       )}
       <Collapsible data-testid="source.advanced" className="border-border/70 border-b">

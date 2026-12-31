@@ -12,7 +12,8 @@ import type { EditorAssistantControls } from "./use-assistant";
  * - `toolbar.leading`: host identity at the start of the toolbar.
  * - `toolbar.actions`: host actions beside the canonical toolbar actions, in `order`.
  * - `document.switcher`: controls beside the document name, such as a channel or entry picker.
- * - `rail.assistant`: a docked assistant. Its presence puts the chat beside a tabbed work pane.
+ * - `rail.assistant`: an assistant. Docked, it puts the chat beside a tabbed work pane. With
+ *   `placement: "panel"` it shares the panel beside the message with the controls that edit it.
  * - `rail.review`: a review surface the work pane offers as its Review tab.
  * - `canvas.overlay`: a notice pinned over the canvas without taking its clicks.
  * - `statusbar.headline`: one sentence that replaces the draft revision in the status bar.
@@ -44,6 +45,12 @@ export type EditorContribution =
       readonly slot: "rail.assistant";
       readonly id: string;
       readonly render: (controls: EditorAssistantControls) => ReactNode;
+      /**
+       * `panel` puts the assistant behind an Edit | Assistant switch beside the message, and into
+       * the bottom sheet on a phone. It stays mounted while the other tab shows. Left out, the
+       * assistant docks at the left with its own work pane.
+       */
+      readonly placement?: "panel" | undefined;
       /** A standing fact beside the Assistant title, such as an allowance or a connection state. */
       readonly header?: ReactNode | undefined;
     }
@@ -151,3 +158,9 @@ export const useContribution = <S extends EditorSlot>(slot: S): ContributionFor<
 export const useContributions = <S extends EditorSlot>(
   slot: S,
 ): ReadonlyArray<ContributionFor<S>> => useContext(ContributionsContext).all(slot);
+
+/** Where the host's assistant stands: docked at the left, in the panel at the right, or nowhere. */
+export const useAssistantPlacement = (): "dock" | "panel" | null => {
+  const assistant = useContribution("rail.assistant");
+  return assistant === undefined ? null : (assistant.placement ?? "dock");
+};

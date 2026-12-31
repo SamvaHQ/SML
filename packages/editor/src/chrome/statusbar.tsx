@@ -23,8 +23,9 @@ import {
 } from "../ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Separator } from "../ui/separator";
+import { useBarsAside } from "./assistant-room";
 import { AttentionSummary } from "./compatibility-report";
-import { useContribution } from "./contributions";
+import { useAssistantPlacement } from "./contributions";
 import { MoreHorizontal } from "./editor-icons";
 import { plainFinding } from "./finding-text";
 import { usePart, type PartProps } from "./part";
@@ -69,7 +70,7 @@ export function StatusBar({
       chatCollapsed: state.chatCollapsed,
     })),
   );
-  const docked = useContribution("rail.assistant") !== undefined;
+  const docked = useAssistantPlacement() === "dock";
   const { selectDocument, openWorkTab, setFocusedPane } = useEditorStore((state) => state.actions);
   const editable = useEditorStore((state) => state.sourceEditable);
   const versioned = useEditorStore((state) => state.versionsCapability?.status === "ready");
@@ -134,14 +135,17 @@ export function StatusBar({
     </>
   );
 
+  const aside = useBarsAside();
   return usePart<StatusBarState>(
     "editor-status-bar",
     { ...part },
     {
       state: { layout: layoutMode, save: saveState },
       tag: "footer",
-      className:
+      className: cn(
         "border-border bg-background text-muted-foreground z-30 flex h-8 shrink-0 items-stretch border-t text-xs whitespace-nowrap",
+        aside && "hidden",
+      ),
       props: {
         children: (
           <>

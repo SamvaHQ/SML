@@ -11,6 +11,7 @@ import type {
 } from "@samva/editor/host";
 import type {
   AsyncAssetApi,
+  AsyncSectionsApi,
   AsyncEditorHost,
   AsyncFixtureApi,
   AsyncLifecycleApi,
@@ -22,6 +23,9 @@ import type {
   ProjectEdit,
   ProjectEditResult,
   ProjectHistory,
+  SavedSection,
+  SectionPlacement,
+  SectionResult,
 } from "@samva/editor/host";
 import { DocumentUnavailable, isPageRender } from "@samva/editor/host";
 import {
@@ -42,6 +46,7 @@ import {
 } from "../chrome/email-outline";
 import { friendlyName, occurrenceNote } from "../chrome/friendly";
 import type { MessageOutline } from "../chrome/message-outline";
+import type { SelectedMessagePart } from "../chrome/selected-content";
 import {
   type SizeSource,
   deriveDocumentState,
@@ -57,6 +62,7 @@ import { markdownEdit } from "./markdown-edit";
 import type { PickedImages } from "./picked-images";
 import {
   createProjectEdits,
+  type EditedPart,
   type ProjectComparison,
   type ProjectEdits,
   type ProjectNotice,
@@ -90,6 +96,8 @@ export const ADDED_WORK_TABS: ReadonlyArray<AddedWorkTab> = [
 ];
 /** The pane a docked workspace shows when its frame is too narrow for both. */
 export type FocusedPane = "assistant" | "preview";
+/** What the panel beside the message shows. A phone adds `sections` for an email, and `preview` for a form. */
+export type PanelTab = "edit" | "assistant" | "sections" | "preview";
 /** Canvas zoom: fit to the pane, or a percentage between {@link ZOOM_MIN} and {@link ZOOM_MAX}. */
 export type CanvasZoom = "fit" | number;
 export const ZOOM_MIN = 50;
@@ -403,7 +411,23 @@ export interface EditorActions {
   /** Check an edit of any file of the message's project, and learn which messages it changes. */
   readonly planProjectEdit: (edit: ProjectEdit) => Promise<ProjectEditResult>;
   /** Make that edit. The outcome also shows as {@link EditorState.projectNotice}. */
-  readonly applyProjectEdit: (edit: ProjectEdit, draft?: string) => Promise<ProjectEditResult>;
+  readonly applyProjectEdit: (
+    edit: ProjectEdit,
+    draft?: string,
+    /** The part to select once the message holds the edit. */
+    reveal?: EditedPart,
+  ) => Promise<ProjectEditResult>;
+  /** Say what a saved section would change here, or which fields it needs first. */
+  readonly planSection: (placement: SectionPlacement) => Promise<SectionResult>;
+  /** Put a saved section into the message, as one step of its history. */
+  readonly insertSection: (placement: SectionPlacement) => Promise<ProjectEditResult>;
+  /** Read the saved sections into {@link EditorState.savedSections}. */
+  readonly listSections: () => void;
+  /** Keep a section of this message for other messages, under a name. */
+  readonly saveSection: ProjectEdits["saveSection"];
+  readonly removeSection: (id: string) => Promise<void>;
+  /** Take back the project's last edit and say what came of it. */
+  readonly undoProjectEdit: () => Promise<ProjectEditResult>;
   /** Say what the file of a new example, made from the generated input on show, would hold. */
   readonly planExample: (name: string) => Promise<ProjectEditResult>;
   /** Write that example. The preview then shows it, and undo takes the file back. */
@@ -491,10 +515,24 @@ export interface EditorActions {
 
   /** Select one rendered instance; an unknown path falls back to document scope. */
   readonly select: (instancePath: string | null) => void;
+  /** Move the selection to what an edit put in. Nobody chose it, so no gesture is reported. */
+  readonly followTo: (instancePath: string) => void;
   readonly selectDocument: () => void;
   readonly selectEnvelope: () => void;
   readonly toggleLeft: () => void;
   readonly toggleRight: () => void;
+  /** Show one tab of the panel beside the message, opening the panel when it is closed. */
+  readonly showPanel: (tab: PanelTab) => void;
+  /** Give the assistant's sheet on a phone the message's room too, or give it back. */
+  readonly setSheetFull: (full: boolean) => void;
+  /** Say what an on-screen keyboard leaves of the frame; null when there is none. */
+  readonly setKeyboardRoom: (room: EditorState["keyboardRoom"]) => void;
+  /** Say that the frame is too short for its bars beside a conversation. */
+  readonly setFrameShort: (short: boolean) => void;
+  /** Bring the assistant into view, in every layout. */
+  readonly openAssistant: () => void;
+  /** Say which part of a WhatsApp message somebody is on; null for the message as a whole. */
+  readonly selectMessagePart: (part: SelectedMessagePart | null) => void;
   /** Show a work-pane tab, adding it to the tab bar when it is not open yet. */
   readonly openWorkTab: (tab: WorkTab) => void;
   /** Close an added tab. Closing the shown tab shows the one before it. */
@@ -629,6 +667,12 @@ export interface EditorState {
   /** Where the editor reports what a person did with it. Absent when the host listens for nothing. */
   readonly telemetry: ((event: EditorEvent) => void) | undefined;
   readonly assetsCapability: Capability<AsyncAssetApi> | undefined;
+  /** The project takes new files with an edit, so an image or a preparation can come with one. */
+  readonly projectAddsFiles: boolean;
+  /** Sections kept for other messages. Undefined for a host without them, or without a project. */
+  readonly sectionsCapability: Capability<AsyncSectionsApi> | undefined;
+  /** The sections kept for other messages, once asked for. */
+  readonly savedSections: ReadonlyArray<SavedSection> | "failed" | null;
   readonly fixtureCapability: Capability<AsyncFixtureApi> | undefined;
   /** Whether the host renders the web page, so the toggle between targets is offered. */
   readonly pageAvailable: boolean;
@@ -662,6 +706,18 @@ export interface EditorState {
   // ── layout
   readonly leftCollapsed: boolean;
   readonly rightCollapsed: boolean;
+  /** The tab of the panel beside the message. */
+  readonly panelTab: PanelTab;
+  /**
+   * What somebody asked of the assistant's sheet on a phone. `auto` leaves the message in view
+   * until a keyboard needs the room.
+   */
+  readonly sheetRoom: "auto" | "split" | "full";
+  /** What an on-screen keyboard leaves of the frame while somebody writes to the assistant. */
+  readonly keyboardRoom: { readonly top: number; readonly height: number } | null;
+  readonly frameShort: boolean;
+  /** The part of a WhatsApp message whose words somebody is on. */
+  readonly messagePart: SelectedMessagePart | null;
   /** The work pane's added tabs, in tab-bar order. Preview is always open and not listed. */
   readonly workTabs: ReadonlyArray<AddedWorkTab>;
   /** The work-pane tab on screen. */
@@ -1242,7 +1298,10 @@ export const createEditorBundle = (
     };
     const history = (direction: "undo" | "redo"): void => {
       const state = get();
-      if (projectEdits !== undefined) return projectEdits.step(direction);
+      if (projectEdits !== undefined) {
+        void projectEdits.step(direction);
+        return;
+      }
       if (gated(state) || !state.sourceEditable || state.conflict || state.doc === null) return;
       const entries = direction === "undo" ? state.undoHistory : state.redoHistory;
       const entry = entries.at(-1);
@@ -1273,9 +1332,44 @@ export const createEditorBundle = (
     /** The chat a request is addressed to comes into view, in every layout. */
     const revealedChat = (): Partial<EditorState> => {
       writeStored(CHAT_COLLAPSED_KEY, "false");
-      return { chatCollapsed: false, focusedPane: "assistant" };
+      return { chatCollapsed: false, focusedPane: "assistant", panelTab: "assistant" };
     };
     const initialWorkTabs = readStoredWorkTabs();
+    const moveSelection = (instancePath: string | null): void => {
+      set((current) => {
+        const cleared = {
+          selection: DOCUMENT_SELECTION,
+          ...(current.canvasMode === "point" ? { assistantTarget: null } : {}),
+        };
+        if (instancePath === null) return cleared;
+        const { render, doc } = current;
+        if (render === null || doc?.channel !== "email" || doc.fixture === null) return cleared;
+        if (!render.selections.some((entry) => entry.instancePath === instancePath)) return cleared;
+        // The layers around a selection open, so the selected row is on screen.
+        const collapsed = new Set(current.collapsedLayers);
+        if (current.outline !== null) {
+          for (const ancestor of outlineAncestry(current.outline, instancePath)) {
+            collapsed.delete(ancestor);
+          }
+        }
+        const selection = {
+          kind: "element" as const,
+          instancePath,
+          revision: render.revision,
+          fixture: doc.fixture,
+        };
+        return {
+          assistantOriginIndex: 0,
+          selection,
+          // Pointing is what a click means in point mode; Design and pins point only on request.
+          ...(current.canvasMode === "point"
+            ? { assistantTarget: { ...selection, originIndex: 0 } }
+            : {}),
+          collapsedLayers: collapsed,
+        };
+      });
+    };
+
     const actions: EditorActions = {
       inspectMarkdown: async (instancePath) => {
         const target = markdownTarget(instancePath, true);
@@ -1379,10 +1473,28 @@ export const createEditorBundle = (
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
           : projectEdits.plan(edit),
-      applyProjectEdit: (edit, draft) =>
+      applyProjectEdit: (edit, draft, reveal) =>
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
-          : projectEdits.apply(edit, draft),
+          : projectEdits.apply(edit, draft, reveal),
+      planSection: (placement) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.planSection(placement),
+      insertSection: (placement) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.insertSection(placement),
+      listSections: () => projectEdits?.listSections(),
+      saveSection: async (range, name) =>
+        projectEdits === undefined
+          ? { ok: false, reason: "This host edits no project." }
+          : projectEdits.saveSection(range, name),
+      removeSection: async (id) => projectEdits?.removeSection(id),
+      undoProjectEdit: () =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.step("undo"),
       planExample: (name) =>
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
@@ -1822,39 +1934,7 @@ export const createEditorBundle = (
       },
 
       select: (instancePath) => {
-        set((current) => {
-          const cleared = {
-            selection: DOCUMENT_SELECTION,
-            ...(current.canvasMode === "point" ? { assistantTarget: null } : {}),
-          };
-          if (instancePath === null) return cleared;
-          const { render, doc } = current;
-          if (render === null || doc?.channel !== "email" || doc.fixture === null) return cleared;
-          if (!render.selections.some((entry) => entry.instancePath === instancePath))
-            return cleared;
-          // The layers around a selection open, so the selected row is on screen.
-          const collapsed = new Set(current.collapsedLayers);
-          if (current.outline !== null) {
-            for (const ancestor of outlineAncestry(current.outline, instancePath)) {
-              collapsed.delete(ancestor);
-            }
-          }
-          const selection = {
-            kind: "element" as const,
-            instancePath,
-            revision: render.revision,
-            fixture: doc.fixture,
-          };
-          return {
-            assistantOriginIndex: 0,
-            selection,
-            // Pointing is what a click means in point mode; Design and pins point only on request.
-            ...(current.canvasMode === "point"
-              ? { assistantTarget: { ...selection, originIndex: 0 } }
-              : {}),
-            collapsedLayers: collapsed,
-          };
-        });
+        moveSelection(instancePath);
         const { selection } = get();
         if (selection.kind === "element") {
           userSelectListener?.({
@@ -1864,6 +1944,8 @@ export const createEditorBundle = (
           });
         }
       },
+      followTo: moveSelection,
+
       selectDocument: () =>
         set((current) => ({
           selection: DOCUMENT_SELECTION,
@@ -1876,7 +1958,30 @@ export const createEditorBundle = (
         })),
 
       toggleLeft: () => set((current) => ({ leftCollapsed: !current.leftCollapsed })),
-      toggleRight: () => set((current) => ({ rightCollapsed: !current.rightCollapsed })),
+      // Every opening of a phone's sheet starts with the message in view.
+      toggleRight: () =>
+        set((current) => ({ rightCollapsed: !current.rightCollapsed, sheetRoom: "auto" })),
+      setSheetFull: (full) =>
+        set((current) => ({
+          sheetRoom: full ? "full" : current.keyboardRoom === null ? "auto" : "split",
+        })),
+      setKeyboardRoom: (room) => {
+        const { keyboardRoom, sheetRoom } = get();
+        if (keyboardRoom?.top === room?.top && keyboardRoom?.height === room?.height) return;
+        set({
+          keyboardRoom: room,
+          // Asking for the message holds for as long as this keyboard is up.
+          sheetRoom: room === null && sheetRoom === "split" ? "auto" : sheetRoom,
+        });
+      },
+      setFrameShort: (frameShort) => {
+        if (get().frameShort !== frameShort) set({ frameShort });
+      },
+      showPanel: (panelTab) => set({ panelTab, rightCollapsed: false }),
+      openAssistant: () => set({ rightCollapsed: false, ...revealedChat() }),
+      selectMessagePart: (messagePart) => {
+        if (get().messagePart !== messagePart) set({ messagePart });
+      },
       openWorkTab: (tab) => {
         const state = get();
         const workTabs =
@@ -1994,6 +2099,7 @@ export const createEditorBundle = (
           layoutMode: mode,
           leftCollapsed: true,
           rightCollapsed: true,
+          sheetRoom: "auto",
           canvasZoom: "fit",
           previewDevice,
         });
@@ -2214,6 +2320,9 @@ export const createEditorBundle = (
       versionsCapability: host.versions,
       telemetry: host.telemetry,
       assetsCapability: host.assets,
+      projectAddsFiles: host.project?.status === "ready" && host.project.api.addsFiles === true,
+      savedSections: null,
+      sectionsCapability: host.project?.status === "ready" ? host.sections : undefined,
       fixtureCapability: host.fixtures,
       pageAvailable: host.render !== undefined,
       previewTarget: "email",
@@ -2230,6 +2339,11 @@ export const createEditorBundle = (
       collapsedLayers: new Set<string>(),
       leftCollapsed: false,
       rightCollapsed: false,
+      panelTab: "edit",
+      sheetRoom: "auto",
+      keyboardRoom: null,
+      frameShort: false,
+      messagePart: null,
       workTabs: initialWorkTabs,
       activeWorkTab: readStoredWorkTab(initialWorkTabs),
       chatCollapsed: readStored(CHAT_COLLAPSED_KEY) === "true",
@@ -2394,7 +2508,8 @@ export const createEditorBundle = (
   });
 
   if (host.project?.status === "ready") {
-    const edits = createProjectEdits(host.project.api, store, spine);
+    const sections = host.sections?.status === "ready" ? host.sections.api : undefined;
+    const edits = createProjectEdits(host.project.api, store, spine, sections);
     projectEdits = edits;
     // Every edit of a file the message reads moves its revision, whoever made it.
     store.subscribe(edits.follow);

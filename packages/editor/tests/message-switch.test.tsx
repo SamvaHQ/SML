@@ -56,9 +56,11 @@ describe("the channels and languages of one message", () => {
 
   it("is a menu on a phone", async () => {
     const { view, onSelect } = await mounted("email", VARIANTS, 390);
-    fireEvent.change(await view.findByTestId("message-switch.channel"), {
-      target: { value: "sms" },
-    });
+    // It is drawn as an icon, and still says what it is and what it is set to.
+    const channel = (await view.findByTestId("message-switch.channel")) as HTMLSelectElement;
+    expect(channel.getAttribute("aria-label")).toBe("Channel");
+    expect(channel.selectedOptions[0]!.text).toBe("Email");
+    fireEvent.change(channel, { target: { value: "sms" } });
     expect(onSelect).toHaveBeenLastCalledWith("sms");
   });
 

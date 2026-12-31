@@ -1,5 +1,12 @@
 import type { EmailDiagnostic, TemplateDiagnostic } from "@samva/markup/diagnostics";
-import type { EmailElementSelection, SourceReplacement, TemplateTrace } from "@samva/markup/edit";
+import type {
+  EmailElementSelection,
+  SectionInput,
+  SectionValue,
+  SourceRange,
+  SourceReplacement,
+  TemplateTrace,
+} from "@samva/markup/edit";
 import type { RenderedWhatsAppMessage } from "@samva/markup/render";
 import { Data } from "effect";
 
@@ -601,6 +608,16 @@ export interface AsyncThemeApi {
   tokens(): Promise<ThemeTokens>;
 }
 
+/**
+ * A new file an edit brings with it, by project-relative path: an image, a component of a section,
+ * or the `prepare.js` beside a message. One that is there already with the same content is left as it
+ * is, and one that differs refuses the whole edit.
+ */
+export interface AddedFile {
+  readonly file: string;
+  readonly content: string | Uint8Array;
+}
+
 /** An edit of one file of an HTML project, bound to the revision of the message it was read from. */
 export type ProjectEdit = {
   /** {@link MessageSource.template} and its trace's revision. */
@@ -609,7 +626,11 @@ export type ProjectEdit = {
   /** A file that message reads. */
   readonly file: string;
 } & (
-  | { readonly replacements: ReadonlyArray<SourceReplacement> }
+  | {
+      readonly replacements: ReadonlyArray<SourceReplacement>;
+      /** Files the change needs that are not there yet. Only for a host with `addsFiles`. */
+      readonly adds?: ReadonlyArray<AddedFile> | undefined;
+    }
   /** New bytes for an image or font. */
   | { readonly content: Uint8Array }
 );
@@ -720,6 +741,11 @@ export interface MessageComparison {
  * step over a newer change. The document that follows an edit arrives on the change stream as `self`.
  */
 export interface AsyncProjectApi {
+  /**
+   * An edit may bring new files, and they stand or fall with it: one check, one write and one step
+   * to undo. Without this the editor offers nothing that needs a file, such as cropping.
+   */
+  readonly addsFiles?: true | undefined;
   /** Check an edit and say what it would change, without making it. */
   plan(edit: ProjectEdit): Promise<ProjectEditResult>;
   /**
@@ -752,6 +778,133 @@ export interface AsyncProjectApi {
   }): Promise<MessageComparison>;
 }
 
+/** A section somebody kept, as a picker lists it. */
+export interface SavedSection {
+  readonly id: string;
+  readonly name: string;
+  /** Where it was taken from, in words: `Renewal reminder`. */
+  readonly from?: string | undefined;
+  /** Its first words, with fields as `{{ customer.firstName }}`. */
+  readonly excerpt?: string | undefined;
+  readonly inputs: ReadonlyArray<SectionInput>;
+}
+
+/** Where a saved section goes, and where each field it reads comes from there. */
+export interface SectionPlacement {
+  readonly id: string;
+  /** {@link MessageSource.template} and its trace's revision. */
+  readonly template: string;
+  readonly revision: RevisionToken;
+  readonly file: string;
+  readonly beside: SourceRange;
+  readonly side: "before" | "after";
+  readonly inputs?: Readonly<Record<string, SectionValue>> | undefined;
+}
+
+export type SectionResult =
+  | ProjectEditResult
+  /** Fields this message does not supply under the same name. The editor asks, and tries again. */
+  | {
+      readonly ok: false;
+      readonly kind: "inputs";
+      readonly missing: ReadonlyArray<SectionInput>;
+    };
+
+/**
+ * Sections kept for other messages. The host owns where they live and who sees them. It takes one
+ * out with `extractSection` and puts one in with `planSection`, both in `@samva/markup/edit`, and
+ * writes the result as one step of the project's history.
+ */
+export interface AsyncSectionsApi {
+  list(): Promise<ReadonlyArray<SavedSection>>;
+  readonly save?:
+    | ((section: {
+        readonly template: string;
+        readonly revision: RevisionToken;
+        readonly file: string;
+        readonly range: SourceRange;
+        readonly name: string;
+      }) => Promise<SavedSection>)
+    | undefined;
+  readonly remove?: ((section: { readonly id: string }) => Promise<void>) | undefined;
+  /** Say what `insert` would do, without doing it. */
+  plan(placement: SectionPlacement): Promise<SectionResult>;
+  insert(placement: SectionPlacement): Promise<SectionResult>;
+}
+
+/** What may be done to a selected part where it stands. */
+export type SelectedAction =
+  | "text"
+  | "field"
+  | "link"
+  | "image"
+  | "appearance"
+  | "condition"
+  | "move"
+  | "duplicate"
+  | "remove"
+  | "save"
+  | "insert";
+
+/** One text or address of a selected part, in the file that holds it. */
+export interface SelectedField {
+  /** `text`, `href`, `src` or `alt`. */
+  readonly id: string;
+  readonly label: string;
+  /** What it says, with fields as `{{ customer.firstName }}`. For reading: the file may write it differently. */
+  readonly text: string;
+  readonly file: string;
+  /** Its range in `file`: the words of a text, and the whole attribute of an address or description. */
+  readonly start: number;
+  readonly end: number;
+  /** The characters in that range, for the `before` of a replacement. `after` is markup too. */
+  readonly source: string;
+  readonly editable: boolean;
+  /** Why it is not editable here. */
+  readonly reason?: string | undefined;
+}
+
+/** The typeface a selected part shows, and who decides it. */
+export interface SelectedType {
+  readonly family: string;
+  /** The families a mail client tries, in order. */
+  readonly stack: string;
+  /** `theme`: a role of the theme, so it follows the brand. `fixed`: written on this part. */
+  readonly source: "theme" | "fixed" | "inherited";
+  /** The theme variable, for `theme`. */
+  readonly token?: string | undefined;
+}
+
+/**
+ * The part of a message somebody selected, in terms of its source. An edit of it names `template`,
+ * `revision` and a field's file, so one made over anything newer is refused as `stale`.
+ */
+export interface SelectedContent {
+  readonly template: string;
+  readonly entry: string;
+  readonly revision: RevisionToken;
+  /** The example on show. */
+  readonly example: string;
+  readonly locale?: string | undefined;
+  readonly target:
+    | { readonly kind: "element"; readonly instancePath: string }
+    | { readonly kind: "whatsapp"; readonly part: "header" | "body" | "footer" | "buttons" };
+  /** What it is: `heading`, `text`, `button`, `image`, or the WhatsApp part. */
+  readonly part: string;
+  readonly label: string;
+  /** What the example shows there. For reading only: it is a rendered value, not source. */
+  readonly excerpt: string;
+  /** The authored element. */
+  readonly source?: (SourceRange & { readonly file: string; readonly text: string }) | undefined;
+  /** The whole section it belongs to, which can move, be copied or be kept. */
+  readonly section?: (SourceRange & { readonly file: string }) | undefined;
+  readonly fields: ReadonlyArray<SelectedField>;
+  readonly actions: ReadonlyArray<SelectedAction>;
+  readonly type?: SelectedType | undefined;
+  /** Other messages that read the file it is written in. */
+  readonly sharedBy: ReadonlyArray<string>;
+}
+
 interface AsyncEditorHostCapabilities {
   readonly contractVersion: typeof contractVersion;
   readonly sourceAccess: "editable" | "readonly";
@@ -763,6 +916,8 @@ interface AsyncEditorHostCapabilities {
   readonly versions?: Capability<AsyncVersionsApi> | undefined;
   readonly theme?: Capability<AsyncThemeApi> | undefined;
   readonly project?: Capability<AsyncProjectApi> | undefined;
+  /** Sections kept for other messages. It needs `project`, whose history holds what it inserts. */
+  readonly sections?: Capability<AsyncSectionsApi> | undefined;
   readonly telemetry?: ((event: EditorEvent) => void) | undefined;
   /**
    * Render the open document for one target. A host that renders the web page offers it; the

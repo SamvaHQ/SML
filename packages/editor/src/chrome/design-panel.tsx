@@ -41,7 +41,7 @@ export function DesignPanel() {
           </ScrollArea.Root>
         </section>
         <div className="flex min-h-0 min-w-0 flex-1">
-          {sourceEditable ? <Inspector embedded checks={false} /> : <ReadonlyInspector embedded />}
+          {sourceEditable ? <Inspector checks={false} /> : <ReadonlyInspector />}
         </div>
       </div>
     </div>

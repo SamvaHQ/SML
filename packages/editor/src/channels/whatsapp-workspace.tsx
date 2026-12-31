@@ -12,11 +12,13 @@ import {
 } from "@samva/markup/edit";
 import { useMemo, useState } from "react";
 
-import { AssistantRail } from "../chrome/assistant-rail";
 import { CaseNotice, CaseRefusal } from "../chrome/generated-case";
-import { fieldClass } from "../chrome/ui-classes";
+import type { SelectedMessagePart } from "../chrome/selected-content";
+import { cn, fieldClass } from "../chrome/ui-classes";
 import { useEditorPortalContainer } from "../chrome/use-editor-portal";
 import { useEditorStore } from "../state/context";
+import { ChannelPanes } from "./channel-panes";
+import { MessageText, SegmentField } from "./message-text";
 import { WHATSAPP_BUTTON_TYPE_OPTIONS, WHATSAPP_CATEGORY_OPTIONS } from "./options";
 import { SourceWorkspace } from "./source-workspace";
 import { useChannelEdit } from "./use-channel-edit";
@@ -65,7 +67,7 @@ function OptionSelect<T extends string>({
         if (option !== undefined) onChange(option.value);
       }}
     >
-      <Select.Trigger aria-label={ariaLabel} className={fieldClass}>
+      <Select.Trigger aria-label={ariaLabel} className={cn(fieldClass, "text-left")}>
         <Select.Value />
       </Select.Trigger>
       <Select.Portal container={portalContainer}>
@@ -87,6 +89,17 @@ function OptionSelect<T extends string>({
   );
 }
 
+/** Whichever part of the message somebody is on is the one a host's assistant is told about. */
+const usePartFocus = (part: SelectedMessagePart) => {
+  const { selectMessagePart } = useEditorStore((state) => state.actions);
+  const selected = useEditorStore((state) => state.messagePart === part);
+  return {
+    "data-message-part": part,
+    "data-selected": selected || undefined,
+    onFocusCapture: () => selectMessagePart(part),
+  };
+};
+
 /** A header or footer: its text and any locked expressions, in order. */
 function SlotField({
   label,
@@ -104,24 +117,22 @@ function SlotField({
   const list = segments ?? EMPTY_PART;
   const testId = `whatsapp-workspace.slot.${label.toLowerCase()}`;
   return (
-    <div className="grid gap-1.5 text-[12.5px]">
+    <div {...usePartFocus(part)} className="grid gap-1.5 text-[12.5px]">
       <span className="text-foreground font-medium">{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">
         {list.map((segment, index) =>
           segment.kind === "locked" ? (
             <LockedChip key={`locked-${index}`} summary={segment.summary} />
           ) : (
-            <input
+            <SegmentField
               key={`text-${index}`}
-              aria-label={index === 0 ? label : `${label} ${index + 1}`}
-              value={segment.text}
-              disabled={!editable}
-              data-testid={index === 0 ? testId : `${testId}.${index + 1}`}
-              onChange={(event) =>
-                onEdit(
-                  { kind: "text", part, segment: index, text: event.target.value },
-                  `whatsapp-${part}-${index}`,
-                )
+              text={segment.text}
+              last={index === list.length - 1}
+              label={index === 0 ? label : `${label} ${index + 1}`}
+              testId={index === 0 ? testId : `${testId}.${index + 1}`}
+              editable={editable}
+              onChange={(text) =>
+                onEdit({ kind: "text", part, segment: index, text }, `whatsapp-${part}-${index}`)
               }
               className={`${fieldClass} min-w-[8ch] flex-1`}
             />
@@ -169,7 +180,7 @@ function ButtonFields({
 }) {
   const [newType, setNewType] = useState<WhatsAppButtonKind>("quick-reply");
   return (
-    <div className="grid gap-2">
+    <div {...usePartFocus("buttons")} className="grid gap-2">
       <span className="text-[12.5px] font-medium">Buttons</span>
       {buttons.map((button, index) =>
         button.kind === "locked" ? (
@@ -267,6 +278,7 @@ function WhatsAppForm({
   readonly onEdit: OnEdit;
 }) {
   const category = literalOf(form.category);
+  const body = usePartFocus("body");
   return (
     <div className="grid gap-4">
       <Field label="Language">
@@ -294,25 +306,26 @@ function WhatsAppForm({
         editable={editable}
         onEdit={onEdit}
       />
-      <div className="grid gap-2">
+      <div {...body} className="grid gap-2">
         <span className="text-[12.5px] font-medium">Body</span>
         {form.body.map((segment, index) =>
           segment.kind === "locked" ? (
             <LockedRegion key={`body-locked-${index}`} summary={segment.summary} />
           ) : (
-            <textarea
+            <SegmentField
               key={`body-text-${index}`}
-              aria-label={`Body segment ${index + 1}`}
-              data-testid={`whatsapp-workspace.body.${index + 1}`}
-              value={segment.text}
-              disabled={!editable}
-              onChange={(event) =>
+              text={segment.text}
+              last={index === form.body.length - 1}
+              label={`Body segment ${index + 1}`}
+              testId={`whatsapp-workspace.body.${index + 1}`}
+              editable={editable}
+              rows={4}
+              onChange={(text) =>
                 onEdit(
-                  { kind: "text", part: "body", segment: index, text: event.target.value },
+                  { kind: "text", part: "body", segment: index, text },
                   `whatsapp-body-${index}`,
                 )
               }
-              rows={4}
               className={`${fieldClass} resize-y py-2`}
             />
           ),
@@ -331,7 +344,7 @@ function WhatsAppForm({
   );
 }
 
-function PreviewSlot({
+function PreviewPart({
   label,
   part,
   segments,
@@ -348,37 +361,36 @@ function PreviewSlot({
   readonly className: string;
   readonly onEdit: OnEdit;
 }) {
-  const list = segments ?? EMPTY_PART;
+  const body = part === "body";
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      {list.map((segment, index) =>
-        segment.kind === "locked" ? (
-          <LockedChip key={`locked-${index}`} summary={segment.summary} />
-        ) : (
-          <input
-            key={`text-${index}`}
-            aria-label={index === 0 ? `${label} preview` : `${label} preview ${index + 1}`}
-            data-testid={
-              index === 0
-                ? `whatsapp-workspace.preview.${label.toLowerCase()}`
-                : `whatsapp-workspace.preview.${label.toLowerCase()}.${index + 1}`
-            }
-            value={segment.text}
-            readOnly={!editable}
-            placeholder={placeholder}
-            onChange={(event) =>
-              onEdit(
-                { kind: "text", part, segment: index, text: event.target.value },
-                `whatsapp-${part}-${index}`,
-              )
-            }
-            className={`placeholder:text-muted-foreground/60 min-w-0 flex-1 bg-transparent outline-none ${className} ${editable ? "focus-visible:ring-ring/50 rounded-sm focus-visible:ring-2" : "cursor-default"}`}
-          />
-        ),
-      )}
+    <div {...usePartFocus(part)} className={cn(selectedPartClass, className)}>
+      <MessageText
+        segments={segments ?? EMPTY_PART}
+        editable={editable}
+        label={(index) =>
+          body
+            ? `Body preview segment ${index + 1}`
+            : `${label} preview${index === 0 ? "" : ` ${index + 1}`}`
+        }
+        testId={(index) =>
+          body
+            ? `whatsapp-workspace.body-preview.${index + 1}`
+            : `whatsapp-workspace.preview.${part}${index === 0 ? "" : `.${index + 1}`}`
+        }
+        lockedTestId="channel-workspace.locked-chip"
+        placeholder={placeholder}
+        multiline={body}
+        onChange={(segment, text) =>
+          onEdit({ kind: "text", part, segment, text }, `whatsapp-${part}-${segment}`)
+        }
+      />
     </div>
   );
 }
+
+/** The part somebody is on, marked as a selected part of an email is. */
+const selectedPartClass =
+  "data-selected:outline-accent-email rounded-sm outline-offset-4 data-selected:outline-2";
 
 const buttonLabel = (button: WhatsAppRender["buttons"][number]): string =>
   button.type === "copy-code" ? "Copy code" : button.text;
@@ -403,40 +415,25 @@ function WhatsAppPreview({
         WhatsApp business preview
       </div>
       <div className="bg-background rounded-xl px-3.5 py-3 shadow-[var(--shadow-sm)]">
-        <PreviewSlot
+        <PreviewPart
           label="Header"
           part="header"
           segments={form.header}
           editable={editable}
           placeholder="Add header"
-          className="mb-1 font-semibold"
+          className="mb-1 text-[14px] font-semibold"
           onEdit={onEdit}
         />
-        <div className="grid gap-1">
-          {form.body.map((segment, index) =>
-            segment.kind === "locked" ? (
-              <LockedChip key={`body-locked-${index}`} summary={segment.summary} />
-            ) : (
-              <textarea
-                key={`body-text-${index}`}
-                aria-label={`Body preview segment ${index + 1}`}
-                data-testid={`whatsapp-workspace.body-preview.${index + 1}`}
-                value={segment.text}
-                readOnly={!editable}
-                placeholder="Write your message"
-                rows={Math.max(1, segment.text.split("\n").length)}
-                onChange={(event) =>
-                  onEdit(
-                    { kind: "text", part: "body", segment: index, text: event.target.value },
-                    `whatsapp-body-${index}`,
-                  )
-                }
-                className={`placeholder:text-muted-foreground/60 min-h-5 w-full resize-none overflow-hidden bg-transparent text-[14px] whitespace-pre-wrap outline-none ${editable ? "focus-visible:ring-ring/50 rounded-sm focus-visible:ring-2" : "cursor-default"}`}
-              />
-            ),
-          )}
-        </div>
-        <PreviewSlot
+        <PreviewPart
+          label="Body"
+          part="body"
+          segments={form.body}
+          editable={editable}
+          placeholder="Write your message"
+          className="text-[14px] leading-relaxed"
+          onEdit={onEdit}
+        />
+        <PreviewPart
           label="Footer"
           part="footer"
           segments={form.footer}
@@ -483,8 +480,9 @@ export function WhatsAppWorkspace() {
         ) : (
           <>
             <CaseNotice />
-            <div className="flex min-h-0 min-w-0 flex-1">
-              <aside className="samva-editor-scroll border-border bg-background w-[400px] shrink-0 overflow-y-auto border-r p-4">
+            <ChannelPanes
+              formClassName="w-[400px]"
+              form={
                 <div className="grid gap-4">
                   <Diagnostics diagnostics={doc?.diagnostics ?? []} />
                   <EditRefusal reason={refusal} />
@@ -498,9 +496,9 @@ export function WhatsAppWorkspace() {
                     <WhatsAppForm form={form} editable={editable} onEdit={edit} />
                   )}
                 </div>
-              </aside>
-              <main className="samva-editor-workspace samva-editor-scroll min-w-0 flex-1 overflow-auto p-8">
-                {doc?.generated !== undefined && render === null ? (
+              }
+              preview={
+                doc?.generated !== undefined && render === null ? (
                   <div className="mx-auto max-w-[460px]">
                     <CaseRefusal shown={doc.generated} />
                   </div>
@@ -512,10 +510,9 @@ export function WhatsAppWorkspace() {
                       <WhatsAppMessage render={render} />
                     </div>
                   )
-                )}
-              </main>
-              <AssistantRail />
-            </div>
+                )
+              }
+            />
           </>
         )}
       </WorkspacePanel>

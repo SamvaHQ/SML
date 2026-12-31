@@ -190,7 +190,7 @@ const readBody = (req: IncomingMessage): Promise<string> =>
 
 type ProjectRequest = Parameters<EditorFileStore["editProject"]>[1];
 
-/** A project edit from the page. New image bytes travel as base64 inside the JSON. */
+/** A project edit from the page. New bytes travel as base64 inside the JSON. */
 const readProjectRequest = (body: unknown): ProjectRequest | undefined => {
   if (!isObject(body)) return undefined;
   const { action, step } = body;

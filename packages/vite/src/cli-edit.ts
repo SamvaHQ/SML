@@ -88,7 +88,7 @@ const answer = (
   return result.ok ? 0 : 1;
 };
 
-const PATCH_SHAPE = `A patch is { "template", "revision", "file", "replacements": [{ "start", "end", "before", "after" }] }, as sml inspect --json names them.`;
+const PATCH_SHAPE = `A patch is { "template", "revision", "file", "replacements": [{ "start", "end", "before", "after" }] }, as sml inspect --json names them. "adds": [{ "file", "content" or "contentBase64" }] makes files with it.`;
 
 const patchOf = (source: string): ProjectEdit | undefined => {
   // oxlint-disable-next-line samva/no-try-catch-or-throw -- JSON.parse is the platform's JSON reader; its refusal becomes a finding.

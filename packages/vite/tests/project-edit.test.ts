@@ -1,16 +1,17 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { EditorFileStore } from "../src/editor-store";
+import { digestOf } from "../src/internal/digest";
 import {
   editHistory,
   editProject,
   loadProject,
   redoProjectEdit,
   undoProjectEdit,
-  type ProjectEdit,
+  type SourceEdit,
 } from "../src/project";
 import { cleanupProjects, htmlProject, LOGO, tempProject } from "./support/project";
 
@@ -37,7 +38,7 @@ const started = async () => {
     (await loadProject({ root, assetBase })).catalog.templates.find(
       (entry) => entry.id === template,
     )!.trace!.revision;
-  const replace = async (file: string, before: string, after: string): Promise<ProjectEdit> => {
+  const replace = async (file: string, before: string, after: string): Promise<SourceEdit> => {
     const start = (await text(file)).indexOf(before);
     return {
       template: "parcel-email",
@@ -307,5 +308,249 @@ describe("the history of a project's edits", () => {
     await editProject({ root }, await replace(EMAIL, "Open parcel", "See parcel"));
     await rm(join(directory, (await editHistory({ root })).undo!.before));
     expect(await undoProjectEdit({ root })).toMatchObject({ ok: false, kind: "refused" });
+  });
+});
+
+const CARD = "components/promo-card.html";
+const HERO = "assets/hero.png";
+const CARD_SOURCE = `<div><img src="../${HERO}" width="36" height="36" alt="Offer" /><p>Two for one.</p></div>\n`;
+const ADDS = [
+  { file: CARD, content: CARD_SOURCE },
+  { file: HERO, content: NEW_LOGO },
+];
+
+/** A started project, and the edit that puts a new card with a new image into the parcel email. */
+const inserting = async () => {
+  const project = await started();
+  const insert = async (adds: SourceEdit["adds"] = ADDS): Promise<SourceEdit> => ({
+    ...(await project.replace(
+      EMAIL,
+      "</plain-shell>",
+      "  <promo-card></promo-card>\n</plain-shell>",
+    )),
+    adds,
+  });
+  const files = async () => (await loadProject({ root: project.root, assetBase })).files;
+  return { ...project, insert, files };
+};
+
+describe("an edit that adds files", () => {
+  it("writes them with the replacement, after a dry run that writes nothing", async () => {
+    const { root, text, insert, files } = await inserting();
+    const before = await files();
+    const planned = await editProject({ root }, await insert(), { dryRun: true });
+    expect(planned).toMatchObject({ ok: true, written: false });
+    expect(await files()).toEqual(before);
+    expect(await editHistory({ root })).toEqual({ undo: undefined, redo: undefined });
+
+    expect(await editProject({ root }, await insert())).toEqual({ ...planned, written: true });
+    expect(await text(CARD)).toBe(CARD_SOURCE);
+    expect(new Uint8Array(await readFile(join(root, HERO)))).toEqual(NEW_LOGO);
+    expect(await text(EMAIL)).toContain("<promo-card>");
+    expect((await editHistory({ root })).undo).toMatchObject({
+      file: EMAIL,
+      added: [{ file: CARD }, { file: HERO }],
+    });
+  });
+
+  it.each([
+    ["a path out of the project", "../hero.png", NEW_LOGO],
+    ["an absolute path", "/tmp/hero.png", NEW_LOGO],
+    ["a path that is not normalized", "assets//hero.png", NEW_LOGO],
+    ["a dotfile", "assets/.hero.png", NEW_LOGO],
+    ["a dot-directory", ".samva/hero.png", NEW_LOGO],
+    ["an installed package's folder", "node_modules/hero.png", NEW_LOGO],
+    ["a message", "templates/promo/sms.txt", NEW_LOGO],
+    ["a stylesheet", "theme-two.css", "p {}"],
+    ["a component no tag names", "components/card.html", "<p></p>"],
+    ["another message's preparation", "templates/notice/prepare.js", ""],
+    ["a component as bytes", CARD, NEW_LOGO],
+    ["an image as text", HERO, "png"],
+    ["bytes that are not what the name says", HERO, new Uint8Array([1, 2, 3])],
+    ["the edited file", "templates/parcel/Email.html", ""],
+    ["other bytes over a file", MARK, NEW_LOGO],
+    ["a name that differs in case", "assets/Mark.png", LOGO],
+    ["a folder that differs in case", "Assets/hero.png", NEW_LOGO],
+  ])("refuses %s and leaves the files alone", async (_name, file, content) => {
+    const { root, insert, files } = await inserting();
+    const before = await files();
+    expect(await editProject({ root }, await insert([...ADDS, { file, content }]))).toMatchObject({
+      ok: false,
+      kind: "refused",
+      diagnostics: [{ code: "edit-refused" }],
+    });
+    expect(await files()).toEqual(before);
+    expect(await editHistory({ root })).toEqual({ undo: undefined, redo: undefined });
+  });
+
+  it("refuses two adds of one path, and a folder that is a link", async () => {
+    const { root, insert, files } = await inserting();
+    const elsewhere = await tempProject({});
+    await symlink(elsewhere, join(root, "linked"));
+    const before = await files();
+    for (const adds of [
+      [...ADDS, { file: "assets/HERO.png", content: NEW_LOGO }],
+      [...ADDS, { file: "linked/hero.png", content: NEW_LOGO }],
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- one refusal at a time
+      expect(await editProject({ root }, await insert(adds))).toMatchObject({
+        ok: false,
+        kind: "refused",
+      });
+    expect(await files()).toEqual(before);
+    expect(await readdir(elsewhere)).toEqual(["package.json"]);
+  });
+
+  it("leaves a file that is there with the same bytes, and does not count it as added", async () => {
+    const { root, insert } = await inserting();
+    await writeFile(join(root, HERO), NEW_LOGO);
+    expect(await editProject({ root }, await insert())).toMatchObject({ ok: true });
+    expect((await editHistory({ root })).undo?.added).toEqual([
+      { file: CARD, digest: expect.any(String) },
+    ]);
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: true });
+    expect(new Uint8Array(await readFile(join(root, HERO)))).toEqual(NEW_LOGO);
+  });
+
+  it("goes back and forward as one step, from what the journal holds", async () => {
+    const { root, insert, files } = await inserting();
+    const before = await files();
+    await editProject({ root }, await insert(), { burst: "tab-1" });
+    const after = await files();
+
+    expect(await undoProjectEdit({ root }, { dryRun: true })).toMatchObject({ written: false });
+    expect(await files()).toEqual(after);
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: true, file: EMAIL });
+    expect(await files()).toEqual(before);
+    expect(await redoProjectEdit({ root })).toMatchObject({ ok: true, file: EMAIL });
+    expect(await files()).toEqual(after);
+  });
+
+  it("is not taken for the undo or redo of a save that writes the same source", async () => {
+    const { root, text, insert } = await inserting();
+    const source = await text(EMAIL);
+    const store = new EditorFileStore({ root, assetBase });
+    const save = async (next: string) =>
+      store.saveSource(EMAIL, (await store.open(EMAIL))!.rev, next);
+    await editProject({ root }, await insert());
+    const inserted = await text(EMAIL);
+
+    await save(source);
+    expect((await editHistory({ root })).undo).toMatchObject({ file: EMAIL });
+    expect((await editHistory({ root })).undo?.added).toBeUndefined();
+    await undoProjectEdit({ root });
+    await undoProjectEdit({ root });
+    expect(await text(EMAIL)).toBe(source);
+    await store.refreshAll();
+    await save(inserted.replace("  <promo-card></promo-card>\n", ""));
+    expect((await editHistory({ root })).redo?.added).toHaveLength(2);
+  });
+
+  it("is not undone over an added file that changed, nor redone over a new one", async () => {
+    const { root, text, insert } = await inserting();
+    await editProject({ root }, await insert());
+    const inserted = await text(EMAIL);
+    await writeFile(join(root, CARD), CARD_SOURCE.replace("Two", "Three"));
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: false, kind: "stale" });
+    expect(await text(EMAIL)).toBe(inserted);
+
+    await writeFile(join(root, CARD), CARD_SOURCE);
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: true });
+    await writeFile(join(root, HERO), new Uint8Array([...LOGO, 1]));
+    expect(await redoProjectEdit({ root })).toMatchObject({ ok: false, kind: "stale" });
+    expect(await text(EMAIL)).not.toBe(inserted);
+    await expect(text(CARD)).rejects.toThrow();
+  });
+
+  it.each([
+    [
+      "a message reads",
+      "<title>Notice</title>\n<plain-shell><promo-card></promo-card></plain-shell>\n",
+    ],
+    ["a broken message names", "<title>Notice</title>\n<promo-card></promo-card>{{ broken. }}\n"],
+  ])("keeps what %s when it is undone, and redoes around it", async (_name, notice) => {
+    const { root, text, insert, files } = await inserting();
+    const before = await files();
+    await editProject({ root }, await insert());
+    const after = await files();
+    await writeFile(join(root, "templates/notice/email.html"), notice);
+
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: true });
+    expect(await text(EMAIL)).toBe(before[EMAIL]);
+    // The card stays, and with it the image the card shows.
+    expect(await text(CARD)).toBe(CARD_SOURCE);
+    expect(new Uint8Array(await readFile(join(root, HERO)))).toEqual(NEW_LOGO);
+    expect(await redoProjectEdit({ root })).toMatchObject({ ok: true });
+    expect(await files()).toEqual({ ...after, "templates/notice/email.html": notice });
+  });
+
+  it("adds the preparation behind a fallback, and takes it away unless a message beside it reads it", async () => {
+    const { root, text, replace, files } = await inserting();
+    const PREPARE = "templates/parcel/prepare.js";
+    const source = `export function prepare({ reader }) {\n  return { name: reader.name || "there" };\n}\n`;
+    const fallback = async (): Promise<SourceEdit> => ({
+      ...(await replace(EMAIL, "{{ reader.name }}", "{{ view.name }}")),
+      adds: [{ file: PREPARE, content: source }],
+    });
+    const before = await files();
+    expect(await editProject({ root }, await fallback())).toMatchObject({ ok: true });
+    const after = await files();
+    expect(after[PREPARE]).toBe(source);
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: true });
+    expect(await files()).toEqual(before);
+    expect(await redoProjectEdit({ root })).toMatchObject({ ok: true });
+    expect(await files()).toEqual(after);
+
+    await writeFile(join(root, "templates/parcel/sms.txt"), "Hi {{ view.name }}.\n");
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: true });
+    expect(await text(EMAIL)).toBe(before[EMAIL]);
+    expect(await text(PREPARE)).toBe(source);
+  });
+
+  it("leaves no added file behind when a write fails", async () => {
+    const { root, insert, files } = await inserting();
+    const before = await files();
+    // The second file cannot be made: its folder is one the first add has made a file of.
+    const result = await editProject(
+      { root },
+      await insert([
+        ...ADDS,
+        { file: "shots/a.png", content: NEW_LOGO },
+        { file: "shots/a.png/b.png", content: NEW_LOGO },
+      ]),
+    );
+    expect(result).toMatchObject({ ok: false, kind: "stale" });
+    expect(await files()).toEqual(before);
+    expect(await editHistory({ root })).toEqual({ undo: undefined, redo: undefined });
+  });
+
+  it("still undoes what a journal without added files holds", async () => {
+    const { root, text } = await started();
+    const source = await text(EMAIL);
+    const edited = source.replace("Open parcel", "See parcel");
+    const directory = join(root, ".samva/edits");
+    await mkdir(directory, { recursive: true });
+    for (const content of [source, edited])
+      // oxlint-disable-next-line no-await-in-loop -- two small files
+      await writeFile(join(directory, digestOf(content)), content);
+    await writeFile(join(root, EMAIL), edited);
+    await writeFile(
+      join(directory, "journal.json"),
+      JSON.stringify({
+        version: 1,
+        applied: 1,
+        entries: [
+          {
+            id: "one",
+            file: EMAIL,
+            before: digestOf(source),
+            after: digestOf(edited),
+            at: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    expect(await undoProjectEdit({ root })).toMatchObject({ ok: true, file: EMAIL });
+    expect(await text(EMAIL)).toBe(source);
   });
 });

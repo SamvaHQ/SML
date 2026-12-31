@@ -59,3 +59,6 @@ export const chipTriggerClass = cn(
   chipClass,
   "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground data-popup-open:bg-muted data-popup-open:text-foreground",
 );
+
+/** How much of the space under the bars a phone's sheet takes. */
+export const SHEET_HEIGHT = "62%";

@@ -8,6 +8,7 @@ import ArrowShrink01Icon from "@hugeicons/core-free-icons/ArrowShrink01Icon";
 import ArrowUp01Icon from "@hugeicons/core-free-icons/ArrowUp01Icon";
 import ArrowUp02Icon from "@hugeicons/core-free-icons/ArrowUp02Icon";
 import ArrowUpDownIcon from "@hugeicons/core-free-icons/ArrowUpDownIcon";
+import Bookmark02Icon from "@hugeicons/core-free-icons/Bookmark02Icon";
 import BracesIcon from "@hugeicons/core-free-icons/BracesIcon";
 import BubbleChatIcon from "@hugeicons/core-free-icons/BubbleChatIcon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
@@ -18,6 +19,7 @@ import Copy01Icon from "@hugeicons/core-free-icons/Copy01Icon";
 import CursorPointer02Icon from "@hugeicons/core-free-icons/CursorPointer02Icon";
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import Download04Icon from "@hugeicons/core-free-icons/Download04Icon";
+import DragDropVerticalIcon from "@hugeicons/core-free-icons/DragDropVerticalIcon";
 import Files01Icon from "@hugeicons/core-free-icons/Files01Icon";
 import FrameIcon from "@hugeicons/core-free-icons/FrameIcon";
 import GitCompareIcon from "@hugeicons/core-free-icons/GitCompareIcon";
@@ -137,6 +139,8 @@ export const DEFAULT_EDITOR_ICONS = {
   sidebarRightHide: hugeicon(PanelRightCloseIcon),
   sliders: hugeicon(SlidersHorizontalIcon),
   spacer: hugeicon(ArrowUpDownIcon),
+  bookmark: hugeicon(Bookmark02Icon),
+  grip: hugeicon(DragDropVerticalIcon),
   sparkle: hugeicon(SparklesIcon),
   sun: hugeicon(Sun03Icon),
   textColumns: hugeicon(Layout2ColumnIcon),

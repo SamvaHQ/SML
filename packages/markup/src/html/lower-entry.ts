@@ -95,7 +95,7 @@ const componentPaths = (files: ProjectFiles): ReadonlyMap<string, string> =>
   );
 
 /** The component files a document reaches, parsed, by tag. */
-const reachableComponents = (
+export const reachableComponents = (
   document: HtmlDocument,
   files: ProjectFiles,
 ): ReadonlyMap<string, HtmlDocument> => {
@@ -815,6 +815,27 @@ export const checkHtmlSource = (
       lenient: true,
     });
   return findings.items;
+};
+
+/**
+ * Every file of the project a message names in an address, by the path the compiler gives it: also
+ * one that reaches the address through the props of a component, or in parts.
+ */
+export const namedFiles = (files: ProjectFiles, entry: string): ReadonlySet<string> => {
+  const named = new Set<string>();
+  const context = { files, entry };
+  const findings = new HtmlFindings();
+  const parsed = parseHtmlEntry(context, findings, true);
+  if (parsed !== undefined)
+    lowerHtmlEntry(context, parsed, findings, {
+      assetUrl: (path) => {
+        named.add(path);
+        return `https://assets.invalid/${path}`;
+      },
+      transformed: undefined,
+      lenient: true,
+    });
+  return named;
 };
 
 /**

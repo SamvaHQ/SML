@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { SourceReplacement } from "@samva/markup/edit";
 
 import { emailOutline } from "../src/chrome/email-outline";
 import { messageOutline, placeInMessage, type MessageNode } from "../src/chrome/message-outline";
@@ -63,6 +64,12 @@ describe("the outline of an HTML message", () => {
   });
 });
 
+/** The parcel message once a change is made. */
+const written = (
+  { files }: { readonly files: Readonly<Record<string, string>> },
+  { start, end, after }: SourceReplacement,
+): string => files[PARCEL]!.slice(0, start) + after + files[PARCEL]!.slice(end);
+
 describe("the values of a selected part", () => {
   it("edits a button's words in the message and names the component its frame comes from", async () => {
     const { message, named } = await opened();
@@ -74,9 +81,8 @@ describe("the values of a selected part", () => {
     );
     expect(label).toMatchObject({ kind: "written", label: "Button text", place: { file: PARCEL } });
     expect(label!.edit).toMatchObject({ file: PARCEL, text: "Open parcel" });
-    const change = label!.edit!.replace("See parcel")!;
-    expect(message.files[PARCEL]!.slice(change.start, change.end)).toBe("Open parcel");
-    expect(change.after).toBe("See parcel");
+    // Only what differs is written, so what the author has around it stays as it is.
+    expect(written(message, label!.edit!.replace("See parcel")!)).toContain(">See parcel</");
     expect(link).toMatchObject({ kind: "written", label: "Link" });
     expect(scopeOf(message, PARCEL, "written")).toBe("Only this message uses it.");
     expect(scopeOf(message, BUTTON, "written")).toBe(
@@ -84,11 +90,22 @@ describe("the values of a selected part", () => {
     );
   });
 
-  it("writes new words as words, never as markup or a placeholder", async () => {
+  it("writes a field as a field, and leaves the text alone where it is not whole", async () => {
     const { message, named } = await opened();
     const [label] = selectedValues(message, named("Open parcel").selection, "usual", "Button text");
-    expect(label!.edit!.replace("Open <b> & go")!.after).toBe("Open &lt;b> & go");
-    expect(label!.edit!.replace("Open {{ customer }}")!.after).not.toContain("{{");
+    expect(written(message, label!.edit!.replace("Open, {{ customer }}")!)).toContain(
+      ">Open, {{ customer }}</",
+    );
+    expect(label!.edit!.replace("Open {{ customer")).toBeNull();
+    expect(label!.edit!.refusal!("Open {{ customer")).toBeTruthy();
+  });
+
+  it("writes new words as words, never as markup", async () => {
+    const { message, named } = await opened();
+    const [label] = selectedValues(message, named("Open parcel").selection, "usual", "Button text");
+    expect(written(message, label!.edit!.replace("Open <b> & go")!)).toContain(
+      ">Open &lt;b> & go</",
+    );
   });
 
   it("follows a row by its key to its own value in the example, with twins beside it", async () => {

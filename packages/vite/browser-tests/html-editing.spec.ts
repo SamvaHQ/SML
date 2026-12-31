@@ -47,12 +47,13 @@ const saveValue = async (page: Page, text: string) => {
   await page.getByTestId("message-value.save").click();
 };
 
-/** Open the appearance and markup of the selected element, down to its exact source. */
+/** Open the exact source of the selected element. */
 const showMarkup = async (page: Page) => {
-  const appearance = page.getByTestId("message-inspector.appearance");
-  if ((await appearance.getAttribute("aria-expanded")) !== "true") await appearance.click();
   await page.getByTestId("source.advanced-toggle").click();
 };
+
+/** Edit where the message uses the component, rather than the component. */
+const editItsCall = (page: Page) => page.getByTestId("source.scope").selectOption("1");
 
 /** The text of the element the inspector is on, in the preview on screen. */
 const selectedText = async (page: Page) => {
@@ -148,6 +149,7 @@ test("a button's call takes no classes, and its label still does change", async 
   await showInspector(page);
   const shown = await message.innerText();
   await showMarkup(page);
+  await editItsCall(page);
   await expect(page.getByTestId("source.class-refusal")).toContainText(BUTTON);
   await expect(page.getByTestId("source.classes")).toHaveCount(0);
   expect(await read(EMAIL)).toBe(before.email);
@@ -183,9 +185,7 @@ test("a look its messages cannot carry is written nowhere, and words are, in the
     expect(await files()).toEqual(before);
     await classes.fill("");
 
-    const text = page.getByTestId(/^design-properties\.text\./);
-    await text.fill(next);
-    await text.press("Enter");
+    await saveValue(page, next);
     await expect(frame.getByText(next)).toBeVisible();
     await expect(page.getByTestId("editor.notice")).toContainText(`Saved ${file}`);
     expect(await files()).toEqual({ ...before, [file]: before[file]!.replace(words, next) });
@@ -213,6 +213,7 @@ test("content goes only into a component that shows it, and the source view take
   const shown = await message.innerText();
   const reviewInsert = async (html: string) => {
     await showMarkup(page);
+    await editItsCall(page);
     await page.getByTestId("source.structure-toggle").click();
     await page.getByTestId("source.insert").fill(html);
     await page.getByTestId("source.review-insert").click();
@@ -463,10 +464,10 @@ test("on a phone the message comes first and is edited, compared and undone by k
   const part = page.locator("[data-slot=editor-outline-part] button", { hasText: "Track order" });
   await part.focus();
   await page.keyboard.press("Enter");
+  // Picking a part turns the sheet to its controls, so closing it goes back to their button.
   await page.keyboard.press("Escape");
-  await expect(outline).toBeFocused();
-
   const edit = page.getByTestId("shell.show-right");
+  await expect(edit).toBeFocused();
   await edit.focus();
   await page.keyboard.press("Enter");
   const words = page.getByTestId("message-value.input").first();

@@ -1,0 +1,102 @@
+import type { AsyncEditorHost } from "@samva/editor/host";
+
+import { FRAME, htmlProjectEditor } from "../tests/html-host";
+import { markupEditor } from "../tests/markup-host";
+
+// `?demo=message` runs on the project the component tests edit, with the real compiler behind it.
+// It takes new files and keeps sections, so every control a full host offers is on show.
+// `&slow` gives each change the wait of a slow render. `&channel=sms` and `&channel=whatsapp` open
+// a message of that channel, and `&long` a WhatsApp message of some length.
+
+const THEME = `@theme {
+  --color-background: #f7f2e4;
+  --color-foreground: #193833;
+  --color-primary: #193833;
+  --color-primary-foreground: #f7f2e4;
+  --color-muted-foreground: #4f655f;
+  --color-border: #d5ccb4;
+  --font-sans: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+  --font-heading: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  @theme {
+    --color-background: #10211e;
+    --color-foreground: #f1ead8;
+    --color-primary: #e9dfc4;
+    --color-primary-foreground: #193833;
+    --color-muted-foreground: #a9b8b1;
+    --color-border: #35504a;
+  }
+}
+`;
+
+const HEADER = `<div class="px-8 pt-8 font-heading text-2xl"><p>Fieldwork</p></div>`;
+const FOOTER = `<div class="px-8 pb-8 text-sm text-muted-foreground"><p>Reply to this email.</p></div>`;
+
+/** A WhatsApp message whose examples for Meta's review are there, so nothing is left to mend. */
+const REVIEWED = {
+  file: "templates/order/whatsapp.html",
+  beside: {
+    "templates/order/examples/standard.json": `{ "name": "Ada", "orderId": "NW-1" }`,
+    "templates/order/whatsapp.review.json": `{ "name": "Alex", "orderId": "NW-1001" }`,
+  },
+};
+
+const LONG_WHATSAPP = `<wa-template language="en_US" category="utility">
+  <wa-header>Fieldwork order {{ order }}</wa-header>
+  <wa-body>
+    Hi {{ name }}, your order {{ order }} left our workshop on {{ sent }} and should reach {{ place }} by {{ due }}.
+
+    What is in it: a trail pack, a rain cover and the replacement buckle you asked for.
+    Someone has to sign for it. If nobody is in, the courier leaves a card and tries again the next working day.
+
+    Questions? Reply to this message and we will help, {{ name }}.
+  </wa-body>
+  <wa-footer>You ordered from Fieldwork. Reply STOP to hear no more.</wa-footer>
+  <wa-url href="https://example.com/track">Track order</wa-url>
+  <wa-reply>Stop</wa-reply>
+</wa-template>
+`;
+
+const LONG_INPUT = JSON.stringify({
+  name: "Ada",
+  order: "FW-2841",
+  sent: "Monday",
+  place: "Portland",
+  due: "Friday",
+});
+
+/** The same, with fields all through its words and line breaks between them. */
+const LONG = {
+  file: "templates/order/whatsapp.html",
+  beside: {
+    "templates/order/examples/standard.json": LONG_INPUT,
+    "templates/order/examples/returning.json": LONG_INPUT.replace("Ada", "Grace"),
+    "templates/order/whatsapp.review.json": LONG_INPUT,
+  },
+};
+
+export const createMessageHost = async (): Promise<AsyncEditorHost> => {
+  const query = new URLSearchParams(window.location.search);
+  const channel = query.get("channel");
+  if (channel === "sms") return markupEditor(channel).host;
+  if (channel === "whatsapp")
+    return query.has("long")
+      ? {
+          ...markupEditor(channel, LONG_WHATSAPP, LONG).host,
+          // Two examples to pick from; both read the same here.
+          fixtures: { status: "ready", api: { view: async () => {} } },
+        }
+      : markupEditor(channel, undefined, REVIEWED).host;
+  const { host } = await htmlProjectEditor({
+    adds: true,
+    sections: true,
+    ...(query.has("slow") ? { slow: 1500 } : {}),
+    files: {
+      "theme.css": THEME,
+      [FRAME]: `${HEADER}\n<div class="px-8"><slot></slot></div>\n${FOOTER}\n`,
+    },
+  });
+  return host;
+};

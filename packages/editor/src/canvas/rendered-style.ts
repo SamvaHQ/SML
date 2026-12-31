@@ -2,6 +2,8 @@ import { INSTANCE_PATH_ATTRIBUTE } from "@samva/markup/edit";
 import { useEffect, useState, type RefObject } from "react";
 
 import { useEditorStore } from "../state/context";
+import type { PreviewScheme } from "../state/store";
+import { forceScheme } from "./force-scheme";
 
 /** What a selected element renders at in the canvas, read from the browser's computed style. */
 export interface RenderedStyle {
@@ -62,13 +64,77 @@ const canvasFrames = (anchor: Element): ReadonlyArray<HTMLIFrameElement> => {
   return [...scope.querySelectorAll<HTMLIFrameElement>(FRAME_SELECTOR)];
 };
 
-const readStyle = (anchor: Element, instancePath: string): RenderedStyle | null => {
+/** The rendered element for an instance path in the canvas beside `anchor`. */
+export const canvasElement = (anchor: Element, instancePath: string): Element | null => {
   for (const frame of canvasFrames(anchor)) {
     const document_ = frame.contentDocument;
     const element = document_ === null ? null : renderedElement(document_, instancePath);
-    if (element !== null) return renderedStyleOf(element);
+    if (element !== null) return element;
   }
   return null;
+};
+
+const readStyle = (anchor: Element, instancePath: string): RenderedStyle | null => {
+  const element = canvasElement(anchor, instancePath);
+  return element === null ? null : renderedStyleOf(element);
+};
+
+/** The rules that count where a document is shown, with those inside a query or another rule. */
+const activeRules = (
+  rules: CSSRuleList,
+  view: Window,
+  within?: string,
+): ReadonlyArray<Pick<CSSStyleRule, "selectorText" | "style">> =>
+  [...rules].flatMap((rule) => {
+    if ("selectorText" in rule) {
+      const { selectorText: own, style, cssRules } = rule as CSSStyleRule;
+      const outer = `:is(${within})`;
+      const selectorText =
+        within === undefined
+          ? own
+          : own.includes("&")
+            ? own.replaceAll("&", outer)
+            : `${outer} ${own}`;
+      return [
+        { selectorText, style },
+        ...(cssRules === undefined ? [] : activeRules(cssRules, view, selectorText)),
+      ];
+    }
+    if ("media" in rule && "cssRules" in rule) {
+      const { media, cssRules } = rule as CSSMediaRule;
+      return view.matchMedia(media.mediaText).matches ? activeRules(cssRules, view, within) : [];
+    }
+    if (rule.cssText.startsWith("@supports")) {
+      const { conditionText, cssRules } = rule as CSSSupportsRule;
+      return CSS.supports(conditionText) ? activeRules(cssRules, view, within) : [];
+    }
+    // What a rule says after, or in a query inside, another one belongs to that rule.
+    return within !== undefined && "style" in rule
+      ? [{ selectorText: within, style: rule.style as CSSStyleDeclaration }]
+      : [];
+  });
+
+/**
+ * The properties a project's own rules set on an element as the preview shows it. Such a rule
+ * stands outside the layer utility classes are in, so it wins over a class on the element unless
+ * the class is important. One for another width or appearance does not, and is left to win there.
+ */
+export const propertiesSetBy = (
+  stylesheets: ReadonlyArray<string>,
+  element: Element,
+  scheme: PreviewScheme,
+): ReadonlySet<string> => {
+  const properties = new Set<string>();
+  const view = element.ownerDocument.defaultView;
+  if (view === null) return properties;
+  for (const css of stylesheets) {
+    const sheet = new CSSStyleSheet();
+    // A browser drops the parts only Tailwind reads, such as `@theme`, and keeps the rules.
+    sheet.replaceSync(forceScheme(css, scheme));
+    for (const { selectorText, style } of activeRules(sheet.cssRules, view))
+      if (element.matches(selectorText)) for (const property of style) properties.add(property);
+  }
+  return properties;
 };
 
 /**
