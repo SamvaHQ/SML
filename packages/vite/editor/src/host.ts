@@ -246,10 +246,18 @@ const base64 = (bytes: Uint8Array): string => {
   return btoa(binary);
 };
 
+/** Bytes travel as base64 inside the JSON, text as it is. */
+const wireContent = <Target extends { readonly content: string | Uint8Array }>({
+  content,
+  ...target
+}: Target) =>
+  typeof content === "string"
+    ? { ...target, content }
+    : { ...target, contentBase64: base64(content) };
+
 const wireEdit = (edit: ProjectEdit): unknown => {
-  if (!("content" in edit)) return edit;
-  const { content, ...target } = edit;
-  return { ...target, contentBase64: base64(content) };
+  if ("content" in edit) return wireContent(edit);
+  return edit.adds === undefined ? edit : { ...edit, adds: edit.adds.map(wireContent) };
 };
 
 /** Edits of the project the open message belongs to, made by the plugin on the files themselves. */
@@ -257,6 +265,7 @@ const projectApi = (id: string, clientId: string): ProjectApi => {
   const params = { id, client: clientId };
   const send = (body: unknown) => answer<ProjectEditResult>("project", params, body);
   return {
+    addsFiles: true,
     plan: (edit) => send({ action: "plan", edit: wireEdit(edit) }),
     apply: (edit, options) => send({ action: "apply", edit: wireEdit(edit), ...options }),
     keep: (example, options) =>

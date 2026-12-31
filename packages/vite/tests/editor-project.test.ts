@@ -528,6 +528,37 @@ describe("the project route", () => {
     const earlier = await fetch(`${origin}/api/earlier?id=${EMAIL}`).then((r) => r.json());
     expect(earlier).toHaveLength(2);
 
+    // Files added with a replacement cross as the other bytes and text do.
+    await store.refreshAll();
+    const bytesAdded = new Uint8Array([...LOGO, 5]);
+    const card = '<div><img src="../assets/hero.png" width="36" height="36" alt="Offer" /></div>\n';
+    const insert = await replace(
+      EMAIL,
+      "</plain-shell>",
+      "<promo-card></promo-card></plain-shell>",
+    );
+    const adds = [
+      { file: "components/promo-card.html", content: card },
+      { file: "assets/hero.png", contentBase64: Buffer.from(bytesAdded).toString("base64") },
+    ];
+    for (const wrong of [
+      "assets/hero.png",
+      [{ file: "assets/hero.png" }],
+      [{ ...adds[0], contentBase64: "" }],
+      [{ file: 1, content: card }],
+    ])
+      // oxlint-disable-next-line no-await-in-loop -- one request at a time
+      expect((await post({ action: "apply", edit: { ...insert, adds: wrong } })).status).toBe(400);
+    const large = { file: "assets/big.png", contentBase64: "A".repeat(7 * 1024 * 1024) };
+    expect((await post({ action: "apply", edit: { ...insert, adds: [large] } })).status).toBe(413);
+    expect(await (await post({ action: "apply", edit: { ...insert, adds } })).json()).toMatchObject(
+      { ok: true, file: EMAIL },
+    );
+    expect(await text("components/promo-card.html")).toBe(card);
+    expect(new Uint8Array(await readFile(join(root, "assets/hero.png")))).toEqual(bytesAdded);
+    expect(await (await post({ action: "undo" })).json()).toMatchObject({ ok: true });
+    await expect(text("components/promo-card.html")).rejects.toThrow();
+
     await server.close();
     await new Promise((done) => http.close(done));
   }, 30_000);

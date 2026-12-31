@@ -8,6 +8,7 @@ import type {
   AsyncLifecycleApi,
   AsyncProjectApi,
   AsyncReadonlyEditorHost,
+  AsyncSectionsApi,
   AsyncThemeApi,
   AsyncVersionsApi,
   Capability,
@@ -38,7 +39,10 @@ import type {
   ReadonlyEditorDocument,
   RenderTarget,
   RevisionToken,
+  SavedSection,
   SavedVersion,
+  SectionPlacement,
+  SectionResult,
   ThemeTokens,
   UploadedImage,
   UploadImageInput,
@@ -174,6 +178,7 @@ export interface ThemeApi {
 
 /** The Effect form of {@link AsyncProjectApi}. */
 export interface ProjectApi {
+  readonly addsFiles?: true | undefined;
   readonly plan: (edit: ProjectEdit) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
   readonly apply: (
     edit: ProjectEdit,
@@ -196,6 +201,23 @@ export interface ProjectApi {
   }) => Effect.Effect<MessageComparison, DocumentUnavailable>;
 }
 
+/** The Effect form of {@link AsyncSectionsApi}. */
+export interface SectionsApi {
+  readonly list: Effect.Effect<ReadonlyArray<SavedSection>, DocumentUnavailable>;
+  readonly save?:
+    | ((
+        section: Parameters<NonNullable<AsyncSectionsApi["save"]>>[0],
+      ) => Effect.Effect<SavedSection, DocumentUnavailable>)
+    | undefined;
+  readonly remove?:
+    | ((section: { readonly id: string }) => Effect.Effect<void, DocumentUnavailable>)
+    | undefined;
+  readonly plan: (placement: SectionPlacement) => Effect.Effect<SectionResult, DocumentUnavailable>;
+  readonly insert: (
+    placement: SectionPlacement,
+  ) => Effect.Effect<SectionResult, DocumentUnavailable>;
+}
+
 /**
  * The Effect-native host contract. `document` is required; every other slice is
  * an optional {@link Capability}. Hosts fully provide their own dependencies
@@ -214,6 +236,7 @@ interface EditorHostCapabilities {
   readonly versions?: Capability<VersionsApi> | undefined;
   readonly theme?: Capability<ThemeApi> | undefined;
   readonly project?: Capability<ProjectApi> | undefined;
+  readonly sections?: Capability<SectionsApi> | undefined;
   readonly telemetry?: ((event: EditorEvent) => Effect.Effect<void>) | undefined;
   /** Render the open document for one target; see the async contract's `render`. */
   readonly render?:
@@ -352,6 +375,7 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
     project:
       host.project &&
       mapCapability<ProjectApi, AsyncProjectApi>(host.project, ({ keep, ...api }) => ({
+        ...(api.addsFiles === true ? { addsFiles: true } : {}),
         ...(keep === undefined
           ? {}
           : { keep: (example, options) => Effect.runPromise(keep(example, options)) }),
@@ -362,6 +386,17 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
         history: () => Effect.runPromise(api.history),
         earlier: () => Effect.runPromise(api.earlier),
         compare: (input) => Effect.runPromise(api.compare(input)),
+      })),
+    sections:
+      host.sections &&
+      mapCapability<SectionsApi, AsyncSectionsApi>(host.sections, ({ save, remove, ...api }) => ({
+        ...(save === undefined ? {} : { save: (section) => Effect.runPromise(save(section)) }),
+        ...(remove === undefined
+          ? {}
+          : { remove: (section) => Effect.runPromise(remove(section)) }),
+        list: () => Effect.runPromise(api.list),
+        plan: (placement) => Effect.runPromise(api.plan(placement)),
+        insert: (placement) => Effect.runPromise(api.insert(placement)),
       })),
     lifecycle:
       host.lifecycle &&
