@@ -62,7 +62,8 @@ buttons: it takes an `icon`, a `label` and the usual button props (`onClick`, `d
 `data-testid`), draws a ghost button at Preview's height, radius, type and icon size, and folds to
 the icon with the label as its tooltip and accessible name exactly when the top bar folds its own
 labels (every frame narrower than 1280px). It forwards its ref and props, so a Base UI `render`
-target such as a popover trigger can use it:
+target such as a popover trigger can use it. **Publish** ends the bar. Without a
+`publish` the saved versions come before the host's actions, so the last of those ends it:
 
 ```tsx
 import { EditorToolbarButton } from "@samva/editor/shell";

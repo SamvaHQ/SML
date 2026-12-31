@@ -233,6 +233,10 @@ export function TopBar({
       </Tip>
     ) : null;
 
+  // Publish is the bar's primary action and ends it. Without it the versions are only a look back,
+  // so they stand before the host's actions, whose primary one ends the bar instead.
+  const actionsEnd = narrow || (lifecycle !== null && !canPublish);
+
   return usePart<TopBarState>(
     "editor-top-bar",
     { ...part },
@@ -416,7 +420,7 @@ export function TopBar({
                   </Button>
                 </Tip>
               )}
-              {!narrow && extraActions}
+              {!actionsEnd && extraActions}
               {folded && messageChannel && <FixtureSelect testId="topbar.fixture" />}
               {menuHolds && (
                 <DropdownMenu>
@@ -487,8 +491,9 @@ export function TopBar({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              {narrow && extraActions}
-              {lifecycle}
+              {!canPublish && lifecycle}
+              {actionsEnd && extraActions}
+              {canPublish && lifecycle}
             </div>
           </>
         ),
