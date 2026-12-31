@@ -54,7 +54,7 @@ export interface PortableSection {
   readonly components: readonly { readonly path: string; readonly source: string }[];
   /** The project's own rules for the classes it uses. */
   readonly css: string;
-  /** What it takes from the theme beyond what every project has: `--color-mint`, `@utility card`. */
+  /** What it takes from the theme or variables beyond what every project has: `--color-mint`, `@utility card`. */
   readonly theme: readonly string[];
   /** Images by path, each with the identity its host gave the bytes. */
   readonly assets: readonly { readonly path: string; readonly digest: string }[];
@@ -386,8 +386,14 @@ const renamedSelector = (
   return { text: generate(node), classes };
 };
 
+/** An element where it is drawn, with what follows it, which a position in a list asks about. */
+interface Spot extends Ancestry {
+  readonly parent: Spot | undefined;
+  readonly following: readonly EmailElementNode[];
+}
+
 /** What stands around a place in a message once its components are drawn. */
-type Surroundings = Pick<Ancestry, "parent" | "previous">;
+type Surroundings = Omit<Spot, "element">;
 
 /** What a section is made of, and where it stands, as far as a selector can ask. */
 interface Standing {
@@ -427,18 +433,21 @@ const surroundings = (
   outside: Surroundings,
   above: readonly string[] = [],
 ): Surroundings => {
-  let { parent, previous: before } = outside;
+  let { parent, previous: before, following: after } = outside;
   let siblings = nodes;
   for (const element of wayTo(nodes, start) ?? []) {
+    const beside = siblings.filter(
+      (node): node is HtmlElement => node.kind === "element" && !HEAD_TAGS.has(node.tag),
+    );
     const previous = [
       ...before,
-      ...siblings.flatMap((node) =>
-        node.kind === "element" && node.start < element.start && !HEAD_TAGS.has(node.tag)
-          ? [drawn(node.tag, node)]
-          : [],
-      ),
+      ...beside.filter((node) => node.start < element.start).map((node) => drawn(node.tag, node)),
     ];
-    if (element.start === start) return { parent, previous };
+    const following = [
+      ...beside.filter((node) => node.start > element.start).map((node) => drawn(node.tag, node)),
+      ...after,
+    ];
+    if (element.start === start) return { parent, previous, following };
     const path = componentPath(element.tag);
     const inside =
       files[path] === undefined || above.includes(path)
@@ -446,19 +455,21 @@ const surroundings = (
         : parseHtml(path, files[path]).children;
     const slot = elementsOf(inside).find(({ tag }) => tag === "slot");
     if (slot === undefined) {
-      parent = { element: drawn(element.tag, element), parent, previous };
+      parent = { element: drawn(element.tag, element), parent, previous, following };
       before = [];
+      after = [];
     } else
-      ({ parent, previous: before } = surroundings(
-        inside,
-        slot.start,
-        files,
-        { parent, previous },
-        [...above, path],
-      ));
+      ({
+        parent,
+        previous: before,
+        following: after,
+      } = surroundings(inside, slot.start, files, { parent, previous, following }, [
+        ...above,
+        path,
+      ]));
     siblings = element.children;
   }
-  return { parent, previous: before };
+  return { parent, previous: before, following: after };
 };
 
 /** What stands around an element of a file. A message has a body whether it writes one or not. */
@@ -475,17 +486,130 @@ const placeOf = (
       : outermost === "body"
         ? ["html"]
         : ["html", "body"];
-  const parent = implied.reduce<Ancestry | undefined>(
-    (outer, tag) => ({ element: drawn(tag), parent: outer, previous: [] }),
+  const parent = implied.reduce<Spot | undefined>(
+    (outer, tag) => ({ element: drawn(tag), parent: outer, previous: [], following: [] }),
     undefined,
   );
-  return surroundings(children, element.start, files, { parent, previous: [] });
+  return surroundings(children, element.start, files, { parent, previous: [], following: [] });
+};
+
+/** A selector as its compounds, with what joins each to the next. */
+const compoundsOf = (selector: CssNode): readonly [readonly CssNode[][], readonly string[]] => {
+  const compounds: CssNode[][] = [[]];
+  const joins: string[] = [];
+  for (const part of selector.type === "Selector" ? selector.children : [])
+    if (part.type === "Combinator") {
+      joins.push(part.name.trim());
+      compounds.push([]);
+    } else compounds.at(-1)!.push(part);
+  return [compounds, joins];
+};
+
+/** The selectors a pseudo-class such as `:not()` lists. */
+const listed = (pseudo: CssNode): readonly CssNode[] =>
+  pseudo.type === "PseudoClassSelector"
+    ? [...(pseudo.children ?? [])].flatMap((item) =>
+        item.type === "SelectorList" ? [...item.children] : [],
+      )
+    : [];
+
+/** Whether the element at a position, from one, is one that `2n+1`, `odd` or `3` names. */
+const isNth = (pseudo: CssNode, position: number): boolean => {
+  const [nth] = pseudo.type === "PseudoClassSelector" ? [...(pseudo.children ?? [])] : [];
+  if (nth?.type !== "Nth" || nth.selector != null) return false;
+  const [step, first] =
+    nth.nth.type === "AnPlusB"
+      ? [Number(nth.nth.a ?? 0), Number(nth.nth.b ?? 0)]
+      : [2, nth.nth.name === "odd" ? 1 : 0];
+  const past = position - first;
+  return step === 0 ? past === 0 : past % step === 0 && past / step >= 0;
+};
+
+/**
+ * Whether a pseudo-class holds for an element of the message as it is sent. A state somebody has to
+ * bring about, such as `:hover`, does not.
+ */
+const holds = (pseudo: CssNode, spot: Spot): boolean => {
+  if (pseudo.type !== "PseudoClassSelector") return false;
+  const { element, parent, previous, following } = spot;
+  const ofType = (items: readonly EmailElementNode[]) =>
+    items.filter(({ tag }) => tag === element.tag).length;
+  switch (pseudo.name.toLowerCase()) {
+    case "not":
+      return !listed(pseudo).some((item) => matchesAt(...compoundsOf(item), spot));
+    case "is":
+    case "where":
+      return listed(pseudo).some((item) => matchesAt(...compoundsOf(item), spot));
+    case "root":
+      return parent === undefined;
+    case "first-child":
+      return previous.length === 0;
+    case "last-child":
+      return following.length === 0;
+    case "only-child":
+      return previous.length + following.length === 0;
+    case "nth-child":
+      return isNth(pseudo, previous.length + 1);
+    case "nth-last-child":
+      return isNth(pseudo, following.length + 1);
+    case "first-of-type":
+      return ofType(previous) === 0;
+    case "last-of-type":
+      return ofType(following) === 0;
+    case "only-of-type":
+      return ofType(previous) + ofType(following) === 0;
+    case "nth-of-type":
+      return isNth(pseudo, ofType(previous) + 1);
+    case "nth-last-of-type":
+      return isNth(pseudo, ofType(following) + 1);
+    default:
+      return false;
+  }
 };
 
 const isPseudo = ({ type }: CssNode): boolean =>
   type === "PseudoClassSelector" || type === "PseudoElementSelector";
 
-/** What a selector asks of the elements around the section, and whether they are that. */
+/** Whether an element is what a selector's last compound names, among what the rest names. */
+const matchesAt = (
+  compounds: readonly (readonly CssNode[])[],
+  joins: readonly string[],
+  spot: Spot,
+): boolean => {
+  const last = compounds.at(-1)!;
+  const plain = last.filter((part) => !isPseudo(part)).map((part) => generate(part));
+  if (!matchesSelector(compileSelector(plain.length === 0 ? "*" : plain.join("")), spot))
+    return false;
+  if (!last.filter(isPseudo).every((part) => holds(part, spot))) return false;
+  if (compounds.length === 1) return true;
+  const { element, parent, previous, following } = spot;
+  const outer = (other: Spot | undefined): boolean =>
+    other !== undefined && matchesAt(compounds.slice(0, -1), joins.slice(0, -1), other);
+  const sibling = (index: number): Spot | undefined =>
+    previous[index] === undefined
+      ? undefined
+      : {
+          element: previous[index],
+          parent,
+          previous: previous.slice(0, index),
+          following: [...previous.slice(index + 1), element, ...following],
+        };
+  switch (joins.at(-1)) {
+    case ">":
+      return outer(parent);
+    case "+":
+      return outer(sibling(previous.length - 1));
+    case "~":
+      return previous.some((_, index) => outer(sibling(index)));
+    default: {
+      for (let above = parent; above !== undefined; above = above.parent)
+        if (outer(above)) return true;
+      return false;
+    }
+  }
+};
+
+/** Whether the elements around the section are what the start of a selector asks for. */
 const standsIn = (
   outer: readonly (readonly CssNode[])[],
   joins: readonly string[],
@@ -494,23 +618,33 @@ const standsIn = (
   names: ReadonlyMap<string, string>,
 ): boolean => {
   if (around === undefined) return false;
-  // Anything below the section's outermost element is as far inside of what is around it.
+  // Anything below the section's outermost element is as far inside of what is around it. What is
+  // kept of the selector still says its own pseudo-classes.
   const inner = joins.at(-1) === "" || root === undefined ? [] : first;
-  // A state such as `:hover` can hold, so only the element it is a state of counts.
-  const asked = [...outer, inner].map((compound) => {
-    const plain = compound.filter((part) => !isPseudo(part)).map((part) => generate(part));
-    return plain.length === 0 ? "*" : plain.join("");
-  });
   const element = drawn(root?.tag ?? "*", root);
   const classes =
     root === undefined ? [] : classesIn([root]).map((name) => names.get(name) ?? name);
-  const matcher = compileSelector(
-    asked.map((text, index) => (index === 0 ? text : `${joins[index - 1]} ${text}`)).join(" "),
-  );
-  return matchesSelector(matcher, {
+  return matchesAt([...outer, inner.filter((part) => !isPseudo(part))], joins, {
     ...around,
     element: { ...element, props: { ...element.props, class: classes.join(" ") } },
   });
+};
+
+/** The classes a part of a selector wants an element to have, not those it must be without. */
+const classesAsked = (part: CssNode): readonly string[] =>
+  part.type === "PseudoClassSelector" && part.name.toLowerCase() === "not"
+    ? []
+    : selectorClasses(part);
+
+/** Whether a section can be what a part of a selector asks, by the classes it uses. */
+const namesUsed = (part: CssNode, used: ReadonlySet<string>): boolean => {
+  if (part.type === "ClassSelector") return used.has(ident.decode(part.name));
+  if (part.type !== "PseudoClassSelector" || part.name.toLowerCase() === "not") return true;
+  const choices = listed(part);
+  return (
+    choices.length === 0 ||
+    choices.some((choice) => selectorClasses(choice).every((name) => used.has(name)))
+  );
 };
 
 /**
@@ -525,17 +659,11 @@ const localSelectors = (
   names: ReadonlyMap<string, string>,
 ): readonly string[] => {
   if (selector.type !== "Selector") return [];
-  const compounds: CssNode[][] = [[]];
-  const joins: string[] = [];
-  for (const part of selector.children)
-    if (part.type === "Combinator") {
-      joins.push(part.name.trim());
-      compounds.push([]);
-    } else compounds.at(-1)!.push(part);
+  const [compounds, joins] = compoundsOf(selector);
   const { used, tags } = standing;
   const inside = compounds.map(
     (compound) =>
-      compound.flatMap(selectorClasses).every((name) => used.has(name)) &&
+      compound.every((part) => namesUsed(part, used)) &&
       (tags === undefined ||
         compound.every(
           (part) =>
@@ -547,7 +675,7 @@ const localSelectors = (
   for (let from = inside.lastIndexOf(false) + 1; from < compounds.length; from += 1) {
     const kept = compounds.slice(from);
     // Without a class of its own, what the rule meant depends on what it was inside of.
-    if (kept.flat().flatMap(selectorClasses).length === 0) break;
+    if (kept.flat().flatMap(classesAsked).length === 0) break;
     const outer = compounds.slice(0, from);
     if (from > 0 && !standsIn(outer, joins.slice(0, from), kept[0]!, standing, names)) continue;
     const text = kept
@@ -556,7 +684,10 @@ const localSelectors = (
         return `${index === 0 ? "" : join === "" ? " " : ` ${join} `}${compound.map((part) => generate(part)).join("")}`;
       })
       .join("");
-    const [end] = compounds.at(-1)!.flatMap(selectorClasses);
+    const [end] = compounds
+      .at(-1)!
+      .filter(({ type }) => type === "ClassSelector")
+      .flatMap(selectorClasses);
     const weight = Math.max(from, outer.flat().flatMap(selectorClasses).length);
     found.push(
       `${text}${from > 0 && end !== undefined ? `.${ident.encode(end)}`.repeat(weight) : ""}`,
@@ -697,44 +828,46 @@ const STANDARD_THEME: ReadonlySet<string> = new Set([
   ...THEME_TOKENS,
 ]);
 
-/** What a project's theme defines: each variable of `@theme`, and `@utility name`. */
-const themeVariables = (project: SectionProject): ReadonlySet<string> => {
+/** What a project's styles define for others to read: every `--variable`, and `@utility name`. */
+const definitionsOf = (project: SectionProject): ReadonlySet<string> => {
   const names = new Set<string>();
-  const sheets = styleSheets(project).map(([, css]) => css);
-  for (const css of [...sheets, project.brandCss ?? ""])
-    walk(parse(css, { parseCustomProperty: false }), {
-      visit: "Atrule",
-      enter: (node) => {
-        if (node.name === "utility" && node.prelude !== null)
-          names.add(`@utility ${generate(node.prelude)}`);
-        if (node.name !== "theme" || node.block === null) return;
-        for (const item of node.block.children)
-          if (item.type === "Declaration") names.add(item.property);
-      },
+  const read = (node: CssNode): void =>
+    walk(node, (part) => {
+      if (part.type === "Declaration" && part.property.startsWith("--")) names.add(part.property);
+      else if (part.type === "Atrule" && part.name === "utility" && part.prelude !== null)
+        names.add(`@utility ${generate(part.prelude)}`);
+      else nestedIn(part)?.forEach(read);
     });
+  for (const css of [...styleSources(project).map(([, source]) => source), project.brandCss ?? ""])
+    read(parse(css, { parseCustomProperty: false }));
   return names;
 };
 
-/** What a section's utilities and rules take from the project's own theme. */
+/** What a section takes from the project's own theme and variables, given everything it writes. */
 const themeReads = (
   project: SectionProject,
   classes: ReadonlySet<string>,
-  css: string,
+  written: string,
 ): readonly string[] =>
-  [...themeVariables(project)]
+  [...definitionsOf(project)]
     .filter((name) => {
-      if (STANDARD_THEME.has(name)) return false;
+      const literal = name.replace(/[^\w-]/g, "\\$&");
+      // One it sets itself comes along.
+      if (STANDARD_THEME.has(name) || new RegExp(`(?<![\\w-])${literal}\\s*:`).test(written))
+        return false;
       if (name.startsWith("@utility ")) {
         const utility = name.slice("@utility ".length);
         // A variant before it, or `!` after it, is still the same utility.
-        const written = [...classes].map((item) => item.replace(/^.*:/, "").replace(/^!|!$/g, ""));
+        const utilities = [...classes].map((item) =>
+          item.replace(/^.*:/, "").replace(/^!|!$/g, ""),
+        );
         return utility.endsWith("-*")
-          ? written.some((item) => item.startsWith(utility.slice(0, -1)))
-          : written.includes(utility);
+          ? utilities.some((item) => item.startsWith(utility.slice(0, -1)))
+          : utilities.includes(utility);
       }
       const token = /^--(?:color|font|text|radius|shadow|leading|tracking)-(.+)$/.exec(name)?.[1];
       return (
-        css.includes(`var(${name})`) ||
+        new RegExp(`(?<![\\w-])${literal}(?![\\w-])`).test(written) ||
         (token !== undefined &&
           [...classes].some((item) => item.replace(/\/\d+$/, "").endsWith(`-${token}`)))
       );
@@ -919,7 +1052,11 @@ export const extractSection = (
       inputs,
       components,
       css,
-      theme: themeReads(project, standing.used, css),
+      theme: themeReads(
+        project,
+        standing.used,
+        [css, raw, ...components.map((item) => item.source)].join("\n"),
+      ),
       assets: [...new Set(named)].toSorted().map((path) => ({ path, digest: assets[path]! })),
     },
   };
@@ -1196,11 +1333,12 @@ export const planSection = (
   // Styles: a class that means the same here is used, and one that differs travels under a new name.
   const alone = standingOf(own, section.components);
   const carried = alone.used;
-  const beforeIt = placeOf(at, file, neighbour);
+  const stands = placeOf(at, file, neighbour);
+  const next = drawn(neighbour.tag, neighbour);
   const around: Surroundings =
     side === "before"
-      ? beforeIt
-      : { ...beforeIt, previous: [...beforeIt.previous, drawn(neighbour.tag, neighbour)] };
+      ? { ...stands, following: [next, ...stands.following] }
+      : { ...stands, previous: [...stands.previous, next] };
   const here = styleSources(at);
   const incoming = (classes: ReadonlyMap<string, string>) =>
     rulesFor([["/", section.css]], alone, { classes, images: imageNames });
@@ -1356,7 +1494,7 @@ export const planSection = (
   ];
   if (error !== undefined)
     return refuse(`${error.message}${error.fix === undefined ? "" : ` ${error.fix}`}`);
-  const set = themeVariables(at);
+  const set = definitionsOf(at);
   return {
     ok: true,
     file,

@@ -467,6 +467,30 @@ describe("portable sections", () => {
       close: "</blockquote>",
     },
     {
+      name: "a box without another class",
+      css: ".promo { color: #a00000 }\n.red:not(.off) .promo { color: #0000a0 }\n",
+      open: '<div class="red off">',
+      close: "</div>",
+    },
+    {
+      name: "a box with either class, that is not under a pointer",
+      css: ":is(.red, .green) .promo { color: #a00000 }\n.red:hover .promo { color: #0000a0 }\n",
+      open: '<div class="red">',
+      close: "</div>",
+    },
+    {
+      name: "the second box of three",
+      css: ".red:nth-child(2n) .promo { color: #a00000 }\n.red:last-child .promo { color: #0000a0 }\n",
+      open: '<div><p>One</p><div class="red">',
+      close: "</div><p>Three</p></div>",
+    },
+    {
+      name: "a part without a class it does not have",
+      css: ".promo:not(.small) { color: #a00000 }\n",
+      open: "<div>",
+      close: "</div>",
+    },
+    {
       name: "a box that has one of its own classes",
       css: ".red .promo { color: #a00000 }\n.blue .promo { color: #0000a0 }\n",
       open: '<div class="red">',
@@ -652,6 +676,19 @@ describe("portable sections", () => {
       kind: "refused",
       reason: expect.stringContaining(reason),
     });
+  });
+
+  it("says which variables another project lacks, wherever they are set", async () => {
+    const theme = [
+      ":root { --sale-color: #a00000; --sale-color-2: red; --unused: red }",
+      "@media (prefers-color-scheme: dark) { .night { --sale-dark: #0000a0 } }",
+      ".promo { --own: 4px; padding: var(--own); color: var( --sale-color, red); border-color: var(--sale-dark) }",
+    ].join("\n");
+    const from = await taking({ "theme.css": theme }, '<p class="promo">Sale</p>');
+    expect(from.section.theme).toEqual(["--sale-color", "--sale-dark"]);
+    expect(planSection(from.section, from.at)).toMatchObject({ missingTheme: [] });
+    const to = await placed({ "theme.css": ":root { --sale-color: #00a000 }\n" });
+    expect(planSection(from.section, to.at)).toMatchObject({ missingTheme: ["--sale-dark"] });
   });
 
   it("reads styles nobody can parse without following them forever", async () => {
