@@ -1,18 +1,18 @@
 core:changelogs:
-  - content: "---\npackages:\n  group:authoring:\n    type: minor\n---\n\n## Compare edits in memory\n\nUse `@samva/vite/edit` to compare two in-memory versions of a message project, check what changes\nfor senders and try repairs with your own compiler. Your editor keeps control of storage and saves.\n"
-    filename: edit-in-memory.md
+  - content: "---\npackages:\n  group:authoring:\n    type: minor\n---\n\n## Edit a message where it stands\n\nUse `@samva/markup/edit` to change the whole text of a part with its fields in place, move a part\nbeside any other, start a new one in the theme's own style, and give a missing field a word to show.\n`extractSection` and `planSection` take a section from one message to another with its components,\nstyles and images, and refuse one whose image reaches its place through a component's prop. An edit through `@samva/vite` can add the files it needs, as one step to undo.\n\n`@samva/editor` moves, copies, adds and removes the sections of a message from its outline or its\npanel, and sets typeface, spacing, corners and alignment on the selected part. A text shows its fields\nin place, with what to show when one is missing. On a phone the panel is one sheet under the message, and\nthe assistant in it can take the whole height, as it does while a keyboard is up. A WhatsApp preview\nreads as one message with its fields in place, and typing a space at the end of a WhatsApp or SMS\nmessage no longer loses it.\n\nA host can put its assistant in that panel with `placement: \"panel\"`, read the selected part in terms\nof its source from `onSelectContent` or `workspace.selected`, and make edits with `planEdit`,\n`applyEdit` and `undoEdit`. The optional `sections` capability keeps sections for other messages.\nHosts that add none of these keep working, and show none of the controls that need them.\n"
+    filename: studio-authoring.md
     v: 0.0.0
 core:packages:
   - changelogIds:
-      - edit-in-memory.md
+      - studio-authoring.md
     id: npm:@samva/editor
     updated: true
   - changelogIds:
-      - edit-in-memory.md
+      - studio-authoring.md
     id: npm:@samva/vite
     updated: true
   - changelogIds:
-      - edit-in-memory.md
+      - studio-authoring.md
     id: npm:@samva/markup
     updated: true
 npm:packages:
