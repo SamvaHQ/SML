@@ -1,5 +1,5 @@
 /* oxlint-disable samva/no-copy-string-selector -- The words are the message the project holds and the test edits, not UI copy. */
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
@@ -70,6 +70,29 @@ test("a typeface written on one heading shows in the message and undoes in one s
   await expect(frame.getByText(HEADING)).toHaveCSS("font-family", theme);
   expect(await read(SHIPPED)).toBe(before);
 });
+
+for (const { scheme, query } of [
+  { scheme: "light", query: "(max-width: 480px)" },
+  { scheme: "dark", query: "(prefers-color-scheme: dark)" },
+] as const)
+  test(`a style shows over the project's own rule for ${query}`, async ({ page }) => {
+    // The device says the other scheme, so only the one chosen for the preview counts.
+    await page.emulateMedia({ colorScheme: scheme === "dark" ? "light" : "dark" });
+    const theme = await read("theme.css");
+    await writeFile(
+      join(root, "theme.css"),
+      `${theme}\n@media ${query} { h1 { text-align: right } }\n`,
+    );
+    const frame = await openMessage(page);
+    await page.getByTestId("canvas.device.mobile").click();
+    await page.getByTestId("preview-bar.dark").click();
+    const heading = frame.getByText(HEADING);
+    await expect(heading).toHaveCSS("text-align", "right");
+    await clickRendered(page, heading);
+    await page.getByTestId("design-properties.align.center").click();
+    await expect.poll(() => read(SHIPPED)).toContain("text-center");
+    await expect(heading).toHaveCSS("text-align", "center");
+  });
 
 test("a section moves by dragging, and by keyboard without losing its place", async ({ page }) => {
   await openMessage(page);

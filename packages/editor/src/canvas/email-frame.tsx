@@ -3,6 +3,7 @@ import { type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState 
 import { createPortal } from "react-dom";
 import { useHotkeys } from "react-hotkeys-hook";
 
+import { forceScheme } from "./force-scheme";
 import { inertDocument } from "./inert-document";
 import { isCanvasActivationTarget, resolveInstancePath } from "./instance-dom";
 import { PreviewDocumentContext, type PreparedPreviewDocument } from "./preview-document";
@@ -68,18 +69,6 @@ const resolvedChromeTokens = (iframe: HTMLIFrameElement): Record<string, string>
   probe.remove();
   return values;
 };
-
-/**
- * Simulate a `prefers-color-scheme` regardless of the OS theme by rewriting the
- * rendered `@media (prefers-color-scheme: dark)` gate: "dark" → `@media all` (the
- * dark rules always match), "light" → `@media not all` (they never match). There
- * is no browser API to set an iframe's effective prefers-color-scheme, which is
- * why the document itself is transformed. Callers pass the ORIGINAL html each
- * time, never a prior rewrite, so toggling is symmetric and reversible.
- */
-const DARK_GATE = /@media\s*\(\s*prefers-color-scheme:\s*dark\s*\)/g;
-const forceScheme = (html: string, scheme: "light" | "dark"): string =>
-  html.replace(DARK_GATE, scheme === "dark" ? "@media all" : "@media not all");
 
 const hasNavigationModifier = (event: MouseEvent): boolean =>
   event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0;

@@ -25,6 +25,7 @@ import { renderedScheme, useThemePalette } from "./theme-tokens";
 import { TypefaceField } from "./typeface-field";
 import { GroupLabel, Segmented, Tip } from "./ui";
 import { cn } from "./ui-classes";
+import { usePreviewScheme } from "./use-preview-scheme";
 
 // Friendly controls for one selected element. Each reads the element's authored props and class
 // list, and each change is a source edit the caller stages (or saves, for a shared part):
@@ -118,7 +119,10 @@ const stylesheetsOf = (files: Readonly<Record<string, string>>): ReadonlyArray<s
     file.endsWith(".css")
       ? [text]
       : file.endsWith(".html")
-        ? [...text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(([, css]) => css ?? "")
+        ? [...text.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)].map(([, open, css]) => {
+            const media = /\smedia=(["'])(.*?)\1/i.exec(open ?? "")?.[2];
+            return media === undefined ? (css ?? "") : `@media ${media} { ${css} }`;
+          })
         : [],
   );
 
@@ -346,6 +350,7 @@ export function DesignProperties({
   const store = useEditorStoreApi();
   const anchor = useRef<HTMLDivElement>(null);
   const rendered = useRenderedStyle(anchor, instancePath);
+  const previewScheme = usePreviewScheme();
   const variables = useEditorStore(useShallow((state) => state.doc?.variables ?? EMPTY_VARIABLES));
   const colors = palette.colors;
   const tag = target.tag;
@@ -372,7 +377,7 @@ export function DesignProperties({
     const shown = canvasElement(anchor.current, instancePath);
     const element = around === undefined ? shown : (shown?.parentElement?.closest(around) ?? null);
     if (element === null) return "";
-    const set = propertiesSetBy(stylesheetsOf(message.files), element);
+    const set = propertiesSetBy(stylesheetsOf(message.files), element, previewScheme);
     return [...set].some((name) => name === property || name.startsWith(`${property}-`)) ? "!" : "";
   };
   /** Swap the tokens `owned` matches for `add`, keeping every other class and its order. */

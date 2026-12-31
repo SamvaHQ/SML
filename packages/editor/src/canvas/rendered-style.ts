@@ -2,6 +2,8 @@ import { INSTANCE_PATH_ATTRIBUTE } from "@samva/markup/edit";
 import { useEffect, useState, type RefObject } from "react";
 
 import { useEditorStore } from "../state/context";
+import type { PreviewScheme } from "../state/store";
+import { forceScheme } from "./force-scheme";
 
 /** What a selected element renders at in the canvas, read from the browser's computed style. */
 export interface RenderedStyle {
@@ -77,22 +79,40 @@ const readStyle = (anchor: Element, instancePath: string): RenderedStyle | null 
   return element === null ? null : renderedStyleOf(element);
 };
 
+/** The rules that count where a document is shown, those inside its media and feature queries too. */
+const activeRules = (rules: CSSRuleList, view: Window): ReadonlyArray<CSSStyleRule> =>
+  [...rules].flatMap((rule) => {
+    if ("selectorText" in rule) return [rule as CSSStyleRule];
+    if ("media" in rule && "cssRules" in rule) {
+      const { media, cssRules } = rule as CSSMediaRule;
+      return view.matchMedia(media.mediaText).matches ? activeRules(cssRules, view) : [];
+    }
+    if (rule.cssText.startsWith("@supports")) {
+      const { conditionText, cssRules } = rule as CSSSupportsRule;
+      return CSS.supports(conditionText) ? activeRules(cssRules, view) : [];
+    }
+    return [];
+  });
+
 /**
- * The properties a project's own rules set on an element. Such a rule stands outside the layer
- * utility classes are in, so it wins over a class on the element unless the class is important.
+ * The properties a project's own rules set on an element as the preview shows it. Such a rule
+ * stands outside the layer utility classes are in, so it wins over a class on the element unless
+ * the class is important. One for another width or appearance does not, and is left to win there.
  */
 export const propertiesSetBy = (
   stylesheets: ReadonlyArray<string>,
   element: Element,
+  scheme: PreviewScheme,
 ): ReadonlySet<string> => {
   const properties = new Set<string>();
+  const view = element.ownerDocument.defaultView;
+  if (view === null) return properties;
   for (const css of stylesheets) {
     const sheet = new CSSStyleSheet();
     // A browser drops the parts only Tailwind reads, such as `@theme`, and keeps the rules.
-    sheet.replaceSync(css);
-    for (const rule of sheet.cssRules)
-      if ("selectorText" in rule && element.matches((rule as CSSStyleRule).selectorText))
-        for (const property of (rule as CSSStyleRule).style) properties.add(property);
+    sheet.replaceSync(forceScheme(css, scheme));
+    for (const { selectorText, style } of activeRules(sheet.cssRules, view))
+      if (element.matches(selectorText)) for (const property of style) properties.add(property);
   }
   return properties;
 };
