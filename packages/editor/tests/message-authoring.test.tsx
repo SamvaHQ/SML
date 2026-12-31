@@ -259,6 +259,26 @@ describe("sections kept for other messages", () => {
     await waitFor(() => expect(state().savedSections).toEqual([]));
   });
 
+  it("selects the section it adds when its styles go in above it", async () => {
+    const { editor, view, state, select, press, source } = await mounted({ sections: true });
+    await editor.keepFrom({
+      name: "Offer",
+      source: `<title>T</title>\n<style>\n${Array.from({ length: 40 }, (_, line) => `.offer { padding-top: ${line}px }`).join("\n")}\n</style>\n<div>\n  <h1>Hi</h1>\n  <p class="offer">Bring a friend</p>\n</div>\n`,
+      example: "{}",
+      markup: '<p class="offer">',
+    });
+    act(() => state().actions.listSections());
+    select(HEADING);
+    await press("saved-sections.add.section_1");
+    await waitFor(() => expect(source()).toContain("Bring a friend"));
+    expect(source().indexOf("<style>")).toBeLessThan(source().indexOf("<h1>"));
+    await waitFor(() =>
+      expect((view.getAllByTestId("message-value.input")[0] as HTMLInputElement).value).toBe(
+        "Bring a friend",
+      ),
+    );
+  });
+
   it("leaves the keyboard on the next one when one is removed", async () => {
     const { editor, view, state, press } = await mounted({ sections: true });
     for (const name of ["One", "Two"])

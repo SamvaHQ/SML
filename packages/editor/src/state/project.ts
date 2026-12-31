@@ -133,11 +133,14 @@ const unavailable = (cause: unknown): Refused =>
       : "The change could not be sent. Try again.",
   );
 
-/** Where an edit puts a part: the first section of the file at or after this place, once it is made. */
-export interface EditedPart {
-  readonly file: string;
-  readonly from: number;
-}
+/**
+ * Where an edit puts a part, once it is made: the first section of the file at or after a place, or
+ * how many come before it when only the host knows what else the edit writes above it.
+ */
+export type EditedPart = { readonly file: string } & (
+  | { readonly from: number }
+  | { readonly following: number }
+);
 
 /** The host did not take the fields that were given for a saved section. */
 const sectionResult = (result: SectionResult): ProjectEditResult =>
@@ -238,13 +241,18 @@ export const createProjectEdits = (
     const { doc, messageOutline, render, actions } = store.getState();
     if (revealing === undefined || doc?.rev !== revealing.rev || render?.revision !== doc.rev)
       return;
-    const { file, from } = revealing;
+    const edited = revealing;
     revealing = undefined;
     const { message } = doc;
-    if (message === undefined || messageOutline === null || file !== message.trace.entry) return;
-    const [part] = sectionsOf(message, messageOutline)
-      .filter(({ start }) => start >= from)
-      .toSorted((left, right) => left.start - right.start);
+    if (message === undefined || messageOutline === null || edited.file !== message.trace.entry)
+      return;
+    const inOrder = sectionsOf(message, messageOutline).toSorted(
+      (left, right) => left.start - right.start,
+    );
+    const part =
+      "from" in edited
+        ? inOrder.find(({ start }) => start >= edited.from)
+        : inOrder[edited.following];
     if (part !== undefined) actions.followTo(part.part.instancePath);
   };
 
@@ -329,13 +337,26 @@ export const createProjectEdits = (
       sections === undefined
         ? Promise.resolve(refused("This project keeps no sections."))
         : sections.plan(placement).catch(unavailable),
-    insertSection: async (placement) =>
-      sections === undefined
-        ? refused("This project keeps no sections.")
-        : revealed(await run("apply", () => sections.insert(placement).then(sectionResult)), {
-            file: placement.file,
-            from: placement.beside[placement.side === "after" ? "end" : "start"],
-          }),
+    insertSection: async (placement) => {
+      if (sections === undefined) return refused("This project keeps no sections.");
+      const { doc, messageOutline } = store.getState();
+      const { file, beside, side } = placement;
+      const place = side === "after" ? beside.end : beside.start;
+      // The section's own styles may go in above it, so its place is told by what it follows.
+      const part =
+        doc?.message === undefined || messageOutline === null
+          ? undefined
+          : {
+              file,
+              following: sectionsOf(doc.message, messageOutline).filter(
+                ({ start }) => start < place,
+              ).length,
+            };
+      return revealed(
+        await run("apply", () => sections.insert(placement).then(sectionResult)),
+        part,
+      );
+    },
     apply: async (edit, draft, part) => {
       const result = revealed(await run("apply", () => api.apply(edit)), part);
       const { valueDrafts, doc } = store.getState();
