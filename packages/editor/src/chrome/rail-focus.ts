@@ -16,7 +16,8 @@ export const focusRail = (frame: Element | null, side: RailSide, open: boolean):
     const rail = frame?.querySelector(`[data-editor-rail="${side}"]`);
     if (open && rail?.contains(document.activeElement)) return;
     const target = open
-      ? rail?.querySelector<HTMLElement>("button:not([disabled])")
+      ? (rail?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+        rail?.querySelector<HTMLElement>("button:not([disabled])"))
       : frame?.querySelector<HTMLElement>(`[data-rail-toggle="${side}"]`);
     target?.focus();
   });
@@ -34,7 +35,12 @@ export const useRailFocus = (frame: () => Element | null): void => {
       store.subscribe((state, before) => {
         if (state.layoutMode !== before.layoutMode) return;
         if (state.leftCollapsed && !before.leftCollapsed) returnFocus(frame(), "left");
-        if (state.rightCollapsed && !before.rightCollapsed) returnFocus(frame(), "right");
+        if (state.rightCollapsed && !before.rightCollapsed)
+          // On a phone the outline is a tab of the one sheet, with its own button to open it.
+          returnFocus(
+            frame(),
+            state.layoutMode === "narrow" && state.panelTab === "sections" ? "left" : "right",
+          );
       }),
     [store, frame],
   );
@@ -42,8 +48,9 @@ export const useRailFocus = (frame: () => Element | null): void => {
 
 const returnFocus = (frame: Element | null, side: RailSide): void => {
   const { activeElement } = document;
-  const rail = frame?.querySelector(`[data-editor-rail="${side}"]`);
+  const rails = frame?.querySelectorAll("[data-editor-rail]");
+  const held = [...(rails ?? [])].some((one) => one.contains(activeElement));
   // Focus elsewhere on the page is the reader's own; only focus the rail held or lost comes back.
-  if (activeElement === null || activeElement === document.body || rail?.contains(activeElement))
+  if (activeElement === null || activeElement === document.body || held)
     focusRail(frame, side, false);
 };

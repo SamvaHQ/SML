@@ -16,7 +16,7 @@ import {
 } from "../ui/dropdown-menu";
 import { Separator } from "../ui/separator";
 import { BrandChip, type EditorBrandSource } from "./brand-chip";
-import { useContribution } from "./contributions";
+import { useAssistantPlacement } from "./contributions";
 import { ChevronLeft, Download, Eye, MoreHorizontal, Redo, Undo } from "./editor-icons";
 import { downloadEmailHtml } from "./export-html";
 import { EditorPaneSwitch } from "./pane-switch";
@@ -199,7 +199,7 @@ export function TopBar({
     onExport?.();
   };
 
-  const docked = useContribution("rail.assistant") !== undefined;
+  const docked = useAssistantPlacement() === "dock";
   const narrow = layoutMode === "narrow";
   // Export folds into a menu once the bar cannot hold it as a button; on a phone the rest joins it.
   const folded = compact;

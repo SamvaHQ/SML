@@ -1081,30 +1081,31 @@ describe("editing an HTML message where it is written", () => {
       const { editor, view, select } = mount;
       const writer = vi.spyOn(editor.host.writer, "save");
       select(label);
-      fireEvent.click(await view.findByTestId("message-inspector.appearance"));
-      const field = () => view.getByTestId(/^design-properties\.text\./) as HTMLInputElement;
-      const write = (text: string) => {
-        fireEvent.change(field(), { target: { value: text } });
-        fireEvent.blur(field());
+      /** Set one style of the part, as its toolbar of styles does. */
+      const style = async (size: string) => {
+        const field = (await view.findByTestId("design-properties.size")) as HTMLSelectElement;
+        await waitFor(() => expect(field.disabled).toBe(false));
+        fireEvent.change(field, { target: { value: size } });
       };
       const review = (html: string) => {
         fireEvent.change(view.getByTestId("source.insert"), { target: { value: html } });
         fireEvent.click(view.getByTestId("source.review-insert"));
       };
       const use = () => view.getByTestId("source.apply-structure") as HTMLButtonElement;
-      return { ...mount, writer, field, write, review, use };
+      return { ...mount, writer, style, review, use };
     };
 
     it("changes its own file by the project's edit, at the revision on screen", async () => {
-      const { editor, state, write, writer } = await opened(HEADING);
+      const { editor, state, style, writer } = await opened(HEADING);
       const before = { ...editor.files };
       const { rev } = state().doc!;
-      write("Come and get it");
-      await waitFor(() => expect(has(state(), "Come and get it")).toBe(true));
-      expect(editor.files).toEqual({
-        ...before,
-        [PARCEL]: before[PARCEL]!.replace(HEADING, "Come and get it"),
-      });
+      await style("text-3xl");
+      await waitFor(() =>
+        expect(editor.files).toEqual({
+          ...before,
+          [PARCEL]: before[PARCEL]!.replace("<h1>", '<h1 class="text-3xl">'),
+        }),
+      );
       expect(editor.applied).toMatchObject([
         { template: "parcel-email", revision: rev, file: PARCEL },
       ]);
@@ -1112,25 +1113,25 @@ describe("editing an HTML message where it is written", () => {
     });
 
     it("changes a shared part, says who else reads it, and undoes it", async () => {
-      const { editor, view, state, write, writer } = await opened(REPLY);
+      const { editor, view, style, writer } = await opened(REPLY);
       const before = { ...editor.files };
       expect(view.getByTestId("source.partial-warning").textContent).toContain(
         "Shared by 2 messages: Parcel email and Notice email.",
       );
-      write("Write to us.");
-      await waitFor(() => expect(has(state(), "Write to us.")).toBe(true));
-      expect(editor.files).toEqual({
-        ...before,
-        [FRAME]: before[FRAME]!.replace(REPLY, "Write to us."),
-      });
+      await style("text-xs");
+      await waitFor(() =>
+        expect(editor.files).toEqual({
+          ...before,
+          [FRAME]: before[FRAME]!.replace(`<p>${REPLY}`, `<p class="text-xs">${REPLY}`),
+        }),
+      );
       expect(view.getByTestId("editor.notice").textContent).toBe(
-        `Saved ${FRAME}. 2 messages changed.`,
+        `Saved ${FRAME}. No message reads differently.`,
       );
       const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
       await waitFor(() => expect(undo.disabled).toBe(false));
       fireEvent.click(undo);
-      await waitFor(() => expect(has(state(), REPLY)).toBe(true));
-      expect(editor.files).toEqual(before);
+      await waitFor(() => expect(editor.files).toEqual(before));
       expect(writer).not.toHaveBeenCalled();
     });
 
@@ -1138,24 +1139,22 @@ describe("editing an HTML message where it is written", () => {
       ["its own file", HEADING],
       ["a shared part", REPLY],
     ])(
-      "writes nothing the project refuses in %s, and keeps what was typed",
+      "writes nothing the project refuses in %s, and takes the next choice",
       async (_name, label) => {
-        const { editor, view, state, field, write } = await opened(label);
+        const { editor, view, state, style } = await opened(label);
         const before = { ...editor.files };
         editor.rules.refuses = (text) =>
-          text.includes("pale") ? "The words are too pale to read." : undefined;
-        write("A pale line");
+          text.includes("text-xs") ? "The words are too small to read." : undefined;
+        await style("text-xs");
         await waitFor(() =>
           expect(view.getByTestId("source.edit-error").textContent).toBe(
-            "The words are too pale to read.",
+            "The words are too small to read.",
           ),
         );
         expect(editor.files).toEqual(before);
         expect(state().doc!.origin.authoredSource).toBe(before[PARCEL]);
-        expect(field().value).toBe("A pale line");
-        expect(state().actions.unsaved()).toBe(true);
-        write("A dark line");
-        await waitFor(() => expect(has(state(), "A dark line")).toBe(true));
+        await style("text-lg");
+        await waitFor(() => expect(editor.files).not.toEqual(before));
         expect(view.queryByTestId("source.edit-error")).toBeNull();
       },
     );
@@ -1330,10 +1329,11 @@ describe("a closed rail", () => {
     const open = view.getByTestId("shell.show-left");
     open.focus();
     fireEvent.click(open);
+    // A phone has one sheet, which opens on the outline.
     await waitFor(() =>
-      expect(document.activeElement?.closest('[data-editor-rail="left"]')).not.toBeNull(),
+      expect(document.activeElement?.getAttribute("data-testid")).toBe("side-panel.tab.sections"),
     );
-    fireEvent.click(view.getByTestId("left-rail.collapse"));
+    fireEvent.click(view.getByTestId("side-panel.close"));
     await waitFor(() =>
       expect(document.activeElement?.getAttribute("data-testid")).toBe("shell.show-left"),
     );

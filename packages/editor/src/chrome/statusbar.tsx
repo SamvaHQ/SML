@@ -24,7 +24,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Separator } from "../ui/separator";
 import { AttentionSummary } from "./compatibility-report";
-import { useContribution } from "./contributions";
+import { useAssistantPlacement } from "./contributions";
 import { MoreHorizontal } from "./editor-icons";
 import { plainFinding } from "./finding-text";
 import { usePart, type PartProps } from "./part";
@@ -69,7 +69,7 @@ export function StatusBar({
       chatCollapsed: state.chatCollapsed,
     })),
   );
-  const docked = useContribution("rail.assistant") !== undefined;
+  const docked = useAssistantPlacement() === "dock";
   const { selectDocument, openWorkTab, setFocusedPane } = useEditorStore((state) => state.actions);
   const editable = useEditorStore((state) => state.sourceEditable);
   const versioned = useEditorStore((state) => state.versionsCapability?.status === "ready");

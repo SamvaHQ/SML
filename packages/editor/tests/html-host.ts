@@ -3,17 +3,28 @@ import {
   contractVersion,
   type AsyncEditableEditorHost,
   type AsyncProjectApi,
+  type AsyncSectionsApi,
   type EditableEditorDocument,
   type EmailRender,
   type GeneratedCase,
   type MessageSource,
   type ProjectEdit,
   type ProjectEditResult,
+  type SavedSection,
+  type SectionPlacement,
+  type SectionResult,
   type ShownCase,
 } from "@samva/editor/host";
 import { compileTemplate } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
-import { previewEmail } from "@samva/markup/edit";
+import {
+  extractSection,
+  planSection,
+  previewEmail,
+  sectionAround,
+  type PortableSection,
+  type SectionProject,
+} from "@samva/markup/edit";
 
 /**
  * A controlled host for an HTML project of two emails that share a frame and a button. It holds
@@ -144,6 +155,14 @@ export interface HtmlProjectEditor {
   readonly change: (file: string, text: string | Uint8Array) => Promise<void>;
   /** Edit another message with the project's tools, which this message has no reason to hear of. */
   readonly editElsewhere: () => void;
+  /** Keep a part of another message, as an author would from that message. */
+  readonly keepFrom: (other: {
+    readonly name: string;
+    readonly source: string;
+    readonly example: string;
+    /** The markup the kept part starts with. */
+    readonly markup: string;
+  }) => Promise<void>;
   /** Whether a save of the source reaches the files. */
   readonly storage: { available: boolean };
 }
@@ -165,6 +184,10 @@ export const htmlProjectEditor = async (
   options: {
     readonly project?: boolean;
     readonly image?: boolean;
+    /** Take new files with an edit. */
+    readonly adds?: boolean;
+    /** Keep sections for other messages. */
+    readonly sections?: boolean;
     /** Offer generated inputs, as a host may. */
     readonly cases?: boolean;
   } = {},
@@ -182,7 +205,14 @@ export const htmlProjectEditor = async (
     refuses: () => undefined,
     warns: () => undefined,
   };
-  const undo: Array<{ id: string; file: string; before?: string; after: string }> = [];
+  const undo: Array<{
+    id: string;
+    file: string;
+    before?: string;
+    after: string;
+    /** Files the edit brought with it, which go and come back with it. */
+    adds?: Readonly<Record<string, string | Uint8Array>>;
+  }> = [];
   const kept: HtmlProjectEditor["kept"] = [];
   const asked = { count: 0 };
   let steps = 0;
@@ -288,12 +318,16 @@ export const htmlProjectEditor = async (
   });
 
   /** What each message shows before and after a file changes, or why it cannot. */
-  const outcome = async (file: string, after: string): Promise<ProjectEditResult> => {
+  const outcome = async (
+    file: string,
+    after: string,
+    adds: Readonly<Record<string, string | Uint8Array>> = {},
+  ): Promise<ProjectEditResult> => {
     const { message } = await read();
     const refused = rules.refuses(after);
     if (refused !== undefined) return refusal("refused", refused);
     const held = { ...files, ...images };
-    const next = { ...held, [file]: after };
+    const next = { ...held, ...adds, [file]: after };
     const templates = [];
     for (const id of message?.readers[file] ?? []) {
       const entry = id === IDS[PARCEL] ? PARCEL : NOTICE;
@@ -369,6 +403,12 @@ export const htmlProjectEditor = async (
     return { ok: true, file: edit.file, templates, rev };
   };
 
+  const put = (adds: Readonly<Record<string, string | Uint8Array>> = {}) => {
+    for (const [file, held] of Object.entries(adds))
+      if (typeof held === "string") files[file] = held;
+      else images[file] = held;
+  };
+
   const step = async (
     from: typeof undo,
     to: typeof undo,
@@ -387,14 +427,26 @@ export const htmlProjectEditor = async (
     to.push(entry);
     if (text === undefined) delete files[entry.file];
     else files[entry.file] = text;
+    if (direction === "after") put(entry.adds);
+    else
+      for (const file of Object.keys(entry.adds ?? {})) {
+        delete files[file];
+        delete images[file];
+      }
     return { ...result, rev: await announce("self") };
   };
 
+  const added = (edit: ProjectEdit): Readonly<Record<string, string | Uint8Array>> =>
+    "content" in edit
+      ? {}
+      : Object.fromEntries((edit.adds ?? []).map((item) => [item.file, item.content]));
+
   const project: AsyncProjectApi = {
+    ...(options.adds === true ? { addsFiles: true as const } : {}),
     plan: async (edit) => {
       if ("content" in edit) return replacedImage(edit, false);
       const text = await edited(edit);
-      return typeof text === "string" ? outcome(edit.file, text) : text;
+      return typeof text === "string" ? outcome(edit.file, text, added(edit)) : text;
     },
     apply: async (edit, given) => {
       applied.push(edit);
@@ -402,11 +454,19 @@ export const htmlProjectEditor = async (
       if ("content" in edit) return replacedImage(edit, true);
       const text = await edited(edit);
       if (typeof text !== "string") return text;
-      const result = await outcome(edit.file, text);
+      const adds = added(edit);
+      const result = await outcome(edit.file, text, adds);
       if (!result.ok) return result;
       steps += 1;
-      undo.push({ id: `step_${steps}`, file: edit.file, before: files[edit.file]!, after: text });
+      undo.push({
+        id: `step_${steps}`,
+        file: edit.file,
+        before: files[edit.file]!,
+        after: text,
+        adds,
+      });
       redo.length = 0;
+      put(adds);
       files[edit.file] = text;
       return { ...result, rev: await announce("self") };
     },
@@ -466,6 +526,72 @@ export const htmlProjectEditor = async (
     },
   };
 
+  const held = new Map<string, SavedSection & { readonly section: PortableSection }>();
+  const projectOf = async (
+    given: Readonly<Record<string, string | Uint8Array>>,
+    entry: string,
+  ): Promise<SectionProject> => {
+    const { trace, compiled } = await builtFrom(given, entry);
+    if (trace === undefined) throw new Error(JSON.stringify(compiled.diagnostics));
+    const all = Object.entries(given);
+    return {
+      files: Object.fromEntries(
+        all.filter((item): item is [string, string] => typeof item[1] === "string"),
+      ),
+      assets: Object.fromEntries(
+        all.flatMap(([file, bytes]) =>
+          typeof bytes === "string" ? [] : [[file, bytes.join("-")] as const],
+        ),
+      ),
+      trace,
+    };
+  };
+  const hold = (from: SectionProject, start: number, end: number, name: string): SavedSection => {
+    const taken = extractSection({
+      ...from,
+      file: from.trace.entry,
+      range: { start, end },
+    });
+    if (!taken.ok) throw new Error(taken.reason);
+    const { section } = taken;
+    const saved = { id: `section_${held.size + 1}`, name, inputs: section.inputs };
+    held.set(saved.id, { ...saved, section });
+    return saved;
+  };
+  const planned = async (
+    placement: SectionPlacement,
+  ): Promise<Extract<SectionResult, { ok: false }> | ProjectEdit> => {
+    const { message } = await read();
+    if (message?.trace.revision !== placement.revision)
+      return refusal("stale", "The files changed since this was read.");
+    const plan = planSection(held.get(placement.id)!.section, {
+      ...(await projectOf({ ...files, ...images }, PARCEL)),
+      ...placement,
+    });
+    if (!plan.ok) return plan.kind === "inputs" ? plan : refusal("refused", plan.reason);
+    return {
+      template: placement.template,
+      revision: placement.revision,
+      file: plan.file,
+      replacements: plan.replacements,
+      adds: plan.adds,
+    };
+  };
+  const sections: AsyncSectionsApi = {
+    list: async () => [...held.values()].map(({ section: _, ...saved }) => saved),
+    save: async ({ range, name }) =>
+      hold(await projectOf({ ...files, ...images }, PARCEL), range.start, range.end, name),
+    remove: async ({ id }) => void held.delete(id),
+    plan: async (placement) => {
+      const edit = await planned(placement);
+      return "ok" in edit ? edit : project.plan(edit);
+    },
+    insert: async (placement) => {
+      const edit = await planned(placement);
+      return "ok" in edit ? edit : project.apply(edit);
+    },
+  };
+
   last = await content();
   const { authoredSource, rev, ...rest } = last;
   const initial: EditableEditorDocument = {
@@ -495,6 +621,17 @@ export const htmlProjectEditor = async (
     editElsewhere: () => {
       steps += 1;
       undo.push({ id: `step_${steps}`, file: NOTICE, before: "", after: files[NOTICE]! });
+    },
+    keepFrom: async ({ name, source, example, markup }) => {
+      const entry = "templates/other/email.html";
+      const other = await projectOf(
+        { ...files, ...images, [entry]: source, "templates/other/examples/one.json": example },
+        entry,
+      );
+      const start = source.indexOf(markup);
+      const range = sectionAround(source, entry, { start });
+      if (range === undefined) throw new Error(`${markup} is in no section`);
+      hold(other, range.start, range.end, name);
     },
     storage,
     host: {
@@ -534,6 +671,9 @@ export const htmlProjectEditor = async (
         },
       },
       ...(options.project === false ? {} : { project: { status: "ready" as const, api: project } }),
+      ...(options.sections === true
+        ? { sections: { status: "ready" as const, api: sections } }
+        : {}),
     },
   };
 };

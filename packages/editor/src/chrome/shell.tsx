@@ -22,7 +22,7 @@ import type { EditorBrandSource } from "./brand-chip";
 import {
   ContributionsProvider,
   resolveContributions,
-  useContribution,
+  useAssistantPlacement,
   type EditorContribution,
 } from "./contributions";
 import { Xmark } from "./editor-icons";
@@ -242,7 +242,8 @@ export function EditorRoot({
   const frameStart = slots.one("frame.start");
   const guestStatus = slots.one("statusbar.headline");
   // A docked assistant takes the left column, so the floating rail toggles give way to it.
-  const assistantDocked = slots.one("rail.assistant") !== undefined;
+  const assistant = slots.one("rail.assistant");
+  const assistantDocked = assistant !== undefined && assistant.placement !== "panel";
   const {
     flushSaves,
     beginLifecycle,
@@ -393,6 +394,8 @@ export function EditorRoot({
 
   const overlayPanels = layoutMode === "compact" || layoutMode === "narrow";
   const overlayOpen = overlayPanels && (!leftCollapsed || !rightCollapsed);
+  // A phone's sheet leaves the message above it in reach, so nothing covers the message.
+  const sheet = layoutMode === "narrow" && !assistantDocked && doc?.channel === "email";
 
   useHotkeys(
     "escape",
@@ -449,7 +452,9 @@ export function EditorRoot({
     <ContributionsProvider value={slots}>
       <AssistantShellProvider value={{ exportHtml, canExport }}>
         <PreviewChromeProvider value={previewChrome}>
-          <ShellChromeProvider value={{ topBar, statusBar, overlayOpen, idBase }}>
+          <ShellChromeProvider
+            value={{ topBar, statusBar, overlayOpen: overlayOpen && !sheet, idBase }}
+          >
             <EditorPortalProvider container={portalContainer}>
               <div ref={frameRefs} className="samva-editor-frame flex" style={{ height }}>
                 {frameStart?.render()}
@@ -495,7 +500,7 @@ export function EditorWorkspace(props: PartProps<"div", { readonly layout: Edito
   const layoutMode = useEditorStore((state) => state.layoutMode);
   const leftCollapsed = useEditorStore((state) => state.leftCollapsed);
   const rightCollapsed = useEditorStore((state) => state.rightCollapsed);
-  const assistantDocked = useContribution("rail.assistant") !== undefined;
+  const assistantDocked = useAssistantPlacement() === "dock";
   const { toggleLeft, toggleRight } = useEditorStore((state) => state.actions);
   const { overlayOpen } = useShellChrome();
   return usePart(

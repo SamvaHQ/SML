@@ -53,6 +53,17 @@ import { EditorZoomControl } from "./zoom-control";
  * store, and drops to document scope when the backdrop outside the email is clicked. While
  * `active`, a pinch or ⌘/Ctrl with +, − or 0 zooms the canvas rather than the page.
  */
+/** Scroll so an element of the email is on screen, a little below the top edge. */
+const scrollToBox = (workspace: HTMLElement, { frame, element }: SelectedGeometry): void => {
+  const view = workspace.getBoundingClientRect();
+  const placed = frame.getBoundingClientRect();
+  const scale = frame.offsetWidth === 0 ? 1 : placed.width / frame.offsetWidth;
+  const top = placed.top + element.top * scale;
+  const bottom = top + element.height * scale;
+  if (top >= view.top && bottom <= view.bottom) return;
+  workspace.scrollTop += top - view.top - Math.max(24, (view.height - (bottom - top)) / 3);
+};
+
 /** The state an `EditorCanvas` exposes. */
 export interface CanvasState extends Record<string, unknown> {
   /** `fit`, or the zoom percentage. */
@@ -93,6 +104,7 @@ export function CanvasPane({
     previewScheme,
     comparing,
     narrow,
+    rightCollapsed,
   } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
@@ -112,6 +124,7 @@ export function CanvasPane({
       previewScheme: state.previewScheme,
       comparing: state.comparison !== null,
       narrow: state.layoutMode === "narrow",
+      rightCollapsed: state.rightCollapsed,
     })),
   );
   const store = useEditorStoreApi();
@@ -140,6 +153,33 @@ export function CanvasPane({
     selection.kind === "element" ? (outline?.index.get(selection.instancePath) ?? null) : null;
   const designing = canvasMode === "design";
   const selectedPart = useSelectedPart(selected);
+  // Selecting from the outline, or adding a part, brings it into view; so does the sheet that takes
+  // the lower half of a phone. A new render of the part already in view leaves the scroll alone.
+  const selectedPath = selected?.instancePath ?? null;
+  const sheetOpen = narrow && !rightCollapsed;
+  const geometryRef = useRef<SelectedGeometry | null>(null);
+  const broughtRef = useRef<string | null>(null);
+  const bringIntoView = useCallback(() => {
+    const workspace = workspaceRef.current;
+    const geometry = geometryRef.current;
+    const wanted = selectedPath === null ? null : `${selectedPath} ${sheetOpen}`;
+    if (workspace === null || broughtRef.current === wanted) return;
+    if (wanted !== null && geometry === null) return;
+    broughtRef.current = wanted;
+    if (geometry !== null) scrollToBox(workspace, geometry);
+  }, [selectedPath, sheetOpen]);
+  const onGeometry = useCallback(
+    (geometry: SelectedGeometry | null) => {
+      geometryRef.current = geometry;
+      if (designing) setSelectedGeometry(geometry);
+      bringIntoView();
+    },
+    [designing, bringIntoView],
+  );
+  useEffect(() => {
+    const frame = requestAnimationFrame(bringIntoView);
+    return () => cancelAnimationFrame(frame);
+  }, [bringIntoView]);
   // A click drops a pin in pin mode and selects otherwise. The mode is read when the click lands,
   // so the frame's listeners never re-attach as it changes.
   const onFrameSelect = useCallback(
@@ -396,7 +436,7 @@ export function CanvasPane({
             hovered={hovered}
             chip={!designing}
             label={selectedPart}
-            onSelectedGeometry={designing ? setSelectedGeometry : undefined}
+            onSelectedGeometry={onGeometry}
             pins={overlayPins}
           />
         }

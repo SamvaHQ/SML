@@ -103,7 +103,8 @@ export function Segmented<Value extends string>({
     readonly title?: string | undefined;
     readonly testId?: string | undefined;
   }>;
-  readonly value: Value;
+  /** Undefined when none of the options is what is there. */
+  readonly value: Value | undefined;
   readonly onChange: (value: Value) => void;
   readonly size?: "sm" | "default" | undefined;
   readonly className?: string | undefined;
@@ -112,7 +113,7 @@ export function Segmented<Value extends string>({
   return (
     <ToggleGroup
       aria-label={ariaLabel}
-      value={[value]}
+      value={value === undefined ? [] : [value]}
       data-testid={testId}
       spacing={0}
       onValueChange={(values) => {

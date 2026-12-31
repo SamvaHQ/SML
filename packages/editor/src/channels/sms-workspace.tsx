@@ -6,10 +6,10 @@ import {
 } from "@samva/markup/edit";
 import { useMemo, useRef } from "react";
 
-import { AssistantRail } from "../chrome/assistant-rail";
 import { CaseNotice, CaseRefusal } from "../chrome/generated-case";
 import { fieldClass } from "../chrome/ui-classes";
 import { useEditorStore } from "../state/context";
+import { ChannelPanes } from "./channel-panes";
 import { SourceWorkspace } from "./source-workspace";
 import { useChannelEdit } from "./use-channel-edit";
 import {
@@ -132,16 +132,17 @@ export function SmsWorkspace() {
         ) : (
           <>
             <CaseNotice />
-            <div className="flex min-h-0 min-w-0 flex-1">
-              <aside className="samva-editor-scroll border-border bg-background w-[380px] shrink-0 overflow-y-auto border-r p-4">
+            <ChannelPanes
+              formClassName="w-[380px]"
+              form={
                 <div className="grid gap-4">
                   <Diagnostics diagnostics={doc?.diagnostics ?? []} />
                   <EditRefusal reason={refusal} />
                   <SmsForm form={form} editable={editable} onEdit={edit} />
                 </div>
-              </aside>
-              <main className="samva-editor-workspace samva-editor-scroll min-w-0 flex-1 overflow-auto p-8">
-                {doc?.generated !== undefined && render === null ? (
+              }
+              preview={
+                doc?.generated !== undefined && render === null ? (
                   <div className="mx-auto max-w-[420px]">
                     <CaseRefusal shown={doc.generated} />
                   </div>
@@ -164,10 +165,9 @@ export function SmsWorkspace() {
                       <SmsCounter text={render.text} className="mt-4 text-center text-[11.5px]" />
                     )}
                   </div>
-                )}
-              </main>
-              <AssistantRail />
-            </div>
+                )
+              }
+            />
           </>
         )}
       </WorkspacePanel>

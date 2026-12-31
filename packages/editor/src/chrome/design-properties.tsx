@@ -19,7 +19,10 @@ import { ColorField, Spinner } from "./color-field";
 import { AlignCenter, AlignLeft, AlignRight, DataField } from "./editor-icons";
 import { FontField } from "./font-field";
 import { classTokens, propLabel } from "./friendly";
+import { attributeLabel } from "./message-values";
+import { fixedStack } from "./selected-content";
 import { renderedScheme, useThemePalette } from "./theme-tokens";
+import { TypefaceField } from "./typeface-field";
 import { GroupLabel, Segmented, Tip } from "./ui";
 import { cn } from "./ui-classes";
 
@@ -44,6 +47,26 @@ const TEXT_TAGS = new Set([
 ]);
 /** Elements that hold other elements, styled by their background and padding. */
 const BLOCK_TAGS = new Set(["div", "td", "table"]);
+
+/** Parts of a message with no words of their own, which still stand apart from others. */
+const PLAIN_TAGS = new Set(["img", "hr"]);
+const ROUNDED = /^rounded(?:-(?:none|xs|sm|md|lg|xl|2xl|3xl|4xl|full|\[[^\]]+\]))?$/;
+const CORNERS = [
+  { value: "rounded-none", label: "Square" },
+  { value: "rounded", label: "Soft" },
+  { value: "rounded-full", label: "Round" },
+] as const;
+type Spacing = "tight" | "normal" | "airy";
+/** The room each preset leaves: around words, inside a box, and around a button's label. */
+const SPACING: Readonly<Record<"m" | "p" | "button", Readonly<Record<Spacing, Steps>>>> = {
+  m: { tight: { y: "2" }, normal: { y: "4" }, airy: { y: "8" } },
+  p: { tight: { x: "3", y: "3" }, normal: { x: "4", y: "4" }, airy: { x: "8", y: "8" } },
+  button: { tight: { x: "4", y: "2" }, normal: { x: "6", y: "3" }, airy: { x: "8", y: "4" } },
+};
+interface Steps {
+  readonly x?: string;
+  readonly y: string;
+}
 
 const SPACING_STEPS = ["0", "1", "2", "3", "4", "5", "6", "8", "10", "12", "16"];
 const WEIGHTS = [
@@ -274,6 +297,13 @@ export interface DesignPropertiesProps {
   /** Stage (or, for a shared part, save) the edits under a label, naming the control that made them. */
   readonly commit: (edits: readonly SourceReplacement[], label: string, field: string) => void;
   readonly onRefused: (reason: string) => void;
+  /**
+   * The element is part of a traced message. Its words, link, image and description have their own
+   * fields then, and these controls are about how it looks.
+   */
+  readonly traced?: boolean | undefined;
+  /** The block that holds only this element, where a button or an image is placed on the line. */
+  readonly box?: SourceElement | undefined;
 }
 
 const EMPTY_VARIABLES: ReadonlyArray<{
@@ -295,6 +325,8 @@ export function DesignProperties({
   pendingField,
   commit,
   onRefused,
+  traced = false,
+  box,
 }: DesignPropertiesProps) {
   const palette = useThemePalette(entrySource);
   const anchor = useRef<HTMLDivElement>(null);
@@ -342,6 +374,7 @@ export function DesignProperties({
     (field) =>
       !isContent(field) &&
       field.name !== "className" &&
+      !(traced && Object.hasOwn(attributeLabel, field.name)) &&
       !(isImage && ["alt", "width", "height", "src"].includes(field.name)),
   );
 
@@ -386,6 +419,8 @@ export function DesignProperties({
   const fontRole = tokens
     .find((token) => token.startsWith("font-") && fontRoles.has(token.slice(5)))
     ?.slice(5);
+  const isTypeface = (token: string) =>
+    fixedStack(token) !== undefined || (token.startsWith("font-") && fontRoles.has(token.slice(5)));
   const renderedSize = rendered === null || rendered.fontSize <= 0 ? null : rendered.fontSize;
   const renderedWeight = rendered === null ? null : rendered.fontWeight;
   const scheme =
@@ -397,7 +432,6 @@ export function DesignProperties({
           rendered.prefersDark ? "dark" : "light",
         );
   const sizes = sizeScale(entrySource, size, renderedSize);
-  const align = tokens.find((token) => ALIGN.test(token))?.slice(5) ?? "left";
 
   const axis = (kind: "p" | "m", sides: "x" | "y" | "t" | "b"): string => {
     const value = (prefix: string) =>
@@ -410,13 +444,12 @@ export function DesignProperties({
     const first = value(`${kind}${a}`);
     return first !== undefined && first === value(`${kind}${b}`) ? first : "";
   };
-  const setAxis = (
+  const withAxis = (
+    from: ReadonlyArray<string>,
     kind: "p" | "m",
     sides: "x" | "y" | "t" | "b",
     step: string,
-    label: string,
-    field: string,
-  ) => {
+  ): ReadonlyArray<string> => {
     const others: Record<typeof sides, ReadonlyArray<string>> = {
       x: [`${kind}x`, `${kind}l`, `${kind}r`],
       y: [`${kind}y`, `${kind}t`, `${kind}b`],
@@ -424,7 +457,7 @@ export function DesignProperties({
       b: [`${kind}b`],
     };
     const owned = others[sides];
-    let next = allTokens.filter(
+    let next = from.filter(
       (token) => token.includes(":") || !owned.some((prefix) => token.startsWith(`${prefix}-`)),
     );
     // A shorthand that also sets the other axis is split so that axis keeps its value.
@@ -449,7 +482,59 @@ export function DesignProperties({
       keep(`${kind}${sides === "t" ? "b" : "t"}`, value);
     }
     if (step !== "") next.push(`${kind}${sides}-${step}`);
-    setClasses(next, label, field);
+    return next;
+  };
+  const setAxis = (
+    kind: "p" | "m",
+    sides: "x" | "y" | "t" | "b",
+    step: string,
+    label: string,
+    field: string,
+  ) => setClasses(withAxis(allTokens, kind, sides, step), label, field);
+
+  /** A link drawn as a button: it has a fill of its own, or room around its words. */
+  const button =
+    traced &&
+    tag === "a" &&
+    tokens.some((token) => /^(?:bg|p[xy]?)-/.test(token) || ROUNDED.test(token));
+  const pads = block || button;
+  const presets = SPACING[button ? "button" : pads ? "p" : "m"];
+  const holds = ({ x, y }: Steps) =>
+    axis(pads ? "p" : "m", "y") === y && (x === undefined || axis("p", "x") === x);
+  const spacing = (["tight", "normal", "airy"] as const).find((name) => holds(presets[name]));
+  const setSpacing = (name: Spacing) => {
+    const { x, y } = presets[name];
+    const kind = pads ? "p" : "m";
+    const next = withAxis(allTokens, kind, "y", y);
+    setClasses(x === undefined ? next : withAxis(next, kind, "x", x), "Change spacing", "spacing");
+  };
+
+  const corners = tokens.find((token) => ROUNDED.test(token));
+  const cornerChoice =
+    corners === "rounded-none" || corners === "rounded-full"
+      ? corners
+      : corners === undefined
+        ? undefined
+        : "rounded";
+
+  // A button or an image is placed by the block that holds it, and only when it is alone there.
+  const placed = traced && (tag === "a" || isImage);
+  const holder = box?.properties.find((field) => field.name === "className");
+  const boxTokens = classTokens(holder?.kind === "literal" ? holder.value : "");
+  const alignable = placed
+    ? box !== undefined && classNameEdit(source, box, { kind: "add", tokens: "x" }).ok
+    : !(traced && PLAIN_TAGS.has(tag));
+  const align = (placed ? plain(boxTokens) : tokens).find((token) => ALIGN.test(token))?.slice(5);
+  const setAlign = (value: string) => {
+    const kept = (token: string) => token.includes(":") || !ALIGN.test(token);
+    if (!placed || box === undefined)
+      return swap((token) => ALIGN.test(token), [`text-${value}`], "Change alignment", "align");
+    const result = classNameEdit(source, box, {
+      kind: "set",
+      value: [...boxTokens.filter(kept), `text-${value}`].join(" "),
+    });
+    if (!result.ok) onRefused(result.reason);
+    else if (result.edits.length > 0) commit(result.edits, "Change alignment", "align");
   };
 
   const stepSelect = (
@@ -527,6 +612,8 @@ export function DesignProperties({
     );
   };
 
+  const measured = ["width", "height"].some((name) => prop(name)?.kind === "literal");
+  const styled = textLike || block || (traced && PLAIN_TAGS.has(tag));
   const hasText = segments.some((segment) => segment.kind === "text");
   return (
     <div
@@ -535,7 +622,7 @@ export function DesignProperties({
       data-testid="design-properties"
       className="flex flex-col"
     >
-      {(textLike || segments.some((segment) => segment.kind === "text")) && segments.length > 0 && (
+      {!traced && (textLike || hasText) && segments.length > 0 && (
         <Group title="Content">
           <div
             data-testid="design-properties.content"
@@ -600,9 +687,9 @@ export function DesignProperties({
           )}
         </Group>
       )}
-      {isImage && (
+      {isImage && !(traced && !measured) && (
         <Group title="Image">
-          {prop("alt")?.kind === "literal" && (
+          {!traced && prop("alt")?.kind === "literal" && (
             <Field
               label="Description"
               hint="Read aloud, and shown when images are off."
@@ -678,37 +765,49 @@ export function DesignProperties({
           </div>
         </Group>
       )}
-      {(textLike || block) && !classesEditable && (
+      {styled && !classesEditable && (
         <p data-testid="design-properties.computed" className="text-muted-foreground py-3 text-xs">
           This element's styles are worked out in the template, so they're changed in Source.
         </p>
       )}
-      {(textLike || block) && classesEditable && (
+      {styled && classesEditable && (
         <>
-          <Group title="Color">
-            {colorField("text", "Text", "Change text color")}
-            {block && colorField("bg", "Background", "Change background")}
-          </Group>
+          {(textLike || block) && (
+            <Group title="Color">
+              {colorField("text", "Text", "Change text color")}
+              {(block || button) && colorField("bg", "Background", "Change background")}
+            </Group>
+          )}
           {textLike && (
             <Group title="Type">
-              <Field label="Font">
-                <FontField
-                  testId="design-properties.font"
+              {traced ? (
+                <TypefaceField
                   fonts={palette.fonts}
+                  classes={tokens}
                   role={fontRole}
                   rendered={rendered?.fontFamily ?? null}
+                  words={rendered?.text || "The quick brown fox"}
                   disabled={!available}
                   pending={pending("font")}
-                  onChoose={(role) =>
-                    swap(
-                      (token) => token.startsWith("font-") && fontRoles.has(token.slice(5)),
-                      role === null ? [] : [`font-${role}`],
-                      "Change font",
-                      "font",
-                    )
+                  onChoose={(token) =>
+                    swap(isTypeface, token === null ? [] : [token], "Change typeface", "font")
                   }
                 />
-              </Field>
+              ) : (
+                <Field label="Font">
+                  <FontField
+                    testId="design-properties.font"
+                    fonts={palette.fonts}
+                    role={fontRole}
+                    rendered={rendered?.fontFamily ?? null}
+                    disabled={!available}
+                    pending={pending("font")}
+                    onChoose={(role) =>
+                      swap(isTypeface, role === null ? [] : [`font-${role}`], "Change font", "font")
+                    }
+                  />
+                </Field>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <Field label="Size" pending={pending("size")}>
                   <NativeSelect
@@ -781,40 +880,77 @@ export function DesignProperties({
             </Group>
           )}
           <Group title="Layout">
-            <Field label="Alignment" pending={pending("align")}>
-              <Segmented
-                ariaLabel="Alignment"
-                testId="design-properties.align"
-                size="sm"
-                value={align as "left" | "center" | "right"}
-                onChange={(value) =>
-                  available &&
-                  swap((token) => ALIGN.test(token), [`text-${value}`], "Change alignment", "align")
-                }
-                options={[
-                  {
-                    value: "left",
-                    title: "Align left",
-                    label: <AlignLeft className="size-3.5" />,
-                    testId: "design-properties.align.left",
-                  },
-                  {
-                    value: "center",
-                    title: "Align center",
-                    label: <AlignCenter className="size-3.5" />,
-                    testId: "design-properties.align.center",
-                  },
-                  {
-                    value: "right",
-                    title: "Align right",
-                    label: <AlignRight className="size-3.5" />,
-                    testId: "design-properties.align.right",
-                  },
-                ]}
-              />
-            </Field>
+            {alignable && (
+              <Field label="Alignment" pending={pending("align")}>
+                <Segmented
+                  ariaLabel="Alignment"
+                  testId="design-properties.align"
+                  size="sm"
+                  value={(align ?? "left") as "left" | "center" | "right"}
+                  onChange={(value) => available && setAlign(value)}
+                  options={[
+                    {
+                      value: "left",
+                      title: "Align left",
+                      label: <AlignLeft className="size-3.5" />,
+                      testId: "design-properties.align.left",
+                    },
+                    {
+                      value: "center",
+                      title: "Align center",
+                      label: <AlignCenter className="size-3.5" />,
+                      testId: "design-properties.align.center",
+                    },
+                    {
+                      value: "right",
+                      title: "Align right",
+                      label: <AlignRight className="size-3.5" />,
+                      testId: "design-properties.align.right",
+                    },
+                  ]}
+                />
+              </Field>
+            )}
+            {traced && (block || button || isImage) && (
+              <Field label="Corners" pending={pending("corners")}>
+                <Segmented
+                  ariaLabel="Corners"
+                  testId="design-properties.corners"
+                  size="sm"
+                  value={cornerChoice}
+                  onChange={(value) =>
+                    available &&
+                    swap((token) => ROUNDED.test(token), [value], "Change corners", "corners")
+                  }
+                  options={CORNERS.map((option) => ({
+                    ...option,
+                    testId: `design-properties.corners.${option.value}`,
+                  }))}
+                />
+              </Field>
+            )}
+            {traced && (
+              <Field label="Spacing" pending={pending("spacing")}>
+                <Segmented
+                  ariaLabel="Spacing"
+                  testId="design-properties.spacing"
+                  size="sm"
+                  value={spacing}
+                  onChange={(value) => available && setSpacing(value)}
+                  options={[
+                    { value: "tight", label: "Tight", testId: "design-properties.spacing.tight" },
+                    {
+                      value: "normal",
+                      label: "Normal",
+                      testId: "design-properties.spacing.normal",
+                    },
+                    { value: "airy", label: "Airy", testId: "design-properties.spacing.airy" },
+                  ]}
+                />
+              </Field>
+            )}
             <div className="grid grid-cols-2 gap-2">
-              {block ? (
+              {pads ? (
                 <>
                   {stepSelect("p", "x", "Padding sides", "padding-x")}
                   {stepSelect("p", "y", "Padding top and bottom", "padding-y")}

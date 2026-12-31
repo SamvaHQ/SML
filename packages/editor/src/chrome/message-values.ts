@@ -4,6 +4,7 @@ import {
   fieldValues,
   jsonReplacement,
   jsonScalar,
+  textEdit,
   valueReplacement,
   type ElementValue,
   type EmailElementSelection,
@@ -21,6 +22,7 @@ import {
 } from "../state/value-drafts";
 import { followPlaces } from "../state/written-places";
 import { humanizeName } from "./element-role";
+import { authoredElement, type AuthoredElement } from "./message-parts";
 
 // What the inspector says about each value an element shows: where it comes from in words an
 // author knows, the text it can change, and the exact edit that change is. Pure, so the same
@@ -43,6 +45,10 @@ export interface EditableValue {
   readonly text: string;
   readonly multiline: boolean;
   readonly replace: (next: string) => SourceReplacement | null;
+  /** Why new text cannot be written, when it is more than that it cannot. */
+  readonly refusal?: ((next: string) => string | undefined) | undefined;
+  /** The whole text of an element, where a field is written as `{{ customer.firstName }}`. */
+  readonly whole?: AuthoredElement | undefined;
 }
 
 export interface MessageValue {
@@ -67,7 +73,7 @@ export interface MessageValue {
 }
 
 /** A value's label by its attribute, else by what kind of text the element is. */
-const attributeLabel: Readonly<Record<string, string>> = {
+export const attributeLabel: Readonly<Record<string, string>> = {
   href: "Link",
   src: "Image",
   alt: "Description",
@@ -281,14 +287,58 @@ const toValues = (
         kind !== "translated" || all.findIndex((other) => other.id === id) === index,
     );
 
-/** What a selected element shows, in reading order, with its rules last. */
+const wholeEdit = (element: AuthoredElement, text: string): EditableValue => {
+  const written = (next: string) => textEdit(element.source, element.file, element, next);
+  return {
+    file: element.file,
+    text,
+    multiline: text.length > 60 || text.includes("{{"),
+    whole: element,
+    replace: (next) => {
+      const edit = written(next);
+      return edit.ok ? (edit.edits[0] ?? null) : null;
+    },
+    refusal: (next) => {
+      const edit = written(next);
+      return edit.ok ? undefined : edit.reason;
+    },
+  };
+};
+
+/**
+ * The text of an element as one, where its pieces are words and fields. Undefined for one whose
+ * words are laid out by elements of their own, or come from a language file.
+ */
+const wholeText = (
+  element: AuthoredElement | undefined,
+  values: ReadonlyArray<MessageValue>,
+): { readonly edit: EditableValue; readonly pieces: ReadonlyArray<MessageValue> } | undefined => {
+  const field = element?.fields.find(({ id }) => id === "text");
+  if (element === undefined || field === undefined || field.refused !== undefined) return undefined;
+  const pieces = values.filter(
+    ({ kind, place, image }) =>
+      kind !== "rule" &&
+      image === undefined &&
+      place.file === element.file &&
+      place.start >= field.start &&
+      place.end <= field.end,
+  );
+  return pieces.length === 0 || pieces.some(({ kind }) => kind === "translated")
+    ? undefined
+    : { edit: wholeEdit(element, field.text), pieces };
+};
+
+/**
+ * What a selected element shows, in reading order, with its rules last. Words with fields among
+ * them are one text; the example's value of each field follows on its own.
+ */
 export const selectedValues = (
   message: MessageSource,
   selection: EmailElementSelection,
   example: string | null,
   textLabel: string,
-): ReadonlyArray<MessageValue> =>
-  toValues(
+): ReadonlyArray<MessageValue> => {
+  const values = toValues(
     message,
     example,
     elementValues(message.trace, selection, message.files),
@@ -296,6 +346,30 @@ export const selectedValues = (
     textLabel,
     selection.row?.key,
   );
+  const text = wholeText(authoredElement(message, selection), values);
+  if (text === undefined) return values;
+  const { edit, pieces } = text;
+  const written = pieces.find(({ kind }) => kind === "written");
+  if (written !== undefined && pieces.length === 1)
+    return values.map((value) => (value === written ? { ...value, edit } : value));
+  const { place } = written ?? pieces[0]!;
+  const whole: MessageValue = {
+    id: writtenId(place.file, place.start),
+    kind: "written",
+    label: textLabel,
+    place,
+    edit,
+  };
+  const others = values.flatMap((value): ReadonlyArray<MessageValue> => {
+    if (!pieces.includes(value)) return [value];
+    if (value.kind === "written") return [];
+    return [{ ...value, label: humanizeName(value.name?.split(".").at(-1) ?? value.label) }];
+  });
+  // A text that is only a field reads best by what it shows, and then by how it is written.
+  return written === undefined
+    ? [...others.slice(0, pieces.length), whole, ...others.slice(pieces.length)]
+    : [whole, ...others];
+};
 
 /** The pieces of the subject or the preview text. */
 export const envelopeValues = (
@@ -311,6 +385,17 @@ export interface ShownMessage {
   readonly example: string | null;
   readonly selections: ReadonlyArray<EmailElementSelection>;
 }
+
+/** What the element around a place says as a whole, when it holds fields among its words. */
+const wholeAt = ({ message, selections }: ShownMessage, file: string, start: number) => {
+  for (const selection of selections) {
+    const element = authoredElement(message, selection);
+    const field = element?.fields.find(({ id }) => id === "text");
+    if (element?.file === file && field && field.start <= start && start < field.end)
+      return field.text;
+  }
+  return undefined;
+};
 
 /** The words written in one file, by their place. */
 const writtenIn = ({ trace }: MessageSource, file: string): ReadonlyMap<number, string> => {
@@ -341,6 +426,11 @@ const isApplied = (
     // The words have to be new to the file, or they may belong to a neighbor that took its turn.
     const now = followPlaces(place.file, before.message, after.message).get(place.start);
     if (now?.sure !== true) return false;
+    if (text.includes("{{"))
+      return (
+        wholeAt(after, place.file, now.start) === text &&
+        wholeAt(before, place.file, place.start) !== text
+      );
     const [were, are] = [before, after].map(({ message }) => writtenIn(message, place.file));
     const count = (places: ReadonlyMap<number, string>): number =>
       [...places.values()].filter((words) => words === text).length;

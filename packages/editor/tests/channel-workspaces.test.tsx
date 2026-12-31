@@ -3,17 +3,21 @@
  * @jsxImportSource react
  */
 /* oxlint-disable samva/no-copy-string-selector -- The channel forms are found by their accessible field names, which are the contract under test. */
-import { afterEach, describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { SmsWorkspace } from "../src/channels/sms-workspace";
 import { WhatsAppWorkspace } from "../src/channels/whatsapp-workspace";
-import { EditorRoot } from "../src/shell";
+import { EditorRoot, type EditorContribution } from "../src/shell";
 import { EditorProvider } from "../src/state/provider";
+import { stubFrame } from "./frame";
 import { markupEditor, SMS_TXT, WHATSAPP_HTML } from "./markup-host";
 import { useEditorProbe, type EditorProbe } from "./store-probe";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function Probe({ onReady }: { onReady: (value: EditorProbe) => void }) {
   onReady(useEditorProbe());
@@ -318,5 +322,52 @@ describe("the files of a project", () => {
     expect(message.querySelectorAll("img")).toHaveLength(2);
     expect(view.queryByTestId("whatsapp-workspace.body.1")).toBeNull();
     expect(view.container.textContent).toContain("edited in Source");
+  });
+});
+
+describe("a form beside its preview", () => {
+  const ASSISTANT: EditorContribution = {
+    slot: "rail.assistant",
+    id: "assistant",
+    render: () => <textarea aria-label="Ask" data-testid="ask" />,
+  };
+  const opened = async (width: number, contributions: ReadonlyArray<EditorContribution>) => {
+    stubFrame(width);
+    const view = render(
+      <EditorProvider host={markupEditor("whatsapp").host}>
+        <EditorRoot contributions={contributions}>
+          <WhatsAppWorkspace />
+        </EditorRoot>
+      </EditorProvider>,
+    );
+    await waitFor(() => expect(view.getByTestId("whatsapp-workspace.body.1")).toBeTruthy());
+    const hidden = (id: string) => view.getByTestId(id).closest("[hidden]") !== null;
+    return { view, hidden };
+  };
+
+  it("shows all of it where it fits, with no tabs", async () => {
+    const { view, hidden } = await opened(1440, [ASSISTANT]);
+    expect(view.queryByTestId("channel-panes.tab.edit")).toBeNull();
+    expect(hidden("ask")).toBe(false);
+    expect(hidden("whatsapp-workspace.body.1")).toBe(false);
+  });
+
+  it("is a tab each on a phone, and keeps what is typed in the others", async () => {
+    const { view, hidden } = await opened(390, [ASSISTANT]);
+    await waitFor(() => expect(hidden("ask")).toBe(true));
+    fireEvent.click(view.getByTestId("channel-panes.tab.assistant"));
+    await waitFor(() => expect(hidden("ask")).toBe(false));
+    expect(hidden("whatsapp-workspace.body.1")).toBe(true);
+    fireEvent.change(view.getByTestId("ask"), { target: { value: "Shorter" } });
+    fireEvent.click(view.getByTestId("channel-panes.tab.preview"));
+    await waitFor(() => expect(hidden("ask")).toBe(true));
+    fireEvent.click(view.getByTestId("channel-panes.tab.assistant"));
+    expect(value(view.getByTestId("ask"))).toBe("Shorter");
+  });
+
+  it("offers no assistant where the host has none", async () => {
+    const { view } = await opened(390, []);
+    await waitFor(() => expect(view.getByTestId("channel-panes.tab.preview")).toBeTruthy());
+    expect(view.queryByTestId("channel-panes.tab.assistant")).toBeNull();
   });
 });
