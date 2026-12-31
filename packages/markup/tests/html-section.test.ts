@@ -1,0 +1,387 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+
+import { describe, expect, it } from "@effect/vitest";
+
+import { compileTemplate } from "../src/compiler";
+import {
+  applySourceReplacements,
+  blockMarkup,
+  extractSection,
+  imageMarkup,
+  insertBeside,
+  moveBeside,
+  planSection,
+  sectionAround,
+  type PortableSection,
+  type SectionPlan,
+  type SectionProject,
+  type SourceReplacement,
+} from "../src/edit";
+import { render } from "../src/render";
+
+const EXAMPLES = resolve(import.meta.dirname, "../../../examples");
+
+type Files = Readonly<Record<string, string | Uint8Array>>;
+
+const readProject = (name: string): Files => {
+  const root = join(EXAMPLES, name);
+  return Object.fromEntries(
+    readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((item) => item.isFile() && !item.parentPath.includes("node_modules"))
+      .map((item) => {
+        const path = join(item.parentPath, item.name);
+        return [
+          relative(root, path),
+          path.endsWith(".png") ? new Uint8Array(readFileSync(path)) : readFileSync(path, "utf8"),
+        ];
+      }),
+  );
+};
+
+const texts = (files: Files): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(files).filter((item): item is [string, string] => typeof item[1] === "string"),
+  );
+const digests = (files: Files): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(files).flatMap(([path, content]) =>
+      typeof content === "string"
+        ? []
+        : [[path, Buffer.from(content).toString("base64").slice(-40)]],
+    ),
+  );
+
+const compile = async (files: Files, entry: string) => {
+  const result = await compileTemplate({ files, entry, assetBase: "https://assets.example" });
+  return { ...result, errors: result.diagnostics.filter(({ severity }) => severity === "error") };
+};
+
+const project = async (files: Files, entry: string): Promise<SectionProject> => ({
+  files: texts(files),
+  assets: digests(files),
+  trace: (await compile(files, entry)).trace!,
+});
+
+const applied = (source: string, edits: readonly SourceReplacement[]): string => {
+  const result = applySourceReplacements(source, edits);
+  if (!result.ok) throw new Error(result.reason);
+  return result.source;
+};
+
+const rangeOf = (source: string, file: string, markup: string) => {
+  const range = sectionAround(source, file, { start: source.indexOf(markup) });
+  if (range === undefined) throw new Error(`${markup} is in no section`);
+  return range;
+};
+
+const insert = (files: Files, plan: SectionPlan, from: Files): Files => {
+  if (!plan.ok) throw new Error(JSON.stringify(plan));
+  return {
+    ...files,
+    ...Object.fromEntries(plan.adds.map(({ file, content }) => [file, content])),
+    ...Object.fromEntries(plan.assets.map((asset) => [asset.to, from[asset.from]!])),
+    [plan.file]: applied(String(files[plan.file]), plan.replacements),
+  };
+};
+
+const FILE = "templates/a/email.html";
+
+describe("sections of a message", () => {
+  const source = [
+    "<title>T</title>",
+    "<x-frame>",
+    "  <h1>One <em>word</em></h1>",
+    '  <p>See <a href="https://example.com">this</a></p>',
+    '  <img src="a.png" alt="">',
+    '  <p class="c"><a href="https://example.com">Go</a></p>',
+    "  <table><tbody><tr><td>Total</td><td><p>9</p></td></tr></tbody></table>",
+    "  <ul><li>First</li></ul>",
+    "  <div><p>In</p></div>",
+    "</x-frame>",
+    "",
+  ].join("\n");
+  const sectionOf = (markup: string): string | undefined => {
+    const range = sectionAround(source, FILE, { start: source.indexOf(markup) });
+    return range && source.slice(range.start, range.end).slice(0, 12);
+  };
+
+  it("names the whole part an element belongs to", () => {
+    expect(sectionOf("<em>")).toBe("<h1>One <em>");
+    expect(sectionOf('<a href="https://example.com">this')).toBe("<p>See <a hr");
+    expect(sectionOf('<a href="https://example.com">Go')).toBe('<p class="c"');
+    expect(sectionOf("<img")).toBe('<img src="a.');
+    expect(sectionOf("<td>Total")).toBe("<table><tbod");
+    expect(sectionOf("<p>9")).toBe("<p>9</p>");
+    expect(sectionOf("<li>")).toBe("<ul><li>Firs");
+    expect(sectionOf("<p>In")).toBe("<p>In</p>");
+    expect(sectionOf("<title>")).toBeUndefined();
+  });
+
+  it("finds none in the layout that holds a component's content", () => {
+    const layout = '<table><tbody><tr><td class="x"><slot></slot></td></tr></tbody></table>';
+    for (const markup of ["<table>", "<td", "<slot>"])
+      expect(
+        sectionAround(layout, "components/x-frame.html", { start: layout.indexOf(markup) }),
+      ).toBeUndefined();
+  });
+
+  it("moves a part before and after any other, and back", () => {
+    const heading = rangeOf(source, FILE, "<h1>");
+    const list = rangeOf(source, FILE, "<ul>");
+    const down = applied(source, moveBeside(source, heading, list, "after")!);
+    expect(down).toContain("  <ul><li>First</li></ul>\n  <h1>One <em>word</em></h1>\n  <div>");
+    const up = applied(
+      down,
+      moveBeside(down, rangeOf(down, FILE, "<h1>"), rangeOf(down, FILE, "<p>See"), "before")!,
+    );
+    expect(up).toBe(source);
+    expect(moveBeside(source, heading, rangeOf(source, FILE, "<p>See"), "before")).toEqual([]);
+    const box = rangeOf(source, FILE, "<div>");
+    expect(moveBeside(source, box, rangeOf(source, FILE, "<p>In"), "after")).toBeNull();
+  });
+
+  it("follows the indentation and line endings of where a part goes", () => {
+    const windows = "<title>T</title>\r\n<div>\r\n\t<p>a</p>\r\n</div>\r\n";
+    const next = applied(
+      windows,
+      insertBeside(windows, rangeOf(windows, FILE, "<p>a"), "after", "<div>\n  <p>b</p>\n</div>"),
+    );
+    expect(next).toBe(
+      "<title>T</title>\r\n<div>\r\n\t<p>a</p>\r\n\t<div>\r\n\t  <p>b</p>\r\n\t</div>\r\n</div>\r\n",
+    );
+  });
+
+  it("starts parts that compile without a finding", async () => {
+    const image = imageMarkup({ src: "./a.png", alt: 'A "b"', width: 560, height: 280 });
+    const markup = [
+      ...(["heading", "text", "button", "note", "divider"] as const).map(blockMarkup),
+      image,
+    ];
+    const png = readProject("fieldwork")["assets/first-light.png"]!;
+    const result = await compile(
+      { [FILE]: `<title>T</title>\n${markup.join("\n")}\n`, "templates/a/a.png": png },
+      FILE,
+    );
+    expect(result.diagnostics).toEqual([]);
+    const { html } = render(result.template!, {}, { target: "email" });
+    for (const text of ["New heading", "Write your message", "Open the page", "short note", "<hr"])
+      expect(html).toContain(text);
+  });
+});
+
+describe("portable sections", () => {
+  const WELCOME = "templates/welcome/email.html";
+  const ORDER = "templates/order-confirmed/email.html";
+
+  it("goes to another message of its project with the files that are there", async () => {
+    const files = readProject("fieldwork");
+    const from = await project(files, ORDER);
+    const order = from.files[ORDER]!;
+    const taken = extractSection({
+      ...from,
+      file: ORDER,
+      range: rangeOf(order, ORDER, "<primary-button"),
+    });
+    if (!taken.ok) throw new Error(taken.reason);
+    expect(taken.section).toMatchObject({
+      version: 1,
+      markup: '<primary-button data-bind-href="order.url">View your order</primary-button>',
+      inputs: [{ path: "order.url", uses: ["attribute"] }],
+      components: [{ path: "components/primary-button.html" }],
+      assets: [],
+      theme: [],
+    });
+    const to = await project(files, WELCOME);
+    const place = {
+      ...to,
+      file: WELCOME,
+      beside: rangeOf(to.files[WELCOME]!, WELCOME, "<p>We make"),
+      side: "after" as const,
+    };
+    expect(planSection(taken.section, place)).toMatchObject({
+      ok: false,
+      kind: "inputs",
+      missing: [{ path: "order.url" }],
+    });
+    const plan = planSection(taken.section, {
+      ...place,
+      inputs: { "order.url": { text: 'https://example.com/?a="1"' } },
+    });
+    expect(plan).toMatchObject({ ok: true, adds: [], assets: [], missingTheme: [] });
+    const next = insert(files, plan, files);
+    expect(next[WELCOME]).toContain(
+      '  <primary-button href="https://example.com/?a=&quot;1&quot;">View your order</primary-button>\n',
+    );
+    expect(next[WELCOME]).not.toContain("<style>");
+    expect((await compile(next, WELCOME)).errors).toEqual([]);
+  });
+
+  it("carries its image, component and styles to another project, and leaves what is there alone", async () => {
+    const files = readProject("fieldwork");
+    const from = await project(files, WELCOME);
+    const picture = extractSection({
+      ...from,
+      file: WELCOME,
+      range: rangeOf(from.files[WELCOME]!, WELCOME, "<img"),
+    });
+    const button = extractSection({
+      ...from,
+      file: WELCOME,
+      range: rangeOf(from.files[WELCOME]!, WELCOME, "<primary-button"),
+    });
+    if (!picture.ok || !button.ok) throw new Error("refused");
+    expect(picture.section.assets.map(({ path }) => path)).toEqual(["assets/first-light.png"]);
+    expect(picture.section.css).toContain(".scene {");
+
+    const other: Files = {
+      [FILE]: "<title>T</title>\n<p>Hello</p>\n",
+      "theme.css": ".action { color: red }\n",
+      "components/primary-button.html": '<b class="action"><slot></slot></b>\n',
+      "assets/first-light.png": files["assets/mark.png"]!,
+    };
+    const place = async (now: Files) => {
+      const to = await project(now, FILE);
+      return {
+        ...to,
+        file: FILE,
+        beside: rangeOf(to.files[FILE]!, FILE, "<p>Hello"),
+        side: "after" as const,
+      };
+    };
+    const first = insert(other, planSection(picture.section, await place(other)), files);
+    const second = insert(first, planSection(button.section, await place(first)), files);
+    expect(second["components/primary-button.html"]).toBe(other["components/primary-button.html"]);
+    expect(second["theme.css"]).toBe(other["theme.css"]);
+    expect(second["assets/first-light.png"]).toBe(other["assets/first-light.png"]);
+    expect(second["assets/first-light-2.png"]).toBe(files["assets/first-light.png"]);
+    expect(second[FILE]).toContain('src="../../assets/first-light-2.png"');
+    expect(second[FILE]).toContain("<primary-button-2 ");
+    expect(second[FILE]).toContain("</primary-button-2>");
+    expect(second["components/primary-button-2.html"]).toContain('class="action-2"');
+    expect(second[FILE]).toContain(".action-2");
+    const result = await compile(second, FILE);
+    expect(result.errors).toEqual([]);
+    expect(render(result.template!, {}, { target: "email" }).html).toContain("Find your pack");
+
+    // The same section again adds no second copy of anything.
+    const again = planSection(button.section, await place(second));
+    expect(again).toMatchObject({ ok: true });
+  });
+
+  it("asks where every field comes from, inside rows too", async () => {
+    const files = readProject("fieldwork");
+    const from = await project(files, ORDER);
+    const table = extractSection({
+      ...from,
+      file: ORDER,
+      range: rangeOf(from.files[ORDER]!, ORDER, "<table"),
+    });
+    if (!table.ok) throw new Error(table.reason);
+    expect(table.section.inputs).toEqual([
+      { path: "order.items", uses: ["list"], fields: ["detail", "id", "name", "price"] },
+    ]);
+    const to = await project(files, "templates/shipped/email.html");
+    const shipped = to.files["templates/shipped/email.html"]!;
+    const plan = planSection(table.section, {
+      ...to,
+      file: "templates/shipped/email.html",
+      beside: rangeOf(shipped, "templates/shipped/email.html", "<table"),
+      side: "after",
+    });
+    // This message sends no detail for a row, so the list is not assumed to fit.
+    expect(plan).toMatchObject({ ok: false, kind: "inputs", missing: [{ path: "order.items" }] });
+    expect(
+      planSection(table.section, {
+        ...to,
+        file: "templates/shipped/email.html",
+        beside: rangeOf(shipped, "templates/shipped/email.html", "<table"),
+        side: "after",
+        inputs: { "order.items": { text: "no" } },
+      }),
+    ).toMatchObject({ ok: false, kind: "inputs" });
+  });
+
+  it("marks a value of a row, a preparation or a language as one that needs a new source", async () => {
+    const source =
+      '<title>T</title>\n<div data-each="row in rows"><p>{{ row.name }} {{ view.total }} {{ order.id }}</p></div>\n';
+    const files = {
+      [FILE]: source,
+      "templates/a/prepare.js":
+        "export function prepare({ rows }) { return { total: rows.length }; }\n",
+      "templates/a/examples/standard.json": '{"rows":[{"name":"a"}],"order":{"id":"1"}}',
+    };
+    const from = await project(files, FILE);
+    const taken = extractSection({ ...from, file: FILE, range: rangeOf(source, FILE, "<p>") });
+    if (!taken.ok) throw new Error(taken.reason);
+    expect(taken.section.inputs).toEqual([
+      { path: "order.id", uses: ["text"] },
+      { path: "row.name", uses: ["text"], scope: "row" },
+      { path: "view.total", uses: ["text"], scope: "computed" },
+    ]);
+    const plan = planSection(taken.section, {
+      ...from,
+      file: FILE,
+      beside: rangeOf(source, FILE, "<div"),
+      side: "after",
+    });
+    expect(plan).toMatchObject({
+      ok: false,
+      missing: [{ path: "row.name" }, { path: "view.total" }],
+    });
+  });
+
+  it("refuses scripts, private addresses and layouts, stored or taken", async () => {
+    const files = readProject("fieldwork");
+    const base = await project(files, WELCOME);
+    const welcome = base.files[WELCOME]!;
+    const place = {
+      ...base,
+      file: WELCOME,
+      beside: rangeOf(welcome, WELCOME, "<h1>"),
+      side: "after" as const,
+    };
+    const stored = (change: Partial<PortableSection>): PortableSection => ({
+      version: 1,
+      markup: "<p>x</p>",
+      inputs: [],
+      components: [],
+      css: "",
+      theme: [],
+      assets: [],
+      ...change,
+    });
+    expect(planSection(stored({}), place).ok).toBe(true);
+    for (const change of [
+      { markup: "<p>x<script>alert(1)</script></p>" },
+      { markup: '<p onclick="x()">x</p>' },
+      { markup: '<a href="javascript:x()">x</a>' },
+      { markup: '<img alt="" src="https://b.s3.amazonaws.com/a.png?X-Amz-Signature=abc">' },
+      { markup: '<a href="https://user:pass@example.com/">x</a>' },
+      { markup: "<p>x</p><p>y</p>" },
+      { markup: "<p>x" },
+      { markup: "<slot></slot>" },
+      { markup: "<not-there></not-there>" },
+      { css: "p{}</style><script>x</script>" },
+      { css: '.a { background: url("https://example.com/x.png") }' },
+      { components: [{ path: "../evil.html", source: "x" }] },
+      { components: [{ path: "components/x-y.html", source: "<script>x</script>" }] },
+      { assets: [{ path: "../../secret.png", digest: "x" }] },
+      { assets: [{ path: ".env", digest: "x" }] },
+    ])
+      expect(planSection(stored(change), place), JSON.stringify(change)).toMatchObject({
+        ok: false,
+        kind: "refused",
+      });
+
+    const component = "components/primary-button.html";
+    const source = base.files[component]!;
+    expect(
+      extractSection({
+        ...base,
+        file: component,
+        range: { start: 0, end: source.lastIndexOf(">") + 1 },
+      }),
+    ).toMatchObject({ ok: false });
+  });
+});

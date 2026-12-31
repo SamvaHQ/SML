@@ -125,7 +125,7 @@ const newlines = (raw: string): string => raw.replace(/\r\n?/g, "\n");
 
 export const plainText: Decode = newlines;
 
-const htmlText: Decode = (raw) => {
+export const htmlText: Decode = (raw) => {
   if (!raw.includes("&")) return newlines(raw);
   // The range holds no markup, so escaping a stray `<` leaves character references to decode.
   const [node] = parseFragment(`<b>${raw.replaceAll("<", "&lt;")}</b>`).childNodes;
@@ -133,7 +133,7 @@ const htmlText: Decode = (raw) => {
   return text !== undefined && "value" in text ? text.value : "";
 };
 
-const htmlAttribute =
+export const htmlAttribute =
   (quote: string): Decode =>
   (raw) => {
     if (!raw.includes("&")) return newlines(raw);
