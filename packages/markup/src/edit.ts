@@ -31,6 +31,7 @@ export {
 } from "./html/portable-section";
 export {
   blockMarkup,
+  boxHolding,
   imageMarkup,
   insertBeside,
   moveBeside,

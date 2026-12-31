@@ -1,6 +1,6 @@
 import type { SourceRange, SourceReplacement } from "../source-edit";
 import { elementStarting } from "./authored-text";
-import { encodeAttribute, isContent, lineIndent, newlineOf } from "./edit";
+import { attributeOf, encodeAttribute, isContent, lineIndent, newlineOf } from "./edit";
 import { BRAND_TAGS } from "./lower";
 import { elementsOf, parseHtml, type HtmlElement, type HtmlNode } from "./parse";
 
@@ -78,6 +78,8 @@ const PARTS_OF: Readonly<Record<string, ReadonlySet<string>>> = {
 };
 const LISTS: ReadonlySet<string> = new Set(["ul", "ol", "dl"]);
 const HEADINGS = /^h[1-6]$/;
+/** Elements that only draw a box around what they hold, as a note does. */
+const BOXES: ReadonlySet<string> = new Set(["div", "section", "center", "blockquote"]);
 
 /** A component of the project, rather than a part the compiler or WhatsApp defines. */
 export const isComponentTag = (tag: string): boolean => tag.includes("-") && !tag.startsWith("wa-");
@@ -98,6 +100,13 @@ const holdsOneLine = (element: HtmlElement): boolean =>
   !PARTS_OF["table"]!.has(element.tag) &&
   isContent(element) &&
   element.children.every((node) => node.kind === "text" || INLINE.has(node.tag));
+
+const partsIn = (nodes: readonly HtmlNode[]): number =>
+  nodes.filter((node) =>
+    node.kind === "element"
+      ? isContent(node)
+      : node.parts.some((part) => part.kind === "path" || part.text.trim() !== ""),
+  ).length;
 
 /** A table that lists facts, rather than one that lays out the message around other parts. */
 const isDataTable = (table: HtmlElement): boolean =>
@@ -128,13 +137,44 @@ export const sectionAround = (
     while (at > 0 && way[at]!.tag !== "table") at -= 1;
     if (way[at]!.tag !== "table" || !isDataTable(way[at]!)) return undefined;
   }
+  // A box around one part, among others, goes with that part: without it, it would stand empty.
+  while (
+    at > 0 &&
+    BOXES.has(way[at - 1]!.tag) &&
+    attributeOf(way[at - 1]!, "data-each") === undefined &&
+    partsIn(way[at - 1]!.children) === 1 &&
+    partsIn(at > 1 ? way[at - 2]!.children : children) > 1
+  )
+    at -= 1;
   const found = way[at]!;
-  return !isContent(found) ||
+  const holdsMessage =
+    at === 0 &&
+    partsIn(children) === 1 &&
+    elementsOf(found.children).some((inner) => isContent(inner) && !INLINE.has(inner.tag));
+  return holdsMessage ||
+    !isContent(found) ||
     found.tag === "slot" ||
     found.tag.startsWith("wa-") ||
     elementsOf([found]).some(({ tag }) => tag === "slot")
     ? undefined
     : { start: found.start, end: found.end };
+};
+
+/**
+ * The block around an element that holds nothing else, such as the paragraph a button stands in.
+ * Where the element sits across the page is written there.
+ */
+export const boxHolding = (
+  source: string,
+  file: string,
+  element: Pick<SourceRange, "start">,
+): SourceRange | undefined => {
+  if (!file.endsWith(".html")) return undefined;
+  const { children, damage } = parseHtml(file, source);
+  const box = damage.length > 0 ? undefined : wayTo(children, element.start)?.at(-2);
+  return box === undefined || isComponentTag(box.tag) || partsIn(box.children) !== 1
+    ? undefined
+    : { start: box.start, end: box.end };
 };
 
 /** Move markup from one indentation to another. Preformatted text keeps every character. */

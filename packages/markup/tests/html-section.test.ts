@@ -7,6 +7,7 @@ import { compileTemplate } from "../src/compiler";
 import {
   applySourceReplacements,
   blockMarkup,
+  boxHolding,
   extractSection,
   imageMarkup,
   insertBeside,
@@ -106,6 +107,16 @@ describe("sections of a message", () => {
     return range && source.slice(range.start, range.end).slice(0, 12);
   };
 
+  it("finds the block that holds one part alone, and none for a link in a sentence", () => {
+    const holding = (markup: string): string | undefined => {
+      const box = boxHolding(source, FILE, { start: source.indexOf(markup) });
+      return box && source.slice(box.start, box.end).slice(0, 12);
+    };
+    expect(holding('<a href="https://example.com">Go')).toBe('<p class="c"');
+    expect(holding('<a href="https://example.com">this')).toBeUndefined();
+    expect(holding("<h1>")).toBeUndefined();
+  });
+
   it("names the whole part an element belongs to", () => {
     expect(sectionOf("<em>")).toBe("<h1>One <em>");
     expect(sectionOf('<a href="https://example.com">this')).toBe("<p>See <a hr");
@@ -114,8 +125,18 @@ describe("sections of a message", () => {
     expect(sectionOf("<td>Total")).toBe("<table><tbod");
     expect(sectionOf("<p>9")).toBe("<p>9</p>");
     expect(sectionOf("<li>")).toBe("<ul><li>Firs");
-    expect(sectionOf("<p>In")).toBe("<p>In</p>");
+    expect(sectionOf("<p>In")).toBe("<div><p>In</");
     expect(sectionOf("<title>")).toBeUndefined();
+  });
+
+  it("finds none in the frame a whole message is written in", () => {
+    const start = source.indexOf("<x-frame>");
+    expect(sectionAround(source, FILE, { start })).toBeUndefined();
+    const only = "<title>T</title>\n<p>One <b>line</b></p>\n";
+    expect(sectionAround(only, FILE, { start: only.indexOf("<p>") })).toEqual({
+      start: only.indexOf("<p>"),
+      end: only.length - 1,
+    });
   });
 
   it("finds none in the layout that holds a component's content", () => {
@@ -138,7 +159,10 @@ describe("sections of a message", () => {
     expect(up).toBe(source);
     expect(moveBeside(source, heading, rangeOf(source, FILE, "<p>See"), "before")).toEqual([]);
     const box = rangeOf(source, FILE, "<div>");
-    expect(moveBeside(source, box, rangeOf(source, FILE, "<p>In"), "after")).toBeNull();
+    const inside = source.indexOf("<p>In</p>");
+    expect(
+      moveBeside(source, box, { start: inside, end: inside + "<p>In</p>".length }, "after"),
+    ).toBeNull();
   });
 
   it("follows the indentation and line endings of where a part goes", () => {
@@ -304,7 +328,7 @@ describe("portable sections", () => {
 
   it("marks a value of a row, a preparation or a language as one that needs a new source", async () => {
     const source =
-      '<title>T</title>\n<div data-each="row in rows"><p>{{ row.name }} {{ view.total }} {{ order.id }}</p></div>\n';
+      '<title>T</title>\n<h1>Rows</h1>\n<div data-each="row in rows"><p>{{ row.name }} {{ view.total }} {{ order.id }}</p></div>\n';
     const files = {
       [FILE]: source,
       "templates/a/prepare.js":
