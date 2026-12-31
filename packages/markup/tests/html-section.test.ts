@@ -876,6 +876,232 @@ describe("portable sections", () => {
     });
   });
 
+  describe("an image that reaches its place through a component", () => {
+    const PIXEL = new Uint8Array(readFileSync(join(EXAMPLES, "fieldwork/assets/mark.png")));
+    const OTHER = new Uint8Array(readFileSync(join(EXAMPLES, "fieldwork/assets/first-light.png")));
+    const SOURCE = "templates/from/email.html";
+    /** What a message with this section holds, and what saving it says. */
+    const saved = async (markup: string, components: Readonly<Record<string, string>>) => {
+      const files: Files = {
+        [SOURCE]: `<title>T</title>\n<div>${markup}</div>\n`,
+        "templates/from/hero.png": PIXEL,
+        "templates/from/art/hero.png": PIXEL,
+        "components/art/hero.png": PIXEL,
+        ...Object.fromEntries(
+          Object.entries(components).map(([tag, source]) => [`components/${tag}.html`, source]),
+        ),
+      };
+      const from = await project(files, SOURCE);
+      const start = from.files[SOURCE]!.indexOf(markup);
+      return {
+        files,
+        compiled: await compile(files, SOURCE),
+        kept: extractSection({
+          ...from,
+          file: SOURCE,
+          range: { start, end: start + markup.length },
+        }),
+      };
+    };
+    const targets: Readonly<Record<string, Files>> = {
+      "that has no such image": {},
+      "that has another image of that name": {
+        "templates/a/hero.png": OTHER,
+        "templates/a/art/hero.png": OTHER,
+        "templates/from/hero.png": OTHER,
+        "templates/section/hero.png": OTHER,
+        "components/art/hero.png": OTHER,
+        "hero.png": OTHER,
+      },
+    };
+
+    const lost: readonly (readonly [string, string, Readonly<Record<string, string>>])[] = [
+      [
+        "a bound prop",
+        '<x-art art="./hero.png"></x-art>',
+        { "x-art": '<img data-bind-src="props.art" alt="">\n' },
+      ],
+      [
+        "a prop in braces",
+        '<x-art art="/templates/from/hero.png"></x-art>',
+        { "x-art": '<img src="{{ props.art }}" alt="">\n' },
+      ],
+      [
+        "two components",
+        '<x-outer art="./hero.png"></x-outer>',
+        {
+          "x-outer": '<p>Look</p><x-inner data-bind-pic="props.art"></x-inner>\n',
+          "x-inner": '<img data-bind-src="props.pic" alt="">\n',
+        },
+      ],
+      [
+        "a component that is handed it by another",
+        "<x-outer></x-outer>",
+        {
+          "x-outer": '<x-inner pic="./art/hero.png"></x-inner>\n',
+          "x-inner": '<img data-bind-src="props.pic" alt="">\n',
+        },
+      ],
+      [
+        "a directory the message names",
+        '<x-art dir="./art"></x-art>',
+        { "x-art": '<img src="{{ props.dir }}/hero.png" alt="">\n' },
+      ],
+      [
+        "a name the message gives",
+        '<x-art name="hero"></x-art>',
+        { "x-art": '<img src="./art/{{ props.name }}.png" alt="">\n' },
+      ],
+      [
+        "content in a component's slot",
+        '<x-box><x-art art="./hero.png"></x-art></x-box>',
+        {
+          "x-box": "<div><slot></slot></div>\n",
+          "x-art": '<img data-bind-src="props.art" alt="">\n',
+        },
+      ],
+      [
+        "a component beside one that names the same image itself",
+        '<div><img src="./hero.png" alt=""><x-art art="./hero.png"></x-art></div>',
+        { "x-art": '<img data-bind-src="props.art" alt="">\n' },
+      ],
+      [
+        "a row that reads the input",
+        '<div data-each="pet in pets"><x-art art="./hero.png" data-bind-alt="pet.name"></x-art></div>',
+        {
+          "x-art":
+            '<img data-if="props.alt" data-bind-src="props.art" data-bind-alt="props.alt">\n',
+        },
+      ],
+    ];
+
+    for (const [name, markup, components] of lost) {
+      it(`is refused through ${name}, when it is saved`, async () => {
+        const { compiled, kept } = await saved(markup, components);
+        // The message itself is right, and shows the image.
+        expect(compiled.errors).toEqual([]);
+        expect(compiled.assets.length).toBeGreaterThan(0);
+        expect(kept).toEqual({
+          ok: false,
+          reason: expect.stringContaining("hero.png cannot go with this section"),
+        });
+      });
+
+      for (const [target, files] of Object.entries(targets))
+        it(`is refused through ${name}, when a stored section is added to a message ${target}`, async () => {
+          const { at } = await placed(files);
+          const section = {
+            markup,
+            components: Object.entries(components).map(([tag, source]) => ({
+              path: `components/${tag}.html`,
+              source,
+            })),
+          };
+          const inputs = { pets: { path: "pets" } };
+          // Neither a list that leaves the image out nor one that claims it changes that.
+          for (const assets of [
+            [],
+            Object.keys(targets["that has another image of that name"]!).map((path) => ({
+              path,
+              digest: "x",
+            })),
+          ])
+            expect(planSection(stored({ ...section, assets }), { ...at, inputs })).toMatchObject({
+              ok: false,
+              kind: "refused",
+              reason: expect.stringMatching(
+                /cannot go with this section|^The section came without/,
+              ),
+            });
+        });
+    }
+
+    it("refuses a stored section whose own image is not in its list", async () => {
+      for (const files of Object.values(targets)) {
+        const { at } = await placed(files);
+        for (const section of [
+          { markup: '<img src="/hero.png" alt="">' },
+          { markup: '<img src="./hero.png" alt="">' },
+          {
+            markup: "<x-art></x-art>",
+            components: [
+              { path: "components/x-art.html", source: '<img src="./art/hero.png" alt="">\n' },
+            ],
+          },
+        ])
+          expect(planSection(stored(section), at)).toMatchObject({
+            ok: false,
+            kind: "refused",
+            reason: expect.stringMatching(/^The section came without .*hero\.png\.$/),
+          });
+      }
+    });
+
+    it("refuses words given for a field when they would name a file here", async () => {
+      const { at } = await placed(targets["that has another image of that name"]!);
+      const image = stored({
+        markup: '<img data-bind-src="hero" alt="">',
+        inputs: [{ path: "hero", uses: ["attribute"] }],
+      });
+      const plan = (text: string) => planSection(image, { ...at, inputs: { hero: { text } } });
+      expect(plan("./hero.png")).toMatchObject({ ok: false, kind: "refused" });
+      expect(plan("./hero.png?v=1")).toMatchObject({ ok: false, kind: "refused" });
+      expect(plan("https://example.com/hero.png")).toMatchObject({ ok: true });
+    });
+
+    const working: readonly (readonly [string, string, Readonly<Record<string, string>>])[] = [
+      [
+        "a prop called src",
+        '<x-art src="./hero.png"></x-art>',
+        { "x-art": '<img data-bind-src="props.src" alt="">\n' },
+      ],
+      [
+        "a prop called src, through two components",
+        '<x-outer src="./hero.png"></x-outer>',
+        {
+          "x-outer": '<x-inner data-bind-src="props.src"></x-inner>\n',
+          "x-inner": '<img src="{{ props.src }}" alt="">\n',
+        },
+      ],
+      ["its own markup", "<x-art></x-art>", { "x-art": '<img src="./art/hero.png" alt="">\n' }],
+    ];
+    for (const [name, markup, components] of working)
+      it(`goes along through ${name}, whatever the other project holds`, async () => {
+        const { files, kept } = await saved(markup, components);
+        if (!kept.ok) throw new Error(kept.reason);
+        expect(kept.section.assets).toHaveLength(1);
+        for (const target of Object.values(targets)) {
+          const { all, at } = await placed(target);
+          const next = insert(all, planSection(kept.section, at), files);
+          const result = await compile(next, FILE);
+          expect(result.errors).toEqual([]);
+          expect(result.assets.map(({ path }) => next[path])).toEqual([PIXEL]);
+        }
+      });
+
+    it("does not stand in the way of props that name no file", async () => {
+      const { files, kept } = await saved(
+        '<x-card art="https://example.com/hero.png" note="./hero.png" to="https://example.com/{{ id }}" mail="mailto:a@example.com"></x-card>',
+        {
+          "x-card": [
+            '<div><img data-bind-src="props.art" alt=""><p>{{ props.note }}</p>',
+            '<a data-bind-href="props.to">Go</a><a data-bind-href="props.mail">Write</a>',
+            '<img data-if="props.extra" data-bind-src="props.extra" alt=""></div>\n',
+          ].join(""),
+        },
+      );
+      if (!kept.ok) throw new Error(kept.reason);
+      expect(kept.section.assets).toEqual([]);
+      const { all, at } = await placed({});
+      const next = insert(
+        all,
+        planSection(kept.section, { ...at, inputs: { id: { path: "id" } } }),
+        files,
+      );
+      expect((await compile(next, FILE)).errors).toEqual([]);
+    });
+  });
+
   it("refuses scripts, private addresses and layouts, stored or taken", async () => {
     const files = readProject("fieldwork");
     const base = await project(files, WELCOME);

@@ -10,7 +10,7 @@ import type { SourceRange, SourceReplacement } from "../source-edit";
 import { THEME_COLORS, THEME_TOKENS } from "../theme-css";
 import { encodeAttribute, encodeText, lineIndent } from "./edit";
 import { STRUCTURAL } from "./lower";
-import { reachableComponents } from "./lower-entry";
+import { namedFiles, reachableComponents } from "./lower-entry";
 import {
   elementsOf,
   isInputPath,
@@ -1141,6 +1141,8 @@ export const extractSection = (
   ];
   const lost = named.find((path) => !Object.hasOwn(assets, path));
   if (lost !== undefined) return refuse(`${lost} is not in the project.`);
+  const behind = leavesBehind(raw, file, components);
+  if (behind !== undefined) return refuse(behind);
   if (loadsOutside(css, new Set(named))) return refuse(LOADS_OUTSIDE);
   return {
     ok: true,
@@ -1272,6 +1274,44 @@ const renameImages = (
       },
     ),
   );
+
+/**
+ * Why a file a section shows cannot go with it. Only an image whose whole path stands in one
+ * attribute is copied and renamed. One that reaches its place through a component's prop, or in
+ * parts, would be looked up in the other project, which can hold another file of that name.
+ */
+const leavesBehind = (
+  markup: string,
+  file: string,
+  components: readonly { readonly path: string; readonly source: string }[],
+): string | undefined => {
+  let mark = "copied";
+  while ([markup, ...components.map(({ source }) => source)].some((text) => text.includes(mark)))
+    mark += "-";
+  const marked = (source: string, from: string, directory: string): string =>
+    renameImages(source, from, directory, (path) => `/${mark}/${path}`);
+  const copied = new Set(
+    [
+      ...imagesIn(readFragment(markup).elements, projectDirectory(file)),
+      ...components.flatMap(({ path, source }) =>
+        imagesIn(elementsOf(parseHtml(path, source).children), "components"),
+      ),
+    ].map(({ path }) => `${mark}/${path}`),
+  );
+  const named = namedFiles(
+    {
+      [FRAGMENT]: marked(markup, FRAGMENT, projectDirectory(file)),
+      ...Object.fromEntries(
+        components.map(({ path, source }) => [path, marked(source, path, "components")]),
+      ),
+    },
+    FRAGMENT,
+  );
+  const lost = [...named].find((path) => !copied.has(path));
+  return lost === undefined
+    ? undefined
+    : `${lost.slice(lost.lastIndexOf("/") + 1)} cannot go with this section. Only an image whose whole path is written in a src attribute is copied. Write it that way, or use an https address.`;
+};
 
 /**
  * Where a message keeps its own styles: after what describes it, or at the end of its last block.
@@ -1416,9 +1456,20 @@ export const planSection = (
     }),
   );
 
+  // Its images are the ones it came with, whatever a stored list or a value given here says.
+  const stated = new Set(section.assets.map(({ path }) => path));
+  const absent = [
+    ...imagesIn(readFragment(markup).elements, projectDirectory(FRAGMENT)),
+    ...section.components.flatMap(({ path, source: text }) =>
+      imagesIn(elementsOf(parseHtml(path, text).children), "components"),
+    ),
+  ].find(({ path }) => !stated.has(path));
+  if (absent !== undefined) return refuse(`The section came without ${absent.path}.`);
+  const behind = leavesBehind(markup, FRAGMENT, section.components);
+  if (behind !== undefined) return refuse(behind);
+
   // Images: the same bytes at the same path are there already.
   const imageNames = new Map<string, string>();
-  const stated = new Set(section.assets.map(({ path }) => path));
   const copies: { readonly from: string; readonly to: string }[] = [];
   for (const { path, digest } of section.assets) {
     const same =

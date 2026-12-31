@@ -9,7 +9,7 @@ packages:
 Use `@samva/markup/edit` to change the whole text of a part with its fields in place, move a part
 beside any other, start a new one in the theme's own style, and give a missing field a word to show.
 `extractSection` and `planSection` take a section from one message to another with its components,
-styles and images. An edit through `@samva/vite` can add the files it needs, as one step to undo.
+styles and images, and refuse one whose image reaches its place through a component's prop. An edit through `@samva/vite` can add the files it needs, as one step to undo.
 
 `@samva/editor` moves, copies, adds and removes the sections of a message from its outline or its
 panel, and sets typeface, spacing, corners and alignment on the selected part. A text shows its fields
