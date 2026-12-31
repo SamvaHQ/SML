@@ -1,4 +1,4 @@
-import type { AddedFile, MessageSource } from "@samva/editor/host";
+import type { MessageSource } from "@samva/editor/host";
 import { attributeEdit, type SourceReplacement } from "@samva/markup/edit";
 import { useState } from "react";
 
@@ -6,6 +6,7 @@ import { useEditorStore } from "../state/context";
 import { Button } from "../ui/button";
 import { canCrop, croppedImage, pathFrom, type CropFocus, type CropShape } from "./image-files";
 import { elementAt, type AuthoredElement } from "./message-parts";
+import { scopeOf, type MessageValue } from "./message-values";
 import { Segmented } from "./ui";
 
 const RATIO: Readonly<Record<CropShape, string>> = { banner: "3 / 1", square: "1 / 1" };
@@ -15,6 +16,24 @@ const POSITION: Readonly<Record<CropFocus, string>> = {
   end: "100% 100%",
 };
 
+/** The size a crop is written with: as wide as the picture was, and as high as its new shape. */
+const resized = (
+  { source, file, start }: AuthoredElement,
+  size: { readonly width: number; readonly height: number },
+): ReadonlyArray<readonly ["width" | "height", string | null]> => {
+  const written = new Map(
+    elementAt(source, file, start)?.properties.flatMap(({ name, kind, value }) =>
+      kind === "literal" ? [[name, value] as const] : [],
+    ),
+  );
+  const width = written.get("width");
+  if (width === undefined || !written.has("height")) return [];
+  // A width in percent has no height to go with it, so the picture's own shape decides.
+  return /^\d+$/.test(width)
+    ? [["height", `${Math.max(1, Math.round((Number(width) * size.height) / size.width))}`]]
+    : [["height", null]];
+};
+
 /**
  * Crop the image a part shows. The crop is a new file beside the picture, written with the change
  * that points at it, so the picture and every other message that shows it stay as they are.
@@ -22,13 +41,15 @@ const POSITION: Readonly<Record<CropFocus, string>> = {
 export function ImageCrop({
   message,
   element,
+  readdress,
   file,
   shown,
   blocked,
 }: {
   readonly message: MessageSource;
-  /** Where the address of the image is written. */
+  /** The picture whose address is written on it. */
   readonly element: AuthoredElement;
+  readonly readdress: NonNullable<MessageValue["readdress"]>;
   readonly file: string;
   readonly shown: string;
   readonly blocked: boolean;
@@ -50,25 +71,22 @@ export function ImageCrop({
       return setProblem("This image can’t be cropped here. Choose a cropped copy of it instead.");
     }
     const { source, file: written } = element;
-    const has = elementAt(source, written, element.start)?.properties.map(({ name }) => name) ?? [];
-    const changes = [
-      ["src", pathFrom(written, made.file)],
-      ...(["width", "height"] as const)
-        .filter((name) => has.includes(name))
-        .map((name) => [name, `${made.size[name]}`] as const),
-    ] as const;
-    const replacements: SourceReplacement[] = [];
-    for (const [name, value] of changes) {
+    const address = readdress(pathFrom(written, made.file));
+    if (address === null) {
+      setWorking(false);
+      return setProblem("The address of this image is not written here. Change it in the source.");
+    }
+    const replacements: SourceReplacement[] = [address];
+    for (const [name, value] of resized(element, made.size)) {
       const edit = attributeEdit(source, written, element, name, value);
       if (edit.ok) replacements.push(...edit.edits);
     }
-    const adds: ReadonlyArray<AddedFile> = [{ file: made.file, content: made.content }];
     const result = await applyProjectEdit({
       template: message.template,
       revision: message.trace.revision,
       file: written,
       replacements: replacements.toSorted((left, right) => left.start - right.start),
-      adds,
+      adds: [{ file: made.file, content: made.content }],
     });
     setWorking(false);
     if (result.ok) setShape("original");
@@ -111,6 +129,9 @@ export function ImageCrop({
               { value: "end", label: "End", testId: "image-crop.end" },
             ]}
           />
+          <p data-testid="image-crop.scope" className="text-muted-foreground text-xs">
+            {scopeOf(message, element.file, "written")}
+          </p>
           <Button
             size="sm"
             data-testid="image-crop.apply"

@@ -59,6 +59,7 @@ export const Plus = icon("plus");
 export const Refresh = icon("refresh");
 export const Search = icon("search");
 export const ChatBubble = icon("chatBubble");
+export const Message = icon("message");
 export const ArrowUp = icon("arrowUp");
 export const Duplicate = icon("duplicate");
 export const PaintBrush = icon("paintBrush");

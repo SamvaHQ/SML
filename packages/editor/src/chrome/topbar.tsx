@@ -10,7 +10,9 @@ import { Button } from "../ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
@@ -273,11 +275,12 @@ export function TopBar({
                 contentEditable={editable && renameEnabled}
                 suppressContentEditableWarning
                 spellCheck={false}
-                title={
+                // The bar cuts a long name short, so the whole of it is here and in the menu.
+                title={`${name}\n${
                   editable && renameEnabled
                     ? "Click to rename"
                     : (readonlyReason ?? "This template name is fixed.")
-                }
+                }`}
                 className={cn(
                   "min-w-0 truncate rounded-md px-1.5 py-1 text-sm font-medium whitespace-nowrap outline-none",
                   narrow ? "max-w-full" : "max-w-72 min-w-24",
@@ -431,6 +434,16 @@ export function TopBar({
                     <MoreHorizontal />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-60">
+                    {narrow && (
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel
+                          data-testid="topbar.full-name"
+                          className="text-foreground text-sm break-words"
+                        >
+                          {name}
+                        </DropdownMenuLabel>
+                      </DropdownMenuGroup>
+                    )}
                     {narrow && onUndo !== undefined && (
                       <DropdownMenuItem
                         data-testid="topbar.undo"

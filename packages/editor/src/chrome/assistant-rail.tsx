@@ -95,16 +95,11 @@ export function AssistantRail({
   readonly fill?: boolean | undefined;
 }) {
   const assistant = useAssistant();
-  const { collapsed, rightWidth, layoutMode } = useEditorStore(
-    useShallow((state) => ({
-      collapsed: state.rightCollapsed,
-      rightWidth: state.rightWidth,
-      layoutMode: state.layoutMode,
-    })),
+  const { collapsed, rightWidth } = useEditorStore(
+    useShallow((state) => ({ collapsed: state.rightCollapsed, rightWidth: state.rightWidth })),
   );
   if (assistant === null) return null;
   const rightCollapsed = collapsed && !fill;
-  const overlay = !fill && (layoutMode === "compact" || layoutMode === "narrow");
 
   return (
     <aside
@@ -112,13 +107,9 @@ export function AssistantRail({
       aria-hidden={rightCollapsed || undefined}
       inert={rightCollapsed || undefined}
       data-editor-rail="right"
-      style={{
-        width: fill ? "100%" : rightCollapsed ? 0 : rightWidth,
-        maxWidth: overlay ? "calc(100% - 48px)" : undefined,
-      }}
+      style={{ width: fill ? "100%" : rightCollapsed ? 0 : rightWidth }}
       className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-background transition-[width,transform,box-shadow] duration-180 ease-out",
-        overlay && "absolute inset-y-0 right-0 z-40 shadow-[var(--shadow-floating)]",
+        "flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-background transition-[width] duration-180 ease-out",
         (rightCollapsed || fill) && "border-l-0",
       )}
     >

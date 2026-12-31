@@ -9,6 +9,7 @@ import {
   type Fallback,
   type SourceElement,
   type SourceRange,
+  type TraceSource,
 } from "@samva/markup/edit";
 import { Predicate } from "effect";
 
@@ -37,6 +38,22 @@ export const elementAt = (source: string, file: string, start: number): SourceEl
 /** A field only a component's caller fills in says nothing of its own. */
 const fromCaller = ({ text }: AuthoredField): boolean =>
   /^\{\{\s*props\.[\w.-]+\s*\}\}$/.test(text);
+
+/**
+ * The picture that writes its own address, which is the one a crop can also size. Undefined for an
+ * address a message hands to a shared part: that part decides the size, so a crop would be stretched.
+ */
+export const pictureAt = (
+  element: AuthoredElement | undefined,
+  { file, start, end }: TraceSource,
+): AuthoredElement | undefined =>
+  element !== undefined &&
+  element.file === file &&
+  element.start <= start &&
+  end <= element.end &&
+  elementAt(element.source, file, element.start)?.tag === "img"
+    ? element
+    : undefined;
 
 /**
  * The element that holds what a selected part says. A button's words are written where the message

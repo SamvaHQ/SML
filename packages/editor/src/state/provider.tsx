@@ -1,5 +1,5 @@
 import type { AsyncEditorHost, SelectedContent } from "@samva/editor/host";
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { PreviewDocumentContext, type PreparedPreviewDocument } from "../canvas/preview-document";
 import { EditorIconsProvider } from "../chrome/icon-context";
@@ -56,9 +56,14 @@ function SelectedReport({
   readonly onSelect: (selected: SelectedContent | null) => void;
 }) {
   const selected = useSelectedContent();
+  const report = useRef(onSelect);
   useEffect(() => {
-    onSelect(selected);
-  }, [onSelect, selected]);
+    report.current = onSelect;
+  }, [onSelect]);
+  // Another callback is no news of the selection.
+  useEffect(() => {
+    report.current(selected);
+  }, [selected]);
   return null;
 }
 

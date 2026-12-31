@@ -609,11 +609,7 @@ export function CanvasPane({
             data-testid="canvas.design-properties"
             className="border-border hidden w-[300px] shrink-0 border-l @min-[44rem]/work-pane:flex"
           >
-            {sourceEditable ? (
-              <Inspector embedded checks={false} />
-            ) : (
-              <ReadonlyInspector embedded />
-            )}
+            {sourceEditable ? <Inspector checks={false} /> : <ReadonlyInspector />}
           </div>
         )}
       </div>

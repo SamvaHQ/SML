@@ -175,6 +175,19 @@ for (const width of [390, 320]) {
       }
     });
 
+    test("the message keeps its name in the bar, and the whole of it in the menu", async ({
+      page,
+    }) => {
+      await openMessage(page);
+      const name = page.getByTestId("topbar.name");
+      expect(await name.evaluate((text) => text.scrollWidth - text.clientWidth)).toBeLessThan(1);
+      const channel = page.getByTestId("message-switch.channel");
+      await expect(channel).toHaveValue("email");
+      await expect(channel).toHaveAccessibleName("Channel");
+      await page.getByTestId("topbar.more").tap();
+      await expect(page.getByTestId("topbar.full-name")).toHaveText(await name.innerText());
+    });
+
     test("sections move from the sheet without a drag", async ({ page }) => {
       await openMessage(page);
       await page.getByTestId("shell.show-left").tap();

@@ -317,7 +317,7 @@ Every part follows Base UI's and shadcn's conventions:
 | `EditorStatusBar`        | `editor-status-bar`         | `data-layout`, `data-save` (`idle`, `checking`, `saving`, `saved`, `error`, `unavailable`) | `editor-status-bar-start`, `editor-status-bar-end`                                                                                                                                                                                                        |
 
 The panel beside a message is an `editor-side-panel` (`data-tab`: `edit`, `assistant` or `sections`;
-`data-sheet` on a phone; `data-collapsed`) when it has more than one tab. An SMS or WhatsApp form and
+`data-sheet` on a phone; `data-collapsed`); its tabs show when it has more than one. An SMS or WhatsApp form and
 what it makes are `editor-channel-panes` (`data-tabbed`). `editor-saved-sections`,
 `editor-typeface-field` and `editor-image-crop` mark those controls.
 
@@ -491,6 +491,11 @@ who decides it, and the other messages that read the file. It is null while noth
 the preview is behind the files, and for a message without a trace. `excerpt` is what the example
 shows; never write it back.
 
+A field's `text` is what it says; its `source` is what the file holds at `start` and `end`, which can
+differ by an entity, a line break or, for `href`, `src` and `alt`, the whole attribute. A replacement
+takes `source` as `before`, and its `after` is markup as well, so escape the words a person or a model
+wrote with `escapeText` from `@samva/markup/render`.
+
 An assistant gets the same value as `workspace.selected`. With `project` its controls also hold
 `planEdit`, `applyEdit` and `undoEdit`, which make an edit as the author's own controls do, as one step
 to undo:
@@ -504,7 +509,9 @@ const suggest = async (controls: EditorAssistantControls, words: string) => {
     template: selected.template,
     revision: selected.revision,
     file: text.file,
-    replacements: [{ start: text.start, end: text.end, before: text.text, after: words }],
+    replacements: [
+      { start: text.start, end: text.end, before: text.source, after: escapeText(words) },
+    ],
   });
   // `stale`: something changed since the selection was read. Read it again rather than retry.
   if (result?.ok === false) report(result.diagnostics);

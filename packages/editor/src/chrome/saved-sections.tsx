@@ -1,6 +1,6 @@
 import type { SavedSection } from "@samva/editor/host";
 import type { SectionInput, SectionValue, SourceRange } from "@samva/markup/edit";
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
@@ -266,10 +266,13 @@ function SavedList({
   saved,
   edits,
   removes,
+  onRemove,
 }: {
   readonly saved: ReadonlyArray<SavedSection>;
   readonly edits: SectionEdits;
   readonly removes: boolean;
+  /** A row is about to go, with the button that held the keyboard. */
+  readonly onRemove: (id: string, at: number) => void;
 }) {
   const place = usePlaceForPart(edits);
   const { planSection, insertSection, removeSection } = useEditorStore((state) => state.actions);
@@ -296,7 +299,7 @@ function SavedList({
   return (
     <>
       <ul className="m-0 list-none p-0">
-        {saved.map((section) => (
+        {saved.map((section, at) => (
           <li
             key={section.id}
             className="group/row hover:bg-muted/60 flex min-h-[38px] items-center gap-1 rounded-md px-2"
@@ -317,7 +320,11 @@ function SavedList({
                   aria-label={`Remove ${section.name} from saved sections`}
                   data-testid={`saved-sections.remove.${section.id}`}
                   data-editor-control=""
-                  onClick={() => void removeSection(section.id)}
+                  data-remove-section=""
+                  onClick={() => {
+                    onRemove(section.id, at);
+                    void removeSection(section.id);
+                  }}
                   className={cn("text-muted-foreground", revealOnRowHover)}
                 >
                   <Trash />
@@ -360,18 +367,33 @@ export function SavedSections({ edits }: { readonly edits: SectionEdits }) {
   );
   const { listSections } = useEditorStore((state) => state.actions);
   const ready = capability?.status === "ready";
+  const region = useRef<HTMLElement>(null);
+  const removed = useRef<{ readonly id: string; readonly at: number } | null>(null);
+  useEffect(() => {
+    if (removed.current === null || saved === null || saved === "failed") return;
+    const { id, at } = removed.current;
+    if (saved.some((section) => section.id === id)) return;
+    removed.current = null;
+    if (document.activeElement !== document.body) return;
+    // The button went with its row, so the keyboard goes to the row that took its place.
+    const rows = region.current?.querySelectorAll<HTMLElement>("[data-remove-section]") ?? [];
+    (rows[at] ?? rows[rows.length - 1] ?? region.current?.querySelector("h3"))?.focus();
+  }, [saved]);
   useEffect(() => {
     if (ready) listSections();
   }, [ready, listSections]);
   if (capability === undefined) return null;
   return (
     <section
+      ref={region}
       aria-label="Saved sections"
       data-slot="editor-saved-sections"
       data-testid="saved-sections"
       className="border-border-subtle mt-4 border-t pt-3"
     >
-      <h3 className="text-foreground px-2 text-[12.5px] font-medium">Saved sections</h3>
+      <h3 tabIndex={-1} className="text-foreground px-2 text-[12.5px] font-medium outline-none">
+        Saved sections
+      </h3>
       {capability.status === "locked" ? (
         <div className="grid gap-2 px-2 pt-1">
           <p className="text-muted-foreground text-xs">{capability.upsell.reason}</p>
@@ -404,7 +426,14 @@ export function SavedSections({ edits }: { readonly edits: SectionEdits }) {
           Save a section to reuse a copy in another message.
         </p>
       ) : (
-        <SavedList saved={saved} edits={edits} removes={capability.api.remove !== undefined} />
+        <SavedList
+          saved={saved}
+          edits={edits}
+          removes={capability.api.remove !== undefined}
+          onRemove={(id, at) => {
+            removed.current = { id, at };
+          }}
+        />
       )}
     </section>
   );

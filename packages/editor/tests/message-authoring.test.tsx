@@ -2,7 +2,7 @@
  * @vitest-environment happy-dom
  * @jsxImportSource react
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import type { SelectedContent } from "@samva/editor/host";
 import {
   act,
@@ -13,15 +13,28 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { vi } from "vitest";
 
 import type { EditorContribution } from "../src/chrome/contributions";
+import type * as ImageFiles from "../src/chrome/image-files";
 import { EditorShell } from "../src/chrome/shell";
 import type { EditorAssistantControls } from "../src/chrome/use-assistant";
 import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
-import type { EditorStore } from "../src/state/store";
+import type { EditorState, EditorStore } from "../src/state/store";
 import { stubFrame } from "./frame";
-import { FRAME, htmlProjectEditor, PARCEL, WITHOUT_CUSTOMER } from "./html-host";
+import { FRAME, htmlProjectEditor, MARK, PARCEL, WITHOUT_CUSTOMER } from "./html-host";
+
+// happy-dom decodes no picture; the browser suite crops a real one.
+vi.mock("../src/chrome/image-files", async (actual) => ({
+  ...(await actual<typeof ImageFiles>()),
+  croppedImage: () =>
+    Promise.resolve({
+      file: "assets/mark-banner-1.png",
+      content: new Uint8Array([137, 80, 78, 71, 2]),
+      size: { width: 600, height: 200 },
+    }),
+}));
 
 // The host compiles the project for real, which a busy machine does not finish within a second.
 configure({ asyncUtilTimeout: 10_000 });
@@ -51,12 +64,13 @@ const mounted = async (
     store = useEditorStoreApi();
     return null;
   };
-  const view = render(
-    <EditorProvider host={editor.host} onSelectContent={onSelectContent}>
+  const tree = (listen: typeof onSelectContent) => (
+    <EditorProvider host={editor.host} onSelectContent={listen}>
       <Probe />
       <EditorShell contributions={contributions} />
-    </EditorProvider>,
+    </EditorProvider>
   );
+  const view = render(tree(onSelectContent));
   await waitFor(() => expect(store?.getState().messageOutline).not.toBeNull());
   const state = () => store!.getState();
   const select = (label: string) => {
@@ -85,7 +99,10 @@ const mounted = async (
     fireEvent.click(chosen);
   };
   const source = () => editor.files[PARCEL]!;
-  return { editor, view, state, select, selected, press, pick, source };
+  const relisten = (listen: typeof onSelectContent) => view.rerender(tree(listen));
+  const reframe = (layoutMode: EditorState["layoutMode"]) =>
+    act(() => store!.setState({ layoutMode }));
+  return { editor, view, state, select, selected, press, pick, source, relisten, reframe };
 };
 
 /** The order a message says things in. */
@@ -162,6 +179,32 @@ describe("the sections of a message", () => {
     expect(editor.files).toEqual(before);
   });
 
+  it("drops nothing once the message changed under the drag", async () => {
+    const { editor, view, state } = await mounted();
+    const row = (label: string) => {
+      const found = [...state().messageOutline!.index.values()].find(
+        ({ node }) => node.label === label,
+      );
+      return view
+        .getByTestId(`outline.part.${found!.node.instancePath}`)
+        .closest<HTMLElement>("[draggable]")!;
+    };
+    const dataTransfer = { setData: () => {}, effectAllowed: "", dropEffect: "" };
+    fireEvent.dragStart(row(HEADING), { dataTransfer });
+    await act(() =>
+      editor.change(PARCEL, editor.files[PARCEL]!.replace("<h1>", "<p>New</p>\n  <h1>")),
+    );
+    await waitFor(() => expect(row("New")).toBeTruthy());
+    fireEvent.drop(row("Open parcel"), { dataTransfer });
+    // An edit would be in the files well within this.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(editor.applied).toEqual([]);
+    // One that starts now is about the message on screen.
+    fireEvent.dragStart(row(HEADING), { dataTransfer });
+    fireEvent.drop(row("Open parcel"), { dataTransfer });
+    await waitFor(() => expect(editor.applied).toHaveLength(1));
+  });
+
   it("offers nothing to move for a part of a shared component", async () => {
     const { view, select } = await mounted();
     select("Reply to this email.");
@@ -199,6 +242,26 @@ describe("sections kept for other messages", () => {
     expect(editor.files[FRAME]).toContain("Reply to this email.");
     await press("saved-sections.remove.section_1");
     await waitFor(() => expect(state().savedSections).toEqual([]));
+  });
+
+  it("leaves the keyboard on the next one when one is removed", async () => {
+    const { editor, view, state, press } = await mounted({ sections: true });
+    for (const name of ["One", "Two"])
+      await editor.keepFrom({
+        name,
+        source: `<title>T</title>\n<div>\n  <p>${name}</p>\n</div>\n`,
+        example: "{}",
+        markup: "<p>",
+      });
+    act(() => state().actions.listSections());
+    const first = await view.findByTestId("saved-sections.remove.section_1");
+    first.focus();
+    await press("saved-sections.remove.section_1");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(view.getByTestId("saved-sections.remove.section_2")),
+    );
+    await press("saved-sections.remove.section_2");
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Saved sections"));
   });
 
   it("asks what a field from another message shows here, and writes nothing until told", async () => {
@@ -260,6 +323,29 @@ describe("a field somebody has no value for", () => {
     expect(source()).toContain("Thanks, {{ customer }}.");
   });
 
+  it("keeps the condition a section has already", async () => {
+    const { editor, view, select, source } = await mounted();
+    await act(() =>
+      editor.change(PARCEL, source().replace('data-if="customer"', 'data-if="order.number"')),
+    );
+    select(THANKS);
+    const choice = (await view.findByTestId("when-missing.choice")) as HTMLSelectElement;
+    expect([...choice.options].map(({ value }) => value)).not.toContain("leave-out");
+    expect(view.getByTestId("when-missing.condition").textContent).toContain("order.number");
+  });
+
+  it("keeps a word that is being typed when the frame turns narrow and back", async () => {
+    const { view, select, reframe } = await mounted();
+    select(THANKS);
+    fireEvent.change(await view.findByTestId("when-missing.choice"), { target: { value: "word" } });
+    const word = () => view.getByTestId("when-missing.word") as HTMLInputElement;
+    fireEvent.change(word(), { target: { value: "frie" } });
+    for (const layout of ["narrow", "compact", "wide"] as const) {
+      reframe(layout);
+      expect(word().value).toBe("frie");
+    }
+  });
+
   it("leaves a part out, or shows it to everybody", async () => {
     const { view, select, source } = await mounted();
     select(THANKS);
@@ -282,6 +368,47 @@ describe("a field somebody has no value for", () => {
     await waitFor(() => expect(field.value).toBe("Your {{ order.number }} parcel is ready"));
     await press("message-value.save");
     await waitFor(() => expect(source()).toContain("<h1>Your {{ order.number }} parcel is ready"));
+  });
+});
+
+describe("a crop", () => {
+  const LOGO = `<img src="../${MARK}" width="36" height="36" alt="Fieldwork mark" />`;
+  const crop = async (mark: string, files: Readonly<Record<string, string>> = {}) => {
+    const mount = await mounted({ image: true, files });
+    await act(() => mount.editor.change(FRAME, mount.editor.files[FRAME]!.replace(LOGO, mark)));
+    mount.select("Fieldwork mark");
+    return mount;
+  };
+
+  it("says who shares the picture, and keeps its width with the height of its new shape", async () => {
+    const { editor, view, press } = await crop(LOGO);
+    fireEvent.click(await view.findByTestId("image-crop.banner"));
+    expect(view.getByTestId("image-crop.scope").textContent).toContain("Shared by 2 messages");
+    await press("image-crop.apply");
+    await waitFor(() =>
+      expect(editor.files[FRAME]).toContain(
+        '<img src="../assets/mark-banner-1.png" width="36" height="12" alt="Fieldwork mark" />',
+      ),
+    );
+    expect(editor.applied).toHaveLength(1);
+  });
+
+  it("writes no height beside a width in percent", async () => {
+    const { editor, view, press } = await crop(LOGO.replace('width="36"', 'width="50%"'));
+    fireEvent.click(await view.findByTestId("image-crop.banner"));
+    await press("image-crop.apply");
+    await waitFor(() => expect(editor.files[FRAME]).toContain("mark-banner-1.png"));
+    expect(editor.files[FRAME]).toContain('width="50%"');
+    expect(editor.files[FRAME]).not.toContain("height=");
+  });
+
+  it("is not offered where a shared part draws the picture a message names", async () => {
+    const { view } = await crop('<brand-mark src="../assets/mark.png"></brand-mark>', {
+      "components/brand-mark.html":
+        '<img data-bind-src="props.src" width="36" height="36" alt="Fieldwork mark" />\n',
+    });
+    expect(await view.findByTestId("message-value.replace")).toBeTruthy();
+    expect(view.queryByTestId("image-crop")).toBeNull();
   });
 });
 
@@ -332,7 +459,9 @@ describe("the assistant beside the message", () => {
       template: selected.template,
       revision: selected.revision,
       file: text!.file,
-      replacements: [{ start: text!.start, end: text!.end, before: text!.text, after: "Come in" }],
+      replacements: [
+        { start: text!.start, end: text!.end, before: text!.source, after: "Come in" },
+      ],
     };
     const plan = await controls().planEdit!(edit);
     expect(plan).toMatchObject({ ok: true, templates: [{ id: "parcel-email" }] });
@@ -352,9 +481,42 @@ describe("the assistant beside the message", () => {
 });
 
 describe("what a host hears of the selection", () => {
+  it("gives what the file holds beside what it says, so an edit of either kind is taken", async () => {
+    const heard: Array<SelectedContent | null> = [];
+    const { editor, state, select, source } = await mounted({
+      onSelectContent: (selected) => heard.push(selected),
+    });
+    await act(() =>
+      editor.change(PARCEL, source().replace(HEADING, "Tea &amp; cake\n    are ready")),
+    );
+    select("Tea & cake are ready");
+    await waitFor(() => expect(heard.at(-1)?.part).toBe("heading"));
+    const { template, revision, fields } = heard.at(-1)!;
+    const [text] = fields;
+    expect(text).toMatchObject({
+      text: "Tea & cake are ready",
+      source: "Tea &amp; cake\n    are ready",
+    });
+    const { file, start, end } = text!;
+    const replacements = [{ start, end, before: text!.source, after: "Tea &lt;3" }];
+    await act(async () =>
+      expect(
+        await state().actions.applyProjectEdit({ template, revision, file, replacements }),
+      ).toMatchObject({ ok: true }),
+    );
+    expect(source()).toContain("<h1>Tea &lt;3</h1>");
+    select("Open parcel");
+    await waitFor(() => expect(heard.at(-1)?.fields.some(({ id }) => id === "href")).toBe(true));
+    const href = heard.at(-1)!.fields.find(({ id }) => id === "href")!;
+    expect(href).toMatchObject({
+      text: "https://example.com/p",
+      source: 'href="https://example.com/p"',
+    });
+  });
+
   it("names the source, the actions and who else reads it, and nothing while there is none", async () => {
     const heard: Array<SelectedContent | null> = [];
-    const { select, state, source } = await mounted({
+    const { select, state, source, relisten } = await mounted({
       onSelectContent: (selected) => heard.push(selected),
     });
     select(HEADING);
@@ -375,6 +537,7 @@ describe("what a host hears of the selection", () => {
     const { length } = heard;
     act(() => state().actions.toggleLeft());
     act(() => state().actions.showPanel("edit"));
+    relisten((selected) => heard.push(selected));
     expect(heard).toHaveLength(length);
     select("Reply to this email.");
     await waitFor(() => expect(heard.at(-1)?.source?.file).toBe(FRAME));
@@ -430,7 +593,7 @@ describe("a host with none of the new abilities", () => {
       "when-missing.choice",
       "image-crop",
       "message-value.ask",
-      "side-panel",
+      "side-panel.tab.edit",
     ])
       expect(view.queryByTestId(id), id).toBeNull();
     expect(view.getByTestId(/^design-properties\.text\./)).toBeTruthy();

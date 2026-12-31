@@ -70,6 +70,8 @@ export interface MessageValue {
   readonly rowSource?: string | undefined;
   /** The image file it shows, by project path. */
   readonly image?: string | undefined;
+  /** Show another image there: `place` with a new address. */
+  readonly readdress?: ((address: string) => SourceReplacement | null) | undefined;
 }
 
 /** A value's label by its attribute, else by what kind of text the element is. */
@@ -225,7 +227,11 @@ const messageValue = (
       kind: "written",
       shown: value.text,
       ...(image !== undefined && message.trace.files.includes(image)
-        ? { image }
+        ? {
+            image,
+            readdress: (address: string) =>
+              valueReplacement(message.files[place.file] ?? "", value, address),
+          }
         : { edit: writtenEdit(message, value) }),
     };
   }

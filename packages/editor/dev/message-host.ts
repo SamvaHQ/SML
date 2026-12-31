@@ -33,10 +33,20 @@ const THEME = `@theme {
 const HEADER = `<div class="px-8 pt-8 font-heading text-2xl"><p>Fieldwork</p></div>`;
 const FOOTER = `<div class="px-8 pb-8 text-sm text-muted-foreground"><p>Reply to this email.</p></div>`;
 
+/** A WhatsApp message whose examples for Meta's review are there, so nothing is left to mend. */
+const REVIEWED = {
+  file: "templates/order/whatsapp.html",
+  beside: {
+    "templates/order/examples/standard.json": `{ "name": "Ada", "orderId": "NW-1" }`,
+    "templates/order/whatsapp.review.json": `{ "name": "Alex", "orderId": "NW-1001" }`,
+  },
+};
+
 export const createMessageHost = async (): Promise<AsyncEditorHost> => {
   const query = new URLSearchParams(window.location.search);
   const channel = query.get("channel");
-  if (channel === "sms" || channel === "whatsapp") return markupEditor(channel).host;
+  if (channel === "sms") return markupEditor(channel).host;
+  if (channel === "whatsapp") return markupEditor(channel, undefined, REVIEWED).host;
   const { host } = await htmlProjectEditor({
     adds: true,
     sections: true,

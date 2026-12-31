@@ -119,6 +119,7 @@ export const selectedElement = (input: {
     file: element!.file,
     start: field.start,
     end: field.end,
+    source: element!.source.slice(field.start, field.end),
     editable: can.editable && field.refused === undefined,
     ...(field.refused === undefined ? {} : { reason: field.refused }),
   }));
@@ -205,6 +206,7 @@ const partFields = (
         file,
         start: field.start,
         end: field.end,
+        source: source.slice(field.start, field.end),
         editable: editable && field.refused === undefined,
         ...(field.refused === undefined ? {} : { reason: field.refused }),
       };

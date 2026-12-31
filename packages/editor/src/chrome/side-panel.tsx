@@ -38,7 +38,8 @@ const shownTab = (tab: PanelTab, tabs: ReadonlyArray<SideTab>): SideTab =>
  * The panel beside an email: what can be changed about the selected part, and the host's assistant
  * behind a second tab when it is placed there. On a phone it is a sheet under the message, with
  * the outline as one more tab, and the selected part stays in view above it. Every tab stays
- * mounted, so a typed prompt or a half-written change is there when its tab comes back.
+ * mounted, so a typed prompt or a half-written change is there when its tab comes back, and the tree
+ * is the same at every width, so turning a tablet loses neither.
  */
 export function SidePanel() {
   const { panelTab, collapsed, width, layoutMode, sourceEditable } = useEditorStore(
@@ -64,7 +65,8 @@ export function SidePanel() {
     [assisted, sheet],
   );
   const tab = shownTab(panelTab, tabs);
-  const part = usePart(
+  const tabbed = tabs.length > 1;
+  return usePart(
     "editor-side-panel",
     {},
     {
@@ -99,40 +101,44 @@ export function SidePanel() {
             className="h-full min-h-0 min-w-0 gap-0"
             style={sheet ? undefined : { width, maxWidth: "100%" }}
           >
-            <div className={cn(railHeaderClass, "gap-2 px-2", sheet && "h-14 px-3")}>
-              <TabsList className={cn("w-full flex-1", sheet && "h-10!")}>
-                {tabs.map((name) => (
-                  <TabsTrigger
-                    key={name}
-                    value={name}
-                    data-testid={`side-panel.tab.${name}`}
+            {tabbed && (
+              <div className={cn(railHeaderClass, "gap-2 px-2", sheet && "h-14 px-3")}>
+                <TabsList className={cn("w-full flex-1", sheet && "h-10!")}>
+                  {tabs.map((name) => (
+                    <TabsTrigger
+                      key={name}
+                      value={name}
+                      data-testid={`side-panel.tab.${name}`}
+                      data-editor-control=""
+                      className="text-[13px]"
+                    >
+                      {name === "assistant" && <Sparkle className="size-3.5" />}
+                      {TAB_NAMES[name]}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                <Tip label={sheet ? "Close" : "Hide this panel"} side="bottom">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={sheet ? "Close" : "Hide this panel"}
+                    data-testid="side-panel.close"
                     data-editor-control=""
-                    className="text-[13px]"
+                    onClick={toggleRight}
+                    className="text-muted-foreground shrink-0"
                   >
-                    {name === "assistant" && <Sparkle className="size-3.5" />}
-                    {TAB_NAMES[name]}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              <Tip label={sheet ? "Close" : "Hide this panel"} side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={sheet ? "Close" : "Hide this panel"}
-                  data-testid="side-panel.close"
-                  data-editor-control=""
-                  onClick={toggleRight}
-                  className="text-muted-foreground shrink-0"
-                >
-                  {sheet ? <Xmark /> : <SidebarRightHide />}
-                </Button>
-              </Tip>
-            </div>
+                    {sheet ? <Xmark /> : <SidebarRightHide />}
+                  </Button>
+                </Tip>
+              </div>
+            )}
             {tabs.map((name) => (
               <TabsContent
                 key={name}
                 value={name}
                 keepMounted
+                // Without a second tab there is no tab to name it.
+                {...(tabbed ? {} : { role: "presentation" })}
                 data-testid={`side-panel.${name}`}
                 className="flex min-h-0 min-w-0 flex-col data-hidden:hidden"
               >
@@ -141,9 +147,9 @@ export function SidePanel() {
                 ) : name === "sections" ? (
                   <MessageRail onPick={() => showPanel("edit")} />
                 ) : sourceEditable ? (
-                  <Inspector embedded />
+                  <Inspector closes={!tabbed} />
                 ) : (
-                  <ReadonlyInspector embedded />
+                  <ReadonlyInspector closes={!tabbed} />
                 )}
               </TabsContent>
             ))}
@@ -152,6 +158,4 @@ export function SidePanel() {
       },
     },
   );
-  if (tabs.length > 1) return part;
-  return sourceEditable ? <Inspector /> : <ReadonlyInspector />;
 }

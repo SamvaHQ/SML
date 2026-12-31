@@ -851,11 +851,14 @@ export interface SelectedField {
   /** `text`, `href`, `src` or `alt`. */
   readonly id: string;
   readonly label: string;
-  /** As its author wrote it, with fields as `{{ customer.firstName }}`. */
+  /** What it says, with fields as `{{ customer.firstName }}`. For reading: the file may write it differently. */
   readonly text: string;
   readonly file: string;
+  /** Its range in `file`: the words of a text, and the whole attribute of an address or description. */
   readonly start: number;
   readonly end: number;
+  /** The characters in that range, for the `before` of a replacement. `after` is markup too. */
+  readonly source: string;
   readonly editable: boolean;
   /** Why it is not editable here. */
   readonly reason?: string | undefined;

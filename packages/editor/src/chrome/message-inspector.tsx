@@ -16,7 +16,7 @@ import { ChevronRight, Duplicate, Sparkle } from "./editor-icons";
 import { InsertField, ShowWhen, WhenMissing } from "./field-controls";
 import { ImageCrop } from "./image-crop";
 import { partName, placeInMessage, shortPlace } from "./message-outline";
-import { authoredElement, sectionOf, type AuthoredElement } from "./message-parts";
+import { pictureAt, authoredElement, sectionOf, type AuthoredElement } from "./message-parts";
 import {
   agentRequest,
   envelopeValues,
@@ -249,7 +249,7 @@ function EditableText({
           element={edit.whole}
           text={edit.text}
           section={section}
-          blocked={block !== null || dirty}
+          blocked={block !== null || busy || dirty}
         />
       )}
     </div>
@@ -258,14 +258,16 @@ function EditableText({
 
 function EditableImage({
   message,
-  element,
+  picture,
+  readdress,
   file,
   shown,
   block,
 }: {
   readonly message: MessageSource;
-  /** The element that names the image, when it is written in the source. */
-  readonly element: AuthoredElement | undefined;
+  /** The picture that writes the image's address itself, which is one a crop can replace. */
+  readonly picture: AuthoredElement | undefined;
+  readonly readdress: MessageValue["readdress"];
   readonly file: string;
   /** The address the preview loads the image from. */
   readonly shown: string | undefined;
@@ -358,16 +360,20 @@ function EditableImage({
           Choose a new image…
         </Button>
       ) : null}
-      {picked === undefined && element !== undefined && shown !== undefined && (
-        <ImageCrop
-          key={file}
-          message={message}
-          element={element}
-          file={file}
-          shown={shown}
-          blocked={block !== null || busy}
-        />
-      )}
+      {picked === undefined &&
+        picture !== undefined &&
+        readdress !== undefined &&
+        shown !== undefined && (
+          <ImageCrop
+            key={file}
+            message={message}
+            element={picture}
+            readdress={readdress}
+            file={file}
+            shown={shown}
+            blocked={block !== null || busy}
+          />
+        )}
       {picked === undefined ? null : moved ? (
         <div role="alert" data-testid="message-value.moved" className="grid gap-1.5 text-xs">
           <p>This image changed while you were choosing a replacement.</p>
@@ -498,7 +504,8 @@ function ValueCard({
         <EditableImage
           key={value.image}
           message={message}
-          element={element}
+          picture={pictureAt(element, value.place)}
+          readdress={value.readdress}
           file={value.image}
           shown={image}
           block={block}
@@ -771,7 +778,11 @@ export function MessageElementInspector({
       />
       {edits !== null && section !== undefined && (
         <>
-          <ShowWhen message={message} section={section} blocked={edits.blocked !== null} />
+          <ShowWhen
+            message={message}
+            section={section}
+            blocked={edits.blocked !== null || edits.busy}
+          />
           <div className="border-border/70 border-b pb-3.5">
             <AddPart
               edits={edits}

@@ -1,4 +1,5 @@
 import type { EditorAssistantControls, EditorContribution } from "@samva/editor/shell";
+import { escapeText } from "@samva/markup/render";
 import { useState } from "react";
 
 // A stand-in for a host's assistant that shares the panel beside a message. It answers nothing by
@@ -21,7 +22,9 @@ function MessageAssistant({
       template: selected.template,
       revision: selected.revision,
       file: text.file,
-      replacements: [{ start: text.start, end: text.end, before: text.text, after: words }],
+      replacements: [
+        { start: text.start, end: text.end, before: text.source, after: escapeText(words) },
+      ],
     });
     setAnswer(result.ok ? "Done." : (result.diagnostics[0]?.message ?? "That was refused."));
   };

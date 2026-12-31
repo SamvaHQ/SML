@@ -173,8 +173,8 @@ function MissingField({
   const { path, name, fallback } = field;
   const entrySource = files[trace.entry] ?? "";
   // The section is left out as a whole, so an ancestor that is left out already covers this text.
-  const conditional =
-    section !== undefined && conditionOf(entrySource, trace.entry, section) === path;
+  const shownWhen = section === undefined ? null : conditionOf(entrySource, trace.entry, section);
+  const conditional = shownWhen === path;
   const own = conditionOf(source, file, element) === path;
   const now: Missing = fallback !== undefined ? "word" : conditional || own ? "leave-out" : "none";
   const [asked, setAsked] = useState<"word" | null>(null);
@@ -184,6 +184,8 @@ function MissingField({
   const offersWord =
     fallback !== undefined ||
     (file === trace.entry && planned.ok && (planned.adds.length === 0 || takesFiles));
+  // A section has one condition, and another one stays as its author wrote it.
+  const offersLeaving = own || conditional || (section !== undefined && shownWhen === null);
   const shown = asked ?? now;
   const changed = shown === "word" && word !== (fallback?.word ?? "");
   useHeldText(changed);
@@ -284,7 +286,7 @@ function MissingField({
           {outcome === "rendered" ? "Show nothing" : "Don’t send the message"}
         </NativeSelectOption>
         {offersWord && <NativeSelectOption value="word">Show other words</NativeSelectOption>}
-        {(section !== undefined || own) && (
+        {offersLeaving && (
           <NativeSelectOption value="leave-out">Leave this part out</NativeSelectOption>
         )}
       </NativeSelect>
@@ -319,6 +321,11 @@ function MissingField({
       {!offersWord && !planned.ok && (
         <p data-testid="when-missing.limit" className="text-muted-foreground text-xs">
           {planned.reason}
+        </p>
+      )}
+      {!offersLeaving && shownWhen !== null && (
+        <p data-testid="when-missing.condition" className="text-muted-foreground text-xs">
+          This section is already left out when {shownWhen} has no value.
         </p>
       )}
       {others > 0 && (

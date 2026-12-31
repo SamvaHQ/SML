@@ -21,6 +21,7 @@ export interface SectionMoves {
 
 /** A moved part is another row once the message shows it, and the keyboard goes with it. */
 const focusMoved = (store: EditorStore, rail: Element, direction: Direction, rev: string): void => {
+  let arrived = store.getState().doc?.rev === rev;
   const shown = () => store.getState().render?.revision === rev && !store.getState().projectBusy;
   const focus = (): void => {
     requestAnimationFrame(() => {
@@ -33,7 +34,10 @@ const focusMoved = (store: EditorStore, rail: Element, direction: Direction, rev
     });
   };
   if (shown()) return focus();
-  const stop = store.subscribe(() => {
+  const stop = store.subscribe(({ doc }) => {
+    if (doc?.rev === rev) arrived = true;
+    // The message went on to something else before this move was ever on screen.
+    else if (arrived) return stop();
     if (!shown()) return;
     stop();
     focus();
@@ -42,12 +46,14 @@ const focusMoved = (store: EditorStore, rail: Element, direction: Direction, rev
 
 /** Null where the message is not written part by part, or nothing may change. */
 export const useSectionMoves = (edits: SectionEdits | null): SectionMoves | null => {
-  const dragged = useRef<SourceRange | null>(null);
+  /** The row being dragged, and the message its place was read from. */
+  const dragged = useRef<{ readonly section: SourceRange; readonly revision: string } | null>(null);
   const [over, setOver] = useState<{ readonly start: number; readonly side: Side } | null>(null);
   const store = useEditorStoreApi();
   return useMemo(() => {
     if (edits === null) return null;
     const { sections, move } = edits;
+    const { revision } = edits.message.trace;
     const byPath = new Map(sections.map((section) => [section.part.instancePath, section]));
     const sideOf = (event: DragEvent<HTMLElement>): Side => {
       const box = event.currentTarget.getBoundingClientRect();
@@ -69,7 +75,7 @@ export const useSectionMoves = (edits: SectionEdits | null): SectionMoves | null
         draggable: edits.blocked === null,
         "data-drop": over?.start === section.start ? over.side : undefined,
         onDragStart: (event: DragEvent<HTMLElement>) => {
-          dragged.current = section;
+          dragged.current = { section, revision };
           event.dataTransfer.effectAllowed = "move";
           // Firefox starts a drag only once it carries something.
           event.dataTransfer.setData("text/plain", "");
@@ -95,7 +101,9 @@ export const useSectionMoves = (edits: SectionEdits | null): SectionMoves | null
           setOver(null);
           if (from === null) return;
           event.preventDefault();
-          if (from.start !== section.start) void move(from, section, sideOf(event));
+          // The message changed under the drag, so the row it started from may be another part now.
+          if (from.revision !== revision || from.section.start === section.start) return;
+          void move(from.section, section, sideOf(event));
         },
       }),
     };

@@ -8,34 +8,27 @@ import { Tip } from "./ui";
 
 /** Read-only source ownership and diagnostics, without mutation controls. */
 export function ReadonlyInspector({
-  embedded = false,
+  closes = false,
 }: {
-  readonly embedded?: boolean | undefined;
+  /** Its panel has no tabs of its own, so the button that hides the panel is here. */
+  readonly closes?: boolean | undefined;
 } = {}) {
-  const { checks, doc, readonlyReason, rightCollapsed, rightWidth } = useEditorStore(
+  const { checks, doc, readonlyReason } = useEditorStore(
     useShallow((state) => ({
       checks: state.checks,
       doc: state.doc,
       readonlyReason: state.readonlyReason,
-      rightCollapsed: state.rightCollapsed,
-      rightWidth: state.rightWidth,
     })),
   );
   const { toggleRight } = useEditorStore((state) => state.actions);
-  if (!embedded && rightCollapsed) return null;
   return (
     <aside
-      data-editor-rail="right"
-      style={{ width: embedded ? "100%" : rightWidth }}
-      className={
-        embedded
-          ? "bg-background flex h-full shrink-0 flex-col overflow-hidden"
-          : "border-border bg-background flex h-full shrink-0 flex-col overflow-hidden border-l"
-      }
+      aria-label="Template details"
+      className="bg-background flex h-full w-full shrink-0 flex-col overflow-hidden"
     >
       <div className="border-border-subtle flex h-11 items-center border-b px-3">
         <span className="text-[12.5px] font-medium">Template details</span>
-        {!embedded && (
+        {closes && (
           <Tip label="Collapse inspector" side="bottom">
             <Button
               variant="ghost"
