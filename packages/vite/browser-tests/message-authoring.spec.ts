@@ -130,6 +130,16 @@ test("a section moves by dragging, and by keyboard without losing its place", as
   await page.keyboard.press("Enter");
   await expect.poll(() => inOrder("Thanks,", HEADING, "has left our workshop")).toBe(true);
   await expect(up).toBeFocused();
+  // The file is written before the editor shows it, and a move waits for that.
+  const places = page.locator("[data-outline-row]");
+  await expect
+    .poll(async () => {
+      const rows = await places.allInnerTexts();
+      const at = (words: string) => rows.findIndex((text) => text.includes(words));
+      return at(HEADING) < at("Order FW-2841 has left");
+    })
+    .toBe(true);
+  await expect(up).toBeEnabled();
   await page.keyboard.press("Enter");
   await expect.poll(() => inOrder(HEADING, "Thanks,", "has left our workshop")).toBe(true);
   await expect(page.getByTestId("message-inspector.name")).toHaveText(HEADING);
@@ -214,8 +224,15 @@ for (const width of [390, 320]) {
       await expect(sheet).toBeHidden();
       for (const wanted of ["<h1>On its way", before]) {
         await page.getByTestId("topbar.more").tap();
+        // The next step to undo is the one the editor hears of once this one is done.
+        const heard = page.waitForResponse(
+          (response) =>
+            response.request().method() === "GET" &&
+            new URL(response.url()).pathname.endsWith("/project"),
+        );
         await page.getByTestId("topbar.undo").tap();
         await expect.poll(() => read(SHIPPED)).toContain(wanted);
+        await heard;
       }
     });
 
