@@ -95,7 +95,7 @@ const componentPaths = (files: ProjectFiles): ReadonlyMap<string, string> =>
   );
 
 /** The component files a document reaches, parsed, by tag. */
-const reachableComponents = (
+export const reachableComponents = (
   document: HtmlDocument,
   files: ProjectFiles,
 ): ReadonlyMap<string, HtmlDocument> => {

@@ -84,7 +84,11 @@ const BOXES: ReadonlySet<string> = new Set(["div", "section", "center", "blockqu
 /** A component of the project, rather than a part the compiler or WhatsApp defines. */
 export const isComponentTag = (tag: string): boolean => tag.includes("-") && !tag.startsWith("wa-");
 
-const wayTo = (nodes: readonly HtmlNode[], start: number): readonly HtmlElement[] | undefined => {
+/** The elements from the outermost to the one that starts here. */
+export const wayTo = (
+  nodes: readonly HtmlNode[],
+  start: number,
+): readonly HtmlElement[] | undefined => {
   for (const node of nodes) {
     if (node.kind !== "element" || start < node.start || start >= node.end) continue;
     if (node.start === start) return [node];

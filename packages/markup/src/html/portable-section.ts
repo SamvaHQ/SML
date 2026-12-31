@@ -1,12 +1,16 @@
 import { generate, ident, parse, walk, type CssNode, type Rule } from "css-tree";
 
 import { isAssetPath } from "../email/assets";
+import { compileSelector } from "../email/css";
+import { EmailNode } from "../email/jsx-runtime";
+import { matchesSelector, type Ancestry, type EmailElementNode } from "../email/selectors";
 import { importTarget, projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import { checkTemplate, introducedErrors } from "../sml/check-template";
 import type { SourceRange, SourceReplacement } from "../source-edit";
 import { THEME_COLORS, THEME_TOKENS } from "../theme-css";
 import { encodeAttribute, encodeText, lineIndent } from "./edit";
 import { STRUCTURAL } from "./lower";
+import { reachableComponents } from "./lower-entry";
 import {
   elementsOf,
   isInputPath,
@@ -14,9 +18,10 @@ import {
   parseHtml,
   type HtmlAttribute,
   type HtmlElement,
+  type HtmlNode,
   type ValuePart,
 } from "./parse";
-import { insertBeside, isBrandTag, isComponentTag, sectionElement } from "./section";
+import { insertBeside, isBrandTag, isComponentTag, sectionElement, wayTo } from "./section";
 import { EACH } from "./text";
 import type { TemplateTrace } from "./trace";
 
@@ -109,12 +114,18 @@ const classesIn = (elements: readonly HtmlElement[]): readonly string[] =>
       .filter((name) => name !== ""),
   );
 
+const loadsFiles = (css: string): boolean =>
+  /@import|expression\s*\(/i.test(css) || loadsOutside(css, new Set());
+
 /** Why markup cannot travel, whoever wrote it. */
 const unsafe = (source: string, file: string): string | undefined => {
   const { children, damage, findings } = parseHtml(file, source);
   const broken = damage[0]?.finding ?? findings.find(({ severity }) => severity !== "warning");
   if (broken !== undefined) return `${broken.message} ${broken.fix}`;
-  for (const { tag, attributes } of elementsOf(children)) {
+  for (const { tag, attributes, openEnd, contentEnd } of elementsOf(children)) {
+    // A component's own styles go with it as they are, so a file they name would be missing.
+    if (tag === "style" && loadsFiles(source.slice(openEnd, contentEnd ?? openEnd)))
+      return "Its styles load a file, which cannot go with it.";
     if (["script", "iframe", "object", "embed", "base", "form"].includes(tag))
       return `A section cannot hold <${tag}>.`;
     for (const attribute of attributes) {
@@ -260,12 +271,30 @@ const importedSheet = (
   return found !== undefined && sheets.has(found) ? found : undefined;
 };
 
+/** The styles a file writes itself, each with the width or appearance it is for. */
+const styleBlocks = (
+  path: string,
+  source: string,
+  elements: readonly HtmlElement[],
+): readonly (readonly [string, string])[] =>
+  elements
+    .filter(({ tag }) => tag === "style")
+    .map((element) => {
+      const css = source.slice(element.openEnd, element.contentEnd ?? element.openEnd);
+      const media = element.attributes.find(({ name }) => name === "media");
+      const query = media === undefined ? "" : (literalOf(media) ?? "");
+      return [path, query === "" ? css : `@media ${query} { ${css} }`];
+    });
+
 /**
  * Every style the message loads, in the order they apply: the theme with each import where it is
- * written, then what the message links and writes itself. One that comes twice counts where it
- * comes last.
+ * written, then its components' own, then what the message links and writes itself. One that comes
+ * twice counts where it comes last. A component in `apart` brings its styles along.
  */
-const styleSources = (project: SectionProject): readonly (readonly [string, string])[] => {
+const styleSources = (
+  project: SectionProject,
+  apart: ReadonlySet<string> = new Set(),
+): readonly (readonly [string, string])[] => {
   const { files, trace } = project;
   const sheets = new Map(styleSheets(project));
   const ordered = new Map<string, readonly [string, string]>();
@@ -301,29 +330,25 @@ const styleSources = (project: SectionProject): readonly (readonly [string, stri
   for (const path of sheets.keys()) if (!imported.has(path)) expand(path, []);
 
   const source = files[trace.entry] ?? "";
-  const written = elementsOf(parseHtml(trace.entry, source).children);
-  for (const [index, element] of written.entries()) {
-    const read = (name: string): string => {
-      const attribute = element.attributes.find((item) => item.name === name);
-      return attribute === undefined ? "" : (literalOf(attribute) ?? "");
-    };
-    if (element.tag === "link") {
-      const path = resolveFromDirectory(projectDirectory(trace.entry), read("href"));
-      const css = path === undefined ? undefined : sheets.get(path);
-      // Only the theme's imports are followed, and those are in place already.
-      if (path !== undefined && css !== undefined) {
-        for (const key of [...ordered.keys()]) if (key.startsWith(`${path}@`)) ordered.delete(key);
-        put(`${path}@0`, path, css);
-      }
-    } else if (element.tag === "style") {
-      const css = source.slice(element.openEnd, element.contentEnd ?? element.openEnd);
-      const media = read("media");
-      put(
-        `${trace.entry}?${index}`,
-        trace.entry,
-        media === "" ? css : `@media ${media} { ${css} }`,
-      );
+  const document = parseHtml(trace.entry, source);
+  for (const { file, source: text, children } of reachableComponents(document, files).values())
+    if (!apart.has(file))
+      for (const [index, [path, css]] of styleBlocks(file, text, elementsOf(children)).entries())
+        put(`${path}?${index}`, path, css);
+  for (const element of elementsOf(document.children)) {
+    const href = element.attributes.find(({ name }) => name === "href");
+    const linked =
+      element.tag !== "link" || href === undefined
+        ? undefined
+        : resolveFromDirectory(projectDirectory(trace.entry), literalOf(href) ?? "");
+    const css = linked === undefined ? undefined : sheets.get(linked);
+    // Only the theme's imports are followed, and those are in place already.
+    if (linked !== undefined && css !== undefined) {
+      for (const key of [...ordered.keys()]) if (key.startsWith(`${linked}@`)) ordered.delete(key);
+      put(`${linked}@0`, linked, css);
     }
+    for (const [path, block] of styleBlocks(trace.entry, source, [element]))
+      put(`${path}?${element.start}`, path, block);
   }
   return [...ordered.values()];
 };
@@ -351,12 +376,145 @@ const renamedSelector = (
   return { text: generate(node), classes };
 };
 
+/** What stands around a place in a message once its components are drawn. */
+type Surroundings = Pick<Ancestry, "parent" | "previous">;
+
+/** What a section is made of, and where it stands, as far as a selector can ask. */
+interface Standing {
+  readonly used: ReadonlySet<string>;
+  /** The tags it draws, or undefined when a part of it is drawn by the compiler. */
+  readonly tags: ReadonlySet<string> | undefined;
+  /** Its outermost element, or undefined when a component draws that. */
+  readonly root: HtmlElement | undefined;
+  /** Absent for rules that came with the section, which ask for nothing outside it. */
+  readonly around?: Surroundings | undefined;
+}
+
+const HEAD_TAGS: ReadonlySet<string> = new Set(["title", "meta", "link", "style"]);
+
+const drawn = (tag: string, element?: HtmlElement): EmailElementNode =>
+  EmailNode.Element({
+    tag,
+    props: {
+      ...Object.fromEntries(
+        (element?.attributes ?? []).flatMap((attribute) => {
+          const value = literalOf(attribute);
+          return value === undefined ? [] : [[attribute.name, value]];
+        }),
+      ),
+      ...(element === undefined ? {} : { class: classesIn([element]).join(" ") }),
+    },
+    children: [],
+    origins: [],
+    authored: true,
+  });
+
+/** Follow the way to an element, through the slot of each component on it. */
+const surroundings = (
+  nodes: readonly HtmlNode[],
+  start: number,
+  files: Readonly<Record<string, string>>,
+  outside: Surroundings,
+  above: readonly string[] = [],
+): Surroundings => {
+  let { parent, previous: before } = outside;
+  let siblings = nodes;
+  for (const element of wayTo(nodes, start) ?? []) {
+    const previous = [
+      ...before,
+      ...siblings.flatMap((node) =>
+        node.kind === "element" && node.start < element.start && !HEAD_TAGS.has(node.tag)
+          ? [drawn(node.tag, node)]
+          : [],
+      ),
+    ];
+    if (element.start === start) return { parent, previous };
+    const path = componentPath(element.tag);
+    const inside =
+      files[path] === undefined || above.includes(path)
+        ? []
+        : parseHtml(path, files[path]).children;
+    const slot = elementsOf(inside).find(({ tag }) => tag === "slot");
+    if (slot === undefined) {
+      parent = { element: drawn(element.tag, element), parent, previous };
+      before = [];
+    } else
+      ({ parent, previous: before } = surroundings(
+        inside,
+        slot.start,
+        files,
+        { parent, previous },
+        [...above, path],
+      ));
+    siblings = element.children;
+  }
+  return { parent, previous: before };
+};
+
+/** What stands around an element of a file. A message has a body whether it writes one or not. */
+const placeOf = (
+  { files, trace }: SectionProject,
+  file: string,
+  element: HtmlElement,
+): Surroundings => {
+  const { children } = parseHtml(file, files[file] ?? "");
+  const outermost = wayTo(children, element.start)?.[0]?.tag;
+  const implied =
+    file !== trace.entry || outermost === "html"
+      ? []
+      : outermost === "body"
+        ? ["html"]
+        : ["html", "body"];
+  const parent = implied.reduce<Ancestry | undefined>(
+    (outer, tag) => ({ element: drawn(tag), parent: outer, previous: [] }),
+    undefined,
+  );
+  return surroundings(children, element.start, files, { parent, previous: [] });
+};
+
+const isPseudo = ({ type }: CssNode): boolean =>
+  type === "PseudoClassSelector" || type === "PseudoElementSelector";
+
+/** What a selector asks of the elements around the section, and whether they are that. */
+const standsIn = (
+  outer: readonly (readonly CssNode[])[],
+  joins: readonly string[],
+  first: readonly CssNode[],
+  { root, around }: Standing,
+  names: ReadonlyMap<string, string>,
+): boolean => {
+  if (around === undefined) return false;
+  // Anything below the section's outermost element is as far inside of what is around it.
+  const inner = joins.at(-1) === "" || root === undefined ? [] : first;
+  // A state such as `:hover` can hold, so only the element it is a state of counts.
+  const asked = [...outer, inner].map((compound) => {
+    const plain = compound.filter((part) => !isPseudo(part)).map((part) => generate(part));
+    return plain.length === 0 ? "*" : plain.join("");
+  });
+  const element = drawn(root?.tag ?? "*", root);
+  const classes =
+    root === undefined ? [] : classesIn([root]).map((name) => names.get(name) ?? name);
+  const matcher = compileSelector(
+    asked.map((text, index) => (index === 0 ? text : `${joins[index - 1]} ${text}`)).join(" "),
+  );
+  return matchesSelector(matcher, {
+    ...around,
+    element: { ...element, props: { ...element.props, class: classes.join(" ") } },
+  });
+};
+
 /**
- * A selector as it reads inside the section. An ancestor outside it is left behind; the class it
- * ends in is repeated in its place, so the rule keeps its weight against the destination's.
+ * A selector as it reads inside the section, once for each way it can hold there. What it asks of
+ * the elements around the section is left behind when they are that, and the class it ends in is
+ * repeated in its place, so the rule keeps its weight against the destination's. When they are not,
+ * the rule never styled this section.
  */
-const localSelector = (selector: CssNode, used: ReadonlySet<string>): string | undefined => {
-  if (selector.type !== "Selector") return undefined;
+const localSelectors = (
+  selector: CssNode,
+  standing: Standing,
+  names: ReadonlyMap<string, string>,
+): readonly string[] => {
+  if (selector.type !== "Selector") return [];
   const compounds: CssNode[][] = [[]];
   const joins: string[] = [];
   for (const part of selector.children)
@@ -364,31 +522,37 @@ const localSelector = (selector: CssNode, used: ReadonlySet<string>): string | u
       joins.push(part.name.trim());
       compounds.push([]);
     } else compounds.at(-1)!.push(part);
-  const known = compounds.map((compound) =>
-    compound.flatMap(selectorClasses).every((name) => used.has(name)),
+  const { used, tags } = standing;
+  const inside = compounds.map(
+    (compound) =>
+      compound.flatMap(selectorClasses).every((name) => used.has(name)) &&
+      (tags === undefined ||
+        compound.every(
+          (part) =>
+            part.type !== "TypeSelector" || part.name === "*" || tags.has(part.name.toLowerCase()),
+        )),
   );
-  const subject = compounds.at(-1)!;
-  const named = subject.flatMap(selectorClasses);
-  if (
-    !known.at(-1) ||
-    !compounds
-      .flat()
-      .flatMap(selectorClasses)
-      .some((name) => used.has(name))
-  )
-    return undefined;
-  const from = known.lastIndexOf(false) + 1;
-  // Without a class of its own, what the rule meant depends on what it was inside of.
-  if (from > 0 && compounds.slice(from).flat().flatMap(selectorClasses).length === 0)
-    return undefined;
-  const text = compounds
-    .slice(from)
-    .map((compound, index) => {
-      const join = index === 0 ? "" : joins[from + index - 1]!;
-      return `${index === 0 ? "" : join === "" ? " " : ` ${join} `}${compound.map((part) => generate(part)).join("")}`;
-    })
-    .join("");
-  return `${text}${from > 0 && named[0] !== undefined ? `.${ident.encode(named[0])}`.repeat(from) : ""}`;
+  if (!inside.at(-1)) return [];
+  const found: string[] = [];
+  for (let from = inside.lastIndexOf(false) + 1; from < compounds.length; from += 1) {
+    const kept = compounds.slice(from);
+    // Without a class of its own, what the rule meant depends on what it was inside of.
+    if (kept.flat().flatMap(selectorClasses).length === 0) break;
+    const outer = compounds.slice(0, from);
+    if (from > 0 && !standsIn(outer, joins.slice(0, from), kept[0]!, standing, names)) continue;
+    const text = kept
+      .map((compound, index) => {
+        const join = index === 0 ? "" : joins[from + index - 1]!;
+        return `${index === 0 ? "" : join === "" ? " " : ` ${join} `}${compound.map((part) => generate(part)).join("")}`;
+      })
+      .join("");
+    const [end] = compounds.at(-1)!.flatMap(selectorClasses);
+    const weight = Math.max(from, outer.flat().flatMap(selectorClasses).length);
+    found.push(
+      `${text}${from > 0 && end !== undefined ? `.${ident.encode(end)}`.repeat(weight) : ""}`,
+    );
+  }
+  return found;
 };
 
 interface CarriedRule {
@@ -416,8 +580,10 @@ const NO_RENAMES: Renames = { classes: new Map(), images: new Map() };
 
 const rulesFor = (
   sources: readonly (readonly [string, string])[],
-  used: ReadonlySet<string>,
+  standing: Standing,
   { classes: names, images }: Renames = NO_RENAMES,
+  /** The names the section's classes have already in these rules. */
+  known: ReadonlyMap<string, string> = NO_RENAMES.classes,
 ): readonly CarriedRule[] => {
   const rules: CarriedRule[] = [];
   const read = (nodes: Iterable<CssNode>, wrap: (css: string) => string, path: string): void => {
@@ -434,10 +600,9 @@ const rulesFor = (
   };
   const rule = (node: Rule, wrap: (css: string) => string, path: string): void => {
     if (node.prelude.type !== "SelectorList") return;
-    const selectors = [...node.prelude.children].flatMap((selector) => {
-      const text = localSelector(selector, used);
-      return text === undefined ? [] : [renamedSelector(text, names)];
-    });
+    const selectors = [...node.prelude.children].flatMap((selector) =>
+      localSelectors(selector, standing, known).map((text) => renamedSelector(text, names)),
+    );
     if (selectors.length === 0) return;
     walk(node.block, (part) => {
       if (part.type !== "Url" || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(part.value)) return;
@@ -552,6 +717,28 @@ const readFragment = (
   };
 };
 
+/** What a section draws, with the components it brings. */
+const standingOf = (
+  { elements, top }: ReturnType<typeof readFragment>,
+  components: readonly { readonly path: string; readonly source: string }[],
+  around?: Surroundings,
+): Standing => {
+  const all = [
+    ...elements,
+    ...components.flatMap(({ path, source }) => elementsOf(parseHtml(path, source).children)),
+  ];
+  const brought = new Set(components.map(({ path }) => path));
+  const [root] = top;
+  return {
+    used: new Set(classesIn(all)),
+    tags: all.some(({ tag }) => isComponentTag(tag) && !brought.has(componentPath(tag)))
+      ? undefined
+      : new Set(all.map(({ tag }) => tag)),
+    root: root === undefined || isComponentTag(root.tag) ? undefined : root,
+    around,
+  };
+};
+
 /** The components a fragment uses, with the ones those use, or the tag that has no file. */
 const componentsOf = (
   elements: readonly HtmlElement[],
@@ -624,12 +811,8 @@ export const extractSection = (
         ...(fields === undefined ? {} : { fields }),
       };
     });
-  const all = [
-    ...own.elements,
-    ...components.flatMap((item) => elementsOf(parseHtml(item.path, item.source).children)),
-  ];
-  const classes = new Set(classesIn(all));
-  const css = rulesFor(styleSources(project), classes)
+  const standing = standingOf(own, components, placeOf(project, file, element));
+  const css = rulesFor(styleSources(project, new Set(used.paths)), standing)
     .map((rule) => rule.css)
     .join("\n");
   const images = imagesIn(own.elements, projectDirectory(file));
@@ -660,7 +843,7 @@ export const extractSection = (
       inputs,
       components,
       css,
-      theme: themeReads(project, classes, css),
+      theme: themeReads(project, standing.used, css),
       assets: [...new Set(named)].toSorted().map((path) => ({ path, digest: assets[path]! })),
     },
   };
@@ -696,21 +879,40 @@ const nextName = (name: string, fits: (name: string) => boolean): string => {
   return `${name}-${index}`;
 };
 
+/** The classes of a style block that go by another name, where it writes them. */
+const renamedIn = (css: string, offset: number, names: ReadonlyMap<string, string>) => {
+  const edits: { readonly start: number; readonly end: number; readonly after: string }[] = [];
+  walk(parse(css, { positions: true }), (part) => {
+    const after = part.type === "ClassSelector" ? names.get(ident.decode(part.name)) : undefined;
+    if (after !== undefined && part.loc != null)
+      edits.push({
+        start: offset + part.loc.start.offset + 1,
+        end: offset + part.loc.end.offset,
+        after: ident.encode(after),
+      });
+  });
+  return edits;
+};
+
 const renameClasses = (source: string, file: string, names: ReadonlyMap<string, string>): string =>
   rewrite(
     source,
-    elementsOf(parseHtml(file, source).children).flatMap(({ attributes }) =>
-      attributes
-        .filter(({ name }) => name === "class")
-        .flatMap(({ valueStart, valueEnd }) =>
-          [...source.slice(valueStart, valueEnd).matchAll(/[^\s{}]+/g)].flatMap(
-            ({ 0: word, index }) => {
-              const after = names.get(word);
-              const start = valueStart + index;
-              return after === undefined ? [] : [{ start, end: start + word.length, after }];
-            },
-          ),
-        ),
+    elementsOf(parseHtml(file, source).children).flatMap(
+      ({ tag, attributes, openEnd, contentEnd }) => {
+        if (tag === "style")
+          return renamedIn(source.slice(openEnd, contentEnd ?? openEnd), openEnd, names);
+        return attributes
+          .filter(({ name }) => name === "class")
+          .flatMap(({ valueStart, valueEnd }) =>
+            [...source.slice(valueStart, valueEnd).matchAll(/[^\s{}]+/g)].flatMap(
+              ({ 0: word, index }) => {
+                const after = names.get(word);
+                const start = valueStart + index;
+                return after === undefined ? [] : [{ start, end: start + word.length, after }];
+              },
+            ),
+          );
+      },
     ),
   );
 
@@ -828,7 +1030,8 @@ export const planSection = (
   const refuse = (reason: string): SectionPlan => ({ ok: false, kind: "refused", reason });
   const { files, assets, trace, file, beside, side } = at;
   const source = files[file];
-  if (source === undefined || sectionElement(source, file, beside) === undefined)
+  const neighbour = source === undefined ? undefined : sectionElement(source, file, beside);
+  if (source === undefined || neighbour === undefined)
     return refuse("Select the place again. Its source changed.");
   const problem = malformed(section);
   if (problem !== undefined) return refuse(problem);
@@ -901,33 +1104,49 @@ export const planSection = (
   }
 
   // Styles: a class that means the same here is used, and one that differs travels under a new name.
-  const carried = new Set(
-    classesIn([
-      ...own.elements,
-      ...section.components.flatMap((item) =>
-        elementsOf(parseHtml(item.path, item.source).children),
-      ),
-    ]),
-  );
+  const alone = standingOf(own, section.components);
+  const carried = alone.used;
+  const beforeIt = placeOf(at, file, neighbour);
+  const around: Surroundings =
+    side === "before"
+      ? beforeIt
+      : { ...beforeIt, previous: [...beforeIt.previous, drawn(neighbour.tag, neighbour)] };
   const here = styleSources(at);
   const incoming = (classes: ReadonlyMap<string, string>) =>
-    rulesFor([["/", section.css]], carried, { classes, images: imageNames });
+    rulesFor([["/", section.css]], alone, { classes, images: imageNames });
+  const written = section.components.flatMap((item) =>
+    styleBlocks(item.path, item.source, elementsOf(parseHtml(item.path, item.source).children)),
+  );
+  /** Those, and what its components write themselves. */
+  const brought = (classes: ReadonlyMap<string, string>) => [
+    ...rulesFor(written, alone, { classes, images: imageNames }),
+    ...incoming(classes),
+  ];
+  /** What this project's rules say of the section here, with its classes under these names. */
+  const present = (names: ReadonlyMap<string, string>) =>
+    rulesFor(
+      here,
+      { ...alone, used: new Set([...carried, ...names.values()]), around },
+      NO_RENAMES,
+      names,
+    );
   const about = (rules: readonly CarriedRule[], name: string): string =>
     rules
       .filter(({ classes }) => classes.includes(name))
       .map(({ css }) => css)
+      .toSorted()
       .join("\n");
   const everywhere = new Set(here.flatMap(([, css]) => selectorClasses(parse(css))));
   const isNew = ({ classes }: CarriedRule, names: ReadonlyMap<string, string>): boolean =>
     classes.some((name) => !everywhere.has(names.get(name) ?? name));
   const named = (mayReuse: (name: string, to: string) => boolean) => {
     const names = new Map<string, string>();
-    for (const name of new Set(incoming(names).flatMap(({ classes }) => classes))) {
+    for (const name of new Set(brought(names).flatMap(({ classes }) => classes))) {
       const fits = (to: string): boolean =>
         !everywhere.has(to) ||
         (mayReuse(name, to) &&
-          about(incoming(new Map([...names, [name, to]])), name) ===
-            about(rulesFor(here, new Set([...carried, to])), to));
+          about(brought(new Map([...names, [name, to]])), name) ===
+            about(present(new Map([...names, [name, to]])), to));
       if (!fits(name))
         names.set(
           name,
@@ -938,12 +1157,12 @@ export const planSection = (
   };
   /** Whether rules that can set one thing would follow each other here as they did there. */
   const inOrderHere = (names: ReadonlyMap<string, string>): boolean => {
-    const present = rulesFor(here, new Set([...carried, ...names.values()])).map(({ css }) => css);
+    const lines = present(names).map(({ css }) => css);
     const from = new Map<string, number>();
     // What is new here is written after everything that is there.
     const placed = incoming(names).map((rule, index) => {
-      if (isNew(rule, names)) return { rule, line: present.length + index };
-      const line = present.indexOf(rule.css, from.get(rule.css) ?? 0);
+      if (isNew(rule, names)) return { rule, line: lines.length + index };
+      const line = lines.indexOf(rule.css, from.get(rule.css) ?? 0);
       from.set(rule.css, line + 1);
       return { rule, line };
     });
@@ -981,8 +1200,8 @@ export const planSection = (
   for (const tag of inOrder) {
     const content = renameTags(settled.get(tag)!, componentPath(tag), tagNames);
     const fits = (name: string): boolean => {
-      const present = files[componentPath(name)];
-      return present === undefined || present === content;
+      const there = files[componentPath(name)];
+      return there === undefined || there === content;
     };
     const chosen = new Set(tagNames.values());
     const name = fits(tag)

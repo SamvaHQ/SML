@@ -438,6 +438,152 @@ describe("portable sections", () => {
     }
   });
 
+  const RED_IN_RED = ".red .promo { color: #a00000 }\n.blue .promo { color: #0000a0 }\n";
+  it.each([
+    { name: "the box around it", css: RED_IN_RED, open: '<div class="red">', close: "</div>" },
+    {
+      name: "a box its layout draws",
+      css: RED_IN_RED,
+      open: "<x-frame>",
+      close: "</x-frame>",
+      frame: '<div class="blue"><p>Top</p></div><div class="red"><slot></slot></div>\n',
+    },
+    {
+      name: "the box right around it, not one further out",
+      css: ".red > .promo { color: #a00000 }\n.blue > .promo { color: #0000a0 }\n",
+      open: '<div class="blue"><div class="red">',
+      close: "</div></div>",
+    },
+    {
+      name: "the part before it",
+      css: ".red + .promo { color: #a00000 }\n.blue + .promo { color: #0000a0 }\n",
+      open: '<div><p class="blue">One</p><p class="red">Two</p>',
+      close: "</div>",
+    },
+    {
+      name: "a box by its tag",
+      css: "blockquote .promo { color: #a00000 }\nsection .promo { color: #0000a0 }\n",
+      open: "<blockquote>",
+      close: "</blockquote>",
+    },
+    {
+      name: "a box that has one of its own classes",
+      css: ".red .promo { color: #a00000 }\n.blue .promo { color: #0000a0 }\n",
+      open: '<div class="red">',
+      close: "</div>",
+      line: '<p class="promo">Sale <b class="red">now</b></p>',
+    },
+  ])("carries what a rule for $name says, and no rule for another", async (item) => {
+    const line = item.line ?? '<p class="promo">Sale</p>';
+    const files: Files = {
+      "theme.css": item.css,
+      ...(item.frame === undefined ? {} : { "components/x-frame.html": item.frame }),
+      [FILE]: `<title>T</title>\n${item.open}${line}<p>Other</p>${item.close}\n<p>Last</p>\n`,
+    };
+    const colors = async (all: Files) => {
+      const result = await compile(all, FILE);
+      expect(result.errors).toEqual([]);
+      const { html } = render(result.template!, {}, { target: "email" });
+      return [...html.matchAll(/<p([^>]*)>Sale/g)].map(
+        ([, attributes]) => /(?:^|[;"\s])color:\s*(#\w+)/.exec(attributes!)?.[1],
+      );
+    };
+    expect(await colors(files)).toEqual(["#a00000"]);
+    const from = await placed(files, line);
+    const taken = extractSection({ ...from.at, range: from.at.beside });
+    if (!taken.ok) throw new Error(taken.reason);
+    expect(taken.section.css).not.toContain("#0000a0");
+    const other = await placed({});
+    expect(await colors(insert(other.all, planSection(taken.section, other.at), {}))).toEqual([
+      "#a00000",
+    ]);
+    // Out of its box in the same message, where the rule it had says nothing.
+    const outside = insert(
+      files,
+      planSection(taken.section, {
+        ...from.at,
+        beside: rangeOf(from.at.files[FILE]!, FILE, "<p>Last"),
+      }),
+      {},
+    );
+    expect(await colors(outside)).toEqual(["#a00000", "#a00000"]);
+  });
+
+  it("uses the styles that are there where the same box is around it", async () => {
+    const line = '<p class="promo">Sale</p>';
+    const from = await placed(
+      {
+        "theme.css": RED_IN_RED,
+        [FILE]: `<title>T</title>\n<div class="red">${line}<p>Other</p></div>\n`,
+      },
+      line,
+    );
+    const taken = extractSection({ ...from.at, range: from.at.beside });
+    if (!taken.ok) throw new Error(taken.reason);
+    const next = String(insert(from.all, planSection(taken.section, from.at), {})[FILE]);
+    expect(next).not.toContain("<style>");
+    expect(next.split(line)).toHaveLength(3);
+  });
+
+  it("carries what the layout around it styles, and leaves the layout behind", async () => {
+    const line = '<p class="promo">Sale</p>';
+    const from = await placed(
+      {
+        "components/x-frame.html":
+          "<style>\n.promo { color: #a00000 }\n</style>\n<div><slot></slot></div>\n",
+        [FILE]: `<title>T</title>\n<x-frame>${line}<p>Other</p></x-frame>\n`,
+      },
+      line,
+    );
+    const taken = extractSection({ ...from.at, range: from.at.beside });
+    if (!taken.ok) throw new Error(taken.reason);
+    expect(taken.section).toMatchObject({ components: [], css: ".promo { color:#a00000; }" });
+    // Beside the one it came from, the layout styles it already.
+    expect(insert(from.all, planSection(taken.section, from.at), {})[FILE]).not.toContain(
+      "<style>",
+    );
+  });
+
+  it("keeps the styles two components write for one class apart", async () => {
+    const card = (color: string) =>
+      `<style>\n.card { color: ${color} }\n@media (max-width: 600px) { .card { margin: 0 } }\n</style>\n<p class="card"><slot></slot></p>\n`;
+    const taken = await (async () => {
+      const line = "<x-card>New</x-card>";
+      const from = await placed({ "components/x-card.html": card("#a00000") }, line);
+      return extractSection({ ...from.at, range: from.at.beside });
+    })();
+    if (!taken.ok) throw new Error(taken.reason);
+    const to = await placed({ "components/x-card.html": card("#0000a0") }, "<x-card>Old</x-card>");
+    const next = insert(to.all, planSection(taken.section, to.at), {});
+    expect(next["components/x-card.html"]).toBe(card("#0000a0"));
+    const result = await compile(next, FILE);
+    expect(result.errors).toEqual([]);
+    const { html } = render(result.template!, {}, { target: "email" });
+    expect(/<p[^>]*>Old/.exec(html)![0]).toContain("#0000a0");
+    expect(/<p[^>]*>New/.exec(html)![0]).toContain("#a00000");
+    // Where the component is the same, it is used as it is.
+    const same = await placed(
+      { "components/x-card.html": card("#a00000") },
+      "<x-card>Old</x-card>",
+    );
+    expect(planSection(taken.section, same.at)).toMatchObject({ ok: true, adds: [] });
+  });
+
+  it("refuses a component whose own styles load a file", async () => {
+    const line = "<x-card>New</x-card>";
+    const from = await placed(
+      {
+        "components/x-card.html":
+          '<style>\n.card { background: url(https://example.com/a.png) }\n</style>\n<p class="card"><slot></slot></p>\n',
+      },
+      line,
+    );
+    expect(extractSection({ ...from.at, range: from.at.beside })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("load a file"),
+    });
+  });
+
   it("puts the styles it brings after a stylesheet the message links last", async () => {
     const files: Files = {
       "a.css": "p { color: #a00000 }\n",
