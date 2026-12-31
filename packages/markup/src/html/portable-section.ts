@@ -1,7 +1,7 @@
 import { generate, ident, parse, walk, type CssNode, type Rule } from "css-tree";
 
 import { isAssetPath } from "../email/assets";
-import { projectDirectory, resolveFromDirectory } from "../email/theme-imports";
+import { importTarget, projectDirectory, resolveFromDirectory } from "../email/theme-imports";
 import { checkTemplate, introducedErrors } from "../sml/check-template";
 import type { SourceRange, SourceReplacement } from "../source-edit";
 import { THEME_COLORS, THEME_TOKENS } from "../theme-css";
@@ -245,23 +245,87 @@ const scopeOf = (path: string, rows: ReadonlySet<string>): SectionInput["scope"]
 const styleSheets = ({ files, trace }: SectionProject): readonly (readonly [string, string])[] =>
   Object.entries(files).filter(([path]) => path.endsWith(".css") && trace.files.includes(path));
 
+/** The project stylesheet an `@import` brings in. */
+const importedSheet = (
+  node: CssNode,
+  path: string,
+  sheets: ReadonlyMap<string, string>,
+): string | undefined => {
+  if (node.type !== "Atrule" || node.name.toLowerCase() !== "import") return undefined;
+  const { target } = importTarget(node);
+  const found =
+    target === undefined
+      ? undefined
+      : resolveFromDirectory(projectDirectory(path), target.replace(/[?#].*$/, ""));
+  return found !== undefined && sheets.has(found) ? found : undefined;
+};
+
+/**
+ * Every style the message loads, in the order they apply: the theme with each import where it is
+ * written, then what the message links and writes itself. One that comes twice counts where it
+ * comes last.
+ */
 const styleSources = (project: SectionProject): readonly (readonly [string, string])[] => {
   const { files, trace } = project;
-  return [
-    ...styleSheets(project),
-    ...parseHtml(trace.entry, files[trace.entry] ?? "")
-      .children.flatMap((node) => (node.kind === "element" ? elementsOf([node]) : []))
-      .filter(({ tag }) => tag === "style")
-      .map((element, index): readonly [string, string] => {
-        const css = files[trace.entry]!.slice(
-          element.openEnd,
-          element.contentEnd ?? element.openEnd,
-        );
-        const media = element.attributes.find(({ name }) => name === "media");
-        const query = media === undefined ? "" : (literalOf(media) ?? "");
-        return [`${trace.entry}?${index}`, query === "" ? css : `@media ${query} { ${css} }`];
-      }),
-  ];
+  const sheets = new Map(styleSheets(project));
+  const ordered = new Map<string, readonly [string, string]>();
+  const put = (key: string, path: string, css: string): void => {
+    ordered.delete(key);
+    ordered.set(key, [path, css]);
+  };
+  const parsed = new Map(
+    [...sheets].map(([path, css]) => {
+      const sheet = parse(css, { positions: true, parseValue: false, parseRulePrelude: false });
+      const imports = (sheet.type === "StyleSheet" ? [...sheet.children] : []).flatMap((node) => {
+        const target = importedSheet(node, path, sheets);
+        return target === undefined || node.loc == null
+          ? []
+          : [{ target, start: node.loc.start.offset, end: node.loc.end.offset }];
+      });
+      return [path, { css, imports }] as const;
+    }),
+  );
+  const expand = (path: string, above: readonly string[]): void => {
+    const { css, imports } = parsed.get(path)!;
+    let from = 0;
+    for (const { target, start, end } of imports) {
+      put(`${path}@${from}`, path, css.slice(from, start));
+      if (target !== path && !above.includes(target)) expand(target, [...above, path]);
+      from = end;
+    }
+    put(`${path}@${from}`, path, css.slice(from));
+  };
+  const imported = new Set(
+    [...parsed.values()].flatMap(({ imports }) => imports.map((item) => item.target)),
+  );
+  for (const path of sheets.keys()) if (!imported.has(path)) expand(path, []);
+
+  const source = files[trace.entry] ?? "";
+  const written = elementsOf(parseHtml(trace.entry, source).children);
+  for (const [index, element] of written.entries()) {
+    const read = (name: string): string => {
+      const attribute = element.attributes.find((item) => item.name === name);
+      return attribute === undefined ? "" : (literalOf(attribute) ?? "");
+    };
+    if (element.tag === "link") {
+      const path = resolveFromDirectory(projectDirectory(trace.entry), read("href"));
+      const css = path === undefined ? undefined : sheets.get(path);
+      // Only the theme's imports are followed, and those are in place already.
+      if (path !== undefined && css !== undefined) {
+        for (const key of [...ordered.keys()]) if (key.startsWith(`${path}@`)) ordered.delete(key);
+        put(`${path}@0`, path, css);
+      }
+    } else if (element.tag === "style") {
+      const css = source.slice(element.openEnd, element.contentEnd ?? element.openEnd);
+      const media = read("media");
+      put(
+        `${trace.entry}?${index}`,
+        trace.entry,
+        media === "" ? css : `@media ${media} { ${css} }`,
+      );
+    }
+  }
+  return [...ordered.values()];
 };
 
 const selectorClasses = (node: CssNode): readonly string[] => {
@@ -700,10 +764,9 @@ const styleEdit = (source: string, file: string, css: string): SourceReplacement
   const head = inside.find(({ tag }) => tag === "head");
   const candidates =
     head?.children.filter((node): node is HtmlElement => node.kind === "element") ?? inside;
-  const block = candidates.findLast(
-    ({ tag, attributes }) => tag === "style" && attributes.length === 0,
-  );
-  if (block?.contentEnd != null) {
+  // After everything the message loads: a block with a stylesheet after it is not the place.
+  const block = candidates.findLast(({ tag }) => tag === "style" || tag === "link");
+  if (block?.tag === "style" && block.attributes.length === 0 && block.contentEnd != null) {
     const at = block.contentEnd;
     return { start: at, end: at, before: "", after: `${css}\n` };
   }

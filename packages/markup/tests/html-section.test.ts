@@ -380,6 +380,76 @@ describe("portable sections", () => {
     },
   );
 
+  it.each([
+    {
+      name: "an import before the theme's own rules",
+      css: {
+        "theme.css": '@import "./styles/base.css";\n.promo { color: #0000a0 }\n',
+        "styles/base.css": ".promo { color: #a00000 }\n",
+      },
+    },
+    {
+      name: "one import after another",
+      css: {
+        "theme.css": '@import "./z.css";\n@import "./a.css";\n',
+        "z.css": ".promo { color: #a00000 }\n",
+        "a.css": ".promo { color: #0000a0 }\n",
+      },
+    },
+    {
+      name: "a sheet imported again",
+      css: {
+        "theme.css": '@import "./a.css";\n@import "./b.css";\n@import "./a.css";\n',
+        "a.css": ".promo { color: #0000a0 }\n",
+        "b.css": ".promo { color: #a00000 }\n",
+      },
+    },
+    {
+      name: "a linked sheet after a style block",
+      head: '<style>\n.promo { color: #a00000 }\n</style>\n<link rel="stylesheet" href="../../a.css">',
+      css: { "a.css": ".promo { color: #0000a0 }\n" },
+    },
+    {
+      name: "linked sheets in their own order",
+      head: '<link rel="stylesheet" href="../../z.css">\n<link rel="stylesheet" href="../../a.css">',
+      css: {
+        "a.css": ".promo { color: #0000a0 }\n",
+        "theme.css": ".promo { color: #a0a000 }\n",
+        "z.css": ".promo { color: #a00000 }\n",
+      },
+    },
+  ])("carries the winning rule of $name, however the files are listed", async (item) => {
+    const line = '<p class="promo">Sale</p>';
+    const message = `<title>T</title>\n${item.head ?? ""}\n<div>${line}</div>\n`;
+    const listed = Object.entries({ ...item.css, [FILE]: message });
+    const color = async (files: Files) => {
+      const result = await compile(files, FILE);
+      expect(result.errors).toEqual([]);
+      const { html } = render(result.template!, {}, { target: "email" });
+      return /<p[^>]*color:\s*(#\w+)[^>]*>Sale/.exec(html)?.[1];
+    };
+    for (const entries of [listed, listed.toReversed()]) {
+      const from = await placed(Object.fromEntries(entries), line);
+      expect(await color(from.all)).toBe("#0000a0");
+      const taken = extractSection({ ...from.at, range: from.at.beside });
+      if (!taken.ok) throw new Error(taken.reason);
+      const to = await placed({});
+      expect(await color(insert(to.all, planSection(taken.section, to.at), {}))).toBe("#0000a0");
+    }
+  });
+
+  it("puts the styles it brings after a stylesheet the message links last", async () => {
+    const files: Files = {
+      "a.css": "p { color: #a00000 }\n",
+      [FILE]:
+        '<title>T</title>\n<style>\n.x { margin: 0 }\n</style>\n<link rel="stylesheet" href="../../a.css">\n<div><p>Hello</p></div>\n',
+    };
+    const { all, at } = await placed(files);
+    const section = stored({ markup: '<p class="y">x</p>', css: ".y { color: #0000a0; }" });
+    const next = String(insert(all, planSection(section, at), {})[FILE]);
+    expect(next.indexOf(".y {")).toBeGreaterThan(next.indexOf("<link"));
+  });
+
   it("carries the styles of the message, whatever a stylesheet it does not load says", async () => {
     const files: Files = {
       [FILE]: '<title>T</title>\n<p class="promo a:b">Sale</p>\n',

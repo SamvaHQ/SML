@@ -36,7 +36,10 @@ export const resolveFromDirectory = (directory: string, reference: string): stri
   return segments.length === 0 ? undefined : segments.join("/");
 };
 
-const importTarget = (node: CssNode): { readonly target?: string; readonly extra: boolean } => {
+/** What an `@import` names, and whether it says more than that. */
+export const importTarget = (
+  node: CssNode,
+): { readonly target?: string; readonly extra: boolean } => {
   if (node.type !== "Atrule" || node.prelude === null || node.prelude.type !== "AtrulePrelude")
     return { extra: true };
   const parts = [...node.prelude.children].filter((part) => part.type !== "WhiteSpace");
