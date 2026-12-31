@@ -1,0 +1,50 @@
+import type { AsyncEditorHost } from "@samva/editor/host";
+
+import { FRAME, htmlProjectEditor } from "../tests/html-host";
+import { markupEditor } from "../tests/markup-host";
+
+// `?demo=message` runs on the project the component tests edit, with the real compiler behind it.
+// It takes new files and keeps sections, so every control a full host offers is on show.
+// `&slow` gives each change the wait of a slow render. `&channel=sms` and `&channel=whatsapp` open a message of that channel.
+
+const THEME = `@theme {
+  --color-background: #f7f2e4;
+  --color-foreground: #193833;
+  --color-primary: #193833;
+  --color-primary-foreground: #f7f2e4;
+  --color-muted-foreground: #4f655f;
+  --color-border: #d5ccb4;
+  --font-sans: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+  --font-heading: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  @theme {
+    --color-background: #10211e;
+    --color-foreground: #f1ead8;
+    --color-primary: #e9dfc4;
+    --color-primary-foreground: #193833;
+    --color-muted-foreground: #a9b8b1;
+    --color-border: #35504a;
+  }
+}
+`;
+
+const HEADER = `<div class="px-8 pt-8 font-heading text-2xl"><p>Fieldwork</p></div>`;
+const FOOTER = `<div class="px-8 pb-8 text-sm text-muted-foreground"><p>Reply to this email.</p></div>`;
+
+export const createMessageHost = async (): Promise<AsyncEditorHost> => {
+  const query = new URLSearchParams(window.location.search);
+  const channel = query.get("channel");
+  if (channel === "sms" || channel === "whatsapp") return markupEditor(channel).host;
+  const { host } = await htmlProjectEditor({
+    adds: true,
+    sections: true,
+    ...(query.has("slow") ? { slow: 1500 } : {}),
+    files: {
+      "theme.css": THEME,
+      [FRAME]: `${HEADER}\n<div class="px-8"><slot></slot></div>\n${FOOTER}\n`,
+    },
+  });
+  return host;
+};

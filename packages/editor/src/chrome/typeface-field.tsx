@@ -89,7 +89,7 @@ export function TypefaceField({
   readonly words: string;
   readonly disabled: boolean;
   readonly pending: boolean;
-  /** Write a typeface's class on the part, or null to leave it to the text around. */
+  /** Write a typeface's class on the part, or null to leave it to the theme and the text around. */
   readonly onChoose: (token: string | null) => void;
 }) {
   const html = useEditorStore((state) => state.render?.html ?? "");
@@ -102,10 +102,7 @@ export function TypefaceField({
   const theme: ReadonlyArray<Typeface> = [
     {
       key: INHERITED,
-      label:
-        own === null
-          ? "Same as the text around it"
-          : `Same as the text around it · ${fontFamilyName(around?.family ?? own)}`,
+      label: own === null ? "Default" : `Default · ${fontFamilyName(around?.family ?? own)}`,
       family: "",
       stack: own ?? fonts.find(({ name }) => name === "sans")?.family ?? "inherit",
       token: null,
@@ -161,6 +158,7 @@ export function TypefaceField({
         <NativeSelect
           size="sm"
           aria-label="Sample text"
+          className="[&_select]:text-xs"
           data-testid="typeface.sample"
           data-editor-control=""
           value={sample}

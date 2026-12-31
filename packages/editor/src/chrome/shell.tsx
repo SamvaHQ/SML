@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { useShallow } from "zustand/react/shallow";
 
 import { SmsWorkspace } from "../channels/sms-workspace";
 import { WhatsAppWorkspace } from "../channels/whatsapp-workspace";
@@ -39,6 +40,7 @@ import { ShellChromeProvider, useShellChrome } from "./shell-context";
 import { StatusBar, type StatusBarProps } from "./statusbar";
 import { THEME_PATH, withBrandImport, type EditorBrand } from "./theme-brand";
 import { TopBar, type TopBarActions } from "./topbar";
+import { SHEET_HEIGHT } from "./ui-classes";
 import { AssistantShellProvider } from "./use-assistant";
 
 export interface EditorShellProps {
@@ -150,6 +152,22 @@ function StorageBanner() {
 /** How long a change that worked stays named before the notice clears itself. */
 const NOTICE_MS = 8000;
 
+/** The canvas's place in the workspace, so a notice covers no control beside or under the message. */
+function useCanvasFoot(docked: boolean): CSSProperties | undefined {
+  return useEditorStore(
+    useShallow((state) => {
+      if (docked || state.doc?.channel !== "email" || state.workspaceView !== "visual")
+        return undefined;
+      if (state.layoutMode === "narrow")
+        return state.rightCollapsed ? undefined : { bottom: `calc(${SHEET_HEIGHT} + 12px)` };
+      return {
+        left: state.leftCollapsed ? undefined : state.leftWidth,
+        right: state.rightCollapsed ? undefined : `min(${state.rightWidth}px, 50%)`,
+      };
+    }),
+  );
+}
+
 /**
  * What the last change came to, over the foot of the canvas: which file it was saved to and how
  * many messages it reached, or why it was refused. A refusal stays until it is dismissed.
@@ -167,12 +185,14 @@ function EditNotice({ docked }: { readonly docked: boolean }) {
     const timer = setTimeout(dismissNotice, NOTICE_MS);
     return () => clearTimeout(timer);
   }, [dismissNotice, passing]);
+  const place = useCanvasFoot(docked);
   const text = refusal ?? notice?.text ?? null;
   const refused = refusal !== null || notice?.tone === "refused";
   return (
     <div
       data-slot="editor-notice"
-      className="pointer-events-none absolute inset-x-3 bottom-16 z-30 flex justify-center"
+      style={place}
+      className="pointer-events-none absolute inset-x-0 bottom-16 z-30 flex justify-center px-3"
     >
       {/* The live region is there before it says anything, so what it says is announced. */}
       <div role={refused ? "alert" : "status"} className="contents">
@@ -230,6 +250,7 @@ export function EditorRoot({
   const leftCollapsed = useEditorStore((state) => state.leftCollapsed);
   const rightCollapsed = useEditorStore((state) => state.rightCollapsed);
   const layoutMode = useEditorStore((state) => state.layoutMode);
+  const workspaceView = useEditorStore((state) => state.workspaceView);
   const undoable = useEditorStore(undoAvailable);
   const redoable = useEditorStore(redoAvailable);
   const undoFile = useEditorStore((state) => stepFile(state, "undo"));
@@ -392,10 +413,17 @@ export function EditorRoot({
     return () => observer.disconnect();
   }, [setLayoutMode]);
 
-  const overlayPanels = layoutMode === "compact" || layoutMode === "narrow";
-  const overlayOpen = overlayPanels && (!leftCollapsed || !rightCollapsed);
-  // A phone's sheet leaves the message above it in reach, so nothing covers the message.
-  const sheet = layoutMode === "narrow" && !assistantDocked && doc?.channel === "email";
+  // The outline and the panel are an email's. The panel edits what the message shows, so it covers
+  // none of it: the message stands above it on a phone and beside it on a tablet. Only the outline
+  // opens over both there.
+  const narrowed = layoutMode === "compact" || layoutMode === "narrow";
+  const railed =
+    narrowed &&
+    !assistantDocked &&
+    workspaceView === "visual" &&
+    (doc === null || doc.channel === "email");
+  const railOpen = railed && (!leftCollapsed || !rightCollapsed);
+  const outlineOver = railed && layoutMode === "compact" && !leftCollapsed;
 
   useHotkeys(
     "escape",
@@ -403,7 +431,7 @@ export function EditorRoot({
       if (!leftCollapsed) toggleLeft();
       if (!rightCollapsed) toggleRight();
     },
-    { enabled: overlayOpen, enableOnFormTags: true, enableOnContentEditable: true },
+    { enabled: railOpen, enableOnFormTags: true, enableOnContentEditable: true },
   );
 
   const topBar: TopBarActions = {
@@ -452,9 +480,7 @@ export function EditorRoot({
     <ContributionsProvider value={slots}>
       <AssistantShellProvider value={{ exportHtml, canExport }}>
         <PreviewChromeProvider value={previewChrome}>
-          <ShellChromeProvider
-            value={{ topBar, statusBar, overlayOpen: overlayOpen && !sheet, idBase }}
-          >
+          <ShellChromeProvider value={{ topBar, statusBar, outlineOver, idBase }}>
             <EditorPortalProvider container={portalContainer}>
               <div ref={frameRefs} className="samva-editor-frame flex" style={{ height }}>
                 {frameStart?.render()}
@@ -498,11 +524,9 @@ export interface EditorRootProps extends EditorShellProps, PartProps<"div", Edit
 /** The workspace between the top bar and the status bar. */
 export function EditorWorkspace(props: PartProps<"div", { readonly layout: EditorLayoutMode }>) {
   const layoutMode = useEditorStore((state) => state.layoutMode);
-  const leftCollapsed = useEditorStore((state) => state.leftCollapsed);
-  const rightCollapsed = useEditorStore((state) => state.rightCollapsed);
   const assistantDocked = useAssistantPlacement() === "dock";
-  const { toggleLeft, toggleRight } = useEditorStore((state) => state.actions);
-  const { overlayOpen } = useShellChrome();
+  const { toggleLeft } = useEditorStore((state) => state.actions);
+  const { outlineOver } = useShellChrome();
   return usePart(
     "editor-workspace",
     { ...props },
@@ -512,15 +536,12 @@ export function EditorWorkspace(props: PartProps<"div", { readonly layout: Edito
       props: {
         children: (
           <>
-            {overlayOpen && (
+            {outlineOver && (
               <button
                 type="button"
                 aria-label="Close editor panel"
                 className="bg-background/45 absolute inset-0 z-30 cursor-default backdrop-blur-[1px]"
-                onClick={() => {
-                  if (!leftCollapsed) toggleLeft();
-                  if (!rightCollapsed) toggleRight();
-                }}
+                onClick={toggleLeft}
               />
             )}
             <ChannelWorkspace />

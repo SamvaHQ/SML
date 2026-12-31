@@ -66,7 +66,7 @@ function OptionSelect<T extends string>({
         if (option !== undefined) onChange(option.value);
       }}
     >
-      <Select.Trigger aria-label={ariaLabel} className={fieldClass}>
+      <Select.Trigger aria-label={ariaLabel} className={cn(fieldClass, "text-left")}>
         <Select.Value />
       </Select.Trigger>
       <Select.Portal container={portalContainer}>

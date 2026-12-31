@@ -13,7 +13,7 @@ import { MessageRail } from "./left-rail";
 import { usePart } from "./part";
 import { ReadonlyInspector } from "./readonly-inspector";
 import { Tip } from "./ui";
-import { railHeaderClass } from "./ui-classes";
+import { railHeaderClass, SHEET_HEIGHT } from "./ui-classes";
 import { useAssistant } from "./use-assistant";
 
 const TAB_NAMES = { edit: "Edit", assistant: "Assistant", sections: "Sections" } as const;
@@ -53,7 +53,8 @@ export function SidePanel() {
   const { showPanel, toggleRight } = useEditorStore((state) => state.actions);
   const assisted = useAssistantPlacement() === "panel";
   const sheet = layoutMode === "narrow";
-  const overlay = layoutMode === "compact";
+  // On a tablet it stands beside the message, which fits the room it leaves.
+  const shared = layoutMode === "compact";
   const tabs = useMemo(
     (): ReadonlyArray<SideTab> => [
       "edit",
@@ -72,9 +73,8 @@ export function SidePanel() {
       className: cn(
         "bg-background flex shrink-0 flex-col overflow-hidden",
         sheet
-          ? "border-border h-[62%] w-full rounded-t-2xl border-t shadow-[var(--shadow-floating)]"
+          ? "border-border w-full rounded-t-2xl border-t shadow-[var(--shadow-floating)]"
           : "border-border h-full border-l transition-[width,transform,box-shadow] duration-180 ease-out",
-        overlay && "absolute inset-y-0 right-0 z-40 shadow-[var(--shadow-floating)]",
         collapsed && (sheet ? "hidden" : "border-l-0"),
       ),
       props: {
@@ -84,10 +84,10 @@ export function SidePanel() {
         "data-editor-rail": "right",
         "data-testid": "side-panel",
         style: sheet
-          ? undefined
+          ? { height: SHEET_HEIGHT }
           : {
               width: collapsed ? 0 : width,
-              maxWidth: overlay ? "calc(100% - 48px)" : undefined,
+              maxWidth: shared ? "50%" : undefined,
             },
         children: (
           <Tabs

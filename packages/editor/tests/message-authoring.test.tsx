@@ -80,7 +80,9 @@ const mounted = async (
   };
   const pick = async (menu: string, item: string) => {
     await press(menu);
-    fireEvent.click(await view.findByTestId(item));
+    const chosen = await view.findByTestId(item);
+    await waitFor(() => expect(chosen.getAttribute("aria-disabled") ?? "false").toBe("false"));
+    fireEvent.click(chosen);
   };
   const source = () => editor.files[PARCEL]!;
   return { editor, view, state, select, selected, press, pick, source };
@@ -172,7 +174,11 @@ describe("the sections of a message", () => {
 
 describe("sections kept for other messages", () => {
   it("keeps one under a name and adds a copy that is edited on its own", async () => {
-    const { editor, view, select, press, source, state } = await mounted({ sections: true });
+    // The copy is in the file before the message shows it, and is selected once it does.
+    const { editor, view, select, press, source, state } = await mounted({
+      sections: true,
+      slow: 300,
+    });
     select(HEADING);
     await press("part.save");
     const name = (await view.findByTestId("save-section.name")) as HTMLInputElement;
@@ -184,8 +190,9 @@ describe("sections kept for other messages", () => {
     await press("saved-sections.add.section_1");
     await waitFor(() => expect(source().split(`<h1>${HEADING}</h1>`)).toHaveLength(3));
     expect(source().lastIndexOf("<h1>")).toBeGreaterThan(source().indexOf("Open parcel"));
-    const change = view.getAllByTestId("message-value.input")[0]!;
-    fireEvent.change(change, { target: { value: "Bring a friend" } });
+    const words = () => view.getAllByTestId("message-value.input")[0] as HTMLInputElement;
+    await waitFor(() => expect(words().value).toBe(HEADING));
+    fireEvent.change(words(), { target: { value: "Bring a friend" } });
     await press("message-value.save");
     await waitFor(() => expect(source()).toContain("<h1>Bring a friend</h1>"));
     expect(source()).toContain(`<h1>${HEADING}</h1>`);
@@ -382,7 +389,7 @@ describe("on a phone", () => {
   beforeEach(() => stubFrame(390));
 
   it("opens one sheet with the outline and the controls, and leaves the message in view", async () => {
-    const { view, state, select, press, pick, source } = await mounted();
+    const { view, state, select, press, pick, source } = await mounted({ slow: 300 });
     await waitFor(() => expect(state().layoutMode).toBe("narrow"));
     expect(view.getByTestId("side-panel").getAttribute("aria-hidden")).toBe("true");
     await press("shell.show-left");

@@ -1,5 +1,13 @@
 import { INSTANCE_PATH_ATTRIBUTE } from "@samva/markup/edit";
-import { type ReactNode, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useHotkeys } from "react-hotkeys-hook";
 
@@ -92,9 +100,9 @@ const hasNavigationModifier = (event: MouseEvent): boolean =>
  * because the reset gives html/body no viewport-filling min-height, so it can be
  * measured without collapsing the iframe and disturbing the outer canvas.
  */
-const fitIframeHeight = (iframe: HTMLIFrameElement): number | null => {
+const fitIframeHeight = (iframe: HTMLIFrameElement, onHeight: (height: number) => void): void => {
   const idoc = iframe.contentDocument;
-  if (idoc === null) return null;
+  if (idoc === null) return;
   const bodyRect = idoc.body.getBoundingClientRect();
   const bodyHeight = Math.max(bodyRect.height, idoc.body.offsetHeight);
   const height = Math.ceil(
@@ -103,7 +111,7 @@ const fitIframeHeight = (iframe: HTMLIFrameElement): number | null => {
       : Math.max(idoc.body.scrollHeight, idoc.documentElement.scrollHeight),
   );
   iframe.style.height = `${height}px`;
-  return height;
+  onHeight(height);
 };
 
 /** Text the author is typing into an element of the document, not reported yet. */
@@ -176,6 +184,8 @@ const FrameDocument = ({
   onEditingText,
   title = "Email canvas",
   testId = "canvas.frame",
+  lastHeight,
+  onHeight,
 }: {
   readonly document_: string;
   readonly mount: PreparedPreviewDocument["mount"] | undefined;
@@ -191,6 +201,9 @@ const FrameDocument = ({
   readonly onEditingText?: EmailFrameProps["onEditingText"];
   readonly title?: string | undefined;
   readonly testId?: string | undefined;
+  /** How tall the last document was, for a frame that has not been filled yet. */
+  readonly lastHeight: () => number;
+  readonly onHeight: (height: number) => void;
 }): ReactNode => {
   const ref = useRef<HTMLIFrameElement>(null);
   const [body, setBody] = useState<HTMLElement | null>(null);
@@ -222,6 +235,9 @@ const FrameDocument = ({
   useLayoutEffect(() => {
     const iframe = ref.current;
     if (iframe === null) return;
+    // Before anything measures the page: a frame that starts empty would let a scrolled canvas
+    // jump to its top on every change.
+    iframe.style.height = `${lastHeight()}px`;
     const idoc = iframe.contentDocument;
     if (idoc === null) return;
     let cleanupDocument: (() => void) | undefined;
@@ -235,7 +251,7 @@ const FrameDocument = ({
       if (fitFrame !== null) return;
       fitFrame = requestAnimationFrame(() => {
         fitFrame = null;
-        fitIframeHeight(iframe);
+        fitIframeHeight(iframe, onHeight);
       });
     };
     const observer = new ResizeObserver(scheduleFit);
@@ -267,7 +283,7 @@ const FrameDocument = ({
       observer.observe(idoc.body);
       mutations.disconnect();
       mutations.observe(idoc.body, { childList: true, subtree: true });
-      fitIframeHeight(iframe);
+      fitIframeHeight(iframe, onHeight);
     };
 
     const onClick = (event: MouseEvent) => {
@@ -396,7 +412,7 @@ const FrameDocument = ({
     };
     // The frame key includes source, scheme, and preparation identity so a live
     // portal never survives replacement of its document.
-  }, [document_, mount]);
+  }, [document_, mount, lastHeight, onHeight]);
 
   // A zoom chord typed inside the email zooms the canvas, not the page. This frame writes its
   // document once, so the document the body belongs to is the one to listen on.
@@ -453,6 +469,12 @@ export const EmailFrame = ({
     setPreparation({ prepare, generation: preparation.generation + 1 });
   }
   const document_ = prepared?.html ?? schemeHtml;
+  // Each frame holds one document; what it leaves the next is its height.
+  const height = useRef(0);
+  const lastHeight = useCallback(() => height.current, []);
+  const onHeight = useCallback((next: number) => {
+    height.current = next;
+  }, []);
   return (
     <FrameDocument
       // Original HTML remains part of identity even when preparation strips the changed content.
@@ -460,6 +482,8 @@ export const EmailFrame = ({
       document_={document_}
       mount={prepared?.mount}
       dark={forceColorScheme === "dark"}
+      lastHeight={lastHeight}
+      onHeight={onHeight}
       {...rest}
     />
   );

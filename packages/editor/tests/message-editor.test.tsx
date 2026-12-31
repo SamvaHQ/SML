@@ -96,8 +96,10 @@ describe("editing an HTML message where it is written", () => {
     expect(input().value).toBe("See parcel");
     // The button that was pressed leaves with the draft; the text it was about keeps the keyboard.
     expect(document.activeElement).toBe(input());
-    expect(view.getByTestId("editor.notice").textContent).toBe(
-      `Saved ${PARCEL}. 1 message changed.`,
+    await waitFor(() =>
+      expect(view.getByTestId("editor.notice").textContent).toBe(
+        `Saved ${PARCEL}. 1 message changed.`,
+      ),
     );
   });
 
@@ -117,8 +119,10 @@ describe("editing an HTML message where it is written", () => {
     );
     await save();
     await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
-    expect(view.getByTestId("editor.notice").textContent).toBe(
-      `Saved ${PARCEL}. 1 message changed. It needs more from its sender now.`,
+    await waitFor(() =>
+      expect(view.getByTestId("editor.notice").textContent).toBe(
+        `Saved ${PARCEL}. 1 message changed. It needs more from its sender now.`,
+      ),
     );
   });
 
@@ -1125,8 +1129,10 @@ describe("editing an HTML message where it is written", () => {
           [FRAME]: before[FRAME]!.replace(`<p>${REPLY}`, `<p class="text-xs">${REPLY}`),
         }),
       );
-      expect(view.getByTestId("editor.notice").textContent).toBe(
-        `Saved ${FRAME}. No message reads differently.`,
+      await waitFor(() =>
+        expect(view.getByTestId("editor.notice").textContent).toBe(
+          `Saved ${FRAME}. No message reads differently.`,
+        ),
       );
       const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
       await waitFor(() => expect(undo.disabled).toBe(false));

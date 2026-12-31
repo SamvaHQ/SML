@@ -21,6 +21,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useEditorStore } from "../src/state/context";
 import type { CompiledHostControls } from "./compiled-host";
 import type { IssueSource } from "./issue-host";
+import { MESSAGE_CONTRIBUTIONS } from "./message-demo";
 import { createPromiseHost } from "./promise-host";
 import { createWorkspaceHost, WorkspaceDemoShell } from "./workspace-demo";
 
@@ -124,6 +125,11 @@ const ISSUE_DEMO =
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("demo") === "issue";
 
+/** `?demo=message` opens an HTML message beside an assistant that shares its panel. */
+const MESSAGE_DEMO =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("demo") === "message";
+
 /** A replacement for the Preview icon, so the demo shows a host's icon set taking effect. */
 const DemoPreviewIcon = ({ className }: { readonly className?: string }) => (
   <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
@@ -198,6 +204,12 @@ export const App = () => {
       });
       return;
     }
+    if (MESSAGE_DEMO) {
+      void import("./message-host").then(async ({ createMessageHost }) =>
+        setHost(await createMessageHost()),
+      );
+      return;
+    }
     if (WORKSPACE_DEMO) {
       // The workspace demo compiles the real Nimbus template in the browser. The compiler loads
       // only here, so `/` keeps its small, compiler-free graph.
@@ -240,7 +252,7 @@ export const App = () => {
     <div data-editor-harness-ready="" className="contents">
       <EditorProvider
         host={host}
-        checks={SAMPLE_CHECKS}
+        checks={MESSAGE_DEMO ? undefined : SAMPLE_CHECKS}
         icons={EXTENSIONS_DEMO ? DEMO_ICONS : undefined}
       >
         {WORKSPACE_DEMO && controls !== null ? (
@@ -255,17 +267,19 @@ export const App = () => {
         ) : (
           <EditorShell
             // These demo hosts do not persist template names.
-            renameEnabled={!EXTENSIONS_DEMO && !ISSUE_DEMO}
+            renameEnabled={!EXTENSIONS_DEMO && !ISSUE_DEMO && !MESSAGE_DEMO}
             contributions={
               EXTENSIONS_DEMO
                 ? demoContributions(toggleTheme)
-                : [
-                    {
-                      slot: "frame.start",
-                      id: "dashboard-nav",
-                      render: () => <FakeDashSidebar onToggleTheme={toggleTheme} />,
-                    },
-                  ]
+                : MESSAGE_DEMO
+                  ? MESSAGE_CONTRIBUTIONS
+                  : [
+                      {
+                        slot: "frame.start",
+                        id: "dashboard-nav",
+                        render: () => <FakeDashSidebar onToggleTheme={toggleTheme} />,
+                      },
+                    ]
             }
             onBack={() => console.info("[harness] back to templates")}
           />

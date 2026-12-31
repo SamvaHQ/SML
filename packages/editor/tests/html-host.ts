@@ -190,9 +190,13 @@ export const htmlProjectEditor = async (
     readonly sections?: boolean;
     /** Offer generated inputs, as a host may. */
     readonly cases?: boolean;
+    /** Files the project holds as well, or instead. */
+    readonly files?: Readonly<Record<string, string>>;
+    /** How long a change that is in the files takes to show, as on a busy machine. */
+    readonly slow?: number;
   } = {},
 ): Promise<HtmlProjectEditor> => {
-  const files: Record<string, string> = { ...BASE };
+  const files: Record<string, string> = { ...BASE, ...options.files };
   const images: Record<string, Uint8Array> = {};
   if (options.image === true) {
     images[MARK] = new Uint8Array([137, 80, 78, 71, 1]);
@@ -302,6 +306,8 @@ export const htmlProjectEditor = async (
   };
 
   const announce = async (origin: "self" | "external"): Promise<string> => {
+    if (options.slow !== undefined)
+      await new Promise((resolve) => setTimeout(resolve, options.slow));
     last = await content();
     // oxlint-disable-next-line samva/no-unsafe-type-assertion -- The double stands in for the host's change stream, which the test feeds a partial change.
     publish?.({ origin, channel: "email", ...last } as never);

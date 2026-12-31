@@ -8,8 +8,8 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { useRenderedStyle } from "../canvas/rendered-style";
-import { useEditorStore } from "../state/context";
+import { canvasElement, propertiesSetBy, useRenderedStyle } from "../canvas/rendered-style";
+import { useEditorStore, useEditorStoreApi } from "../state/context";
 import { useHeldText } from "../state/use-leaving";
 import { Badge } from "../ui/badge";
 import { Input } from "../ui/input";
@@ -105,8 +105,22 @@ const NAMED_SIZE_PX: Readonly<Record<string, number>> = {
   "6xl": 60,
 };
 
+/** A class without the mark that lets it win over the project's own rules. */
+const bare = (token: string): string => token.replace(/!$/, "");
+
 /** Class tokens without a variant prefix (`dark:`, `sm:`): the ones these controls own. */
-const plain = (tokens: ReadonlyArray<string>) => tokens.filter((token) => !token.includes(":"));
+const plain = (tokens: ReadonlyArray<string>) =>
+  tokens.filter((token) => !token.includes(":")).map(bare);
+
+/** The CSS a project writes itself: its stylesheets and the style elements of its markup. */
+const stylesheetsOf = (files: Readonly<Record<string, string>>): ReadonlyArray<string> =>
+  Object.entries(files).flatMap(([file, text]) =>
+    file.endsWith(".css")
+      ? [text]
+      : file.endsWith(".html")
+        ? [...text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(([, css]) => css ?? "")
+        : [],
+  );
 
 function Field({
   label,
@@ -329,6 +343,7 @@ export function DesignProperties({
   box,
 }: DesignPropertiesProps) {
   const palette = useThemePalette(entrySource);
+  const store = useEditorStoreApi();
   const anchor = useRef<HTMLDivElement>(null);
   const rendered = useRenderedStyle(anchor, instancePath);
   const variables = useEditorStore(useShallow((state) => state.doc?.variables ?? EMPTY_VARIABLES));
@@ -350,15 +365,29 @@ export function DesignProperties({
     if (!result.ok) onRefused(result.reason);
     else if (result.edits.length > 0) commit(result.edits, label, field);
   };
+  /** `!` for a class whose property the project's own CSS already sets there, so it is seen. */
+  const marks = (property: string, around?: string): string => {
+    const { message } = store.getState().doc ?? {};
+    if (!traced || message === undefined || anchor.current === null) return "";
+    const shown = canvasElement(anchor.current, instancePath);
+    const element = around === undefined ? shown : (shown?.parentElement?.closest(around) ?? null);
+    if (element === null) return "";
+    const set = propertiesSetBy(stylesheetsOf(message.files), element);
+    return [...set].some((name) => name === property || name.startsWith(`${property}-`)) ? "!" : "";
+  };
   /** Swap the tokens `owned` matches for `add`, keeping every other class and its order. */
   const swap = (
     owned: (token: string) => boolean,
     add: ReadonlyArray<string>,
+    property: string,
     label: string,
     field: string,
   ) =>
     setClasses(
-      [...allTokens.filter((token) => token.includes(":") || !owned(token)), ...add],
+      [
+        ...allTokens.filter((token) => token.includes(":") || !owned(bare(token))),
+        ...add.map((token) => `${token}${marks(property)}`),
+      ],
       label,
       field,
     );
@@ -481,7 +510,8 @@ export function DesignProperties({
       next = next.filter((token) => token !== shared);
       keep(`${kind}${sides === "t" ? "b" : "t"}`, value);
     }
-    if (step !== "") next.push(`${kind}${sides}-${step}`);
+    if (step !== "")
+      next.push(`${kind}${sides}-${step}${marks(kind === "m" ? "margin" : "padding")}`);
     return next;
   };
   const setAxis = (
@@ -526,12 +556,18 @@ export function DesignProperties({
     : !(traced && PLAIN_TAGS.has(tag));
   const align = (placed ? plain(boxTokens) : tokens).find((token) => ALIGN.test(token))?.slice(5);
   const setAlign = (value: string) => {
-    const kept = (token: string) => token.includes(":") || !ALIGN.test(token);
+    const kept = (token: string) => token.includes(":") || !ALIGN.test(bare(token));
     if (!placed || box === undefined)
-      return swap((token) => ALIGN.test(token), [`text-${value}`], "Change alignment", "align");
+      return swap(
+        (token) => ALIGN.test(token),
+        [`text-${value}`],
+        "text-align",
+        "Change alignment",
+        "align",
+      );
     const result = classNameEdit(source, box, {
       kind: "set",
-      value: [...boxTokens.filter(kept), `text-${value}`].join(" "),
+      value: [...boxTokens.filter(kept), `text-${value}${marks("text-align", box.tag)}`].join(" "),
     });
     if (!result.ok) onRefused(result.reason);
     else if (result.edits.length > 0) commit(result.edits, "Change alignment", "align");
@@ -603,6 +639,7 @@ export function DesignProperties({
                 : "token" in choice
                   ? [`${prefix}-${choice.token}`]
                   : [`${prefix}-[${choice.hex}]`],
+              prefix === "text" ? "color" : "background",
               editLabel,
               field,
             )
@@ -790,7 +827,13 @@ export function DesignProperties({
                   disabled={!available}
                   pending={pending("font")}
                   onChoose={(token) =>
-                    swap(isTypeface, token === null ? [] : [token], "Change typeface", "font")
+                    swap(
+                      isTypeface,
+                      token === null ? [] : [token],
+                      "font-family",
+                      "Change typeface",
+                      "font",
+                    )
                   }
                 />
               ) : (
@@ -803,7 +846,13 @@ export function DesignProperties({
                     disabled={!available}
                     pending={pending("font")}
                     onChoose={(role) =>
-                      swap(isTypeface, role === null ? [] : [`font-${role}`], "Change font", "font")
+                      swap(
+                        isTypeface,
+                        role === null ? [] : [`font-${role}`],
+                        "font-family",
+                        "Change font",
+                        "font",
+                      )
                     }
                   />
                 </Field>
@@ -820,11 +869,12 @@ export function DesignProperties({
                       swap(
                         (token) => SIZE.test(token),
                         event.target.value === "" ? [] : [event.target.value],
+                        "font-size",
                         "Change text size",
                         "size",
                       )
                     }
-                    className="w-full"
+                    className="w-full [&_select]:text-xs"
                   >
                     <NativeSelectOption value="">
                       {size !== undefined
@@ -851,11 +901,12 @@ export function DesignProperties({
                       swap(
                         (token) => WEIGHT.test(token),
                         event.target.value === "" ? [] : [event.target.value],
+                        "font-weight",
                         "Change text weight",
                         "weight",
                       )
                     }
-                    className="w-full"
+                    className="w-full [&_select]:text-xs"
                   >
                     <NativeSelectOption value="">
                       {weight !== undefined
@@ -917,10 +968,17 @@ export function DesignProperties({
                   ariaLabel="Corners"
                   testId="design-properties.corners"
                   size="sm"
+                  className="w-full [&>*]:flex-1"
                   value={cornerChoice}
                   onChange={(value) =>
                     available &&
-                    swap((token) => ROUNDED.test(token), [value], "Change corners", "corners")
+                    swap(
+                      (token) => ROUNDED.test(token),
+                      [value],
+                      "border-top-left-radius",
+                      "Change corners",
+                      "corners",
+                    )
                   }
                   options={CORNERS.map((option) => ({
                     ...option,
@@ -935,6 +993,7 @@ export function DesignProperties({
                   ariaLabel="Spacing"
                   testId="design-properties.spacing"
                   size="sm"
+                  className="w-full [&>*]:flex-1"
                   value={spacing}
                   onChange={(value) => available && setSpacing(value)}
                   options={[

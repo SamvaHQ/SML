@@ -5,7 +5,7 @@ import {
   emailSelectionSiblings,
   type EmailElementSelection,
 } from "@samva/markup/edit";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
@@ -22,6 +22,7 @@ import { SourceControls } from "./source-controls";
 import { GroupLabel, Value, VarChip } from "./ui";
 import { Tip } from "./ui";
 import { cn, focusRing } from "./ui-classes";
+import { useKeptFocus } from "./use-kept-focus";
 import { useSelectedPart } from "./use-selected-part";
 
 /** Stable empty lists, so a selector that falls back never mints a fresh snapshot. */
@@ -388,6 +389,8 @@ export function Inspector({
   );
   const { select, selectDocument, toggleRight } = useEditorStore((state) => state.actions);
   const message = useTracedMessage();
+  const content = useRef<HTMLDivElement>(null);
+  const keptFocus = useKeptFocus(content);
 
   const selected =
     selection.kind === "element" ? (outline?.index.get(selection.instancePath) ?? null) : null;
@@ -411,7 +414,8 @@ export function Inspector({
   );
   const selectedPart = useSelectedPart(selected);
   const repeat = selected === null ? undefined : occurrenceNote(selected);
-  const overlay = !embedded && (layoutMode === "compact" || layoutMode === "narrow");
+  // On a tablet it stands beside the message, which fits the room it leaves.
+  const shared = !embedded && layoutMode === "compact";
 
   return (
     <aside
@@ -422,12 +426,11 @@ export function Inspector({
       data-editor-rail="right"
       style={{
         width: embedded ? "100%" : rightCollapsed ? 0 : rightWidth,
-        maxWidth: overlay ? "calc(100% - 48px)" : undefined,
+        maxWidth: shared ? "50%" : undefined,
       }}
       className={cn(
         "flex h-full shrink-0 flex-col overflow-hidden bg-background transition-[width,transform,box-shadow] duration-180 ease-out",
         !embedded && "border-l border-border",
-        overlay && "absolute inset-y-0 right-0 z-40 shadow-[var(--shadow-floating)]",
         !embedded && rightCollapsed && "border-l-0",
       )}
     >
@@ -512,7 +515,7 @@ export function Inspector({
 
         <ScrollArea.Root data-samva-scroll-area="inspector" className="relative min-h-0 flex-1">
           <ScrollArea.Viewport className="size-full">
-            <div className="samva-inspector-content pb-4">
+            <div ref={content} {...keptFocus} className="samva-inspector-content pb-4">
               {scope === "document" && <DocumentInspector checks={checks} />}
               {scope === "envelope" && <EnvelopeInspector />}
               {selected !== null &&

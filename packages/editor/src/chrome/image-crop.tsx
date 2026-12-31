@@ -81,7 +81,7 @@ export function ImageCrop({
         ariaLabel="Crop"
         testId="image-crop"
         size="sm"
-        className="w-full"
+        className="w-full [&>*]:flex-1"
         value={shape}
         onChange={setShape}
         options={[
@@ -102,7 +102,7 @@ export function ImageCrop({
             ariaLabel="Part to keep"
             testId="image-crop.focus"
             size="sm"
-            className="w-full"
+            className="w-full [&>*]:flex-1"
             value={focus}
             onChange={setFocus}
             options={[

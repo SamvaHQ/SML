@@ -7,8 +7,8 @@ import type { TopBarActions } from "./topbar";
 export interface ShellChrome {
   readonly topBar: TopBarActions;
   readonly statusBar: StatusBarProps;
-  /** A standalone rail is open over the canvas in a narrow frame. */
-  readonly overlayOpen: boolean;
+  /** On a tablet the outline is open over the message and its panel. */
+  readonly outlineOver: boolean;
   /** This editor's id prefix, so parts that name each other (a switch and its panes) agree. */
   readonly idBase: string;
 }

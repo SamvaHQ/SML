@@ -12,7 +12,7 @@ export interface Typeface {
   readonly label: string;
   readonly family: string;
   readonly stack: string;
-  /** The class that sets it; null takes the class away, so the text around decides. */
+  /** The class that sets it; null takes the class away, so the theme or the text around decides. */
   readonly token: string | null;
 }
 

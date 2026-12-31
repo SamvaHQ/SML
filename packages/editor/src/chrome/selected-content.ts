@@ -44,7 +44,7 @@ const renderedStack = (
 
 /** `font-[Georgia,'Times_New_Roman',serif]` → `Georgia, 'Times New Roman', serif`. */
 export const fixedStack = (token: string): string | undefined =>
-  /^font-\[(?:family-name:)?([^\d][^\]]*)\]$/
+  /^font-\[(?:family-name:)?([^\d][^\]]*)\]!?$/
     .exec(token)?.[1]
     ?.replaceAll("_", " ")
     .split(",")
@@ -60,7 +60,9 @@ export const selectedType = (input: {
   const plain = input.classes.filter((token) => !token.includes(":") || token.includes("["));
   const fixed = plain.map(fixedStack).find((stack) => stack !== undefined);
   if (fixed !== undefined) return { family: fontFamilyName(fixed), stack: fixed, source: "fixed" };
-  const role = input.fonts.find(({ name }) => plain.includes(`font-${name}`));
+  const role = input.fonts.find(
+    ({ name }) => plain.includes(`font-${name}`) || plain.includes(`font-${name}!`),
+  );
   if (role !== undefined)
     return {
       family: fontFamilyName(role.family),

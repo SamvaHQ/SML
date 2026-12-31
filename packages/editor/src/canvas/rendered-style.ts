@@ -62,13 +62,39 @@ const canvasFrames = (anchor: Element): ReadonlyArray<HTMLIFrameElement> => {
   return [...scope.querySelectorAll<HTMLIFrameElement>(FRAME_SELECTOR)];
 };
 
-const readStyle = (anchor: Element, instancePath: string): RenderedStyle | null => {
+/** The rendered element for an instance path in the canvas beside `anchor`. */
+export const canvasElement = (anchor: Element, instancePath: string): Element | null => {
   for (const frame of canvasFrames(anchor)) {
     const document_ = frame.contentDocument;
     const element = document_ === null ? null : renderedElement(document_, instancePath);
-    if (element !== null) return renderedStyleOf(element);
+    if (element !== null) return element;
   }
   return null;
+};
+
+const readStyle = (anchor: Element, instancePath: string): RenderedStyle | null => {
+  const element = canvasElement(anchor, instancePath);
+  return element === null ? null : renderedStyleOf(element);
+};
+
+/**
+ * The properties a project's own rules set on an element. Such a rule stands outside the layer
+ * utility classes are in, so it wins over a class on the element unless the class is important.
+ */
+export const propertiesSetBy = (
+  stylesheets: ReadonlyArray<string>,
+  element: Element,
+): ReadonlySet<string> => {
+  const properties = new Set<string>();
+  for (const css of stylesheets) {
+    const sheet = new CSSStyleSheet();
+    // A browser drops the parts only Tailwind reads, such as `@theme`, and keeps the rules.
+    sheet.replaceSync(css);
+    for (const rule of sheet.cssRules)
+      if ("selectorText" in rule && element.matches((rule as CSSStyleRule).selectorText))
+        for (const property of (rule as CSSStyleRule).style) properties.add(property);
+  }
+  return properties;
 };
 
 /**

@@ -583,7 +583,8 @@ export function CanvasPane({
               <EditorPinTray />
             </div>
           )}
-          {doc !== null && !designing && <EditorZoomControl percent={percent} />}
+          {/* What a phone's sheet leaves of the message is too little to float a control over. */}
+          {doc !== null && !designing && !sheetOpen && <EditorZoomControl percent={percent} />}
           {doc !== null && designing && (
             // In Design the zoom and the staged edits share one bar under the email, in the
             // layout rather than over it, so neither covers the email.

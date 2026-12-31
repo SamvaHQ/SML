@@ -21,10 +21,12 @@ const slug = (name: string): string =>
     .replaceAll(/^-+|-+$/g, "")
     .slice(0, 40) || "image";
 
-const digest = async (content: Uint8Array<ArrayBuffer>): Promise<string> =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", content)).slice(0, 4)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+/** FNV-1a: `crypto.subtle` is missing where the editor is opened over plain HTTP from another device. */
+const digest = (content: Uint8Array): string => {
+  let hash = 0x811c9dc5;
+  for (const byte of content) hash = Math.imul(hash ^ byte, 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, "0");
+};
 
 /** The types a mail client shows, by their usual ending. */
 const ENDINGS: Readonly<Record<string, string>> = {
@@ -61,7 +63,7 @@ export const imageFile = async (chosen: File): Promise<NewImage | null> => {
   const content = new Uint8Array(await chosen.arrayBuffer());
   const name = chosen.name.replace(/\.[^.]*$/, "");
   return {
-    file: `assets/${slug(name)}-${await digest(content)}${ending}`,
+    file: `assets/${slug(name)}-${digest(content)}${ending}`,
     content,
     size: fitted(width, height),
     // The file's own name is a start; the description is the next thing the author is shown.
@@ -124,7 +126,7 @@ export const croppedImage = async (
   const dot = file.lastIndexOf(".");
   const base = file.slice(0, dot).replace(/-(?:banner|square)-[0-9a-f]{8}$/, "");
   return {
-    file: `${base}-${shape}-${await digest(content)}${file.slice(dot)}`,
+    file: `${base}-${shape}-${digest(content)}${file.slice(dot)}`,
     content,
     size: fitted(box.width, box.height),
   };
