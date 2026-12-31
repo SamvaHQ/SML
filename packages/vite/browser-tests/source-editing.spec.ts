@@ -4,30 +4,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { samvaEditor } from "@samva/vite";
 import { createServer, type ViteDevServer } from "vite";
 
 import { keepLocal } from "./local-network";
+import { clickRendered } from "./rendered";
 import { COPY, ENTRY, FILES, SOURCE } from "./source-editing-fixture";
-
-/** Pointer coordinates include the canvas fit transform around the iframe. */
-const clickRendered = async (page: Page, target: Locator) => {
-  // Centre the element first: the canvas floats its zoom control over the bottom of the pane.
-  await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
-  const rect = await target.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    return { x: box.x, y: box.y, width: box.width, height: box.height };
-  });
-  const frame = page.locator("iframe");
-  const box = await frame.boundingBox();
-  const width = await frame.evaluate((element) => element.clientWidth);
-  const scale = box!.width / width;
-  await page.mouse.click(
-    box!.x + (rect.x + rect.width / 2) * scale,
-    box!.y + (rect.y + rect.height / 2) * scale,
-  );
-};
 
 const showInspector = async (page: Page) => {
   const show = page.getByTestId("shell.show-right");
@@ -36,8 +19,6 @@ const showInspector = async (page: Page) => {
 
 /** Open the markup controls of the selected element, down to its structure. */
 const showStructure = async (page: Page) => {
-  const appearance = page.getByTestId("message-inspector.appearance");
-  if ((await appearance.getAttribute("aria-expanded")) !== "true") await appearance.click();
   await page.getByTestId("source.advanced-toggle").click();
   await page.getByTestId("source.structure-toggle").click();
 };
