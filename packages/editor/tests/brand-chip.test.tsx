@@ -83,7 +83,12 @@ const unarranged = (name: keyof AsyncLifecycleApi) => (): never => {
  * writes the draft and publishes the next revision on the change stream, as the
  * dashboard host does.
  */
-const arrangeProject = (initialTheme: string | null, scripts: Record<string, string> = {}) => {
+const arrangeProject = (
+  initialTheme: string | null,
+  scripts: Record<string, string> = {},
+  /** How the write reaches the change stream; by default before `updateFile` resolves. */
+  announce?: (publish: () => void) => void,
+) => {
   const files: Record<string, string> = { "starter.css": "@theme {}", ...scripts };
   if (initialTheme !== null) files["theme.css"] = initialTheme;
   let publish: (change: DocumentChange) => void = () => {};
@@ -93,8 +98,10 @@ const arrangeProject = (initialTheme: string | null, scripts: Record<string, str
       if (input.content === null) delete files[input.path];
       else files[input.path] = input.content;
       revision += 1;
-      publish(externalChange(`rev_${revision}`));
-      return lifecycleState(`rev_${revision}`);
+      const rev = `rev_${revision}`;
+      if (announce === undefined) publish(externalChange(rev));
+      else announce(() => publish({ ...externalChange(rev), origin: "self" }));
+      return lifecycleState(rev);
     },
   );
   const host: AsyncEditorHost = {
@@ -249,6 +256,32 @@ describe("topbar brand chip", () => {
     });
     expect((await view.findByTestId("topbar.brand")).textContent).toBe("Holiday");
   });
+
+  // The dashboard reports its own write as the session's, and the report can trail the write.
+  it.each(["before", "after"] as const)(
+    "saves the theme it wrote when the host reports it %s the write resolves",
+    async (when) => {
+      stubWideShell();
+      const project = arrangeProject(`@import "samva:brand";\n`, {}, (publish) => {
+        if (when === "before") publish();
+        else setTimeout(publish, 50);
+      });
+      const saveVersion = vi.fn(async (revision: string) => ({ revision }));
+      const view = render(
+        <EditorProvider host={withVersions(project.host, saveVersion)}>
+          <EditorShell brand={brandSource(project.readTheme, [acme, holiday])} />
+        </EditorProvider>,
+      );
+
+      await openMenu(view, "topbar.brand");
+      await act(async () => {
+        fireEvent.click(view.getByTestId("topbar.brand-option.holiday"));
+      });
+
+      await waitFor(() => expect(saveVersion).toHaveBeenCalledWith("rev_2"));
+      expect(saveVersion).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("layers the default brand into the theme and saves a version from the menu", async () => {
     stubWideShell();

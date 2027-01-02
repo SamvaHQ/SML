@@ -308,6 +308,10 @@ export const saveStatus = (
   return { kind: "unsaved", changes };
 };
 
+/** The top bar draws its actions as icons: below the wide layout, or when labels do not fit. */
+export const barFolded = (state: Pick<EditorState, "layoutMode" | "barCrowded">): boolean =>
+  state.layoutMode !== "wide" || state.barCrowded;
+
 /** The edit from the element controls still on its way to the preview, if there is one. */
 export const pendingDesignEdit = (
   state: Pick<EditorState, "pendingAuthoredSource" | "lastDesignEdit">,
@@ -560,6 +564,8 @@ export interface EditorActions {
   /** Fit, or a percentage clamped to {@link ZOOM_MIN}–{@link ZOOM_MAX}. */
   readonly setCanvasZoom: (zoom: CanvasZoom) => void;
   readonly setLayoutMode: (mode: EditorLayoutMode) => void;
+  /** Said by the top bar, which measures itself. */
+  readonly setBarCrowded: (barCrowded: boolean) => void;
   readonly setRenameActive: (on: boolean) => void;
   readonly rename: (name: string) => void;
   /**
@@ -739,6 +745,8 @@ export interface EditorState {
   readonly previewDevice: DeviceMode;
   readonly canvasZoom: CanvasZoom;
   readonly layoutMode: EditorLayoutMode;
+  /** The top bar's title and controls do not fit side by side; see {@link barFolded}. */
+  readonly barCrowded: boolean;
   // ── persistence (renderable outcomes only — rev/queue live in the spine)
   /** A metadata (rename / envelope defaults) save is in flight. */
   readonly metadataSaving: boolean;
@@ -2057,6 +2065,7 @@ export const createEditorBundle = (
         deviceBeforeNarrow = null;
         set({ previewDevice: mode });
       },
+      setBarCrowded: (barCrowded) => set({ barCrowded }),
       setCanvasZoom: (zoom) => {
         const next = clampZoom(zoom);
         if (get().canvasZoom !== next) set({ canvasZoom: next });
@@ -2357,6 +2366,7 @@ export const createEditorBundle = (
       previewDevice: "desktop",
       canvasZoom: 100,
       layoutMode: "wide",
+      barCrowded: false,
       metadataSaving: false,
       metadataError: null,
       lifecycleBusy: false,
@@ -2456,6 +2466,9 @@ export const createEditorBundle = (
         (change.authoredSource === undefined ||
           change.authoredSource === snapshot.doc.origin.authoredSource);
       applyChange(change, true);
+      // The host can write for this session: an assistant's accepted suggestion, or another file
+      // of the project. The next save is then over that revision.
+      if (!snapshot.conflict) spine.adoptHostWrite(change.rev);
       if (projectMoved)
         store.setState((current) => ({ version: { ...current.version, mark: null } }));
     },

@@ -23,7 +23,7 @@ import type { CompiledHostControls } from "./compiled-host";
 import type { IssueSource } from "./issue-host";
 import { MESSAGE_CONTRIBUTIONS } from "./message-demo";
 import { createPromiseHost } from "./promise-host";
-import { createWorkspaceHost, WorkspaceDemoShell } from "./workspace-demo";
+import { createWorkspaceHost, demoBrand, WorkspaceDemoShell } from "./workspace-demo";
 
 // Representative checks so the statusbar summary + document inspector render with
 // real content; a real host supplies its compile checks instead.
@@ -139,6 +139,8 @@ const DemoPreviewIcon = ({ className }: { readonly className?: string }) => (
 );
 
 const DEMO_ICONS: Partial<EditorIcons> = { eye: DemoPreviewIcon };
+
+const MESSAGE_BRAND = MESSAGE_DEMO ? demoBrand() : undefined;
 
 const demoContributions = (onToggleTheme: () => void): ReadonlyArray<EditorContribution> => [
   {
@@ -266,6 +268,7 @@ export const App = () => {
           />
         ) : (
           <EditorShell
+            brand={MESSAGE_BRAND}
             // These demo hosts do not persist template names.
             renameEnabled={!EXTENSIONS_DEMO && !ISSUE_DEMO && !MESSAGE_DEMO}
             contributions={

@@ -44,6 +44,12 @@ export interface EditorSpine {
   readonly retrySave: () => void;
   /** Adopt the revision returned by a persisted lifecycle operation and clear any conflict. */
   readonly adoptRev: (rev: RevisionToken) => void;
+  /**
+   * Take the revision of a `self` change as the base when the host wrote it itself: no save is on
+   * its way and the session has never stood on it. Otherwise it is the render of a write the
+   * spine already has, which can arrive late.
+   */
+  readonly adoptHostWrite: (rev: RevisionToken) => void;
 }
 
 /** Store the whole entry over the revision last acknowledged, and say which one it has now. */
@@ -117,10 +123,17 @@ export const createEditorSpine = (
   callbacks: SpineCallbacks,
 ): EditorSpine => {
   // `rev` is the last ACKED rev and is advanced by the drainer (from `save()`),
-  // revision-only self changes, foreign changes, and adopted lifecycle
-  // snapshots. Ordinary self acks still do not replace the drainer's value, so
-  // a save always carries a baseRev the host will accept, even under rapid edits.
+  // foreign changes, adopted revisions (lifecycle snapshots, project edits), and a
+  // write the host made itself. A self change during a save, or a late one for a
+  // revision in `held`, never moves it back, so a save always carries a baseRev the
+  // host will accept, even under rapid edits.
   let rev: RevisionToken = "";
+  // Every revision this session has stood on.
+  const held = new Set<RevisionToken>();
+  const hold = (next: RevisionToken) => {
+    rev = next;
+    held.add(next);
+  };
   let queue: QueueItem[] = [];
   let draining = false;
   let authoredSourceDrainTimer: ReturnType<typeof setTimeout> | undefined;
@@ -188,7 +201,7 @@ export const createEditorSpine = (
           // A reload/dispose happened while this save was in flight: the queue and
           // rev now belong to a new session — leave them alone.
           if (generation !== drainGeneration) return;
-          rev = result.rev;
+          hold(result.rev);
           callbacks.onPersistedRevision(rev);
           queue.shift();
           // A save landed — storage is writable again, so clear any prior storage error.
@@ -245,10 +258,8 @@ export const createEditorSpine = (
     const handleChange = (change: DocumentChange) => {
       if (generation !== openGeneration) return;
       if (change.origin === "self") {
-        // Our own save, or a re-render the host published for the revision we
-        // already hold. The store adopts the payload; `rev` stays whatever the
-        // drainer last acked so the next save still carries a baseRev the host
-        // accepts.
+        // Our own save, a re-render, or a write the host made for this session. The
+        // store adopts the payload, and asks `adoptHostWrite` for the revision.
         callbacks.onSelfAck(change);
         return;
       }
@@ -256,7 +267,7 @@ export const createEditorSpine = (
       // stays at queue[0] until acked) means our optimistic base is stale.
       const saveInFlight = queue.length > 0;
       if (saveInFlight) conflicted = true;
-      rev = change.rev;
+      hold(change.rev);
       callbacks.onForeignChange(change, saveInFlight);
     };
     host.document
@@ -281,7 +292,8 @@ export const createEditorSpine = (
         closeSession = close;
         initialApplied = true;
         sessionLive = true;
-        rev = initial.rev;
+        held.clear();
+        hold(initial.rev);
         callbacks.onInitial(initial);
         for (const change of buffered) handleChange(change);
         buffered.length = 0;
@@ -368,8 +380,11 @@ export const createEditorSpine = (
       drain();
     },
     adoptRev: (adopted) => {
-      rev = adopted;
+      hold(adopted);
       conflicted = false;
+    },
+    adoptHostWrite: (written) => {
+      if (queue.length === 0 && !draining && !held.has(written)) hold(written);
     },
   };
 };

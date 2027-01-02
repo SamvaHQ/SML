@@ -16,6 +16,7 @@ import { EditorShell } from "../src/chrome/shell";
 import { useEditorStoreApi } from "../src/state/context";
 import { EditorProvider } from "../src/state/provider";
 import { changeCount, type EditorStore } from "../src/state/store";
+import { htmlProjectEditor, PARCEL } from "./html-host";
 import { emitChange, mockEditor, settle, withVersions } from "./mock-host";
 
 afterEach(cleanup);
@@ -207,6 +208,86 @@ describe("the status bar's save status", () => {
       expect(view.getByTestId("topbar.save-version")).toBeTruthy();
       cleanup();
     }
+  });
+
+  // A host with its own assistant writes an accepted suggestion through the project itself, and
+  // reports the new revision as the session's own. The editor never made the edit or undid one.
+  it("saves a suggestion the host applied as the next version", async () => {
+    const editor = await htmlProjectEditor();
+    const saves: string[] = [];
+    let saved: SavedVersion | null = null;
+    const view = await mount(
+      withVersions(
+        editor.host,
+        async (revision) => {
+          saves.push(revision);
+          saved = { revision, number: saves.length };
+          return saved;
+        },
+        async () => saved,
+      ),
+    );
+    fireEvent.click(await view.findByTestId("topbar.save-version"));
+    await waitFor(() => expect(status(view).textContent).toBe("Saved as version 1"));
+
+    const opened = storeOf().getState().doc!;
+    const { project } = editor.host;
+    if (project?.status !== "ready") throw new Error("The host edits no project.");
+    const words = "Your parcel";
+    const start = editor.files[PARCEL]!.indexOf(words);
+    await act(async () => {
+      const applied = await project.api.apply({
+        template: opened.message!.template,
+        revision: opened.rev,
+        file: PARCEL,
+        replacements: [{ start, end: start + words.length, before: words, after: "It" }],
+      });
+      expect(applied.ok).toBe(true);
+    });
+    await waitFor(() => expect(status(view).textContent).toBe("Changes not in a version yet"));
+
+    fireEvent.click(view.getByTestId("topbar.save-version"));
+    await waitFor(() => expect(status(view).textContent).toBe("Saved as version 2"));
+    expect(saves).toEqual([opened.rev, storeOf().getState().doc!.rev]);
+  });
+
+  it("saves typed text over a revision the host wrote, without calling it a conflict", async () => {
+    const editor = await mockEditor();
+    const open: typeof editor.host.document.open = (onChange, ...rest) =>
+      editor.host.document.open((change) => onChange({ ...change, origin: "self" }), ...rest);
+    await mount({ ...editor.host, document: { open } });
+    const opened = storeOf().getState().doc!.rev;
+    await act(() => emitChange(editor, { origin: "agent" }));
+    await waitFor(() => expect(storeOf().getState().doc?.rev).not.toBe(opened));
+    await edit("// typed");
+    expect(storeOf().getState().conflict).toBe(false);
+  });
+
+  // A host can answer a write before it has built the render for it. That render can arrive after
+  // a later write, and it is not a write of the host's own.
+  it("keeps the latest revision when the render of an earlier save arrives late", async () => {
+    const editor = await mockEditor();
+    const renders: Array<() => void> = [];
+    const open: typeof editor.host.document.open = (onChange, ...rest) =>
+      editor.host.document.open((change) => renders.push(() => onChange(change)), ...rest);
+    await mount({ ...editor.host, document: { open } });
+    const type = (line: string) =>
+      act(async () => {
+        const { doc, actions } = storeOf().getState();
+        actions.replaceAuthoredSource(`${line}\n${doc!.origin.authoredSource}`);
+        await actions.flushSaves();
+        await settle();
+      });
+    await type("// one");
+    await type("// two");
+    expect(renders).toHaveLength(2);
+    await act(async () => {
+      renders[0]!();
+      await settle();
+    });
+    await type("// three");
+    expect(renders).toHaveLength(3);
+    expect(storeOf().getState().conflict).toBe(false);
   });
 
   it("refuses to keep the draft for a turn when a write conflicted, without versions", async () => {

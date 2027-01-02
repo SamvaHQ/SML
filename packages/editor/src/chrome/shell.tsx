@@ -208,7 +208,19 @@ export function EditorRoot({
           const theme = await brand.readTheme();
           const content = withBrandImport(theme, chosen);
           if (content !== theme.theme) {
-            await lifecycle.api.updateFile({ path: THEME_PATH, baseRev: revision, content });
+            const written = await lifecycle.api.updateFile({
+              path: THEME_PATH,
+              baseRev: revision,
+              content,
+            });
+            // The host's report of this write can still be on its way, and the version holds it.
+            const { doc: open } = store.getState();
+            if (open?.rev === revision) {
+              adoptLifecycleSnapshot({
+                rev: written.rev,
+                authoredSource: open.origin.authoredSource,
+              });
+            }
           }
           await saveVersion();
         };

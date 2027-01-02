@@ -118,8 +118,11 @@ boundaries—not compiler transforms—provide render isolation.
   `className` (string or function of state) merged with tailwind-merge, and Base UI's `render`.
   A new part or state attribute is documented in the README's parts table.
 - A host's `toolbar.actions` button is an `EditorToolbarButton`, not the host's own button, so it
-  keeps the top bar's size and folds its label when the bar does. It folds on `layoutMode !== "wide"`,
-  which is where `topbar.tsx` folds Preview; change the two together.
+  keeps the top bar's size and folds its label when the bar does. Both read `barFolded`: every
+  layout below `wide`, and a wide bar whose labels do not fit, which `use-bar-fit.ts` measures.
+- A `self` change is either the host's own write or the render of a write the editor already has,
+  which can arrive late. `spine.adoptHostWrite` takes its revision as the save base only when no
+  save is on its way and the session has never stood on it.
 - Secondary controls (tab close, per-row actions) use `revealOnRowHover`: shown on hover or
   keyboard focus, always shown where the device cannot hover.
 

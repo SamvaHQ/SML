@@ -1,12 +1,14 @@
-import type { AsyncEditorHost } from "@samva/editor/host";
+import type { AsyncEditorHost, SavedVersion } from "@samva/editor/host";
 
 import { FRAME, htmlProjectEditor } from "../tests/html-host";
 import { markupEditor } from "../tests/markup-host";
+import { dashboard } from "./message-demo";
 
 // `?demo=message` runs on the project the component tests edit, with the real compiler behind it.
 // It takes new files and keeps sections, so every control a full host offers is on show.
 // `&slow` gives each change the wait of a slow render. `&channel=sms` and `&channel=whatsapp` open
-// a message of that channel, and `&long` a WhatsApp message of some length.
+// a message of that channel, and `&long` a WhatsApp message of some length. `&versions` numbers
+// saved versions, and `&title=` names the message.
 
 const THEME = `@theme {
   --color-background: #f7f2e4;
@@ -89,14 +91,29 @@ export const createMessageHost = async (): Promise<AsyncEditorHost> => {
           fixtures: { status: "ready", api: { view: async () => {} } },
         }
       : markupEditor(channel, undefined, REVIEWED).host;
+  const title = query.get("title");
   const { host } = await htmlProjectEditor({
     adds: true,
     sections: true,
     ...(query.has("slow") ? { slow: 1500 } : {}),
+    ...(title === null ? {} : { name: title }),
     files: {
       "theme.css": THEME,
       [FRAME]: `${HEADER}\n<div class="px-8"><slot></slot></div>\n${FOOTER}\n`,
     },
   });
-  return host;
+  if (host.project?.status === "ready") dashboard.project = host.project.api;
+  return query.has("versions") ? { ...host, versions: numberedVersions() } : host;
+};
+
+/** Versions a dashboard numbers, kept for as long as the page is. */
+const numberedVersions = (): NonNullable<AsyncEditorHost["versions"]> => {
+  let saved: SavedVersion | null = null;
+  return {
+    status: "ready",
+    api: {
+      save: async (revision) => (saved = { revision, number: (saved?.number ?? 0) + 1 }),
+      savedRevision: async () => saved,
+    },
+  };
 };

@@ -52,6 +52,10 @@ export interface EditorBrandSource {
   readonly status?: ReactNode | undefined;
 }
 
+// The name truncates as the bar runs short, down to a width that still reads. A grid track holds
+// that floor: a flex label's least width would be its whole text.
+const namedChip = "grid min-w-auto shrink grid-cols-[auto_minmax(3.5rem,max-content)_auto]";
+
 const plainClick = (event: MouseEvent) =>
   event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
@@ -116,7 +120,7 @@ export function BrandChip({
     // The chip holds its place while the theme and brands load, so the top bar does not move
     // when the answer lands.
     return (
-      <div className="flex min-w-0 shrink items-center gap-1">
+      <div className="flex shrink items-center gap-1">
         <span data-testid="topbar.brand-pending" aria-busy="true" className={chipClass}>
           <Palette className="size-3.5 shrink-0" />
           <span className="truncate">Brand</span>
@@ -173,7 +177,7 @@ export function BrandChip({
   const toneClass = view.kind === "missing" ? "text-status-warning" : undefined;
 
   return (
-    <div className="flex min-w-0 shrink items-center gap-1">
+    <div className="flex shrink items-center gap-1">
       {hasMenu ? (
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -182,7 +186,7 @@ export function BrandChip({
             aria-label={title ?? label}
             title={title}
             aria-busy={busy || undefined}
-            className={cn(chipTriggerClass, toneClass)}
+            className={cn(chipTriggerClass, namedChip, toneClass)}
           >
             {content}
             <ChevronDown className="size-3 shrink-0" />
@@ -240,12 +244,12 @@ export function BrandChip({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
-        <span data-testid={testId} title={title} className={cn(chipClass, toneClass)}>
+        <span data-testid={testId} title={title} className={cn(chipClass, namedChip, toneClass)}>
           {content}
         </span>
       )}
       {using.state === "error" && (
-        <span role="alert" className="text-status-error truncate text-xs">
+        <span role="alert" className="text-status-error max-w-32 truncate text-xs">
           Couldn’t use {using.name}
         </span>
       )}

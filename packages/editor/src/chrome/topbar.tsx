@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { EditorViewSwitch } from "../channels/workspace-ui";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
-import { saveStatus, type EditorLayoutMode } from "../state/store";
+import { barFolded, saveStatus, type EditorLayoutMode } from "../state/store";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -28,6 +28,7 @@ import { FixtureSelect } from "./preview-bar";
 import type { EditorBrand } from "./theme-brand";
 import { Tip } from "./ui";
 import { chipClass } from "./ui-classes";
+import { useBarFit } from "./use-bar-fit";
 
 /** The state an `EditorTopBar` exposes. */
 export interface TopBarState extends Record<string, unknown> {
@@ -190,7 +191,9 @@ export function TopBar({
     render !== null &&
     pendingAuthoredSource === null;
   const compact = layoutMode === "compact" || layoutMode === "narrow";
-  const standard = layoutMode === "standard";
+  const iconOnly = useEditorStore(barFolded);
+  const crowded = useEditorStore((state) => state.barCrowded);
+  const fitTitle = useBarFit();
   // An email shows its fixture in the preview bar; the message channels have no preview bar.
   const messageChannel = doc !== null && doc.channel !== "email";
   // The shell opens on the email workspace before the document arrives, so the email chrome is
@@ -253,6 +256,7 @@ export function TopBar({
         children: (
           <>
             <div
+              ref={fitTitle}
               data-slot="editor-top-bar-title"
               className="flex min-w-0 flex-1 items-center gap-1.5"
             >
@@ -262,7 +266,7 @@ export function TopBar({
                   <Tip label="Back to templates">
                     <Button
                       variant="ghost"
-                      size={narrow ? "icon-sm" : "sm"}
+                      size={narrow || crowded ? "icon-sm" : "sm"}
                       onClick={() => leave(onBack)}
                       aria-label="Back to templates"
                       data-testid="topbar.back"
@@ -270,7 +274,7 @@ export function TopBar({
                       className="text-muted-foreground"
                     >
                       <ChevronLeft />
-                      {narrow ? null : "Templates"}
+                      {narrow || crowded ? null : "Templates"}
                     </Button>
                   </Tip>
                   {!narrow && <Separator orientation="vertical" className="mx-0.5 h-4!" />}
@@ -392,14 +396,14 @@ export function TopBar({
                 <Tip label="Preview template">
                   <Button
                     variant="ghost"
-                    size={standard || folded ? "icon-sm" : "sm"}
+                    size={iconOnly ? "icon-sm" : "sm"}
                     aria-label="Preview template"
                     data-testid="topbar.preview"
                     data-editor-control=""
                     onClick={onPreview}
                   >
                     <Eye />
-                    {standard || folded ? null : "Preview"}
+                    {iconOnly ? null : "Preview"}
                   </Button>
                 </Tip>
               )}
@@ -415,7 +419,7 @@ export function TopBar({
                 >
                   <Button
                     variant="ghost"
-                    size={standard ? "icon-sm" : "sm"}
+                    size={iconOnly ? "icon-sm" : "sm"}
                     aria-label="Export HTML"
                     data-testid="topbar.export"
                     data-editor-control=""
@@ -423,7 +427,7 @@ export function TopBar({
                     disabled={!canExport}
                   >
                     <Download />
-                    {standard ? null : "Export HTML"}
+                    {iconOnly ? null : "Export HTML"}
                   </Button>
                 </Tip>
               )}

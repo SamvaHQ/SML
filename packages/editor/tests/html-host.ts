@@ -194,6 +194,8 @@ export const htmlProjectEditor = async (
     readonly files?: Readonly<Record<string, string>>;
     /** How long a change that is in the files takes to show, as on a busy machine. */
     readonly slow?: number;
+    /** What the message is called. */
+    readonly name?: string;
   } = {},
 ): Promise<HtmlProjectEditor> => {
   const files: Record<string, string> = { ...BASE, ...options.files };
@@ -602,7 +604,7 @@ export const htmlProjectEditor = async (
   const { authoredSource, rev, ...rest } = last;
   const initial: EditableEditorDocument = {
     id: PARCEL,
-    name: "Parcel",
+    name: options.name ?? "Parcel",
     rev,
     origin: { kind: "html", file: PARCEL, authoredSource },
     access: { kind: "editable" },

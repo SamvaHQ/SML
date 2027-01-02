@@ -61,7 +61,8 @@ A `toolbar.actions` button should be an `EditorToolbarButton` so it matches the 
 buttons: it takes an `icon`, a `label` and the usual button props (`onClick`, `disabled`,
 `data-testid`), draws a ghost button at Preview's height, radius, type and icon size, and folds to
 the icon with the label as its tooltip and accessible name exactly when the top bar folds its own
-labels (every frame narrower than 1280px). It forwards its ref and props, so a Base UI `render`
+labels: every frame narrower than 1280px, and a wider one whose labels do not fit beside the
+document's name and brand. It forwards its ref and props, so a Base UI `render`
 target such as a popover trigger can use it. **Publish** ends the bar. Without a
 `publish` the saved versions come before the host's actions, so the last of those ends it:
 

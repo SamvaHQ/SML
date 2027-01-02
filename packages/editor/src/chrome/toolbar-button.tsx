@@ -2,6 +2,7 @@ import type { Button as ButtonPrimitive } from "@base-ui/react/button";
 import type { ReactNode, Ref } from "react";
 
 import { useEditorStore } from "../state/context";
+import { barFolded } from "../state/store";
 import { Button } from "../ui/button";
 import { Tip } from "./ui";
 
@@ -18,9 +19,9 @@ export interface EditorToolbarButtonProps extends Omit<ButtonPrimitive.Props, "c
 /**
  * A host action that matches the top bar's own buttons: the same height, radius, type and
  * icon size as Preview, and icon-only with a tooltip exactly when the bar folds its labels
- * (every layout narrower than `wide`). Contribute it to `toolbar.actions`. It forwards its ref
- * and props to the button, so it also works as a Base UI `render` target, such as a popover's
- * trigger.
+ * (every layout narrower than `wide`, and a wide bar whose labels do not fit). Contribute it to
+ * `toolbar.actions`. It forwards its ref and props to the button, so it also works as a Base UI
+ * `render` target, such as a popover's trigger.
  */
 export function EditorToolbarButton({
   icon,
@@ -29,7 +30,7 @@ export function EditorToolbarButton({
   ref,
   ...props
 }: EditorToolbarButtonProps) {
-  const folded = useEditorStore((state) => state.layoutMode !== "wide");
+  const folded = useEditorStore(barFolded);
   return (
     <Tip label={label} disabled={!folded}>
       <Button
