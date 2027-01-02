@@ -146,7 +146,7 @@ dragging below 140px collapses the chat); below it a Chat | Preview switch shows
 starting on the chat unless `EditorProvider`'s `initialPane` is `"preview"` (for a host whose own
 app is the conversation), and Preview carries a dot when the host changed the email while the
 chat was shown. The host's
-assistant stays mounted across those changes. Without an assistant the shell keeps the outline,
+assistant stays mounted across those changes. Without an assistant the shell keeps the blocks,
 canvas and inspector. An HTML email's top bar holds a **Design | Write** switch, with its source
 under More; every other message holds Visual | Source. A host that composes its own top bar without
 `EditorTopBar` places `EditorViewSwitch` in it. On a phone the preview starts at phone width, and
@@ -210,12 +210,23 @@ reports that as `warnings` on the result of `plan` and `apply`, and as `sender` 
 shows them before Save, under Checks and in Compare, and never holds an edit back for one. A change
 carries `variables` when the inputs of the message are not the ones it was opened with.
 
-#### Sections, typefaces and missing fields
+#### Blocks, typefaces and missing fields
 
-With `project`, the sections a message writes itself can be moved, copied, removed and added to: by
-dragging a row of the outline, with its up and down buttons, or from the panel. A new heading, text,
-button, note or divider starts in the theme's own colors and type. Whatever a shared component or a
-layout holds is edited there, after the editor says which messages read it.
+With `project`, the blocks a message writes itself can be moved, copied, removed and added to: by
+dragging a row of Blocks, with its up and down buttons, or from the panel. A new heading, text,
+button, note, divider or pair of columns starts in the theme's own colors and type. Whatever a shared
+component or a layout holds is edited there, after the editor says which messages read it.
+
+A message can stand in a shared card, between a header and a footer. Blocks then lists what is in the
+card, and it is moved, styled and added to like any other, inside the card. This needs the card's own
+file to do no more than stand around its `<slot>`. Any other component stays one block.
+
+- **Arrange** in the panel puts a block beside the next one, boxes it, and takes columns or a box
+  away again. Columns have a ratio and a gap, and on a phone they stack, stack in the other order, or
+  stay side by side. They stack below 600px, where tables do too.
+- **Advanced styling** sets padding, inset, space, line height, surface, border and corners, and where a
+  block shows. Each has a base and a value of its own below 480px, and each goes back to the base
+  alone. A block that repeats for a list asks before it changes, because every row does.
 
 - **Text** is edited whole, with its fields as `{{ customer.firstName }}`. **When a field is missing**
   chooses between showing nothing, other words, and leaving the part out. Other words are a default in
@@ -240,6 +251,38 @@ While a file the message reads is broken, the host keeps sending the last good r
 `message` with `preview.status` `"stale"`. The message stays on screen, visual edits wait, and
 Source stays open. When only the example cannot be shown, `message` is the current one, and any of
 its files can be mended in Source.
+
+#### Explore
+
+A host with the `designs` capability offers **Explore designs**: the message as it is beside another
+layout of it, at the same width and appearance, with one button that applies the one on show. It works
+on a message with `project`, whose history then holds the change as one step.
+
+```ts
+designs: {
+  status: "ready",
+  api: {
+    list: async ({ revision, keep, density }) => ({ ok: true, choices }),
+    render: async ({ choice, ...request }, { signal }) => ({ ok: true, digest: choice.digest, ...drawn }),
+    apply: async ({ choice, ...request }) => result,
+    refine: { actor: "Acme assistant", usage: "Uses one request", run },
+  },
+}
+```
+
+- `list` is asked again whenever a setting changes, so it makes its choices without a model and writes
+  nothing. Three are shown, best first. `keep.style` leaves colors and type alone. `keep.artwork` leaves
+  the message its pictures, and starts on where there is one. `density` is Airy, Compact or Bold.
+- `render` draws one choice at the revision and example it was asked for. `signal` aborts once nobody is
+  waiting for it.
+- `apply` gets the `digest` that was on screen. Refuse it as `stale` when the choice would now be
+  another.
+- `refine` makes choices from the author's own words, on a press of its own button only. `actor` and
+  `usage` are on show before that, and Cancel aborts its `signal`. Leave it out and there is no field.
+
+Build the choices on `readStructure`, `planDesign` and `designDigest` from `@samva/markup/edit`. Lay out
+`readStructure(source, file, files).body`, and pass `protect: true` so that no words, links or fields
+change. Nothing is applied when the message has moved on: the editor says so and offers to look again.
 
 The editor asks before **Back**, `EditorMessageSwitch` or closing the page drops an edit that is in
 no file yet, and writes one still on its way first. A host whose own navigation closes the editor,
@@ -295,6 +338,11 @@ confirm, back to the saved head through `lifecycle`, or to the version this sess
 ⌘/Ctrl+S saves a version. Without `versions`, the status reports the draft's own writes:
 "Saving…", "Saved", or "Couldn't save: …" with Retry.
 
+With `project` the top bar says where an edit is kept, beside the message's name. With `versions` too it
+tells the draft from a version: "Draft saved", "Unsaved edit" for words still waiting for their own
+Save, "Saving version…", "Version 13 saved" or "Version not saved". Neither bar calls anything saved
+before the host has answered, and until `savedRevision` has, the status bar says "Checking…".
+
 The Design tab and the properties beside the email speak the author's language. Layers list
 the blocks and elements the template wrote, by component name or a plain
 word (`Heading`, `Text`, `Image`), and leave out the tables and cells the compiler renders them
@@ -345,7 +393,7 @@ import {
 
 <EditorProvider host={host}>
   <EditorRoot contributions={contributions} className="rounded-xl border">
-    <EditorTopBar className={(state) => (state.layout === "narrow" ? "px-2" : "px-4")} />
+    <EditorTopBar className={(state) => (state.layout === "phone" ? "px-2" : "px-4")} />
     <EditorWorkspace />
     <EditorStatusBar render={<footer className="bg-muted/40" />} />
   </EditorRoot>
@@ -357,7 +405,7 @@ Every part follows Base UI's and shadcn's conventions:
 - it renders one element with a `data-slot`, and its sub-parts carry their own;
 - `className` merges with the part's classes through tailwind-merge, so a host utility wins,
   and it may be a function of the part's state;
-- the state is also on the element as data attributes (`data-layout="narrow"`, a bare
+- the state is also on the element as data attributes (`data-layout="phone"`, a bare
   `data-busy` while true), for Tailwind `data-[…]:` variants;
 - `render` swaps the element for the host's while keeping the part's props and behaviour.
 
@@ -371,23 +419,31 @@ Every part follows Base UI's and shadcn's conventions:
 | `EditorPaneSwitch`       | `editor-pane-switch`        | `data-pane`, `data-unseen`                                                                 |                                                                                                                                                                                                                                                           |
 | `EditorWorkPane`         | `editor-work-pane`          | `data-tab`, `data-split`                                                                   | `editor-work-pane-header`, `editor-work-pane-tabs`, `editor-work-pane-tab` (`data-active`), `editor-work-pane-tab-group`, `editor-work-pane-tab-close`, `editor-work-pane-add`, `editor-work-pane-panel`                                                  |
 | `EditorCanvas`           | `editor-canvas`             | `data-zoom`, `data-device`, `data-target` (`email`, `web`)                                 | `editor-envelope`, `editor-preview-notice`                                                                                                                                                                                                                |
+| `EditorCanvasBar`        | `editor-canvas-bar`         | `data-blocks`                                                                              |                                                                                                                                                                                                                                                           |
 | `EditorPreviewBar`       | `editor-preview-bar`        | `data-busy`                                                                                | `editor-version-picker`, `editor-fixture-select`, `editor-preview-bar-center`, `editor-preview-bar-size`, `editor-preview-bar-progress`, `editor-preview-bar-target` (Email \| Web, when the host renders the web page), `editor-preview-bar-differences` |
 | `EditorZoomControl`      | `editor-zoom-control`       | `data-fit`, `data-percent`                                                                 |                                                                                                                                                                                                                                                           |
 | `EditorCanvasModeSwitch` | `editor-canvas-mode-switch` | `data-mode` (`point`, `design`, `pin`), `data-locked`                                      |                                                                                                                                                                                                                                                           |
 | `EditorDesignDock`       | `editor-design-dock`        | `data-compare`                                                                             | `editor-design-dock-bar`                                                                                                                                                                                                                                  |
 | `EditorPinTray`          | `editor-pin-tray`           | `data-count`, `data-open`, `data-confirming`, `data-pinning`                               | `editor-pin-tray-list`, `editor-pin-tray-row`                                                                                                                                                                                                             |
-| `EditorViewSwitch`       | `editor-workspace-view`     | `data-view` (`visual`, `source`)                                                           |                                                                                                                                                                                                                                                           |
+| `EditorViewSwitch`       | `editor-workspace-view`     | `data-view` (`visual`, `write`, `source`)                                                  |                                                                                                                                                                                                                                                           |
 | `EditorMessageSwitch`    | `editor-message-switch`     |                                                                                            |                                                                                                                                                                                                                                                           |
 | `EditorStatusBar`        | `editor-status-bar`         | `data-layout`, `data-save` (`idle`, `checking`, `saving`, `saved`, `error`, `unavailable`) | `editor-status-bar-start`, `editor-status-bar-end`                                                                                                                                                                                                        |
 
-The panel beside a message is an `editor-side-panel` (`data-tab`: `edit`, `assistant` or `sections`;
-`data-sheet` on a phone; `data-full` while it covers the message; `data-collapsed`); its tabs show when it has more than one. An SMS or WhatsApp form and
+The panel beside a message is an `editor-side-panel` (`data-tab`: `edit`, `details`, `assistant` or
+`sections`; `data-sheet` on a phone; `data-full` while it covers the message; `data-collapsed`). Its
+sheet of controls ends in an `editor-sheet-footer`. A host's `panel` is an `editor-host-panel`
+(`data-open`, `data-sheet`), and its `rail.footer` an `editor-rail-footer`. A phone's bar is an
+`editor-dock` (`data-sheet` while a sheet stands in its place). An SMS or WhatsApp form and
 what it makes are `editor-channel-panes` (`data-tabbed`). The text of a message in its preview is an
 `editor-message-text`. `editor-saved-sections`,
 `editor-typeface-field` and `editor-image-crop` mark those controls.
 
-In the outline of an HTML message each part is an `editor-outline-part` (`data-part`, `data-owner`,
-`data-selected`), and in its inspector each value is an `editor-message-value` (`data-kind`:
+In Blocks each row is an `editor-block` (`data-role`, `data-owner`, `data-show`, `data-selected`). What
+can be done with the picked one is `editor-block-tools` on the canvas, and in the panel
+`editor-block-style` with an `editor-style-field` (`data-field`, `data-set`) for each value. Write is an
+`editor-write` (`data-phone`) of `editor-passage`s (`data-role`, `data-selected`) over an
+`editor-write-bar` (`data-sheet`). Explore is an `editor-explore` (`data-paired` with both sides on
+show). In a message's inspector each value is an `editor-message-value` (`data-kind`:
 `written`, `translated`, `sent`, `each`, `computed` or `rule`).
 
 In Design the canvas shows `editor-design-properties` beside the email. Inside the inspector,
