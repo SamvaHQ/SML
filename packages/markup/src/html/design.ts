@@ -32,6 +32,7 @@ import {
   type ContentChange,
   type DesignTarget,
 } from "./structure";
+import { sealedAround } from "./wrapper";
 
 // A design is a list of changes that each say what they mean: move this part, put these two side by
 // side, give this one less room on a phone. Planning turns the whole list into exact replacements
@@ -607,7 +608,11 @@ const closeColumns = (file: DesignFile): void => {
   }
 };
 
-const perform = (file: DesignFile, operation: DesignOperation): Outcome => {
+const perform = (
+  file: DesignFile,
+  operation: DesignOperation,
+  files: DesignRequest["files"],
+): Outcome => {
   const source = file.text;
   switch (operation.op) {
     case "style":
@@ -638,7 +643,7 @@ const perform = (file: DesignFile, operation: DesignOperation): Outcome => {
         const [edit] = insertBeside(source, beside, operation.at.side, markup);
         return { rewrites: [edit!], about: { start: edit!.start, end: edit!.start } };
       }
-      const end = messageEnd(source, operation.file);
+      const end = messageEnd(source, operation.file, files);
       if (end === undefined) return refuse("This file is changed in Source until it is repaired.");
       const line = newlineOf(source);
       const indent = end.inside === undefined ? "" : lineIndent(source, end.inside.start);
@@ -755,6 +760,11 @@ export const planDesign = ({ files, entry, operations, protect }: DesignRequest)
     for (const target of targets) {
       if (!isCurrentTarget(source, target) || file.element(target) === undefined)
         return reject(refuse(CHANGED, target, "stale"), at);
+      const sealed = sealedAround(
+        wayTo(parseHtml(path, source).children, target.start) ?? [],
+        files,
+      );
+      if (sealed !== undefined) return reject(refuse(sealed, target), at);
       if (WHOLE.has(operation.op) && !isSection(file, target))
         return reject(
           refuse("This is a piece of a larger part, which moves as a whole.", target),
@@ -793,7 +803,7 @@ export const planDesign = ({ files, entry, operations, protect }: DesignRequest)
             replacements: operation.replacements.map((edit) => ({ ...edit, ...file.place(edit) })),
           }
         : operation;
-    const outcome = perform(file, given);
+    const outcome = perform(file, given, files);
     if ("refused" in outcome) return reject(outcome, at);
     if ("same" in outcome) {
       skipped.push({ operation: at, reason: outcome.same });

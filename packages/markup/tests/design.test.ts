@@ -74,9 +74,9 @@ const planned = (operations: readonly DesignOperation[], source = SOURCE) => {
   return { ...result, source: applied.source };
 };
 
-const compiles = async (source: string) => {
+const compiles = async (source: string, files = withEntry(source)) => {
   const result = await compileTemplate({
-    files: withEntry(source),
+    files,
     entry: ENTRY,
     assetBase: "https://assets.example",
   });
@@ -228,6 +228,143 @@ describe("structure", () => {
       ok: false,
       kind: "stale",
     });
+  });
+});
+
+describe("a message inside a shared card", () => {
+  const CARD = "components/message-card.html";
+  const PARTS = {
+    "components/page-header.html": `<p class="text-sm">Acme</p>\n`,
+    "components/page-footer.html": `<p class="text-xs"><slot></slot></p>\n`,
+    [CARD]: `<table role="presentation" class="w-full"><tbody><tr>
+  <td class="bg-card px-6 py-8"><slot></slot></td>
+</tr></tbody></table>\n`,
+    "components/call-out.html": `<div class="rounded-md p-4"><p><slot></slot></p></div>\n`,
+    "components/line-items.html": `<ul><li data-each="line in props.lines" data-key="line.id"><slot></slot></li></ul>\n`,
+  };
+  const WRAPPED = `<title>Welcome</title>
+<page-header></page-header>
+
+<message-card>
+  <h1 class="m-0 text-3xl">Welcome, {{ customer }}</h1>
+  <p class="mt-4">Your workspace is ready.</p>
+  <primary-button href="https://example.com/open">Open it</primary-button>
+  <p data-if="order.note">{{ order.note }}</p>
+  <call-out>Reply to this email.</call-out>
+</message-card>
+
+<page-footer>You made this workspace.</page-footer>
+`;
+  const project = (source = WRAPPED, parts: Readonly<Record<string, string>> = {}) => ({
+    ...FILES,
+    ...PARTS,
+    ...parts,
+    [ENTRY]: source,
+  });
+  const part = (markup: string, source = WRAPPED) => element(markup, source);
+  const change = (
+    operations: readonly DesignOperation[],
+    source = WRAPPED,
+    parts: Readonly<Record<string, string>> = {},
+  ) => {
+    const result = planDesign({ files: project(source, parts), entry: ENTRY, operations });
+    if (!result.ok) return result.reason;
+    expect(result.edits.map(({ file }) => file)).toEqual([ENTRY]);
+    const applied = applySourceReplacements(source, result.edits[0]!.replacements);
+    return applied.ok ? applied.source : applied.reason;
+  };
+  const body = (parts: Readonly<Record<string, string>> = {}, source = WRAPPED) =>
+    readStructure(source, ENTRY, project(source, parts))!.body;
+
+  it("reads what the card holds as the message, and the card as its surface", () => {
+    const { sections } = readStructure(WRAPPED, ENTRY, project())!;
+    expect(sections.map(({ tag, wrapper }) => [tag, wrapper])).toEqual([
+      ["page-header", undefined],
+      ["message-card", true],
+      ["page-footer", undefined],
+    ]);
+    expect(sections[1]!.opaque).toBeUndefined();
+    expect(sections[1]!.inside).toEqual(body());
+    expect(body().map(({ tag, role, opaque }) => [tag, role, opaque !== undefined])).toEqual([
+      ["h1", "headline", false],
+      ["p", "text", false],
+      ["primary-button", "action", true],
+      ["p", "text", true],
+      ["call-out", "component", true],
+    ]);
+  });
+
+  it("lays out the parts in place, with the card's file and the condition as they were", async () => {
+    const laid = change([
+      { op: "style", target: part("<h1"), set: { align: "center" } },
+      { op: "columns", targets: [part(`<p class="mt-4"`), part("<primary-button")], ratio: 50 },
+      { op: "move", target: part("<call-out"), beside: part("<h1"), side: "before" },
+      { op: "insert", file: ENTRY, markup: "<p>Last</p>", at: "message" },
+    ]);
+    expect(laid).toContain(`<p data-if="order.note">{{ order.note }}</p>`);
+    expect(laid).toMatch(/<message-card>\s*<call-out>/);
+    expect(laid).toMatch(/<p>Last<\/p>\s*<\/message-card>/);
+    await compiles(laid, project(laid));
+  });
+
+  it("starts an empty card inside it, not after the footer", () => {
+    const empty =
+      "<page-header></page-header>\n<message-card></message-card>\n<page-footer>Bye</page-footer>\n";
+    expect(body({}, empty)).toEqual([]);
+    expect(
+      change([{ op: "insert", file: ENTRY, markup: "<p>First</p>", at: "message" }], empty),
+    ).toMatch(/<message-card>\s*<p>First<\/p>\s*<\/message-card>/);
+  });
+
+  it.each([
+    ["a file that is not there", undefined, "is not among these files"],
+    ["a slot shown sometimes", `<div data-if="props.on"><slot></slot></div>`, "only shows"],
+    [
+      "a slot shown for each row",
+      `<div data-each="row in props.rows" data-key="row.id"><slot></slot></div>`,
+      "once for each row",
+    ],
+    ["no slot", "<div><p>Fixed</p></div>", "changed in components/message-card.html"],
+    ["a slot in a paragraph", "<p><slot></slot></p>", "inside a line"],
+    ["a slot in a row", `<div class="flex gap-4"><slot></slot></div>`, "a row of its own"],
+  ])("keeps a card whole with %s, and says what to do", (_, markup, reason) => {
+    const { [CARD]: _card, ...others } = project();
+    const files = markup === undefined ? others : { ...others, [CARD]: markup };
+    const card = readStructure(WRAPPED, ENTRY, files)!.sections[1]!;
+    expect(card).toMatchObject({ tag: "message-card", inside: [] });
+    expect(card.wrapper).toBeUndefined();
+    expect(card.opaque).toContain(reason);
+    const refused = planDesign({
+      files,
+      entry: ENTRY,
+      operations: [{ op: "style", target: part("<h1"), set: { align: "center" } }],
+    });
+    expect(refused).toMatchObject({ ok: false, kind: "unsupported" });
+    expect(refused.ok ? "" : refused.reason).toContain(reason);
+  });
+
+  it("keeps a card whole when it only shows sometimes, or holds words of its own", () => {
+    const sometimes = WRAPPED.replace("<message-card>", `<message-card data-if="order.note">`);
+    expect(readStructure(sometimes, ENTRY, project(sometimes))!.sections[1]!.opaque).toContain(
+      "only shows when a field has a value",
+    );
+    const loose = WRAPPED.replace("<message-card>", "<message-card>Loose words");
+    expect(readStructure(loose, ENTRY, project(loose))!.sections[1]!.opaque).toContain(
+      "Put them in one",
+    );
+  });
+
+  it("styles no card from a message that uses it", () => {
+    expect(
+      change([{ op: "style", target: part("<message-card"), set: { align: "center" } }]),
+    ).toContain("components/message-card.html");
+  });
+
+  it("does not compile a card that stands in itself", () => {
+    const loop = { [CARD]: "<message-card><slot></slot></message-card>" };
+    expect(readStructure(WRAPPED, ENTRY, project(WRAPPED, loop))!.sections[1]!.opaque).toContain(
+      "does not compile",
+    );
   });
 });
 

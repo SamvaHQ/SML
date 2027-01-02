@@ -11,6 +11,7 @@ import {
   type ShownOn,
 } from "./part-style";
 import { isComponentTag, sectionAround } from "./section";
+import { holdsParts, sealedBy } from "./wrapper";
 
 // What a message is made of, read from its own file: its sections in reading order, what each is
 // for, and everything it says. A design decides from this what fits, and is compared by it.
@@ -117,6 +118,11 @@ export interface DesignSection {
   readonly excerpt: string;
   /** Why it is moved and styled as one piece. Nothing inside it is a section. */
   readonly opaque?: string | undefined;
+  /**
+   * A shared component, such as a card, that only stands around what the message puts in it. Its
+   * look is its own file's. What is `inside` is the message's, and laid out like the rest of it.
+   */
+  readonly wrapper?: true;
   /** Its source shows once for each row of a list. */
   readonly repeats?: true;
   readonly columns?: (ColumnLayout & { readonly cells: readonly DesignTarget[] }) | undefined;
@@ -147,7 +153,12 @@ const excerptOf = (element: HtmlElement): string => {
   return alt === undefined ? "" : words(alt.parts);
 };
 
-const roleOf = (element: HtmlElement, inside: readonly DesignSection[]): SectionRole => {
+const roleOf = (
+  element: HtmlElement,
+  inside: readonly DesignSection[],
+  wrapper: boolean,
+): SectionRole => {
+  if (wrapper) return "group";
   const all = elementsOf([element]);
   const has = (test: (tag: string) => boolean): boolean => all.some(({ tag }) => test(tag));
   if (/^brand-footer$|(?:^|-)footer$/.test(element.tag)) return "footer";
@@ -168,23 +179,49 @@ const roleOf = (element: HtmlElement, inside: readonly DesignSection[]): Section
   return linked !== "" && linked.replace(/\s/g, "") === said.replace(/\s/g, "") ? "action" : "text";
 };
 
-const opaqueReason = (element: HtmlElement): string | undefined => {
-  if (isComponentTag(element.tag))
-    return `<${element.tag}> is shared with other messages, so what is inside it is changed in its own file.`;
+const opaqueReason = (
+  element: HtmlElement,
+  files: Readonly<Record<string, string>>,
+): string | undefined => {
   if (attributeOf(element, "data-each") !== undefined)
     return "It repeats for each row of a list, so its parts stay together.";
   if (attributeOf(element, "data-if") !== undefined)
     return "It only shows when a field has a value, so its parts stay together.";
-  return undefined;
+  if (!isComponentTag(element.tag)) return undefined;
+  return (
+    sealedBy(element.tag, files) ??
+    (holdsParts(element)
+      ? undefined
+      : `<${element.tag}> holds words outside any paragraph. Put them in one to arrange what is inside.`)
+  );
 };
 
 export interface MessageStructure {
   readonly file: string;
+  /** Every section in reading order, with what a wrapper, a box or two columns hold inside it. */
   readonly sections: readonly DesignSection[];
+  /**
+   * The sections that make up the message itself: what its one wrapper holds, past a shared header
+   * and footer beside it, or else all of them. A design lays these out.
+   */
+  readonly body: readonly DesignSection[];
 }
 
-/** The sections of one HTML file of a project, or undefined for one too damaged to read whole. */
-export const readStructure = (source: string, file: string): MessageStructure | undefined => {
+const bodyOf = (sections: readonly DesignSection[]): readonly DesignSection[] => {
+  const wrappers = sections.filter(({ wrapper }) => wrapper === true);
+  return wrappers.length === 1 ? bodyOf(wrappers[0]!.inside) : sections;
+};
+
+/**
+ * The sections of one HTML file of a project, or undefined for one too damaged to read whole.
+ * `files` are the project's text files. A component whose file is not among them is one piece,
+ * because nothing says where it puts its content.
+ */
+export const readStructure = (
+  source: string,
+  file: string,
+  files?: Readonly<Record<string, string>>,
+): MessageStructure | undefined => {
   if (!file.endsWith(".html")) return undefined;
   const { children, damage } = parseHtml(file, source);
   if (damage.length > 0) return undefined;
@@ -194,9 +231,16 @@ export const readStructure = (source: string, file: string): MessageStructure | 
       if (node.kind !== "element" || !isContent(node)) return [];
       const whole = sectionAround(source, file, node);
       const columns = columnsIn(node);
-      if (columns === undefined && (whole?.start !== node.start || whole.end !== node.end))
-        return sectionsIn(node.children);
-      const opaque = opaqueReason(node);
+      const around =
+        columns === undefined && (whole?.start !== node.start || whole.end !== node.end);
+      // A frame that holds the whole message is no section, unless its file keeps what is in it.
+      const sealed =
+        around && files !== undefined && isComponentTag(node.tag)
+          ? sealedBy(node.tag, files)
+          : undefined;
+      if (around && sealed === undefined) return sectionsIn(node.children);
+      const opaque = sealed ?? opaqueReason(node, files ?? {});
+      const wrapper = opaque === undefined && isComponentTag(node.tag);
       const inside =
         opaque === undefined
           ? columns === undefined
@@ -204,15 +248,16 @@ export const readStructure = (source: string, file: string): MessageStructure | 
             : columns.cells.flatMap((cell) => sectionsIn(cell.children))
           : [];
       // A box around one part is that part's own frame.
-      const parts = columns === undefined && inside.length < 2 ? [] : inside;
+      const parts = columns === undefined && !wrapper && inside.length < 2 ? [] : inside;
       const classes = classesOf(node) ?? [];
       return [
         {
           target: targetIn(source, file, elements, node),
           tag: node.tag,
-          role: columns === undefined ? roleOf(node, parts) : "columns",
+          role: columns === undefined ? roleOf(node, parts, wrapper) : "columns",
           excerpt: excerptOf(node),
           ...(opaque === undefined ? {} : { opaque }),
+          ...(wrapper ? { wrapper: true as const } : {}),
           ...(attributeOf(node, "data-each") === undefined ? {} : { repeats: true as const }),
           ...(columns === undefined
             ? {}
@@ -228,7 +273,8 @@ export const readStructure = (source: string, file: string): MessageStructure | 
         },
       ];
     });
-  return { file, sections: sectionsIn(children) };
+  const sections = sectionsIn(children);
+  return { file, sections, body: bodyOf(sections) };
 };
 
 /** The style one element sets on itself, and its columns when it lays two out. */
@@ -356,10 +402,14 @@ export const contentChanges = (
   return [...missing(before, after, "removed"), ...missing(after, before, "added")];
 };
 
-/** The place for a first part: inside the innermost element that holds the whole message. */
+/**
+ * The place for a part after all others: at the end of the innermost element that holds the whole
+ * message, or of the one wrapper that stands between its header and its footer.
+ */
 export const messageEnd = (
   source: string,
   file: string,
+  files: Readonly<Record<string, string>>,
 ): { readonly at: number; readonly inside: HtmlElement | undefined } | undefined => {
   const { children, damage } = parseHtml(file, source);
   if (damage.length > 0 || !file.endsWith(".html")) return undefined;
@@ -378,7 +428,20 @@ export const messageEnd = (
         node.kind === "element" && (node.tag === "html" || node.tag === "body"),
     );
     const only = content(held);
-    const next = shell ?? (only.length === 1 && only[0]!.kind === "element" ? only[0] : undefined);
+    const wraps = (node: HtmlNode): node is HtmlElement =>
+      node.kind === "element" &&
+      isComponentTag(node.tag) &&
+      attributeOf(node, "data-if") === undefined &&
+      attributeOf(node, "data-each") === undefined &&
+      sealedBy(node.tag, files) === undefined;
+    const wrappers = only.filter(wraps);
+    const next =
+      shell ??
+      (only.length === 1 && only[0]!.kind === "element"
+        ? only[0]
+        : wrappers.length === 1
+          ? wrappers[0]
+          : undefined);
     const holds =
       next !== undefined &&
       next.contentEnd !== null &&
@@ -386,7 +449,7 @@ export const messageEnd = (
         next.tag === "div" ||
         next.tag === "section" ||
         next.tag === "center" ||
-        (isComponentTag(next.tag) && !/^brand-(?:logo|footer)$/.test(next.tag)));
+        wraps(next));
     if (!holds || next === undefined) break;
     inside = next;
     held = next.children;
