@@ -117,9 +117,10 @@ export const createEditorSpine = (
   callbacks: SpineCallbacks,
 ): EditorSpine => {
   // `rev` is the last ACKED rev and is advanced by the drainer (from `save()`),
-  // revision-only self changes, foreign changes, and adopted lifecycle
-  // snapshots. Ordinary self acks still do not replace the drainer's value, so
-  // a save always carries a baseRev the host will accept, even under rapid edits.
+  // foreign changes, adopted revisions (lifecycle snapshots, project edits), and a
+  // self change that arrives with no save of ours on its way. A self change during a
+  // save never replaces the drainer's value, so a save always carries a baseRev the
+  // host will accept, even under rapid edits.
   let rev: RevisionToken = "";
   let queue: QueueItem[] = [];
   let draining = false;
@@ -245,10 +246,8 @@ export const createEditorSpine = (
     const handleChange = (change: DocumentChange) => {
       if (generation !== openGeneration) return;
       if (change.origin === "self") {
-        // Our own save, or a re-render the host published for the revision we
-        // already hold. The store adopts the payload; `rev` stays whatever the
-        // drainer last acked so the next save still carries a baseRev the host
-        // accepts.
+        // Our own save, a re-render, or a write the host made for this session. The
+        // store adopts the payload, and `rev` with it once no save is on its way.
         callbacks.onSelfAck(change);
         return;
       }
