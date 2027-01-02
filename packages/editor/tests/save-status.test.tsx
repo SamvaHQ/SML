@@ -263,6 +263,33 @@ describe("the status bar's save status", () => {
     expect(storeOf().getState().conflict).toBe(false);
   });
 
+  // A host can answer a write before it has built the render for it. That render can arrive after
+  // a later write, and it is not a write of the host's own.
+  it("keeps the latest revision when the render of an earlier save arrives late", async () => {
+    const editor = await mockEditor();
+    const renders: Array<() => void> = [];
+    const open: typeof editor.host.document.open = (onChange, ...rest) =>
+      editor.host.document.open((change) => renders.push(() => onChange(change)), ...rest);
+    await mount({ ...editor.host, document: { open } });
+    const type = (line: string) =>
+      act(async () => {
+        const { doc, actions } = storeOf().getState();
+        actions.replaceAuthoredSource(`${line}\n${doc!.origin.authoredSource}`);
+        await actions.flushSaves();
+        await settle();
+      });
+    await type("// one");
+    await type("// two");
+    expect(renders).toHaveLength(2);
+    await act(async () => {
+      renders[0]!();
+      await settle();
+    });
+    await type("// three");
+    expect(renders).toHaveLength(3);
+    expect(storeOf().getState().conflict).toBe(false);
+  });
+
   it("refuses to keep the draft for a turn when a write conflicted, without versions", async () => {
     await mount((await mockEditor()).host);
     act(() => storeOf().setState({ conflict: true }));

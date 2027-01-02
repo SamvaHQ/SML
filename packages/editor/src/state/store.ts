@@ -2466,9 +2466,9 @@ export const createEditorBundle = (
         (change.authoredSource === undefined ||
           change.authoredSource === snapshot.doc.origin.authoredSource);
       applyChange(change, true);
-      // With no save of ours on its way, the host wrote this itself: an assistant's accepted
-      // suggestion, or another file of the project. The next save is over this revision.
-      if (!snapshot.conflict && !spine.saving()) spine.adoptRev(change.rev);
+      // The host can write for this session: an assistant's accepted suggestion, or another file
+      // of the project. The next save is then over that revision.
+      if (!snapshot.conflict) spine.adoptHostWrite(change.rev);
       if (projectMoved)
         store.setState((current) => ({ version: { ...current.version, mark: null } }));
     },

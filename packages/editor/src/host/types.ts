@@ -347,7 +347,8 @@ interface ChangeFields {
    * (`agent`) and everything external (`external` — file watcher, another tab,
    * collaboration). A write the host makes for this session, such as its assistant's accepted
    * suggestion, is `self` too: with no save of the editor's own on the way, the next one is over
-   * this revision.
+   * this revision, provided the session has not had it before. One it has is read as the late
+   * render of an earlier write.
    */
   readonly origin: "self" | "agent" | "external";
   /** The open origin's authored source at this revision, when the host knows it. */
