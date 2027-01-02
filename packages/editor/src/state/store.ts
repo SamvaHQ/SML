@@ -2065,6 +2065,7 @@ export const createEditorBundle = (
         deviceBeforeNarrow = null;
         set({ previewDevice: mode });
       },
+      setBarCrowded: (barCrowded) => set({ barCrowded }),
       setCanvasZoom: (zoom) => {
         const next = clampZoom(zoom);
         if (get().canvasZoom !== next) set({ canvasZoom: next });
@@ -2074,7 +2075,6 @@ export const createEditorBundle = (
       // never renders an intermediate mode with the previous mode's panels or
       // zoom. Same-mode calls are no-ops, so in-zone container resizes can never
       // stomp a manual rail toggle.
-      setBarCrowded: (barCrowded) => set({ barCrowded }),
       setLayoutMode: (mode) => {
         if (get().layoutMode === mode) return;
         // A phone shows the email as a phone would, at a size that can be read. The width comes back

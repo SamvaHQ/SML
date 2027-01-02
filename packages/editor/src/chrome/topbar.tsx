@@ -193,7 +193,7 @@ export function TopBar({
   const compact = layoutMode === "compact" || layoutMode === "narrow";
   const iconOnly = useEditorStore(barFolded);
   const crowded = useEditorStore((state) => state.barCrowded);
-  const titleRef = useBarFit();
+  const fitTitle = useBarFit();
   // An email shows its fixture in the preview bar; the message channels have no preview bar.
   const messageChannel = doc !== null && doc.channel !== "email";
   // The shell opens on the email workspace before the document arrives, so the email chrome is
@@ -256,7 +256,7 @@ export function TopBar({
         children: (
           <>
             <div
-              ref={titleRef}
+              ref={fitTitle}
               data-slot="editor-top-bar-title"
               className="flex min-w-0 flex-1 items-center gap-1.5"
             >

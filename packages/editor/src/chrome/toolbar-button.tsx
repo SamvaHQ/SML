@@ -19,9 +19,9 @@ export interface EditorToolbarButtonProps extends Omit<ButtonPrimitive.Props, "c
 /**
  * A host action that matches the top bar's own buttons: the same height, radius, type and
  * icon size as Preview, and icon-only with a tooltip exactly when the bar folds its labels
- * (every layout narrower than `wide`, and a wide bar whose labels do not fit). Contribute it to `toolbar.actions`. It forwards its ref
- * and props to the button, so it also works as a Base UI `render` target, such as a popover's
- * trigger.
+ * (every layout narrower than `wide`, and a wide bar whose labels do not fit). Contribute it to
+ * `toolbar.actions`. It forwards its ref and props to the button, so it also works as a Base UI
+ * `render` target, such as a popover's trigger.
  */
 export function EditorToolbarButton({
   icon,
