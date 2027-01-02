@@ -1,3 +1,4 @@
+import type { AsyncProjectApi } from "@samva/editor/host";
 import {
   EditorToolbarButton,
   type EditorAssistantControls,
@@ -20,6 +21,12 @@ const EARLIER = [
   "Select a part of the message, then write its new words below.",
 ];
 
+/** The project the message host serves, for an assistant that writes it without the editor. */
+export const dashboard: { project?: AsyncProjectApi } = {};
+
+/** `&hostApply` writes the words as a dashboard's own assistant does: through its project. */
+const HOST_APPLIES = new URLSearchParams(window.location.search).has("hostApply");
+
 /** `&chat` opens on a conversation long enough to scroll. */
 const STARTED = new URLSearchParams(window.location.search).has("chat");
 
@@ -35,8 +42,9 @@ function MessageAssistant({
   const text = selected?.fields.find((field) => field.id === "text" && field.editable);
 
   const suggest = async () => {
-    if (selected === null || text === undefined || applyEdit === undefined) return;
-    const result = await applyEdit({
+    const apply = HOST_APPLIES ? dashboard.project?.apply : applyEdit;
+    if (selected === null || text === undefined || apply === undefined) return;
+    const result = await apply({
       template: selected.template,
       revision: selected.revision,
       file: text.file,
@@ -101,6 +109,7 @@ const HOST_ACTIONS: ReadonlyArray<EditorContribution> = [
   { id: "share", label: "Share", icon: <span aria-hidden="true">↗</span> },
   { id: "approval", label: "WhatsApp approval", icon: <span aria-hidden="true">✓</span> },
   { id: "send", label: "Send a test", icon: <span aria-hidden="true">✉</span> },
+  { id: "defaults", label: "Sending defaults", icon: <span aria-hidden="true">⚙</span> },
   { id: "review", label: "Review", icon: <span aria-hidden="true">→</span> },
 ].map(({ id, label, icon }) => ({
   slot: "toolbar.actions",

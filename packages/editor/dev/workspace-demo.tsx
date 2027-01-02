@@ -138,7 +138,7 @@ const openHold = () => {
  * `?brand` gives the top bar a brand chip whose theme read lands after the document, with a name
  * long enough to reach the chip's maximum width.
  */
-const demoBrand = (): EditorBrandSource | undefined => {
+export const demoBrand = (): EditorBrandSource | undefined => {
   if (!new URLSearchParams(window.location.search).has("brand")) return undefined;
   return {
     readTheme: () =>
