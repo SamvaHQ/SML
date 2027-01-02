@@ -10,7 +10,7 @@ import { columnsIn } from "./part-style";
 // valid markup behind.
 
 /** The parts the editor can start for someone. */
-export type BlockKind = "heading" | "text" | "image" | "button" | "note" | "divider";
+export type BlockKind = "heading" | "text" | "image" | "button" | "note" | "columns" | "divider";
 
 const BLOCKS: Readonly<Record<Exclude<BlockKind, "image">, string>> = {
   heading:
@@ -25,6 +25,14 @@ const BLOCKS: Readonly<Record<Exclude<BlockKind, "image">, string>> = {
 </p>`,
   note: `<div class="my-6 rounded bg-muted p-4">
   <p class="m-0 text-sm text-muted-foreground">Add a short note.</p>
+</div>`,
+  columns: `<div class="my-6 flex gap-4 max-[600px]:flex-col">
+  <div class="w-[50%] min-w-0 max-[600px]:w-full">
+    <p class="m-0 text-base text-foreground">Write the first column here.</p>
+  </div>
+  <div class="w-[50%] min-w-0 max-[600px]:w-full">
+    <p class="m-0 text-base text-foreground">Write the second column here.</p>
+  </div>
 </div>`,
   divider: '<hr class="my-8 border-0 border-t border-solid border-border" />',
 };

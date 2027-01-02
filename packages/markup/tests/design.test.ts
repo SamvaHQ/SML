@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { compileTemplate } from "../src/compiler";
 import {
   applySourceReplacements,
+  blockMarkup,
   designDigest,
   locateTarget,
   planDesign,
@@ -243,6 +244,24 @@ describe("moving and composing", () => {
       inside: [{ role: "artwork" }, { role: "headline" }],
     });
     await compiles(result.source);
+  });
+
+  it("starts two columns that are read as columns and compile", async () => {
+    const { source } = planned([
+      {
+        op: "insert",
+        file: ENTRY,
+        at: { beside: headline, side: "after" },
+        markup: blockMarkup("columns"),
+      },
+    ]);
+    const columns = readStructure(source, ENTRY)!.sections[1]!;
+    expect(columns).toMatchObject({
+      role: "columns",
+      columns: { ratio: 50, phone: "stack", gap: 16 },
+      inside: [{ role: "text" }, { role: "text" }],
+    });
+    await compiles(source);
   });
 
   it("writes what a phone shows first before the rest", async () => {
