@@ -308,6 +308,10 @@ export const saveStatus = (
   return { kind: "unsaved", changes };
 };
 
+/** The top bar draws its actions as icons: below the wide layout, or when labels do not fit. */
+export const barFolded = (state: Pick<EditorState, "layoutMode" | "barCrowded">): boolean =>
+  state.layoutMode !== "wide" || state.barCrowded;
+
 /** The edit from the element controls still on its way to the preview, if there is one. */
 export const pendingDesignEdit = (
   state: Pick<EditorState, "pendingAuthoredSource" | "lastDesignEdit">,
@@ -560,6 +564,8 @@ export interface EditorActions {
   /** Fit, or a percentage clamped to {@link ZOOM_MIN}–{@link ZOOM_MAX}. */
   readonly setCanvasZoom: (zoom: CanvasZoom) => void;
   readonly setLayoutMode: (mode: EditorLayoutMode) => void;
+  /** Said by the top bar, which measures itself. */
+  readonly setBarCrowded: (barCrowded: boolean) => void;
   readonly setRenameActive: (on: boolean) => void;
   readonly rename: (name: string) => void;
   /**
@@ -739,6 +745,8 @@ export interface EditorState {
   readonly previewDevice: DeviceMode;
   readonly canvasZoom: CanvasZoom;
   readonly layoutMode: EditorLayoutMode;
+  /** The top bar's title and controls do not fit side by side; see {@link barFolded}. */
+  readonly barCrowded: boolean;
   // ── persistence (renderable outcomes only — rev/queue live in the spine)
   /** A metadata (rename / envelope defaults) save is in flight. */
   readonly metadataSaving: boolean;
@@ -2066,6 +2074,7 @@ export const createEditorBundle = (
       // never renders an intermediate mode with the previous mode's panels or
       // zoom. Same-mode calls are no-ops, so in-zone container resizes can never
       // stomp a manual rail toggle.
+      setBarCrowded: (barCrowded) => set({ barCrowded }),
       setLayoutMode: (mode) => {
         if (get().layoutMode === mode) return;
         // A phone shows the email as a phone would, at a size that can be read. The width comes back
@@ -2357,6 +2366,7 @@ export const createEditorBundle = (
       previewDevice: "desktop",
       canvasZoom: 100,
       layoutMode: "wide",
+      barCrowded: false,
       metadataSaving: false,
       metadataError: null,
       lifecycleBusy: false,
