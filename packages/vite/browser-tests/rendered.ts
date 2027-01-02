@@ -42,8 +42,8 @@ export const openView = async (page: Page) => {
 /** Shut the menus an earlier step left open. */
 export const closeMenus = async (page: Page) => {
   const menus = page.getByRole("menu");
-  while ((await menus.count()) > 0) {
-    const open = await menus.count();
+  // One press shuts the innermost, and one may be shutting by itself already.
+  for (let open = await menus.count(); open > 0; open = await menus.count()) {
     await page.keyboard.press("Escape");
     await expect.poll(() => menus.count()).toBeLessThan(open);
   }
