@@ -634,7 +634,7 @@ export const htmlProjectEditor = async (
     planDesign({ files, entry: PARCEL, operations, protect: true });
   const directed = new Map<string, DesignRecipe>();
   const recipesFor = (request: DesignRequest) => [
-    ...designRecipes(files[PARCEL]!, PARCEL, request),
+    ...designRecipes(files, PARCEL, request),
     ...directed.values(),
   ];
   const offered = async (
@@ -668,7 +668,7 @@ export const htmlProjectEditor = async (
       if (message?.trace.revision !== request.revision)
         return { ok: false, kind: "stale", reason: "The message changed." };
       directed.clear();
-      return offered(request.revision, designRecipes(files[PARCEL]!, PARCEL, request));
+      return offered(request.revision, designRecipes(files, PARCEL, request));
     },
     refine: {
       actor: "Demo assistant",
@@ -676,7 +676,7 @@ export const htmlProjectEditor = async (
       run: async ({ direction, from, ...request }, { signal }) => {
         await new Promise((resolve) => setTimeout(resolve, options.slow ?? 0));
         if (signal.aborted) return { ok: false, kind: "refused", reason: "Stopped." };
-        const all = designRecipes(files[PARCEL]!, PARCEL, { ...request, density: "compact" });
+        const all = designRecipes(files, PARCEL, { ...request, density: "compact" });
         const base = all.find(({ id }) => id === from) ?? all[0];
         if (base === undefined) return { ok: false, kind: "refused", reason: "Nothing fits." };
         const made = {
@@ -686,7 +686,7 @@ export const htmlProjectEditor = async (
           summary: direction,
         };
         directed.set(made.id, made);
-        return offered(request.revision, [made, ...designRecipes(files[PARCEL]!, PARCEL, request)]);
+        return offered(request.revision, [made, ...designRecipes(files, PARCEL, request)]);
       },
     },
     render: async (request) => {

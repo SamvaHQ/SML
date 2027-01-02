@@ -6,21 +6,21 @@ to the HTML, SMS text or Markdown issue that the host allows the author to edit.
 
 ## Entry points
 
-| Subpath                     | What it is                                                                                                       |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `@samva/editor/host`        | The host an embedder implements (`AsyncEditorHost`), with the contract's types and errors                        |
-| `@samva/editor/host/effect` | The host for an Effect codebase (`EditorHost`), and `toAsyncHost`, which adapts it                               |
-| `@samva/editor/shell`       | `EditorProvider`, `EditorShell`, contributions, icons (`EditorGlyph`), `LockedAction`, and `EditorToolbarButton` |
-| `@samva/editor/channels`    | SMS/WhatsApp form reads and exact source edits over the authored source                                          |
-| `@samva/editor/mock`        | An in-memory host + sample document for the harness and tests                                                    |
-| `@samva/editor/styles.css`  | The chrome's editor-specific tokens + component CSS (see below)                                                  |
-| `@samva/editor/base.css`    | Optional neutral light/dark base tokens for hosts without their own theme                                        |
+| Subpath                     | What it is                                                                                                  |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `@samva/editor/host`        | The host an embedder implements (`AsyncEditorHost`), with the contract's types and errors                   |
+| `@samva/editor/host/effect` | The host for an Effect codebase (`EditorHost`), and `toAsyncHost`, which adapts it                          |
+| `@samva/editor/shell`       | `EditorProvider`, `EditorShell`, contributions, `useEditorShell`, icons (`EditorGlyph`) and toolbar buttons |
+| `@samva/editor/channels`    | SMS/WhatsApp form reads and exact source edits over the authored source                                     |
+| `@samva/editor/mock`        | An in-memory host + sample document for the harness and tests                                               |
+| `@samva/editor/styles.css`  | The chrome's editor-specific tokens + component CSS (see below)                                             |
+| `@samva/editor/base.css`    | Optional neutral light/dark base tokens for hosts without their own theme                                   |
 
 ## Writing a host
 
 A host is plain promises and callbacks. `document.open` subscribes to changes before it returns
 the snapshot, `writer.save` resolves the new revision or rejects with `DocumentConflict`, and
-every other capability (`fixtures`, `assets`, `lifecycle`, `versions`, `theme`, `project`, `sections`) is optional. `dev/promise-host.ts`
+every other capability (`fixtures`, `assets`, `lifecycle`, `versions`, `theme`, `project`, `sections`, `designs`) is optional. `dev/promise-host.ts`
 is a complete one in under a hundred lines. A host already built on Effect implements
 `EditorHost` from `@samva/editor/host/effect` and passes `toAsyncHost(host)`.
 
@@ -53,9 +53,49 @@ import { EditorProvider, EditorShell, LockedAction } from "@samva/editor/shell";
 ```
 
 A contribution names the region it lands in: `frame.start`, `toolbar.leading`,
-`toolbar.actions`, `document.switcher`, `rail.assistant`, `rail.review`, `canvas.overlay` or
-`statusbar.headline`. The editor owns each region's layout. A region that holds one thing
-refuses a second contribution, and an id used twice fails, so a host bug is loud.
+`toolbar.actions`, `document.switcher`, `rail.assistant`, `rail.review`, `rail.footer`, `panel`,
+`menu.name`, `menu.more`, `canvas.overlay` or `statusbar.headline`. The editor owns each region's
+layout. A region that holds one thing refuses a second contribution, and an id used twice fails, so
+a host bug is loud.
+
+- `rail.footer` holds what belongs to the project rather than the message, at the foot of Blocks.
+- `panel` is a surface of the host's own. It opens over the panel beside the message, or as a sheet
+  on a phone, stays mounted so what was typed in it is kept, and gets `close`. `dock: true` adds a
+  button for it to the phone's bar and to Write's.
+- `menu.name` and `menu.more` add rows to the document name's menu and to More: an `onSelect`, or an
+  `href` for a link.
+
+A control inside a contribution reads and changes the layout around it with `useEditorShell`:
+
+```tsx
+import { useEditorShell, type EditorContribution } from "@samva/editor/shell";
+
+const BriefRow = () => {
+  const { panel, openPanel } = useEditorShell();
+  return (
+    <button type="button" aria-expanded={panel === "brief"} onClick={() => openPanel("brief")}>
+      Brief
+    </button>
+  );
+};
+
+const contributions: ReadonlyArray<EditorContribution> = [
+  { slot: "rail.footer", id: "brief-row", render: () => <BriefRow /> },
+  {
+    slot: "panel",
+    id: "brief",
+    label: "Brief",
+    icon: <NotesIcon />,
+    dock: true,
+    render: ({ close }) => <Brief onDone={close} />,
+  },
+  { slot: "menu.more", id: "send-test", label: "Send a test", onSelect: sendTest },
+];
+```
+
+It answers `width` and `layout` (the editor's own box, never the window), `view` (`design` or
+`write`), the open `panel`, whether `blocks` are in view and whether Explore is open, with a way to
+change each, and `openAssistant(prompt)`, which puts words in the assistant's composer.
 
 A `toolbar.actions` button should be an `EditorToolbarButton` so it matches the top bar's own
 buttons: it takes an `icon`, a `label` and the usual button props (`onClick`, `disabled`,
@@ -74,14 +114,27 @@ import { EditorToolbarButton } from "@samva/editor/shell";
 
 ### Layout
 
-Without an assistant, or with one that has `placement: "panel"`, a message stands between its outline
-and one panel. The panel holds what can be changed about the selected part, and with
-`placement: "panel"` the host's assistant behind an **Edit | Assistant** switch. Both tabs stay
-mounted, so a prompt somebody is typing is there when they come back to it. Below 720px the panel is
-one sheet under the message with the outline as its **Sections** tab, and the selected part stays in
-view above it. There the assistant has a button for the whole height, and takes it by itself while an
-on-screen keyboard is up; the message, its selection and its scroll are as they were on the way back. An SMS or WhatsApp form stands beside its preview, and beside the assistant when there
-is one; where they do not fit, each is a tab.
+The editor lays itself out by the width of its own box, so it does the same in a page's column as in
+a window of that size:
+
+| `data-layout` | Width       | What stands beside the message                                               |
+| ------------- | ----------- | ---------------------------------------------------------------------------- |
+| `wide`        | from 1280px | Blocks and the panel                                                         |
+| `standard`    | 1090–1279px | The panel. Blocks open beside it from the bar over the message               |
+| `narrow`      | 761–1089px  | Nothing. Blocks open over the message, and the panel beside it               |
+| `phone`       | to 760px    | A bar at the foot with Blocks, Write, Assistant and Explore, each in a sheet |
+
+Each layout remembers what was open in it. Crossing from one to another remounts nothing, so a
+half-typed prompt or value is there on the other side.
+
+Without an assistant, or with one that has `placement: "panel"`, a message stands between its
+**Blocks** and one panel. The panel is the host's assistant until something in the message is
+selected, and then the controls of that part, with a way back. Both stay mounted. On a phone the
+panel is a sheet under the message, and the selected part stays in view above it. There the
+assistant has a button for the whole height, and takes it by itself while an on-screen keyboard is
+up; the message, its selection and its scroll are as they were on the way back. An SMS or WhatsApp
+form stands beside its preview, and beside the assistant when there is one; where they do not fit,
+each is a tab.
 
 A `rail.assistant` contribution without a `placement` puts the host's chat beside one **work pane**. The work pane's
 tab bar always has Preview; the author adds Source, Design (layers beside the inspector),
@@ -94,26 +147,34 @@ starting on the chat unless `EditorProvider`'s `initialPane` is `"preview"` (for
 app is the conversation), and Preview carries a dot when the host changed the email while the
 chat was shown. The host's
 assistant stays mounted across those changes. Without an assistant the shell keeps the outline,
-canvas and inspector, and the top bar holds a Visual | Source switch. A host that composes its own
-top bar without `EditorTopBar` places `EditorViewSwitch` in it. Below 720px the preview starts at
-phone width, and focus returns to the button that opened a panel when it closes.
+canvas and inspector. An HTML email's top bar holds a **Design | Write** switch, with its source
+under More; every other message holds Visual | Source. A host that composes its own top bar without
+`EditorTopBar` places `EditorViewSwitch` in it. On a phone the preview starts at phone width, and
+focus returns to the button that opened a panel when it closes.
 
-Above the canvas, the preview bar holds the version picker (with the `lifecycle` capability; an
+Over an HTML email the canvas bar holds Blocks, **Add block** while Blocks are shut, the version
+picker, the example, and **View**: desktop or phone width, light or dark, email or web page, compare,
+zoom, open in a new tab and refresh. On a phone View is under More. Above any other message and beside
+a docked assistant, the preview bar holds the version picker (with the `lifecycle` capability; an
 older version is restored only after the author confirms), the desktop/phone width, the fixture
 picker, the size readout, open in a new tab and refresh. The canvas zooms from 50% to 200% or
 fits its pane, by its floating control, a pinch, or ⌘ (Ctrl off macOS) with +, − and 0.
 Keypad + and − work too. With focus in the editor frame, ⌘S (Ctrl+S off macOS) saves a version
 when the host provides that action; menus, dialogs and Base UI popups do not trigger it.
-Escape closes overlay panels in compact and narrow layouts.
+Escape closes what stands over the message in the narrow and phone layouts.
 
 ### Editing a message
 
 A document that carries `message` (a `MessageSource`: the compiler's trace, the files it read, and
 which messages read each) gets controls made for it:
 
-- The outline lists what a reader meets: header, headings, text by its words, repeated rows, the
-  button and the images. A part whose words come from somewhere else says so (Shared, From the
-  example, Worked out). **All elements** shows the full structure.
+- **Blocks** lists what a reader meets, in order: the headline, text by its words, details, two
+  columns with what is in each, the button and the images. A block whose words come from somewhere
+  else says so (Shared, Worked out), and one that only a phone or a desktop shows says that. A switch
+  over the list shows every element instead.
+- **Write** sets the same words as one manuscript, with the message beside it where there is room.
+  Words are saved as their writer leaves them, unless the change reaches another message or asks more
+  of a sender; those say so and wait for Save.
 - The inspector leads with each value a selected part shows: the text to change, the `file:line` it
   is written at, and who else uses that file. A translated string is edited in its language file, a
   value the app sends in the example on screen, an image as a file. A computed value links to its

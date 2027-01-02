@@ -58,7 +58,7 @@ export interface SectionEdits {
   ) => Promise<ProjectEditResult | null>;
 }
 
-/** The blocks a block stands among: those of the message, or of the box or columns around it. */
+/** The blocks a block stands among: those of the message, or of the card, box or columns around it. */
 export const siblingsOf = (blocks: MessageBlocks, block: MessageBlock): ReadonlyArray<OwnBlock> => {
   const find = (among: ReadonlyArray<MessageBlock>): ReadonlyArray<MessageBlock> | undefined =>
     among.some(({ instancePath }) => instancePath === block.instancePath)
@@ -67,7 +67,7 @@ export const siblingsOf = (blocks: MessageBlocks, block: MessageBlock): Readonly
           (found, { children }) => found ?? find(children),
           undefined,
         );
-  return (find(blocks.roots) ?? []).filter(isOwn);
+  return (find(blocks.roots) ?? []).filter(isOwn).filter(({ within }) => within === block.within);
 };
 
 /** The block before another where it stands, or the one after it. */
@@ -160,5 +160,7 @@ export const useSelectedBlocks = (): ReadonlyArray<MessageBlock> => {
 };
 
 /** Where a new block goes: after the selected one, or at the end of the message. */
-export const usePlaceForPart = (edits: SectionEdits): OwnBlock | undefined =>
-  useSelectedBlocks().find(isOwn) ?? edits.blocks.roots.filter(isOwn).at(-1);
+export const usePlaceForPart = (edits: SectionEdits): OwnBlock | undefined => {
+  const { last } = edits.blocks;
+  return useSelectedBlocks().find(isOwn) ?? (last !== undefined && isOwn(last) ? last : undefined);
+};

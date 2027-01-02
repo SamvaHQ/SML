@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { CLAIM_BAG_TEXT, HEADLINE, ROAST_PARAGRAPH, ROASTED_TO_ORDER } from "./fixture-copy";
+import { shown } from "./message-page";
 
 // Design mode and pins in the docked workspace. The harness's host stands in for the dashboard:
 // it writes each edit to its draft, saves versions after a moment, and `?saveFail` / `?saveHold`
@@ -53,16 +54,16 @@ test("Design selects with a toolbar and its edits are changes to the draft", asy
   await frame(page).getByText(PARAGRAPH).first().click();
   await expect(page.getByTestId("design-toolbar")).toBeVisible();
   // Outside the email: the toolbar sits beside or around the element, never over it.
-  const element = await frame(page).getByText(PARAGRAPH).first().boundingBox();
+  const element = await shown(page, frame(page).getByText(PARAGRAPH).first());
   const toolbar = await page.getByTestId("design-toolbar").boundingBox();
   const column = await page.locator('[data-testid="canvas.frame"]').boundingBox();
-  expect(element && toolbar && column).toBeTruthy();
-  if (element !== null && toolbar !== null && column !== null) {
+  expect(toolbar && column).toBeTruthy();
+  if (toolbar !== null && column !== null) {
     const clear =
       toolbar.x >= column.x + column.width ||
       toolbar.x + toolbar.width <= column.x ||
-      toolbar.y + toolbar.height <= element.y ||
-      toolbar.y >= element.y + element.height;
+      toolbar.y + toolbar.height <= element.top ||
+      toolbar.y >= element.bottom;
     expect(clear).toBe(true);
   }
   await expect(page.getByTestId("canvas.design-properties")).toBeVisible();

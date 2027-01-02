@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EXAMPLES, PREPARED, RAW, walkingClub, WEEK } from "../tests/support/walking-club";
 import { projectEditor, type FieldworkEditor } from "./fieldwork-editor";
 import { keepLocal } from "./local-network";
+import { closeMenus, openView, view } from "./rendered";
 
 // Inputs no example holds, looked at and kept where an author looks at the examples.
 
@@ -32,10 +33,33 @@ const examples = () => readdir(join(editor.root, "templates/week/examples"));
 
 const picker = (page: Page) => page.getByTestId(/^(?:preview-bar|topbar)\.fixture$/);
 
+/** A phone has no room for the picker, and keeps the examples with what else there is to view. */
+const inMenu = async (page: Page) => (await picker(page).count()) === 0;
+
 const choose = async (page: Page, label: RegExp) => {
+  await expect(page.locator("iframe, [data-slot=editor-channel-panes]").first()).toBeVisible();
+  if (await inMenu(page)) {
+    await view(page, "view-menu.example", { radio: label });
+    return;
+  }
   const option = picker(page).locator("optgroup[label=Generated] option", { hasText: label });
   await expect(option.first()).toBeAttached();
   await picker(page).selectOption((await option.first().getAttribute("value"))!);
+};
+
+const expectExample = async (page: Page, name: string) => {
+  if (!(await inMenu(page))) return expect(picker(page)).toHaveValue(name);
+  await expect
+    .poll(async () => {
+      await openView(page);
+      await page.getByTestId("view-menu.example").click();
+      const checked = await page
+        .getByRole("menuitemradio", { name, exact: true })
+        .getAttribute("aria-checked");
+      await closeMenus(page);
+      return checked;
+    })
+    .toBe("true");
 };
 
 const LOOKS = [
@@ -65,7 +89,7 @@ for (const { name, colorScheme, viewport } of LOOKS) {
     expect(overflow).toBe(0);
     await page.getByTestId("generated.back").click();
     await expect(page.locator("iframe").first()).toBeVisible();
-    await expect(picker(page)).toHaveValue("standard");
+    await expectExample(page, "standard");
     await expect(page.getByTestId("generated.refusal")).toHaveCount(0);
   });
 
@@ -86,7 +110,7 @@ for (const { name, colorScheme, viewport } of LOOKS) {
     await page.screenshot({ path: info.outputPath(`keep-${name}.png`) });
     expect(await examples()).toEqual(["standard.json"]);
     await page.getByTestId("generated.keep.name").press("Enter");
-    await expect(picker(page)).toHaveValue("quiet-week");
+    await expectExample(page, "quiet-week");
     expect(await examples()).toEqual(["quiet-week.json", "standard.json"]);
     expect(
       JSON.parse(
@@ -99,7 +123,7 @@ for (const { name, colorScheme, viewport } of LOOKS) {
     if (await more.isVisible()) await more.click();
     await page.getByTestId("topbar.undo").click();
     await expect.poll(examples).toEqual(["standard.json"]);
-    await expect(picker(page)).toHaveValue("standard");
+    await expectExample(page, "standard");
   });
 }
 

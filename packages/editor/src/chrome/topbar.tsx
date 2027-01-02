@@ -4,7 +4,13 @@ import { useShallow } from "zustand/react/shallow";
 import { EditorViewSwitch } from "../channels/workspace-ui";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
-import { barFolded, isDesignable, saveStatus, type EditorLayoutMode } from "../state/store";
+import {
+  barFolded,
+  isDesignable,
+  saveNote,
+  type EditorLayoutMode,
+  type SaveNote as Note,
+} from "../state/store";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -89,7 +95,10 @@ function HistoryButton({
         data-testid={testId}
         data-editor-control=""
         onClick={onStep}
+        // The last step taken leaves the keyboard where it is.
         disabled={!enabled}
+        focusableWhenDisabled
+        className="data-disabled:opacity-50"
       >
         {children}
       </Button>
@@ -97,34 +106,56 @@ function HistoryButton({
   );
 }
 
-/** Whether the project on disk holds what the editor shows. */
+/** Whether what the editor shows is kept: as a draft, as a version, or not at all yet. */
 function SaveNote() {
-  const text = useEditorStore((state) => {
-    if (state.projectBusy) return "Saving…";
-    const status = saveStatus(state);
-    if (status.kind === "failed") return "Not saved";
-    return state.pendingAuthoredSource !== null ? "Saving…" : "Saved";
-  });
-  const { phone, short } = useEditorStore(
-    useShallow((state) => ({ phone: state.layoutMode === "phone", short: state.barCrowded })),
+  const note = useEditorStore(useShallow(saveNote));
+  const { phone, short, below } = useEditorStore(
+    useShallow((state) => ({
+      phone: state.layoutMode === "phone",
+      short: state.barCrowded,
+      // The status bar reads the version out, so this does not say it a second time.
+      below: state.versionsCapability?.status === "ready" && state.layoutMode !== "phone",
+    })),
   );
-  // A phone's bar has room for it only when there is something to do about it.
-  const quiet = text !== "Not saved";
+  const text = note === null ? "" : noteText(note);
+  const failed = note?.kind === "failed";
   return (
     <span
-      aria-live="polite"
+      aria-live={below ? undefined : "polite"}
       data-testid="topbar.save-note"
+      data-save-note={note?.kind}
+      title={failed ? note.reason : undefined}
       className={cn(
-        "text-muted-foreground flex shrink-0 items-center gap-1 px-1 text-xs",
-        !quiet && "text-status-error",
-        phone && quiet && "sr-only",
+        "text-muted-foreground flex shrink-0 items-center gap-1 px-1 text-xs whitespace-nowrap",
+        failed && "text-status-error",
+        // A phone's bar has room for it only when there is something to do about it.
+        phone && !failed && "sr-only",
       )}
     >
-      {text === "Saved" && <Check className="size-3.5" />}
-      <span className={cn(short && quiet && "sr-only")}>{text}</span>
+      {(note?.kind === "version" || (note?.kind === "draft" && !note.versioned)) && (
+        <Check className="size-3.5" />
+      )}
+      <span className={cn(short && !failed && "sr-only")}>{text}</span>
+      {failed && <span className="sr-only">: {note.reason}</span>}
     </span>
   );
 }
+
+/** A draft is called that only where there are versions to tell it from. */
+const noteText = (note: Note): string => {
+  switch (note.kind) {
+    case "saving":
+      return note.version ? "Saving version…" : "Saving…";
+    case "held":
+      return "Unsaved edit";
+    case "draft":
+      return note.versioned ? "Draft saved" : "Saved";
+    case "version":
+      return note.number === undefined ? "Version saved" : `Version ${note.number} saved`;
+    case "failed":
+      return note.version ? "Version not saved" : "Not saved";
+  }
+};
 
 export function TopBar({
   leading,
@@ -340,7 +371,7 @@ export function TopBar({
       state: { layout: layoutMode },
       tag: "header",
       className: cn(
-        "border-border bg-background z-30 flex h-12 min-w-0 shrink-0 items-center gap-2 border-b px-3",
+        "border-border bg-background @container/top-bar z-30 flex h-12 min-w-0 shrink-0 items-center gap-2 border-b px-3",
         aside && "hidden",
       ),
       props: {
@@ -532,7 +563,7 @@ export function TopBar({
               )}
               {!actionsEnd && extraActions}
               {folded && messageChannel && (
-                <FixtureSelect testId="topbar.fixture" iconOnly className="shrink-0" />
+                <FixtureSelect testId="topbar.fixture" iconOnly="narrow" className="shrink-0" />
               )}
               {!designs && more}
               {!canPublish && lifecycle}

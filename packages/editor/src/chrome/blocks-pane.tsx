@@ -119,7 +119,7 @@ function BlockRow({
           data-outline-row=""
           data-editor-control=""
           title={block.label}
-          onClick={() => select(block.instancePath)}
+          onClick={() => select(block.picks)}
           className="h-auto min-h-12 min-w-0 flex-1 justify-start gap-2.5 rounded-lg px-1.5 py-1.5 text-left hover:bg-transparent active:translate-y-0! dark:hover:bg-transparent"
         >
           <BlockSign block={block} selected={selected} />

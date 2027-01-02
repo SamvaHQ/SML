@@ -316,8 +316,9 @@ const statusText = (
 ): string | undefined => {
   switch (status.kind) {
     case "loading":
-    case "checking":
       return undefined;
+    case "checking":
+      return versioned ? "Checking…" : undefined;
     case "unsaved":
       return changeCount(status.changes, compact);
     case "saving":

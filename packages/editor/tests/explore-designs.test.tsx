@@ -119,10 +119,10 @@ describe("other designs of a message", () => {
     const { press, view, applies } = await mounted((api) => ({
       ...api,
       // Every render comes back as the first design's.
-      render: async (request) => {
+      render: async (request, options) => {
         const { choices } = (await api.list(request)) as Extract<DesignList, { ok: true }>;
         const { id, version, digest } = choices[0]!;
-        return api.render({ ...request, choice: { id, version, digest } });
+        return api.render({ ...request, choice: { id, version, digest } }, options);
       },
     }));
     await press("canvas-bar.explore");

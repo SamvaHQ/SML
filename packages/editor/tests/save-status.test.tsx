@@ -210,6 +210,66 @@ describe("the status bar's save status", () => {
     }
   });
 
+  it("says the same of a draft and of a version above the message and below it", async () => {
+    const versions = deferredSave();
+    let answer: (saved: SavedVersion | null) => void = () => {};
+    const asked = new Promise<SavedVersion | null>((resolve) => {
+      answer = resolve;
+    });
+    const view = await mount(
+      withVersions((await htmlProjectEditor()).host, versions.save, () => asked),
+    );
+    const note = () => view.getByTestId("topbar.save-note");
+    const says = (above: string, below: string) =>
+      waitFor(() => expect([note().textContent, status(view).textContent]).toEqual([above, below]));
+    // The draft is kept whatever the host still has to say about versions.
+    await says("Draft saved", "Checking…");
+    await act(async () => answer(null));
+    await says("Draft saved", "Changes not in a version yet");
+
+    // Words in a field are in no file yet.
+    const heading = [...storeOf().getState().outline!.index.values()].find(
+      ({ tag }) => tag === "h1",
+    )!;
+    act(() => storeOf().getState().actions.select(heading.instancePath));
+    const field = await view.findByTestId("message-value.input");
+    fireEvent.change(field, { target: { value: "It is ready" } });
+    await says("Unsaved edit", "Changes not in a version yet");
+    const keep = view.getByTestId("message-value.save") as HTMLButtonElement;
+    await waitFor(() => expect(keep.disabled).toBe(false));
+    fireEvent.click(keep);
+    await waitFor(() => expect(note().dataset["saveNote"]).toBe("saving"));
+    expect(note().textContent).toBe("Saving…");
+    await says("Draft saved", "Changes not in a version yet");
+
+    // Nothing is called saved until the host has answered, however long that takes.
+    fireEvent.click(view.getByTestId("topbar.save-version"));
+    await says("Saving version…", "Saving version…");
+    await waitFor(() => expect(versions.answers).toHaveLength(1));
+    await act(async () => {
+      versions.answers[0]!.reject(new Error("Storage is full."));
+      await settle();
+    });
+    await says("Version not saved: Storage is full.", "Couldn't save: Storage is full.");
+    fireEvent.click(view.getByTestId("topbar.save-version"));
+    await says("Saving version…", "Saving version…");
+    await waitFor(() => expect(versions.answers).toHaveLength(2));
+    await act(async () => {
+      const { revision, resolve } = versions.answers[1]!;
+      resolve({ revision, number: 3 });
+      await settle();
+    });
+    await says("Version 3 saved", "Saved as version 3");
+
+    // It is read out once: by the status bar, or by the top bar on a phone, which has no other.
+    expect(status(view).getAttribute("aria-live")).toBe("polite");
+    expect(note().getAttribute("aria-live")).toBeNull();
+    act(() => storeOf().getState().actions.setLayoutMode("phone"));
+    expect(view.queryByTestId("statusbar.save-version")).toBeNull();
+    expect(note().getAttribute("aria-live")).toBe("polite");
+    expect(note().textContent).toBe("Version 3 saved");
+  });
+
   // A host with its own assistant writes an accepted suggestion through the project itself, and
   // reports the new revision as the session's own. The editor never made the edit or undid one.
   it("saves a suggestion the host applied as the next version", async () => {

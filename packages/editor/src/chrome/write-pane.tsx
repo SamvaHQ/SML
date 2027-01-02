@@ -142,7 +142,7 @@ function Passage({
   const thumbnail = useThumbnail(block);
   const words = WORDS[block.role] ?? PLAIN_WORDS;
   const edit = () => {
-    select(block.instancePath);
+    select(block.picks);
     showPanel("edit");
   };
   return (
@@ -165,7 +165,7 @@ function Passage({
             label={`Ask about ${block.label}`}
             testId="manuscript.ask"
             onClick={() => {
-              select(block.instancePath);
+              select(block.picks);
               requestSourceAssistance(0);
             }}
           >

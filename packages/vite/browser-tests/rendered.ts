@@ -1,4 +1,5 @@
-import type { Locator, Page } from "@playwright/test";
+/* oxlint-disable no-await-in-loop -- Menus are opened, pressed and shut one at a time, as a person does. */
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Where an element of the message is on the page, through the fit transform of the preview. */
 export const renderedBox = async (page: Page, target: Locator) => {
@@ -28,4 +29,52 @@ export const renderedPoint = async (page: Page, target: Locator) => {
 export const clickRendered = async (page: Page, target: Locator) => {
   const { x, y } = await renderedPoint(page, target);
   await page.mouse.click(x, y);
+};
+
+/** Open what the message can be seen with: its own menu, which a phone keeps in More. */
+export const openView = async (page: Page) => {
+  const menu = page.getByTestId("canvas-bar.view");
+  if (await menu.isVisible()) return menu.click();
+  await page.getByTestId("topbar.more").click();
+  await page.getByTestId("topbar.view").click();
+};
+
+/** Shut the menus an earlier step left open. */
+export const closeMenus = async (page: Page) => {
+  const menus = page.getByRole("menu");
+  while ((await menus.count()) > 0) {
+    const open = await menus.count();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => menus.count()).toBeLessThan(open);
+  }
+};
+
+/** Look at the message another way: as a phone shows it, in the dark, beside an earlier one. */
+export const view = async (
+  page: Page,
+  ...choices: ReadonlyArray<string | { readonly radio: RegExp }>
+) => {
+  await openView(page);
+  for (const choice of choices)
+    await (
+      typeof choice === "string"
+        ? page.getByTestId(choice)
+        : page.getByRole("menuitemradio", { name: choice.radio }).first()
+    ).click();
+  await closeMenus(page);
+};
+
+/** The files of the message, as the project holds them. */
+export const openSource = async (page: Page) => {
+  const tab = page.getByTestId("workspace.tab.source");
+  if (await tab.isVisible()) return tab.click();
+  await page.getByTestId("topbar.more").click();
+  await page.getByTestId("topbar.source").click();
+};
+
+export const closeSource = async (page: Page) => {
+  const tab = page.getByTestId("workspace.tab.visual");
+  if (await tab.isVisible()) return tab.click();
+  await page.getByTestId("topbar.more").click();
+  await page.getByTestId("topbar.source").click();
 };

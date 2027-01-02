@@ -3,7 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
 import { describeChecks } from "../state/derive";
-import { saveStatus } from "../state/store";
+import { saveStatus, type EditorState, type SaveStatus } from "../state/store";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -114,15 +114,34 @@ export function NameMenu({
   );
 }
 
+/** What saving a version is called while there is one to save, or the editor cannot tell yet. */
+const VERSION_ACTION: Readonly<Partial<Record<SaveStatus["kind"], string>>> = {
+  loading: "Save version",
+  checking: "Checking…",
+  unsaved: "Save version",
+  saving: "Saving version…",
+  failed: "Save version",
+};
+const saveReason = (state: EditorState): string | undefined => {
+  const status = saveStatus(state);
+  return status.kind === "failed" ? status.reason : undefined;
+};
+const savedNumber = (state: EditorState): number | undefined => {
+  const status = saveStatus(state);
+  return status.kind === "saved" ? status.number : undefined;
+};
+
 /** What More holds for a message that is designed here, over the actions the bar has no room for. */
 export function DesignMoreItems() {
-  const { phone, source, checks, versioned, status } = useEditorStore(
+  const { phone, source, checks, versioned, status, reason, number } = useEditorStore(
     useShallow((state) => ({
       phone: state.layoutMode === "phone",
       source: state.workspaceView === "source",
       checks: state.checks,
       versioned: state.versionsCapability?.status === "ready",
       status: saveStatus(state).kind,
+      reason: saveReason(state),
+      number: savedNumber(state),
     })),
   );
   const { setWorkspaceView, showPanel, saveVersion } = useEditorStore((state) => state.actions);
@@ -138,7 +157,13 @@ export function DesignMoreItems() {
           onClick={() => void saveVersion().catch(() => {})}
         >
           <Bookmark />
-          {status === "unsaved" || status === "failed" ? "Save version" : "Saved as a version"}
+          <span className="flex min-w-0 flex-col">
+            {VERSION_ACTION[status] ??
+              (number === undefined ? "Saved as a version" : `Saved as version ${number}`)}
+            {reason !== undefined && (
+              <span className="text-status-error text-xs">Couldn't save: {reason}</span>
+            )}
+          </span>
         </DropdownMenuItem>
       )}
       {phone && !source && (

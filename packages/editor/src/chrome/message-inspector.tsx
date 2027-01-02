@@ -718,7 +718,8 @@ export function MessageElementInspector({
       <SourceControls
         key={`${selection.instancePath}:${selection.start}:${selection.end}`}
         selection={selection}
-        styledApart={whole}
+        // Advanced styling has the block's own element; one inside it keeps its own controls.
+        styledApart={block?.instancePath === selection.instancePath}
       />
       {edits !== null && section !== undefined && (
         <>

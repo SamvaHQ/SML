@@ -844,6 +844,10 @@ export interface DesignRequest {
   readonly template: string;
   readonly revision: RevisionToken;
   readonly fixture: FixtureName;
+  /**
+   * `style`: its colours and type. `artwork`: the pictures it has, wherever a layout puts them; the
+   * editor starts with it on for a message that has one.
+   */
   readonly keep: { readonly style: boolean; readonly artwork: boolean };
   readonly density?: DesignDensity | undefined;
 }
@@ -915,7 +919,11 @@ export interface AsyncDesignsApi {
         ): Promise<DesignList>;
       }
     | undefined;
-  render(request: DesignRequest & { readonly choice: DesignChoiceRef }): Promise<DesignRender>;
+  /** One alternative as it would look. `signal` aborts once nobody is waiting to see it. */
+  render(
+    request: DesignRequest & { readonly choice: DesignChoiceRef },
+    options: { readonly signal: AbortSignal },
+  ): Promise<DesignRender>;
   /**
    * Make the changes of exactly this alternative, as one step of the project's history. Refuse as
    * `stale` when its digest is no longer what it would make.

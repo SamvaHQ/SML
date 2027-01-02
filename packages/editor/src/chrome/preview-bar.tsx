@@ -50,13 +50,20 @@ import { VersionPicker } from "./version-picker";
  * switch or there is one input to show. The email preview bar carries it; the message
  * channels show it in the toolbar, as an icon where the bar has no room for a name.
  */
+// The select is all there, value and list; only its words are not drawn.
+const ICON_SELECT =
+  "size-7 min-w-0 flex-none [&_[data-slot=native-select-icon]]:hidden [&_select]:cursor-pointer [&_select]:border-transparent [&_select]:p-0 [&_select]:text-transparent";
+const ICON_SELECT_IN_A_NARROW_BAR =
+  "@max-[58rem]/top-bar:size-7 @max-[58rem]/top-bar:flex-none @max-[58rem]/top-bar:[&_[data-slot=native-select-icon]]:hidden @max-[58rem]/top-bar:[&_select]:cursor-pointer @max-[58rem]/top-bar:[&_select]:border-transparent @max-[58rem]/top-bar:[&_select]:p-0 @max-[58rem]/top-bar:[&_select]:text-transparent";
+
 export function FixtureSelect({
   testId,
   iconOnly = false,
   className,
 }: {
   readonly testId: string;
-  readonly iconOnly?: boolean | undefined;
+  /** An icon in place of the example's name. `narrow`: only where the top bar has no room for it. */
+  readonly iconOnly?: boolean | "narrow" | undefined;
   readonly className?: string | undefined;
 }) {
   const { fixtures, fixture, busy, available } = useEditorStore(
@@ -79,8 +86,13 @@ export function FixtureSelect({
     <Tip label="The example the preview shows">
       {/* A select draws no ::after, so its wrapper carries the touch target. */}
       <span data-editor-control="" className={cn("relative inline-flex min-w-0", className)}>
-        {iconOnly && (
-          <Files className="text-muted-foreground pointer-events-none absolute inset-0 m-auto size-4" />
+        {iconOnly !== false && (
+          <Files
+            className={cn(
+              "text-muted-foreground pointer-events-none absolute inset-0 m-auto size-4",
+              iconOnly === "narrow" && "hidden @max-[58rem]/top-bar:block",
+            )}
+          />
         )}
         <NativeSelect
           size="sm"
@@ -90,12 +102,12 @@ export function FixtureSelect({
           value={fixture}
           disabled={busy}
           onChange={(event) => viewFixture(event.target.value)}
-          className={
-            iconOnly
-              ? // The select is all there, value and list; only its words are not drawn.
-                "size-7 [&_[data-slot=native-select-icon]]:hidden [&_select]:cursor-pointer [&_select]:border-transparent [&_select]:p-0 [&_select]:text-transparent"
-              : "max-w-40 min-w-0 flex-1 [&_select]:text-xs [&_select]:font-medium"
-          }
+          className={cn(
+            iconOnly === true
+              ? ICON_SELECT
+              : "max-w-40 min-w-0 flex-1 [&_select]:text-xs [&_select]:font-medium",
+            iconOnly === "narrow" && ICON_SELECT_IN_A_NARROW_BAR,
+          )}
         >
           {cases.length === 0 ? (
             examples

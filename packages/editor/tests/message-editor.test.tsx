@@ -143,7 +143,7 @@ describe("editing an HTML message where it is written", () => {
     await waitFor(() => expect(has(state(), "Write to us.")).toBe(true));
     const undo = view.getByTestId("topbar.undo");
     await waitFor(() => expect(undo.getAttribute("aria-label")).toContain(FRAME));
-    await waitFor(() => expect((undo as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() => expect(has(state(), "Reply to this email.")).toBe(true));
     expect(editor.files[FRAME]).toBe(before);
@@ -248,7 +248,7 @@ describe("editing an HTML message where it is written", () => {
     const newer = editor.files[PARCEL]!.replace("Your parcel is ready", "It is here");
     await act(() => editor.change(PARCEL, newer));
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() =>
       expect(view.getByTestId("editor.notice").textContent).toContain("Your newer change is kept."),
@@ -264,7 +264,7 @@ describe("editing an HTML message where it is written", () => {
     await save();
     await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
     expect(input().value).toBe("Open parcel");
@@ -321,7 +321,7 @@ describe("editing an HTML message where it is written", () => {
       await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
       expect(editor.files[PARCEL]).toBe(next.replace("Open parcel", "See parcel"));
       const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-      await waitFor(() => expect(undo.disabled).toBe(false));
+      await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
       fireEvent.click(undo);
       await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
       expect(editor.files[PARCEL]).toBe(next);
@@ -759,7 +759,7 @@ describe("editing an HTML message where it is written", () => {
     expect(editor.files[PARCEL]).toContain("See parcel");
     // The next step is in a message this one does not read, so there is none to offer here.
     await waitFor(() =>
-      expect((view.getByTestId("topbar.undo") as HTMLButtonElement).disabled).toBe(true),
+      expect(view.getByTestId("topbar.undo").getAttribute("aria-disabled")).toBe("true"),
     );
   });
 
@@ -774,13 +774,13 @@ describe("editing an HTML message where it is written", () => {
     act(() => state().actions.replaceAuthoredSource(next));
     await waitFor(() => expect(state().storageError).toBe("The server is down."));
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    expect(undo.disabled).toBe(true);
+    expect(undo.getAttribute("aria-disabled")).toBe("true");
     act(() => state().actions.undo());
     expect(state().projectBusy).toBe(false);
     editor.storage.available = true;
     fireEvent.click(view.getByTestId("storage.retry"));
     await waitFor(() => expect(editor.files[PARCEL]).toContain("The parcel"));
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
   });
 
   it("goes to a place in the source once", async () => {
@@ -837,7 +837,7 @@ describe("editing an HTML message where it is written", () => {
     await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
     const opened = state().earlierMessages;
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
     type("Track parcel");
@@ -1130,7 +1130,7 @@ describe("editing an HTML message where it is written", () => {
         ),
       );
       const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-      await waitFor(() => expect(undo.disabled).toBe(false));
+      await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
       fireEvent.click(undo);
       await waitFor(() => expect(editor.files).toEqual(before));
       expect(writer).not.toHaveBeenCalled();

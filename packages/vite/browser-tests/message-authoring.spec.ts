@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { fieldworkEditor, type FieldworkEditor } from "./fieldwork-editor";
 import { keepLocal } from "./local-network";
-import { clickRendered, renderedBox, renderedPoint } from "./rendered";
+import { clickRendered, renderedBox, renderedPoint, view } from "./rendered";
 
 const SHIPPED = "templates/shipped/email.html";
 const HEADING = "Your gear is on its way";
@@ -84,8 +84,7 @@ for (const { scheme, query } of [
       `${theme}\n@media ${query} { h1 { text-align: right } }\n`,
     );
     const frame = await openMessage(page);
-    await page.getByTestId("canvas.device.mobile").click();
-    await page.getByTestId("preview-bar.dark").click();
+    await view(page, "canvas.device.mobile", "preview-bar.dark");
     const heading = frame.getByText(HEADING);
     await expect(heading).toHaveCSS("text-align", "right");
     await clickRendered(page, heading);
@@ -150,9 +149,9 @@ test("an image comes in with the part that shows it, is cropped, and both undo",
 }) => {
   const before = { email: await read(SHIPPED), assets: await readdir(join(root, "assets")) };
   const frame = await selectHeading(page);
-  await page.getByTestId("insert-part").click();
+  await page.getByTestId("add-part").click();
   const choosing = page.waitForEvent("filechooser");
-  await page.getByTestId("insert-part.image").click();
+  await page.getByTestId("add-part.image").click();
   await (await choosing).setFiles(join(root, "assets/first-light.png"));
   const image = frame.getByRole("img", { name: "first light" });
   await expect(image).toBeVisible();
@@ -207,7 +206,7 @@ for (const width of [390, 320]) {
       const frame = await openMessage(page);
       const { x, y } = await renderedPoint(page, frame.getByText(HEADING));
       await page.touchscreen.tap(x, y);
-      await page.getByTestId("shell.show-right").tap();
+      // The tap opens its controls in a sheet under the message.
       const sheet = page.getByTestId("side-panel");
       await expect(sheet).toBeVisible();
       // The part stays in view above the sheet that edits it.
@@ -220,10 +219,9 @@ for (const width of [390, 320]) {
       await expect(frame.getByText("On its way", { exact: true })).toBeVisible();
       await page.getByTestId("design-properties.align.center").tap();
       await expect.poll(() => read(SHIPPED)).toContain('<h1 class="text-center">On its way');
-      await page.getByTestId("side-panel.close").tap();
+      await page.getByTestId("side-panel.done").tap();
       await expect(sheet).toBeHidden();
       for (const wanted of ["<h1>On its way", before]) {
-        await page.getByTestId("topbar.more").tap();
         // The next step to undo is the one the editor hears of once this one is done.
         const heard = page.waitForResponse(
           (response) =>
@@ -251,8 +249,8 @@ for (const width of [390, 320]) {
 
     test("sections move from the sheet without a drag", async ({ page }) => {
       await openMessage(page);
-      await page.getByTestId("shell.show-left").tap();
-      const row = page.locator("[data-slot=editor-outline-part]").filter({ hasText: HEADING });
+      await page.getByTestId("dock.blocks").tap();
+      const row = page.locator("[data-slot=editor-block]").filter({ hasText: HEADING });
       await row.getByTestId("outline.move-down").tap();
       await expect.poll(() => inOrder("Thanks,", HEADING)).toBe(true);
       const overflow = await page.evaluate(

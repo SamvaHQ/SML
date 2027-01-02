@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { fieldworkEditor, type FieldworkEditor } from "./fieldwork-editor";
 import { keepLocal } from "./local-network";
+import { openSource } from "./rendered";
 
 const EMAIL = "templates/shipped/email.html";
 const SMS = "templates/shipped/sms.txt";
@@ -118,7 +119,7 @@ test("Forward and an address typed by hand ask too, and each goes where it was g
 
 test("Back right after typing in Source takes the text along", async ({ page }) => {
   const source = await read(EMAIL);
-  await page.getByTestId("workspace.tab.source").click();
+  await openSource(page);
   const next = source.replace(">Track order<", ">Follow shipment<");
   await page.getByTestId("source-workspace.authored-html").fill(next);
   await back(page);
@@ -130,7 +131,7 @@ test("Back right after typing in Source takes the text along", async ({ page }) 
 
 test("Back keeps a shared file's text in Source until its author agrees", async ({ page }) => {
   const shell = await read(SHELL);
-  await page.getByTestId("workspace.tab.source").click();
+  await openSource(page);
   await page.getByTestId("source-workspace.file").selectOption(SHELL);
   const field = page.getByTestId("source-workspace.shared");
   const next = shell.replace("Reply to this email.", "Write to us.");

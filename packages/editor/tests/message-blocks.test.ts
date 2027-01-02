@@ -10,6 +10,7 @@ import {
   type MessageBlock,
 } from "../src/chrome/message-blocks";
 import { messageOutline } from "../src/chrome/message-outline";
+import { neighbour, siblingsOf } from "../src/chrome/use-section-edits";
 import { BUTTON, FRAME, htmlProjectEditor, PARCEL } from "./html-host";
 
 const opened = async (files: Readonly<Record<string, string>> = {}) => {
@@ -63,6 +64,37 @@ describe("the blocks of a message", () => {
       "Hello — Headline *",
       "After — Text · Shared",
     ]);
+  });
+
+  it("lists what a shared card holds as the message, each among its own neighbours", async () => {
+    const { blocks, message, outline } = await opened({
+      "components/page-header.html": `<div><p>Fieldwork</p></div>\n`,
+      "components/message-card.html": `<table role="presentation"><tbody><tr><td class="px-6"><slot></slot></td></tr></tbody></table>\n`,
+      "components/page-footer.html": `<div><p><slot></slot></p></div>\n`,
+      [PARCEL]: `<title>Order {{ order.number }}</title>
+<page-header></page-header>
+<message-card>
+  <h1>Hello</h1>
+  <p>Come by today.</p>
+  <primary-button href="https://example.com/p">Open parcel</primary-button>
+</message-card>
+<page-footer>Reply to this email.</page-footer>
+`,
+    });
+    expect(blocks.roots.map(({ label }) => label)).toEqual([
+      "Fieldwork",
+      "Hello",
+      "Come by today.",
+      "Open parcel",
+      "Reply to this email.",
+    ]);
+    expect(blocks.last?.label).toBe("Open parcel");
+    const [, first, second, button, footer] = blocks.roots;
+    expect(siblingsOf(blocks, second!)).toEqual([first, second, button]);
+    expect(neighbour(blocks, button!, "down")).toBeUndefined();
+    expect(siblingsOf(blocks, footer!)).not.toContain(button);
+    const words = [...outline.index.values()].find(({ tag }) => tag === "h1")!;
+    expect(blocksOf(message, blocks, words)).toEqual([first]);
   });
 
   it("holds what two columns and a box hold, and says where a block shows", async () => {

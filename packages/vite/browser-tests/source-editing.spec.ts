@@ -17,12 +17,6 @@ const showInspector = async (page: Page) => {
   if (await show.isVisible()) await show.click();
 };
 
-/** Open the markup controls of the selected element, down to its structure. */
-const showStructure = async (page: Page) => {
-  await page.getByTestId("source.advanced-toggle").click();
-  await page.getByTestId("source.structure-toggle").click();
-};
-
 let root: string;
 let origin: string;
 let server: ViteDevServer;
@@ -84,31 +78,23 @@ test("local host preserves source intent through visual edits, undo, fixtures an
   await page.getByTestId("preview-bar.fixture").selectOption("first");
   await expect(frame.getByText(COPY.ada, { exact: true })).toBeVisible();
   await clickRendered(page, frame.getByText(COPY.movable));
-  await showStructure(page);
-  await page.getByTestId("source.insert").fill("<span>Added text</span>");
-  await page.getByTestId("source.review-insert").click();
-  await page.getByTestId("source.apply-structure").click();
-  await expect(frame.getByText(COPY.added, { exact: true })).toBeVisible();
+  await page.getByTestId("block-tools.add").click();
+  await page.getByTestId("block-tools.add.text").click();
+  const added = frame.getByText(COPY.added, { exact: true });
+  await expect(added).toBeVisible();
+  await expect.poll(read).toMatch(/Movable block<\/p><\/div>\s*<p[^>]*>Write your message here/);
   await page.getByTestId("topbar.undo").click();
-  await expect(frame.getByText(COPY.added, { exact: true })).toHaveCount(0);
+  await expect(added).toHaveCount(0);
   await clickRendered(page, frame.getByText(COPY.movable));
-  await showStructure(page);
-  await page.getByTestId("source.review-delete").click();
-  await page.getByTestId("source.apply-structure").click();
+  await page.getByTestId("part.remove").click();
   await expect(frame.getByText(COPY.movable, { exact: true })).toHaveCount(0);
   await page.getByTestId("topbar.undo").click();
   await expect(frame.getByText(COPY.movable, { exact: true })).toBeVisible();
   await clickRendered(page, frame.getByText(COPY.movable));
-  await showStructure(page);
-  const destination = await frame
-    .getByText(COPY.destination, { exact: true })
-    .getAttribute("data-samva-instance");
-  await page.getByTestId("source.destination").selectOption(destination!);
-  await page.getByTestId("source.review-move").click();
-  await page.getByTestId("source.apply-structure").click();
-  await expect.poll(read).toContain("Destination<p>Movable block</p>");
+  await page.getByTestId("part.move-down").click();
+  await expect.poll(read).toMatch(/<div>Destination<\/div>\s*<div><p>Movable block<\/p><\/div>/);
   await page.getByTestId("topbar.undo").click();
-  await expect.poll(read).toContain("<div><p>Movable block</p></div>");
+  await expect.poll(read).toMatch(/<div><p>Movable block<\/p><\/div>\s*<div>Destination<\/div>/);
   // A reload comes back to the message that was open.
   await page.reload();
   await expect(frame.getByText(COPY.changedHeading)).toBeVisible();
@@ -151,8 +137,9 @@ test("groups fixture diagnostics and persists a one-click fix through undo and r
   await page.getByTestId("check.fix-target").click();
   await expect.poll(() => readFile(path, "utf8")).toContain('target="_blank"');
   await expect(frame.locator("a")).toHaveAttribute("target", "_blank");
-  if (before === 1) await expect(badge).toHaveText(/^(\d+ tips?|No issues found)$/);
-  else await expect(badge).toHaveText(`${before - 1} warning${before - 1 === 1 ? "" : "s"}`);
+  // The link to example.com is a warning of its own, and is still there.
+  expect(before).toBe(2);
+  await expect(badge).toHaveText(/^1 warning\b/);
   await page.getByTestId("topbar.undo").click();
   await expect.poll(() => readFile(path, "utf8")).toContain('target="_self"');
   await expect(frame.locator("a")).toHaveAttribute("target", "_self");

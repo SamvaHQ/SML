@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { PREPARE, PREPARED, RAW, walkingClub, WEEK } from "../tests/support/walking-club";
 import { projectEditor, type FieldworkEditor } from "./fieldwork-editor";
 import { keepLocal } from "./local-network";
+import { closeSource, openSource as showSource, view } from "./rendered";
 
 // An edit that changes no example and asks more of the sender, made where an author makes it.
 
@@ -26,7 +27,7 @@ const read = (path: string) => readFile(join(editor.root, path), "utf8");
 const openSource = async (page: Page) => {
   await page.goto(editor.origin);
   await page.getByTestId(`template-card.${WEEK}`).click();
-  await page.getByTestId("workspace.tab.source").click();
+  await showSource(page);
 };
 
 const LOOKS = [
@@ -116,9 +117,8 @@ for (const { name, colorScheme, viewport } of LOOKS)
     const before = await read(WEEK);
     await page.getByTestId("source-workspace.authored-html").fill(before.replace(PREPARED, RAW));
     await expect.poll(() => read(WEEK)).toContain(RAW);
-    await page.getByTestId("workspace.tab.visual").click();
-    await page.getByTestId("preview-bar.compare").click();
-    await page.getByTestId("preview-bar.compare.0").click();
+    await closeSource(page);
+    await view(page, "preview-bar.compare", "preview-bar.compare.0");
     const sender = page.getByTestId("compare.sender");
     await expect(sender).toContainText("Senders must now include meeting.");
     // The field list follows the message, or it would call optional what was just asked for.

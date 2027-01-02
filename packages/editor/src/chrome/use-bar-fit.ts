@@ -46,10 +46,13 @@ export function useBarFit(): (title: HTMLDivElement | null) => (() => void) | un
         subtree: true,
         characterData: true,
       });
+      // A button eases into the size its label asks for, so its width is known once it gets there.
+      bar.addEventListener("transitionend", schedule);
       void document.fonts?.ready.then(schedule);
       return () => {
         sizes.disconnect();
         content.disconnect();
+        bar.removeEventListener("transitionend", schedule);
         disposed = true;
         if (frame !== undefined) cancelAnimationFrame(frame);
       };

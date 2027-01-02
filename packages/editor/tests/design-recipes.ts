@@ -28,11 +28,11 @@ const style = (
 ): DesignOperation => ({ op: "style", target, scope, set });
 
 export const designRecipes = (
-  source: string,
+  files: Readonly<Record<string, string>>,
   file: string,
   { keep, density }: Pick<DesignRequest, "keep" | "density">,
 ): ReadonlyArray<DesignRecipe> => {
-  const sections = readStructure(source, file)?.sections ?? [];
+  const sections = readStructure(files[file] ?? "", file, files)?.body ?? [];
   const first = (role: SectionRole) => sections.find((section) => section.role === role);
   const headline = first("headline");
   const artwork = first("artwork");

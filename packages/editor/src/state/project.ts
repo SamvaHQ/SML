@@ -271,7 +271,7 @@ export const createProjectEdits = (
       "from" in edited
         ? inOrder.find(({ start }) => start >= edited.from)
         : inOrder[edited.following];
-    if (part !== undefined) actions.followTo(part.block.instancePath);
+    if (part !== undefined) actions.followTo(part.block.picks);
   };
 
   /** Select what an edit put in, now or when the message that holds it arrives. */

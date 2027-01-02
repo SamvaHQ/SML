@@ -11,6 +11,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore, useEditorStoreApi } from "../state/context";
 import { reasonOf } from "../state/store";
+import type { MessageBlock } from "./message-blocks";
 
 // Comparing other designs of the open message. Everything is for one message at one revision: an
 // answer about another, or about settings somebody has since changed, is dropped. Looking costs
@@ -120,12 +121,22 @@ const useBasis = (): DesignBasis | null =>
     ),
   );
 
+const holdsArtwork = (blocks: ReadonlyArray<MessageBlock>): boolean =>
+  blocks.some(
+    ({ section, role, children }) =>
+      (section !== undefined && role === "artwork") || holdsArtwork(children),
+  );
+
 /** `all` is whether the alternatives beside the chosen one are on screen too. */
 export const useExplore = (api: AsyncDesignsApi, all: boolean) => {
   const store = useEditorStoreApi();
   const now = useBasis();
   const [basis, setBasis] = useState(now);
-  const [settings, setSettings] = useState<DesignSettings>({ style: true, artwork: false });
+  // A picture the message already has is somebody's choice, so it stays until they say otherwise.
+  const [settings, setSettings] = useState<DesignSettings>(() => ({
+    style: true,
+    artwork: holdsArtwork(store.getState().messageBlocks?.roots ?? []),
+  }));
   const [attempt, setAttempt] = useState(0);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [wanted, setWanted] = useState<string | null>(null);
@@ -180,17 +191,20 @@ export const useExplore = (api: AsyncDesignsApi, all: boolean) => {
   useEffect(() => {
     const choice = latestDue.current;
     if (dueKey === null || choice === undefined || question === null) return;
-    let stopped = false;
+    const controller = new AbortController();
     const { id, version, digest } = choice;
     void api
-      .render({ ...question.request, choice: { id, version, digest } })
+      .render(
+        { ...question.request, choice: { id, version, digest } },
+        { signal: controller.signal },
+      )
       .catch((cause: unknown): DesignRender => ({
         ok: false,
         kind: "refused",
         reason: reasonOf(cause, "This design could not be shown."),
       }))
       .then((render) => {
-        if (stopped) return;
+        if (controller.signal.aborted) return;
         const look: Look = !isRenderOf(render, choice, question.request)
           ? { status: "failed", reason: "This design was made for the message as it was before." }
           : render.ok
@@ -201,9 +215,7 @@ export const useExplore = (api: AsyncDesignsApi, all: boolean) => {
           looks: new Map(held?.question === question ? held.looks : NO_LOOKS).set(dueKey, look),
         }));
       });
-    return () => {
-      stopped = true;
-    };
+    return () => controller.abort();
   }, [api, dueKey, question]);
 
   const stale = basis !== null && now !== null && !sameBasis(basis, now);

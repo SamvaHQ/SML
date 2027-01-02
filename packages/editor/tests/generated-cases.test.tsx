@@ -182,12 +182,12 @@ describe("keeping a generated input", () => {
     expect(state().doc?.fixtures).toContain("no-customer");
     expect(state().caseNote).toBeNull();
     await waitFor(() =>
-      expect((view.getByTestId("topbar.undo") as HTMLButtonElement).disabled).toBe(false),
+      expect(view.getByTestId("topbar.undo").getAttribute("aria-disabled")).not.toBe("true"),
     );
     fireEvent.click(view.getByTestId("topbar.undo"));
     await waitFor(() => expect(editor.files[file]).toBeUndefined());
     await waitFor(() =>
-      expect((view.getByTestId("topbar.redo") as HTMLButtonElement).disabled).toBe(false),
+      expect(view.getByTestId("topbar.redo").getAttribute("aria-disabled")).not.toBe("true"),
     );
   });
 

@@ -48,8 +48,28 @@ const FILES: Readonly<Record<string, string>> = {
 `,
 };
 
-export const weekend = async () => ({
-  files: FILES,
+/** The same message in a shared card, between a header and a footer of their own. */
+const CARD: Readonly<Record<string, string>> = {
+  ...FILES,
+  "components/page-header.html": `<div class="px-8 pt-8 pb-6"><p class="font-heading text-2xl">Fieldwork</p></div>
+`,
+  "components/message-card.html": `<table role="presentation" class="w-full"><tbody><tr>
+  <td class="rounded-xl border border-border bg-background px-8 py-8"><slot></slot></td>
+</tr></tbody></table>
+`,
+  "components/page-footer.html": `<div class="px-8 py-6 text-center text-xs text-muted-foreground"><p><slot></slot></p></div>
+`,
+  [PARCEL]: FILES[PARCEL]!.replace(
+    "<brand-frame>",
+    "<page-header></page-header>\n\n<message-card>",
+  ).replace(
+    "</brand-frame>",
+    "</message-card>\n\n<page-footer>Fieldwork, 1 Example Street, Portland, OR 97201</page-footer>",
+  ),
+};
+
+export const weekend = async (card: boolean) => ({
+  files: card ? CARD : FILES,
   pictures: {
     [ARTWORK]: new Uint8Array(await (await fetch(firstLight)).arrayBuffer()),
   },

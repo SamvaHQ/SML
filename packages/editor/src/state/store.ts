@@ -78,7 +78,7 @@ import {
   type EditorPin,
   type EditorSelection,
 } from "./types";
-import type { ValueDraft, ValueDrafts } from "./value-drafts";
+import { unsavedDrafts, type ValueDraft, type ValueDrafts } from "./value-drafts";
 
 /** The editor's own box: `wide` from 1280px, `standard` from 1090px, `narrow` from 761px, then `phone`. */
 export type EditorLayoutMode = "wide" | "standard" | "narrow" | "phone";
@@ -330,6 +330,40 @@ export const saveStatus = (
   const changes = changeCount(state);
   if (version.head?.revision !== doc.rev && (changes ?? 0) === 0 && settled) return CHECKING;
   return { kind: "unsaved", changes };
+};
+
+/** What the top bar says beside the message's name: whether what is on screen is kept, and how. */
+export type SaveNote =
+  /** On its way to the draft, or to a version. */
+  | { readonly kind: "saving"; readonly version: boolean }
+  /** Typed or picked, and still waiting for its own Save. */
+  | { readonly kind: "held" }
+  /** Kept in the draft. `versioned` when the host also keeps versions, and this is not one yet. */
+  | { readonly kind: "draft"; readonly versioned: boolean }
+  | { readonly kind: "version"; readonly number: number | undefined }
+  | { readonly kind: "failed"; readonly version: boolean; readonly reason: string };
+
+/**
+ * The draft's own half of {@link saveStatus}. It calls nothing saved before the host has answered:
+ * a draft counts once its write is done, and a version once the host names it.
+ */
+export const saveNote = (
+  state: Parameters<typeof saveStatus>[0] &
+    Pick<EditorState, "projectBusy" | "valueDrafts" | "pickedImages">,
+): SaveNote | null => {
+  const status = saveStatus(state);
+  if (status.kind === "loading") return null;
+  if (status.kind === "failed")
+    return { kind: "failed", version: status.retry === "version", reason: status.reason };
+  const versioned = state.versionsCapability?.status === "ready";
+  if (versioned && status.kind === "saving") return { kind: "saving", version: true };
+  if (state.projectBusy || state.pendingAuthoredSource !== null)
+    return { kind: "saving", version: false };
+  if (state.pickedImages.size > 0 || unsavedDrafts(state.valueDrafts).length > 0)
+    return { kind: "held" };
+  return versioned && status.kind === "saved"
+    ? { kind: "version", number: status.number }
+    : { kind: "draft", versioned };
 };
 
 /** The top bar draws its actions as icons: below the wide layout, or when labels do not fit. */

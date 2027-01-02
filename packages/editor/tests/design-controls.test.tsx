@@ -131,6 +131,24 @@ describe("advanced styling", () => {
   });
 });
 
+describe("a button", () => {
+  it("is chosen itself from its row, with its corners and its room", async () => {
+    const { view, state, source } = await mounted({
+      files: {
+        [PARCEL]: `<title>T</title>\n<h1>Ready</h1>\n<p><a class="bg-primary px-6 py-3" href="https://fieldwork.test/p">Open it</a></p>\n`,
+      },
+    });
+    const block = state().messageBlocks!.roots.find(({ role }) => role === "action")!;
+    fireEvent.click(view.getByTestId(`outline.part.${block.instancePath}`));
+    expect(state().selection).toMatchObject({ instancePath: block.picks });
+    expect(state().outline!.index.get(block.picks)?.tag).toBe("a");
+    fireEvent.click(await view.findByTestId("design-properties.corners.rounded-full"));
+    await waitFor(() => expect(source()).toMatch(/<p><a class="[^"]*rounded-full/));
+    // Its block's own styling is one step away, and is not said twice.
+    expect(view.getByTestId("message-inspector.advanced")).toBeTruthy();
+  });
+});
+
 describe("arranging blocks", () => {
   it("puts two side by side and takes the columns away again", async () => {
     const { press, pick, source, view, state } = await mounted();

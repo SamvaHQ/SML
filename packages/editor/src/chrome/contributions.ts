@@ -59,9 +59,9 @@ export type EditorContribution =
       readonly id: string;
       readonly render: (controls: EditorAssistantControls) => ReactNode;
       /**
-       * `panel` puts the assistant behind an Edit | Assistant switch beside the message, and into
-       * the bottom sheet on a phone. It stays mounted while the other tab shows. Left out, the
-       * assistant docks at the left with its own work pane.
+       * `panel` gives the assistant the panel beside the message while nothing is selected, and a
+       * sheet of its own on a phone. It stays mounted while a part's controls stand in its place.
+       * Left out, the assistant docks at the left with its own work pane.
        */
       readonly placement?: "panel" | undefined;
       /** A standing fact beside the Assistant title, such as an allowance or a connection state. */

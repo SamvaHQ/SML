@@ -223,7 +223,7 @@ export interface SectionsApi {
   ) => Effect.Effect<SectionResult, DocumentUnavailable>;
 }
 
-/** The Effect form of {@link AsyncDesignsApi}. Cancelling a refinement interrupts it. */
+/** The Effect form of {@link AsyncDesignsApi}. Cancelling a refinement or a render interrupts it. */
 export interface DesignsApi {
   readonly list: (request: DesignRequest) => Effect.Effect<DesignList, DocumentUnavailable>;
   readonly refine?:
@@ -437,7 +437,7 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
               },
             }),
         list: (request) => Effect.runPromise(api.list(request)),
-        render: (request) => Effect.runPromise(api.render(request)),
+        render: (request, { signal }) => Effect.runPromise(api.render(request), { signal }),
         apply: (request) => Effect.runPromise(api.apply(request)),
       })),
     lifecycle:
