@@ -112,7 +112,7 @@ describe("the status bar's save status", () => {
     );
     await edit("// one");
     await edit("// two");
-    act(() => storeOf().getState().actions.setLayoutMode("narrow"));
+    act(() => storeOf().getState().actions.setLayoutMode("phone"));
     expect(status(view).textContent).toBe("2 changes");
     expect(status(view).getAttribute("aria-label")).toBe("2 changes not in a version yet");
   });

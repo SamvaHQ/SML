@@ -88,17 +88,26 @@ describe("the inputs a preview can show", () => {
 
   it("says what is on show and does not export it", async () => {
     const { view, state, show } = await mounted();
-    expect((view.getByTestId("topbar.export") as HTMLButtonElement).disabled).toBe(false);
+    /** Whether More lets it be exported, with the menu closed again. */
+    const exports = async () => {
+      fireEvent.click(view.getByTestId("topbar.more"));
+      const item = await view.findByTestId("topbar.export");
+      const allowed = item.getAttribute("aria-disabled") !== "true";
+      fireEvent.keyDown(item, { key: "Escape" });
+      await waitFor(() => expect(view.queryByTestId("topbar.export")).toBeNull());
+      return allowed;
+    };
+    expect(await exports()).toBe(true);
     await show(WITHOUT_CUSTOMER.id);
     expect(state().render?.html).not.toContain("Mina");
     expect(view.getByTestId("generated.notice").textContent).toContain(
       "Without customer · Generated from usual.",
     );
     expect(state().doc?.fixtures).toEqual(["usual"]);
-    expect((view.getByTestId("topbar.export") as HTMLButtonElement).disabled).toBe(true);
+    expect(await exports()).toBe(false);
     fireEvent.click(view.getByTestId("generated.back"));
     await waitFor(() => expect(state().doc?.fixture).toBe("usual"));
-    expect((view.getByTestId("topbar.export") as HTMLButtonElement).disabled).toBe(false);
+    expect(await exports()).toBe(true);
   });
 
   it("shows why an input is not accepted in place of any preview, and the way back", async () => {

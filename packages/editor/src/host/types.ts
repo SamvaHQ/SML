@@ -835,6 +835,94 @@ export interface AsyncSectionsApi {
   insert(placement: SectionPlacement): Promise<SectionResult>;
 }
 
+/** How roomy an alternative is. Each is a fixed choice, so trying one asks no model. */
+export type DesignDensity = "airy" | "compact" | "bold";
+
+/** Which message alternatives are for, and what of it they have to leave alone. */
+export interface DesignRequest {
+  /** {@link MessageSource.template} and its trace's revision. */
+  readonly template: string;
+  readonly revision: RevisionToken;
+  readonly fixture: FixtureName;
+  readonly keep: { readonly style: boolean; readonly artwork: boolean };
+  readonly density?: DesignDensity | undefined;
+}
+
+/** One alternative layout of the message, made and not applied. */
+export interface DesignChoice {
+  readonly id: string;
+  /** The version of the layout it was made with. */
+  readonly version: string;
+  readonly name: string;
+  readonly summary?: string | undefined;
+  /** Names the exact changes it makes, such as `designDigest` of `@samva/markup/edit` answers. */
+  readonly digest: string;
+  /** The revision it was made for. */
+  readonly revision: RevisionToken;
+  /** What it changes, a few words each. */
+  readonly changes: ReadonlyArray<string>;
+}
+
+/** An alternative by name and exact content, so what is applied is what was looked at. */
+export type DesignChoiceRef = Pick<DesignChoice, "id" | "version" | "digest">;
+
+interface DesignRefused {
+  readonly ok: false;
+  /** `stale`: the message moved on. `refused`: nothing fits, or the changes would break it. */
+  readonly kind: "stale" | "refused";
+  readonly reason: string;
+}
+
+export type DesignList =
+  | { readonly ok: true; readonly choices: ReadonlyArray<DesignChoice> }
+  | DesignRefused;
+
+export type DesignRender =
+  | {
+      readonly ok: true;
+      /** What it was rendered from. The editor shows no other alternative's render in its place. */
+      readonly digest: string;
+      readonly revision: RevisionToken;
+      readonly fixture: FixtureName;
+      readonly email: EmailRender;
+    }
+  | DesignRefused;
+
+/**
+ * Alternative layouts of the open message. The editor owns the surface that compares them; the host
+ * supplies the choices. Nothing here writes until `apply`.
+ */
+export interface AsyncDesignsApi {
+  /**
+   * The alternatives that fit, best first. At most three are shown. Called when the surface opens
+   * and when a setting changes, so it must cost nothing: no model, no write.
+   */
+  list(request: DesignRequest): Promise<DesignList>;
+  /** Alternatives made from the author's own words, on a press of its own button only. */
+  readonly refine?:
+    | {
+        /** Who makes them: `Samva assistant`. Said before the author can press anything. */
+        readonly actor: string;
+        /** What one may cost, in a sentence. */
+        readonly usage?: string | undefined;
+        run(
+          request: DesignRequest & {
+            /** The alternative it starts from. */
+            readonly from?: string | undefined;
+            readonly direction: string;
+          },
+          options: { readonly signal: AbortSignal },
+        ): Promise<DesignList>;
+      }
+    | undefined;
+  render(request: DesignRequest & { readonly choice: DesignChoiceRef }): Promise<DesignRender>;
+  /**
+   * Make the changes of exactly this alternative, as one step of the project's history. Refuse as
+   * `stale` when its digest is no longer what it would make.
+   */
+  apply(request: DesignRequest & { readonly choice: DesignChoiceRef }): Promise<ProjectEditResult>;
+}
+
 /** What may be done to a selected part where it stands. */
 export type SelectedAction =
   | "text"
@@ -921,6 +1009,8 @@ interface AsyncEditorHostCapabilities {
   readonly project?: Capability<AsyncProjectApi> | undefined;
   /** Sections kept for other messages. It needs `project`, whose history holds what it inserts. */
   readonly sections?: Capability<AsyncSectionsApi> | undefined;
+  /** Alternative layouts to compare. It needs `project`, whose history holds the one applied. */
+  readonly designs?: Capability<AsyncDesignsApi> | undefined;
   readonly telemetry?: ((event: EditorEvent) => void) | undefined;
   /**
    * Render the open document for one target. A host that renders the web page offers it; the

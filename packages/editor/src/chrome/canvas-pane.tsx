@@ -14,7 +14,11 @@ import { useShallow } from "zustand/react/shallow";
 import { DESKTOP_WIDTH, MOBILE_WIDTH } from "../canvas/device";
 import { EmailFrame, type TextInPlace } from "../canvas/email-frame";
 import { PageFrame } from "../canvas/page-frame";
-import { SelectionOverlay, type SelectedGeometry } from "../canvas/selection-overlay";
+import {
+  SelectionOverlay,
+  type HiddenBlock,
+  type SelectedGeometry,
+} from "../canvas/selection-overlay";
 import {
   isZoomWheel,
   zoomFromWheel,
@@ -25,21 +29,26 @@ import {
   type ZoomGesture,
 } from "../canvas/zoom";
 import { useEditorStore, useEditorStoreApi } from "../state/context";
+import { isDesignable } from "../state/store";
 import { correspondingPath } from "../state/target-map";
+import { BlockTools } from "./block-tools";
+import { EditorCanvasBar } from "./canvas-bar";
 import { CheckActions } from "./check-actions";
 import { CheckDetails } from "./check-details";
 import { ComparePane } from "./compare-pane";
 import { useContributions } from "./contributions";
 import { EditorDesignDock, EditorPinTray } from "./design-controls";
 import { FloatingDesignToolbar } from "./design-toolbar";
+import { Pen } from "./editor-icons";
 import { outlineAncestry, selectionLabel } from "./email-outline";
 import { EnvelopeCard } from "./envelope-card";
 import { nearestAuthored } from "./friendly";
 import { CaseNotice, CaseRefusal } from "./generated-case";
 import { Inspector } from "./inspector";
+import type { MessageBlock } from "./message-blocks";
 import { NodeContextMenu, type AncestorEntry } from "./node-context-menu";
 import { usePart, type PartProps } from "./part";
-import { EditorPreviewBar, PreviewNotice } from "./preview-bar";
+import { EditorPreviewBar, PreviewNotice, PreviewProgress } from "./preview-bar";
 import { ReadonlyInspector } from "./readonly-inspector";
 import { cn } from "./ui-classes";
 import { useEditorPortalContainer } from "./use-editor-portal";
@@ -63,6 +72,14 @@ const scrollToBox = (workspace: HTMLElement, { frame, element }: SelectedGeometr
   if (top >= view.top && bottom <= view.bottom) return;
   workspace.scrollTop += top - view.top - Math.max(24, (view.height - (bottom - top)) / 3);
 };
+
+/** The blocks some width leaves out. What is in one goes with it. */
+const hiddenIn = (blocks: ReadonlyArray<MessageBlock>): ReadonlyArray<HiddenBlock> =>
+  blocks.flatMap(({ instancePath, label, show, children }) =>
+    show === "both"
+      ? hiddenIn(children)
+      : [{ instancePath, note: `${show === "phone" ? "Phone" : "Desktop"} only: ${label}` }],
+  );
 
 /** The state an `EditorCanvas` exposes. */
 export interface CanvasState extends Record<string, unknown> {
@@ -103,8 +120,11 @@ export function CanvasPane({
     pageError,
     previewScheme,
     comparing,
-    narrow,
+    phone,
     rightCollapsed,
+    blocks,
+    writing,
+    designable,
   } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
@@ -123,8 +143,11 @@ export function CanvasPane({
       pageError: state.pageError,
       previewScheme: state.previewScheme,
       comparing: state.comparison !== null,
-      narrow: state.layoutMode === "narrow",
+      phone: state.layoutMode === "phone",
       rightCollapsed: state.rightCollapsed,
+      blocks: state.messageBlocks,
+      writing: state.workspaceView === "write",
+      designable: !pointing && isDesignable(state),
     })),
   );
   const store = useEditorStoreApi();
@@ -156,7 +179,7 @@ export function CanvasPane({
   // Selecting from the outline, or adding a part, brings it into view; so does the sheet that takes
   // the lower half of a phone. A new render of the part already in view leaves the scroll alone.
   const selectedPath = selected?.instancePath ?? null;
-  const sheetOpen = narrow && !rightCollapsed;
+  const sheetOpen = phone && !rightCollapsed;
   const geometryRef = useRef<SelectedGeometry | null>(null);
   const broughtRef = useRef<string | null>(null);
   const bringIntoView = useCallback(() => {
@@ -171,10 +194,10 @@ export function CanvasPane({
   const onGeometry = useCallback(
     (geometry: SelectedGeometry | null) => {
       geometryRef.current = geometry;
-      if (designing) setSelectedGeometry(geometry);
+      if (designing || designable) setSelectedGeometry(geometry);
       bringIntoView();
     },
-    [designing, bringIntoView],
+    [designing, designable, bringIntoView],
   );
   useEffect(() => {
     const frame = requestAnimationFrame(bringIntoView);
@@ -196,6 +219,10 @@ export function CanvasPane({
     },
     [store],
   );
+  const hiddenBlocks = useMemo(
+    () => (designable && blocks !== null ? hiddenIn(blocks.roots) : undefined),
+    [designable, blocks],
+  );
   const fixture = doc?.channel === "email" ? doc.fixture : null;
   const renderRevision = render?.revision ?? null;
   // An instance path names a position, so after the email changes it can name another element.
@@ -210,7 +237,7 @@ export function CanvasPane({
 
   const deviceWidth = previewDevice === "mobile" ? MOBILE_WIDTH : DESKTOP_WIDTH;
   /** The backdrop beside the email: the `px-10` below, or `px-3` on a phone. */
-  const gutter = narrow ? 12 : 40;
+  const gutter = phone ? 12 : 40;
   useLayoutEffect(() => {
     const workspace = workspaceRef.current;
     if (workspace === null || typeof ResizeObserver === "undefined") return;
@@ -438,6 +465,8 @@ export function CanvasPane({
             label={selectedPart}
             onSelectedGeometry={onGeometry}
             pins={overlayPins}
+            hidden={hiddenBlocks}
+            onSelectHidden={onFrameSelect}
           />
         }
       />
@@ -447,7 +476,9 @@ export function CanvasPane({
   const refused = render === null ? (doc?.generated ?? null) : null;
   // The toolbar for the element selected in Design, on the email being edited (not the page or
   // the preview from before the edits).
-  const toolbarSelection = designing && !onWeb && beforeEdits === null ? selected : null;
+  const onEmail = !onWeb && beforeEdits === null;
+  const toolbarSelection = designing && onEmail ? selected : null;
+  const tooled = designable && !writing && !designing && onEmail && selected !== null && !sheetOpen;
 
   const children = (
     <>
@@ -455,7 +486,15 @@ export function CanvasPane({
           keeps its place when the document lands. */}
       {(doc === null || doc.channel === "email") && (
         <>
-          <EditorPreviewBar viewMenu={viewMenu} />
+          {!designable ? (
+            <EditorPreviewBar viewMenu={viewMenu} />
+          ) : phone ? (
+            <div className="relative z-10 h-0 shrink-0">
+              <PreviewProgress />
+            </div>
+          ) : (
+            <EditorCanvasBar percent={percent} />
+          )}
           <PreviewNotice />
           <CaseNotice />
         </>
@@ -492,7 +531,7 @@ export function CanvasPane({
             // from moving when the zoomed email starts or stops overflowing.
             className={cn(
               "samva-editor-scroll relative flex-1 [scrollbar-gutter:stable] overflow-auto px-10 pt-4 pb-24 [overflow-anchor:none]",
-              narrow && "px-3 pt-3",
+              phone && "px-3 pt-3",
               // Room to scroll the end of the email above the pin tray.
               (pins.length > 0 || canvasMode === "pin") && "pb-64",
             )}
@@ -553,6 +592,15 @@ export function CanvasPane({
                 </div>
               </div>
             )}
+            {phone && designable && !writing && selection.kind === "document" && frame !== null && (
+              <p className="text-muted-foreground m-0 flex items-center justify-center gap-1.5 pt-5 text-[13px]">
+                <Pen className="size-3.5" />
+                Tap a block to edit it
+              </p>
+            )}
+            {tooled && (
+              <BlockTools geometry={selectedGeometry} viewport={workspaceRef} zoom={scale} />
+            )}
             {toolbarSelection !== null && (
               <FloatingDesignToolbar
                 selection={toolbarSelection}
@@ -584,7 +632,9 @@ export function CanvasPane({
             </div>
           )}
           {/* What a phone's sheet leaves of the message is too little to float a control over. */}
-          {doc !== null && !designing && !sheetOpen && <EditorZoomControl percent={percent} />}
+          {doc !== null && !designable && !designing && !sheetOpen && (
+            <EditorZoomControl percent={percent} />
+          )}
           {doc !== null && designing && (
             // In Design the zoom and the staged edits share one bar under the email, in the
             // layout rather than over it, so neither covers the email.

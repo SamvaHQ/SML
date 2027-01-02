@@ -826,7 +826,7 @@ describe("editing an HTML message where it is written", () => {
     close.focus();
     fireEvent.click(close);
     expect(state().comparison).toBeNull();
-    expect(document.activeElement).toBe(view.getByTestId("preview-bar.compare"));
+    expect(document.activeElement).toBe(view.getByTestId("canvas-bar.view"));
   });
 
   it("names the message it was opened with as that one after an undo and another edit", async () => {
@@ -1091,12 +1091,7 @@ describe("editing an HTML message where it is written", () => {
         await waitFor(() => expect(field.disabled).toBe(false));
         fireEvent.change(field, { target: { value: size } });
       };
-      const review = (html: string) => {
-        fireEvent.change(view.getByTestId("source.insert"), { target: { value: html } });
-        fireEvent.click(view.getByTestId("source.review-insert"));
-      };
-      const use = () => view.getByTestId("source.apply-structure") as HTMLButtonElement;
-      return { ...mount, writer, style, review, use };
+      return { ...mount, writer, style };
     };
 
     it("changes its own file by the project's edit, at the revision on screen", async () => {
@@ -1165,35 +1160,12 @@ describe("editing an HTML message where it is written", () => {
       },
     );
 
-    it("asks the project about a block before it offers to use it", async () => {
-      const { editor, view, state, review, use } = await opened(REPLY);
-      editor.rules.refuses = (text) => (text.includes("pale") ? "Too pale to read." : undefined);
-      review("<b> pale</b>");
-      expect(use().disabled).toBe(true);
-      await waitFor(() =>
-        expect(view.getByTestId("message-value.refusal").textContent).toBe("Too pale to read."),
-      );
-      expect(use().disabled).toBe(true);
-      review("<b> Cheers</b>");
-      await waitFor(() =>
-        expect(view.getByTestId("message-value.reach").textContent).toBe(
-          "Changes 2 messages: Parcel email, Notice email.",
-        ),
-      );
-      expect(editor.applied).toEqual([]);
-      fireEvent.click(use());
-      await waitFor(() => expect(has(state(), "Cheers")).toBe(true));
-      expect(editor.files[FRAME]).toContain(`${REPLY}<b> Cheers</b>`);
-    });
-
-    it("refuses a reviewed change once a file it was read with moved on", async () => {
-      const { editor, view, review, use } = await opened(REPLY);
-      review("<b> Cheers</b>");
-      await waitFor(() => expect(use().disabled).toBe(false));
+    it("refuses a change once a file it was read with moved on", async () => {
+      const { editor, view, style } = await opened(REPLY);
       // Nothing has told the editor yet.
       editor.files[USUAL] = editor.files[USUAL]!.replace('"Mina"', '"Mina Rao"');
       const before = { ...editor.files };
-      fireEvent.click(use());
+      await style("text-xs");
       await waitFor(() =>
         expect(view.getByTestId("source.edit-error").textContent).toContain("files changed"),
       );
@@ -1331,17 +1303,19 @@ describe("a closed rail", () => {
   it("opens with the keyboard inside it and gives focus back when it closes", async () => {
     stubFrame(390);
     const { view, state } = await mounted();
-    await waitFor(() => expect(state().layoutMode).toBe("narrow"));
-    const open = view.getByTestId("shell.show-left");
+    await waitFor(() => expect(state().layoutMode).toBe("phone"));
+    const open = view.getByTestId("dock.blocks");
     open.focus();
     fireEvent.click(open);
-    // A phone has one sheet, which opens on the outline.
+    // A phone has one sheet, which opens on the blocks.
     await waitFor(() =>
-      expect(document.activeElement?.getAttribute("data-testid")).toBe("side-panel.tab.sections"),
+      expect(view.getByTestId("side-panel").contains(document.activeElement)).toBe(true),
     );
-    fireEvent.click(view.getByTestId("side-panel.close"));
+    fireEvent.click(
+      within(view.getByTestId("side-panel.sections")).getByTestId("side-panel.close"),
+    );
     await waitFor(() =>
-      expect(document.activeElement?.getAttribute("data-testid")).toBe("shell.show-left"),
+      expect(document.activeElement?.getAttribute("data-testid")).toBe("dock.blocks"),
     );
   });
 });

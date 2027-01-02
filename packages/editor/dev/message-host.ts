@@ -3,12 +3,14 @@ import type { AsyncEditorHost, SavedVersion } from "@samva/editor/host";
 import { FRAME, htmlProjectEditor } from "../tests/html-host";
 import { markupEditor } from "../tests/markup-host";
 import { dashboard } from "./message-demo";
+import { weekend } from "./weekend";
 
 // `?demo=message` runs on the project the component tests edit, with the real compiler behind it.
 // It takes new files and keeps sections, so every control a full host offers is on show.
 // `&slow` gives each change the wait of a slow render. `&channel=sms` and `&channel=whatsapp` open
 // a message of that channel, and `&long` a WhatsApp message of some length. `&versions` numbers
-// saved versions, and `&title=` names the message.
+// saved versions, and `&title=` names the message. `&weekend` opens a richer message with other
+// designs of it.
 
 const THEME = `@theme {
   --color-background: #f7f2e4;
@@ -92,7 +94,9 @@ export const createMessageHost = async (): Promise<AsyncEditorHost> => {
         }
       : markupEditor(channel, undefined, REVIEWED).host;
   const title = query.get("title");
+  const richer = query.has("weekend") ? await weekend() : undefined;
   const { host } = await htmlProjectEditor({
+    ...richer,
     adds: true,
     sections: true,
     ...(query.has("slow") ? { slow: 1500 } : {}),
@@ -100,6 +104,7 @@ export const createMessageHost = async (): Promise<AsyncEditorHost> => {
     files: {
       "theme.css": THEME,
       [FRAME]: `${HEADER}\n<div class="px-8"><slot></slot></div>\n${FOOTER}\n`,
+      ...richer?.files,
     },
   });
   if (host.project?.status === "ready") dashboard.project = host.project.api;

@@ -14,6 +14,8 @@ const boxOf = (rect: DOMRect): Box => ({
   height: rect.height,
 });
 
+const isLaidOut = (box: Box): boolean => box.width > 0 && box.height > 0;
+
 /** Whether the appearance on screen leaves the element out, itself or with what it is in. */
 const isHidden = (element: Element): boolean => {
   const view = element.ownerDocument.defaultView;
@@ -42,9 +44,28 @@ export const firstVisibleRect = (root: ParentNode, instancePath: string): Box | 
   return fallback;
 };
 
-const INSTANCE_SELECTOR = `[${INSTANCE_PATH_ATTRIBUTE}]`;
+/** The line where something would stand that the appearance on screen leaves out; null when it shows. */
+export const hiddenPlace = (root: ParentNode, instancePath: string): Box | null => {
+  const hidden = root.querySelector(`[${INSTANCE_PATH_ATTRIBUTE}="${CSS.escape(instancePath)}"]`);
+  if (hidden === null || !isHidden(hidden) || firstVisibleRect(root, instancePath) !== null)
+    return null;
+  const shownBeside = (from: Element, next: (at: Element) => Element | null): Box | null => {
+    for (let at = next(from); at !== null; at = next(at)) {
+      const box = boxOf(at.getBoundingClientRect());
+      if (isLaidOut(box)) return box;
+    }
+    return null;
+  };
+  for (let at: Element | null = hidden; at !== null; at = at.parentElement) {
+    const before = shownBeside(at, (one) => one.previousElementSibling);
+    if (before !== null) return { ...before, top: before.top + before.height, height: 0 };
+    const after = shownBeside(at, (one) => one.nextElementSibling);
+    if (after !== null) return { ...after, height: 0 };
+  }
+  return null;
+};
 
-const isLaidOut = (box: Box): boolean => box.width > 0 && box.height > 0;
+const INSTANCE_SELECTOR = `[${INSTANCE_PATH_ATTRIBUTE}]`;
 
 /**
  * The lines of text an element holds itself, beside the stamped elements inside it: `Confirmed`

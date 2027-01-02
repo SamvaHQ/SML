@@ -9,19 +9,19 @@ import { useAssistantPlacement } from "./contributions";
 
 /** The assistant's sheet covers the message: somebody asked for it, or a keyboard is up. */
 export const sheetIsFull = (state: EditorState): boolean =>
-  state.layoutMode === "narrow" &&
+  state.layoutMode === "phone" &&
   state.panelTab === "assistant" &&
   !state.rightCollapsed &&
-  state.workspaceView === "visual" &&
+  state.workspaceView !== "source" &&
   state.doc?.channel === "email" &&
   (state.sheetRoom === "full" || (state.sheetRoom === "auto" && state.keyboardRoom !== null));
 
 /** The assistant has the workspace to itself. For SMS and WhatsApp its tab is the whole of it. */
 const assistantAlone = (state: EditorState): boolean =>
   sheetIsFull(state) ||
-  (state.layoutMode === "narrow" &&
+  (state.layoutMode === "phone" &&
     state.panelTab === "assistant" &&
-    state.workspaceView === "visual" &&
+    state.workspaceView !== "source" &&
     state.keyboardRoom !== null &&
     state.doc !== null &&
     state.doc.channel !== "email");

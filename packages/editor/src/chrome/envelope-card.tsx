@@ -2,8 +2,9 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
+import { isDesignable } from "../state/store";
 import { Button } from "../ui/button";
-import { ChevronDown } from "./editor-icons";
+import { ChevronDown, Pen } from "./editor-icons";
 import { cn, focusRing } from "./ui-classes";
 
 const fromLabel = (from: { email: string; name?: string | undefined } | undefined): string =>
@@ -36,12 +37,13 @@ function SenderRow({
  * replace, so it stays closed, and is left out where the template holds none and none can be set.
  */
 export function EnvelopeCard() {
-  const { doc, render, selected, metadataEditable } = useEditorStore(
+  const { doc, render, selected, metadataEditable, designable } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
       render: state.render,
       selected: state.selection.kind === "envelope",
       metadataEditable: state.metadataEditable,
+      designable: isDesignable(state),
     })),
   );
   const { selectEnvelope } = useEditorStore((state) => state.actions);
@@ -112,6 +114,7 @@ export function EnvelopeCard() {
             <ChevronDown className="transition-transform group-data-[panel-open]/sender:rotate-180" />
           </Collapsible.Trigger>
         )}
+        {designable && <Pen className="text-muted-foreground mx-2 size-3.5 shrink-0" />}
       </div>
       <Collapsible.Panel>
         <dl className="border-border-subtle m-0 grid gap-1 border-t px-3 py-2">

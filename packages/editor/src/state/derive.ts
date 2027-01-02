@@ -1,8 +1,14 @@
-import type { DocumentChange, EditorDocument, EmailRender } from "@samva/editor/host";
+import type {
+  DocumentChange,
+  EditorDocument,
+  EmailRender,
+  MessageSource,
+} from "@samva/editor/host";
 import type { TemplateDiagnostic } from "@samva/markup/diagnostics";
 import type { EmailElementSelection, ProfileGuard } from "@samva/markup/edit";
 
 import { emailOutline, type EmailOutline } from "../chrome/email-outline";
+import { messageBlocks, type MessageBlocks } from "../chrome/message-blocks";
 import { messageOutline, type MessageOutline } from "../chrome/message-outline";
 import { DOCUMENT_SELECTION, type CheckItem, type EditorSelection } from "./types";
 
@@ -17,6 +23,8 @@ export interface DerivedDocument {
   readonly outline: EmailOutline | null;
   /** The parts a reader meets, for an email of an HTML project; null for any other. */
   readonly messageOutline: MessageOutline | null;
+  /** The blocks that email is made of; null for any other, and while its source is damaged. */
+  readonly messageBlocks: MessageBlocks | null;
   readonly sizeKb: number;
   /** Whether {@link sizeKb} measures the email as sent (host-reported) or the preview HTML. */
   readonly sizeSource: SizeSource;
@@ -52,12 +60,17 @@ export const deriveDocumentState = (
 ): DerivedDocument => {
   const render = document.channel === "email" ? document.render : null;
   const outline = render === null ? null : emailOutline(render.selections);
+  const parts =
+    outline === null || render === null || document.message === undefined
+      ? null
+      : messageOutline(outline, document.message, render.html);
   return {
     outline,
-    messageOutline:
-      outline === null || render === null || document.message === undefined
+    messageOutline: parts,
+    messageBlocks:
+      parts === null || render === null || document.message === undefined
         ? null
-        : messageOutline(outline, document.message, render.html),
+        : messageBlocks(document.message, parts, render.selections),
     sizeKb: documentSizeKb(document),
     sizeSource: sizeSourceOf(document),
     checks: documentChecks(document, hostChecks),
@@ -313,6 +326,47 @@ const clippingCheck = (render: EmailRender): CheckItem => {
       };
 };
 
+/** An address kept for examples, which a message never means to send its readers to. */
+const PLACEHOLDER =
+  /^(?:#?$|https?:\/\/(?:[\w-]+\.)*(?:example\.(?:com|org|net)|example)(?:[:/?#]|$))/i;
+
+const readable = (html: string): string =>
+  html
+    .replaceAll(/<[^>]*>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+
+/** Links the message itself writes to an address nobody has filled in. An example's do not count. */
+const placeholderLinks = (
+  { files }: MessageSource,
+  { html, selections }: EmailRender,
+): ReadonlyArray<CheckItem> => {
+  const written = Object.entries(files).flatMap(([file, source]) =>
+    /\.(?:html|md)$/.test(file) ? [source] : [],
+  );
+  const places = selections.flatMap(({ tag, instancePath, start, end }) => {
+    if (tag !== "a") return [];
+    const shown = html.slice(start, end);
+    const value = /^<a\b[^>]*?\shref="([^"]*)"/i.exec(shown)?.[1]?.replaceAll("&amp;", "&");
+    return value === undefined ||
+      !PLACEHOLDER.test(value) ||
+      !written.some((source) => source.replaceAll("&amp;", "&").includes(`"${value}"`))
+      ? []
+      : [{ instancePath, label: readable(shown) || "Link", value }];
+  });
+  return places.length === 0
+    ? []
+    : [
+        {
+          id: "links:placeholder",
+          severity: "warn",
+          label: places.length === 1 ? "A link to fill in" : `${places.length} links to fill in`,
+          detail: `${places.length === 1 ? "It opens" : "They open"} an example address, which readers cannot use.`,
+          places,
+        },
+      ];
+};
+
 /** A build with no render and nothing to say about it is still a failure the editor must show. */
 const UNBUILT: CheckItem = {
   id: "build:no-render",
@@ -337,7 +391,14 @@ export const documentChecks = (
       ...hostChecks,
     ];
   return document.channel === "email"
-    ? [...findings, clippingCheck(document.render), ...hostChecks]
+    ? [
+        ...findings,
+        ...(document.message === undefined
+          ? []
+          : placeholderLinks(document.message, document.render)),
+        clippingCheck(document.render),
+        ...hostChecks,
+      ]
     : [...findings, ...hostChecks];
 };
 

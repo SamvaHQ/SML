@@ -145,7 +145,7 @@ describe("ResizeHandle", () => {
     fireEvent.keyDown(handle, { key: "ArrowRight", shiftKey: true });
     expect(width()).toBe(start + 8 - 24);
     fireEvent.keyDown(handle, { key: "End" });
-    expect(width()).toBe(440);
+    expect(width()).toBe(480);
     fireEvent.keyDown(handle, { key: "Home" });
     expect(width()).toBe(260);
   });

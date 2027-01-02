@@ -1,10 +1,9 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import type { GeneratedCase, RenderTarget } from "../host/types";
+import type { RenderTarget } from "../host/types";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
-import { DEVICE_WIDTH } from "../state/store";
 import { Button } from "../ui/button";
 import {
   DropdownMenu,
@@ -39,29 +38,10 @@ import { usePreviewChrome } from "./preview-context";
 import { RailToggle } from "./rail-toggle";
 import { Segmented, Tip } from "./ui";
 import { railHeaderClass } from "./ui-classes";
+import { useCompareFocus } from "./use-compare-focus";
+import { NO_FIXTURES, caseName, useGeneratedCases, useSizeReadout } from "./use-preview-facts";
 import { usePreviewScheme } from "./use-preview-scheme";
 import { VersionPicker } from "./version-picker";
-
-/** A stable empty list, so a document with no fixtures never mints a fresh snapshot. */
-const NO_FIXTURES: ReadonlyArray<string> = [];
-
-/**
- * The generated inputs to offer. The one on show is always among them: the list is made again after
- * an edit, and what the author is looking at must not leave the picker while it is.
- */
-// oxlint-disable-next-line react/only-export-components -- Whoever shows the picker asks whether it has a choice to offer.
-export const useGeneratedCases = (): ReadonlyArray<GeneratedCase> => {
-  const { listed, shown } = useEditorStore(
-    useShallow((state) => ({ listed: state.generatedCases, shown: state.doc?.generated })),
-  );
-  return shown === undefined || listed.some(({ id }) => id === shown.id)
-    ? listed
-    : [shown, ...listed];
-};
-
-/** `of` is the example it came from, where there is more than one it could have. */
-const caseName = ({ label, example, outcome }: GeneratedCase, of: boolean): string =>
-  `${label}${of ? ` · ${example}` : ""}${outcome === "rendered" ? "" : outcome === "refused" ? " · not accepted" : " · fails"}`;
 
 /**
  * Which input the preview shows: an example the author wrote, or one generated from an example.
@@ -137,32 +117,6 @@ export function FixtureSelect({
   );
 }
 
-/**
- * The size of what the author is looking at. A host that knows the size of the email as sent
- * reports it; without one, the readout says it measures the preview, which can be larger.
- */
-function useSizeReadout(): { readonly text: string; readonly help: string } {
-  const { sizeKb, sizeSource, deviceWidth, rendered } = useEditorStore(
-    useShallow((state) => ({
-      sizeKb: state.sizeKb,
-      sizeSource: state.sizeSource,
-      deviceWidth: DEVICE_WIDTH[state.previewDevice],
-      rendered: state.render !== null,
-    })),
-  );
-  // Without a preview there is nothing to weigh; a 0 KB readout would read as an empty email.
-  if (!rendered) return { text: `${deviceWidth} px`, help: "Width shown" };
-  return sizeSource === "sent"
-    ? {
-        text: `${deviceWidth} px · ${sizeKb} KB`,
-        help: "Width shown, and the size of the email as sent",
-      }
-    : {
-        text: `${deviceWidth} px · ${sizeKb} KB preview`,
-        help: "Width shown, and the size of this preview. The email as sent can be smaller.",
-      };
-}
-
 /** Light or dark, as the reader's device asks for it. */
 function AppearanceToggle() {
   const scheme = usePreviewScheme();
@@ -194,14 +148,7 @@ function CompareMenu() {
     })),
   );
   const { compareWith } = useEditorStore((state) => state.actions);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const compared = useRef(comparing);
-  useEffect(() => {
-    // The comparison's own button leaves with it, so the keyboard comes back to where it began.
-    const ended = compared.current !== null && comparing === null;
-    compared.current = comparing;
-    if (ended && document.activeElement === document.body) trigger.current?.focus();
-  }, [comparing]);
+  const trigger = useCompareFocus();
   if (earlier.length === 0 && comparing === null) return null;
   return (
     <DropdownMenu>
@@ -279,7 +226,7 @@ export function EditorPreviewBar({
   /** Extra rows for the bar's menu, which then shows at every width. */
   readonly viewMenu?: ReactNode | undefined;
 }) {
-  const { device, target, pageAvailable, working, canRefresh, traced, canvasMode } = useEditorStore(
+  const { device, target, pageAvailable, canRefresh, traced, canvasMode } = useEditorStore(
     useShallow((state) => ({
       // The inspector edits a traced message value by value, so its bar keeps to what is on show.
       traced: state.projectHistory !== null && state.doc?.message !== undefined,
@@ -287,7 +234,6 @@ export function EditorPreviewBar({
       device: state.previewDevice,
       pageAvailable: state.pageAvailable,
       target: state.pageAvailable ? state.previewTarget : "email",
-      working: state.fixtureBusy || state.pendingAuthoredSource !== null || state.previewRefreshing,
       canRefresh:
         state.doc !== null &&
         state.pendingAuthoredSource === null &&
@@ -298,13 +244,13 @@ export function EditorPreviewBar({
   );
   const { setPreviewDevice, setPreviewTarget, refreshPreview, openWorkTab, setCanvasMode } =
     useEditorStore((state) => state.actions);
-  const { hostBusy, openInNewTab: emailOpenInNewTab } = usePreviewChrome();
+  const { openInNewTab: emailOpenInNewTab } = usePreviewChrome();
   // Open, the size readout and the Design and Pin switches are about the delivered email.
   const onWeb = target === "web";
   const openInNewTab = onWeb ? undefined : emailOpenInNewTab;
   const differing = useEmailDifferences().length;
   const size = useSizeReadout();
-  const busy = working || hostBusy;
+  const busy = usePreviewBusy();
   const refreshItem = (
     <DropdownMenuItem
       data-testid="preview-bar.refresh"
@@ -528,21 +474,39 @@ export function EditorPreviewBar({
               </DropdownMenu>
             </span>
             <RailToggle side="right" />
-            {busy && (
-              <span
-                role="progressbar"
-                aria-label="Updating the preview"
-                data-slot="editor-preview-bar-progress"
-                data-testid="preview-bar.progress"
-                className="pointer-events-none absolute inset-x-0 -bottom-px h-0.5 overflow-hidden"
-              >
-                <span className="samva-editor-progress bg-primary absolute inset-y-0 w-2/5" />
-              </span>
-            )}
+            <PreviewProgress />
           </>
         ),
       },
     },
+  );
+}
+
+/** A new preview is on its way: the host is working, an edit is unanswered, or a refresh. */
+const usePreviewBusy = (): boolean => {
+  const { hostBusy } = usePreviewChrome();
+  return useEditorStore(
+    (state) =>
+      hostBusy ||
+      state.fixtureBusy ||
+      state.pendingAuthoredSource !== null ||
+      state.previewRefreshing,
+  );
+};
+
+/** The thin line along the foot of the bar over the canvas while a new preview is on its way. */
+export function PreviewProgress() {
+  if (!usePreviewBusy()) return null;
+  return (
+    <span
+      role="progressbar"
+      aria-label="Updating the preview"
+      data-slot="editor-preview-bar-progress"
+      data-testid="preview-bar.progress"
+      className="pointer-events-none absolute inset-x-0 -bottom-px h-0.5 overflow-hidden"
+    >
+      <span className="samva-editor-progress bg-primary absolute inset-y-0 w-2/5" />
+    </span>
   );
 }
 

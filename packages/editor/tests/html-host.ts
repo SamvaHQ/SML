@@ -1,9 +1,13 @@
 import {
   DocumentUnavailable,
   contractVersion,
+  type AsyncDesignsApi,
   type AsyncEditableEditorHost,
   type AsyncProjectApi,
   type AsyncSectionsApi,
+  type DesignChoiceRef,
+  type DesignList,
+  type DesignRequest,
   type EditableEditorDocument,
   type EmailRender,
   type GeneratedCase,
@@ -18,13 +22,17 @@ import {
 import { compileTemplate } from "@samva/markup/compiler";
 import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import {
+  designDigest,
   extractSection,
+  planDesign,
   planSection,
   previewEmail,
   sectionAround,
   type PortableSection,
   type SectionProject,
 } from "@samva/markup/edit";
+
+import { designRecipes, type DesignRecipe } from "./design-recipes";
 
 /**
  * A controlled host for an HTML project of two emails that share a frame and a button. It holds
@@ -167,16 +175,25 @@ export interface HtmlProjectEditor {
   readonly storage: { available: boolean };
 }
 
-const builtFrom = async (files: Readonly<Record<string, string | Uint8Array>>, entry: string) => {
-  const compiled = await compileTemplate({ files, entry, assetBase: "https://assets.example" });
+const ASSETS = "https://assets.example";
+
+const builtFrom = async (
+  files: Readonly<Record<string, string | Uint8Array>>,
+  entry: string,
+  pictureBase = ASSETS,
+) => {
+  const compiled = await compileTemplate({ files, entry, assetBase: ASSETS });
   const { template, trace } = compiled;
   if (template === undefined || trace === undefined) return { compiled };
-  const examples = Object.entries(compiled.fixtures).map(([name, input]) => ({
-    name,
-    email: previewEmail(template, input, { trace }),
-  }));
+  const examples = Object.entries(compiled.fixtures).map(([name, input]) => {
+    const email = previewEmail(template, input, { trace });
+    return { name, email: { ...email, html: email.html.replaceAll(ASSETS, pictureBase) } };
+  });
   return { compiled, trace, examples };
 };
+
+/** A picture's bytes as something to compare, short enough to hold. */
+const bytesName = (bytes: Uint8Array): string => `${bytes.length} ${bytes.slice(-64).join(" ")}`;
 
 const outlineText = (html: string): string => html.replaceAll(/<[^>]*>/g, " ");
 
@@ -190,8 +207,13 @@ export const htmlProjectEditor = async (
     readonly sections?: boolean;
     /** Offer generated inputs, as a host may. */
     readonly cases?: boolean;
+    /** Offer other designs of the message, and take one asked for in words. */
+    readonly designs?: boolean;
     /** Files the project holds as well, or instead. */
     readonly files?: Readonly<Record<string, string>>;
+    readonly pictures?: Readonly<Record<string, Uint8Array>>;
+    /** Where the page that shows the message serves its pictures. */
+    readonly pictureBase?: string;
     /** How long a change that is in the files takes to show, as on a busy machine. */
     readonly slow?: number;
     /** What the message is called. */
@@ -199,7 +221,9 @@ export const htmlProjectEditor = async (
   } = {},
 ): Promise<HtmlProjectEditor> => {
   const files: Record<string, string> = { ...BASE, ...options.files };
-  const images: Record<string, Uint8Array> = {};
+  const images: Record<string, Uint8Array> = { ...options.pictures };
+  const build = (held: Readonly<Record<string, string | Uint8Array>>, entry: string) =>
+    builtFrom(held, entry, options.pictureBase);
   if (options.image === true) {
     images[MARK] = new Uint8Array([137, 80, 78, 71, 1]);
     files[FRAME] =
@@ -231,9 +255,9 @@ export const htmlProjectEditor = async (
   const storage = { available: true };
 
   const read = async () => {
-    const { compiled, trace, examples } = await builtFrom({ ...files, ...images }, PARCEL);
+    const { compiled, trace, examples } = await build({ ...files, ...images }, PARCEL);
     if (trace === undefined || examples === undefined) return { compiled };
-    const notice = await builtFrom({ ...files, ...images }, NOTICE);
+    const notice = await build({ ...files, ...images }, NOTICE);
     const readers: Record<string, string[]> = {};
     for (const [entry, reads] of [
       [PARCEL, trace.files],
@@ -248,7 +272,7 @@ export const htmlProjectEditor = async (
       ),
       images: Object.fromEntries(
         trace.files.flatMap((file) =>
-          images[file] === undefined ? [] : [[file, images[file].join(" ")]],
+          images[file] === undefined ? [] : [[file, bytesName(images[file])]],
         ),
       ),
       readers,
@@ -339,7 +363,7 @@ export const htmlProjectEditor = async (
     const templates = [];
     for (const id of message?.readers[file] ?? []) {
       const entry = id === IDS[PARCEL] ? PARCEL : NOTICE;
-      const [was, now] = await Promise.all([builtFrom(held, entry), builtFrom(next, entry)]);
+      const [was, now] = await Promise.all([build(held, entry), build(next, entry)]);
       if (now.examples === undefined)
         return refusal("refused", now.compiled.diagnostics[0]?.message ?? "It would not compile.");
       templates.push({
@@ -518,7 +542,7 @@ export const htmlProjectEditor = async (
       const then = seen.find((state) => state.revision === revision);
       if (then === undefined) return Promise.reject(new Error("unknown revision"));
       // The earlier message under the example as it is now, as every host compares.
-      const { examples } = await builtFrom(
+      const { examples } = await build(
         { ...then.files, ...images, [USUAL]: files[USUAL]! },
         PARCEL,
       );
@@ -539,7 +563,7 @@ export const htmlProjectEditor = async (
     given: Readonly<Record<string, string | Uint8Array>>,
     entry: string,
   ): Promise<SectionProject> => {
-    const { trace, compiled } = await builtFrom(given, entry);
+    const { trace, compiled } = await build(given, entry);
     if (trace === undefined) throw new Error(JSON.stringify(compiled.diagnostics));
     const all = Object.entries(given);
     return {
@@ -597,6 +621,101 @@ export const htmlProjectEditor = async (
     insert: async (placement) => {
       const edit = await planned(placement);
       return "ok" in edit ? edit : project.apply(edit);
+    },
+  };
+
+  /** A design by what it does now, whose digest names exactly that. */
+  const choiceOf = async (revision: string, recipe: DesignRecipe) => ({
+    ...recipe,
+    revision,
+    digest: await designDigest({ revision, operations: recipe.operations }),
+  });
+  const designed = (operations: DesignRecipe["operations"]) =>
+    planDesign({ files, entry: PARCEL, operations, protect: true });
+  const directed = new Map<string, DesignRecipe>();
+  const recipesFor = (request: DesignRequest) => [
+    ...designRecipes(files[PARCEL]!, PARCEL, request),
+    ...directed.values(),
+  ];
+  const offered = async (
+    revision: string,
+    recipes: ReadonlyArray<DesignRecipe>,
+  ): Promise<DesignList> => {
+    const fits = recipes.filter(({ operations }) => designed(operations).ok);
+    const made = await Promise.all(fits.map((recipe) => choiceOf(revision, recipe)));
+    return { ok: true, choices: made.map(({ operations: _, ...choice }) => choice) };
+  };
+  const chosen = async (request: DesignRequest & { readonly choice: DesignChoiceRef }) => {
+    const { message } = await read();
+    const stale = {
+      ok: false as const,
+      kind: "stale" as const,
+      reason: "The message changed since this design was made.",
+    };
+    if (message?.trace.revision !== request.revision) return stale;
+    const { id, version, digest } = request.choice;
+    const recipe = recipesFor(request).find((one) => one.id === id && one.version === version);
+    if (recipe === undefined) return stale;
+    if ((await choiceOf(request.revision, recipe)).digest !== digest) return stale;
+    const plan = designed(recipe.operations);
+    return plan.ok
+      ? { ok: true as const, edit: plan.edits[0]! }
+      : { ok: false as const, kind: "refused" as const, reason: plan.reason };
+  };
+  const designs: AsyncDesignsApi = {
+    list: async (request) => {
+      const { message } = await read();
+      if (message?.trace.revision !== request.revision)
+        return { ok: false, kind: "stale", reason: "The message changed." };
+      directed.clear();
+      return offered(request.revision, designRecipes(files[PARCEL]!, PARCEL, request));
+    },
+    refine: {
+      actor: "Demo assistant",
+      usage: "Uses one of your 20 requests this month.",
+      run: async ({ direction, from, ...request }, { signal }) => {
+        await new Promise((resolve) => setTimeout(resolve, options.slow ?? 0));
+        if (signal.aborted) return { ok: false, kind: "refused", reason: "Stopped." };
+        const all = designRecipes(files[PARCEL]!, PARCEL, { ...request, density: "compact" });
+        const base = all.find(({ id }) => id === from) ?? all[0];
+        if (base === undefined) return { ok: false, kind: "refused", reason: "Nothing fits." };
+        const made = {
+          ...base,
+          id: `asked-${base.id}`,
+          name: "Your direction",
+          summary: direction,
+        };
+        directed.set(made.id, made);
+        return offered(request.revision, [made, ...designRecipes(files[PARCEL]!, PARCEL, request)]);
+      },
+    },
+    render: async (request) => {
+      const found = await chosen(request);
+      if (!found.ok) return found;
+      const text = found.edit.replacements
+        .toReversed()
+        .reduce(
+          (source, { start, end, after }) => source.slice(0, start) + after + source.slice(end),
+          files[PARCEL]!,
+        );
+      const { examples, trace } = await build({ ...files, ...images, [PARCEL]: text }, PARCEL);
+      const shown = examples?.find(({ name }) => name === request.fixture) ?? examples?.[0];
+      if (shown === undefined || trace === undefined)
+        return { ok: false, kind: "refused", reason: "This design does not fit the message." };
+      const { digest } = request.choice;
+      const { revision, fixture } = request;
+      const email = {
+        ...shown.email,
+        preheader: shown.email.preheader ?? "",
+        revision: trace.revision,
+      };
+      return { ok: true, digest, revision, fixture, email };
+    },
+    apply: async (request) => {
+      const found = await chosen(request);
+      if (!found.ok) return refusal(found.kind, found.reason);
+      const { template, revision } = request;
+      return project.apply({ template, revision, ...found.edit });
     },
   };
 
@@ -682,6 +801,7 @@ export const htmlProjectEditor = async (
       ...(options.sections === true
         ? { sections: { status: "ready" as const, api: sections } }
         : {}),
+      ...(options.designs === true ? { designs: { status: "ready" as const, api: designs } } : {}),
     },
   };
 };

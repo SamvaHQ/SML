@@ -59,7 +59,7 @@ function SmallChoice({
 export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessageSwitchProps) {
   const { leave } = useEditorStore((state) => state.actions);
   const show = (id: string) => leave(() => onSelect(id));
-  const narrow = useEditorStore((state) => state.layoutMode === "narrow");
+  const phone = useEditorStore((state) => state.layoutMode === "phone");
   const open = variants.find(({ id }) => id === value);
   if (open === undefined) return null;
   const channels = CHANNELS.filter((channel) =>
@@ -86,7 +86,7 @@ export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessage
   return (
     <div data-slot="editor-message-switch" className="flex min-w-0 items-center gap-1.5">
       {channels.length > 1 &&
-        (narrow ? (
+        (phone ? (
           <SmallChoice
             face={<ChannelIcon className="size-4" />}
             aria-label="Channel"
@@ -116,7 +116,7 @@ export function EditorMessageSwitch({ variants, value, onSelect }: EditorMessage
           />
         ))}
       {inChannel.length > 1 &&
-        (narrow ? (
+        (phone ? (
           <SmallChoice
             face={open.locale === undefined ? "Default" : open.locale}
             aria-label="Language"

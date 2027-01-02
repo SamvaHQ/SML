@@ -71,12 +71,12 @@ const NOTICE_MS = 8000;
 function useCanvasFoot(docked: boolean): CSSProperties | undefined {
   return useEditorStore(
     useShallow((state) => {
-      if (docked || state.doc?.channel !== "email" || state.workspaceView !== "visual")
+      if (docked || state.doc?.channel !== "email" || state.workspaceView === "source")
         return undefined;
-      if (state.layoutMode === "narrow")
+      if (state.layoutMode === "phone")
         return state.rightCollapsed ? undefined : { bottom: `calc(${SHEET_HEIGHT} + 12px)` };
       return {
-        left: state.leftCollapsed ? undefined : state.leftWidth,
+        left: state.leftCollapsed || state.workspaceView === "write" ? undefined : state.leftWidth,
         right: state.rightCollapsed ? undefined : `min(${state.rightWidth}px, 50%)`,
       };
     }),

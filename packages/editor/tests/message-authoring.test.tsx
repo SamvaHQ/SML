@@ -168,8 +168,10 @@ describe("the sections of a message", () => {
     await waitFor(() => expect(source()).toContain("<hr"));
     await pick("add-part", "add-part.text");
     await waitFor(() => expect(source()).toContain("Write your message here."));
-    await press("insert-part");
-    expect(await view.findByTestId("insert-part.image")).toBeTruthy();
+    await pick("add-part", "add-part.columns");
+    await waitFor(() => expect(source()).toContain("max-[600px]:flex-col"));
+    await press("add-part");
+    expect(await view.findByTestId("add-part.image")).toBeTruthy();
   });
 
   it("offers no image where the host takes no files", async () => {
@@ -195,15 +197,12 @@ describe("the sections of a message", () => {
   });
 
   it("drops nothing once the message changed under the drag", async () => {
-    const { editor, view, state } = await mounted();
-    const row = (label: string) => {
-      const found = [...state().messageOutline!.index.values()].find(
-        ({ node }) => node.label === label,
-      );
-      return view
-        .getByTestId(`outline.part.${found!.node.instancePath}`)
+    const { editor, view } = await mounted();
+    const row = (label: string) =>
+      view
+        .getAllByTitle(label)
+        .find((shown) => shown.dataset.testid?.startsWith("outline.part."))!
         .closest<HTMLElement>("[draggable]")!;
-    };
     const dataTransfer = { setData: () => {}, effectAllowed: "", dropEffect: "" };
     fireEvent.dragStart(row(HEADING), { dataTransfer });
     await act(() =>
@@ -245,6 +244,7 @@ describe("sections kept for other messages", () => {
     await waitFor(() => expect(view.queryByTestId("save-section")).toBeNull());
     await waitFor(() => expect(state().savedSections).toHaveLength(1));
     select("Open parcel");
+    await press("saved-sections.toggle");
     await press("saved-sections.add.section_1");
     await waitFor(() => expect(source().split(`<h1>${HEADING}</h1>`)).toHaveLength(3));
     expect(source().lastIndexOf("<h1>")).toBeGreaterThan(source().indexOf("Open parcel"));
@@ -260,14 +260,14 @@ describe("sections kept for other messages", () => {
   });
 
   it("selects the section it adds when its styles go in above it", async () => {
-    const { editor, view, state, select, press, source } = await mounted({ sections: true });
+    const { editor, view, select, press, source } = await mounted({ sections: true });
     await editor.keepFrom({
       name: "Offer",
       source: `<title>T</title>\n<style>\n${Array.from({ length: 40 }, (_, line) => `.offer { padding-top: ${line}px }`).join("\n")}\n</style>\n<div>\n  <h1>Hi</h1>\n  <p class="offer">Bring a friend</p>\n</div>\n`,
       example: "{}",
       markup: '<p class="offer">',
     });
-    act(() => state().actions.listSections());
+    await press("saved-sections.toggle");
     select(HEADING);
     await press("saved-sections.add.section_1");
     await waitFor(() => expect(source()).toContain("Bring a friend"));
@@ -280,7 +280,7 @@ describe("sections kept for other messages", () => {
   });
 
   it("leaves the keyboard on the next one when one is removed", async () => {
-    const { editor, view, state, press } = await mounted({ sections: true });
+    const { editor, view, press } = await mounted({ sections: true });
     for (const name of ["One", "Two"])
       await editor.keepFrom({
         name,
@@ -288,7 +288,7 @@ describe("sections kept for other messages", () => {
         example: "{}",
         markup: "<p>",
       });
-    act(() => state().actions.listSections());
+    await press("saved-sections.toggle");
     const first = await view.findByTestId("saved-sections.remove.section_1");
     first.focus();
     await press("saved-sections.remove.section_1");
@@ -296,11 +296,11 @@ describe("sections kept for other messages", () => {
       expect(document.activeElement).toBe(view.getByTestId("saved-sections.remove.section_2")),
     );
     await press("saved-sections.remove.section_2");
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("Saved sections"));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Saved blocks"));
   });
 
   it("asks what a field from another message shows here, and writes nothing until told", async () => {
-    const { editor, view, state, press, source } = await mounted({ sections: true });
+    const { editor, view, press, source } = await mounted({ sections: true });
     await editor.keepFrom({
       name: "Renewal",
       source: `<title>T</title>\n<div>\n  <h1>Hi</h1>\n  <p>{{ member.name }} renews on {{ date }}.</p>\n</div>\n`,
@@ -308,7 +308,7 @@ describe("sections kept for other messages", () => {
       markup: "<p>",
     });
     const before = source();
-    act(() => state().actions.listSections());
+    await press("saved-sections.toggle");
     await press("saved-sections.add.section_1");
     const dialog = within(await view.findByTestId("map-fields"));
     const add = dialog.getByTestId("map-field.add") as HTMLButtonElement;
@@ -401,7 +401,7 @@ describe("a field somebody has no value for", () => {
     fireEvent.change(await view.findByTestId("when-missing.choice"), { target: { value: "word" } });
     const word = () => view.getByTestId("when-missing.word") as HTMLInputElement;
     fireEvent.change(word(), { target: { value: "frie" } });
-    for (const layout of ["narrow", "compact", "wide"] as const) {
+    for (const layout of ["phone", "narrow", "wide"] as const) {
       reframe(layout);
       expect(word().value).toBe("frie");
     }
@@ -494,15 +494,16 @@ describe("the assistant beside the message", () => {
   };
 
   it("shares the panel with the controls, and keeps a prompt while the other tab shows", async () => {
-    const { view, controls } = await assisted();
+    const { view, select } = await assisted();
     const visible = (id: string) => !view.getByTestId(id).hasAttribute("hidden");
-    expect(visible("side-panel.edit")).toBe(true);
-    expect(visible("side-panel.assistant")).toBe(false);
-    act(() => controls().openAssistant());
-    await waitFor(() => expect(visible("side-panel.assistant")).toBe(true));
+    // With nothing selected the panel is the assistant's.
+    expect(visible("side-panel.assistant")).toBe(true);
     fireEvent.change(view.getByTestId("ask"), { target: { value: "Shorter" } });
-    fireEvent.click(view.getByTestId("side-panel.tab.edit"));
-    await waitFor(() => expect(visible("side-panel.assistant")).toBe(false));
+    select(HEADING);
+    await waitFor(() => expect(visible("side-panel.edit")).toBe(true));
+    expect(visible("side-panel.assistant")).toBe(false);
+    fireEvent.click(view.getByTestId("side-panel.back"));
+    await waitFor(() => expect(visible("side-panel.assistant")).toBe(true));
     expect((view.getByTestId("ask") as HTMLTextAreaElement).value).toBe("Shorter");
     // It is not docked: the message keeps its outline beside it.
     expect(view.getByTestId("add-part")).toBeTruthy();
@@ -613,10 +614,10 @@ describe("on a phone", () => {
   beforeEach(() => stubFrame(390));
 
   it("opens one sheet with the outline and the controls, and leaves the message in view", async () => {
-    const { view, state, select, press, pick, source } = await mounted({ slow: 300 });
-    await waitFor(() => expect(state().layoutMode).toBe("narrow"));
+    const { view, state, press, source } = await mounted({ slow: 300 });
+    await waitFor(() => expect(state().layoutMode).toBe("phone"));
     expect(view.getByTestId("side-panel").getAttribute("aria-hidden")).toBe("true");
-    await press("shell.show-left");
+    await press("dock.blocks");
     const sections = within(view.getByTestId("side-panel.sections"));
     const heading = [...state().messageOutline!.index.values()].find(
       ({ node }) => node.label === HEADING,
@@ -629,10 +630,8 @@ describe("on a phone", () => {
     fireEvent.change(view.getByTestId("message-value.input"), { target: { value: "Come in" } });
     await press("message-value.save");
     await waitFor(() => expect(source()).toContain("<h1>Come in</h1>"));
-    await press("side-panel.close");
-    select(THANKS);
-    expect(view.getByTestId("shell.show-right").textContent).toBe("Edit");
-    await pick("topbar.more", "topbar.undo");
+    await press("side-panel.done");
+    await press("topbar.undo");
     await waitFor(() => expect(source()).toContain(HEADING));
   });
 });
@@ -648,13 +647,13 @@ describe("a host with none of the new abilities", () => {
       "part.save",
       "part.remove",
       "add-part",
-      "insert-part",
+      "block-tools.add",
       "insert-field",
       "show-when",
       "when-missing.choice",
       "image-crop",
       "message-value.ask",
-      "side-panel.tab.edit",
+      "canvas-bar.explore",
     ])
       expect(view.queryByTestId(id), id).toBeNull();
     expect(view.getByTestId(/^design-properties\.text\./)).toBeTruthy();

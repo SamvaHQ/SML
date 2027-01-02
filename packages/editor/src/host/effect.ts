@@ -1,6 +1,7 @@
 import { Effect, Exit, Fiber, Scope, Stream } from "effect";
 
 import type {
+  AsyncDesignsApi,
   AsyncDocumentReader,
   AsyncEditableEditorHost,
   AsyncEditorHost,
@@ -13,6 +14,10 @@ import type {
   AsyncVersionsApi,
   Capability,
   contractVersion,
+  DesignChoiceRef,
+  DesignList,
+  DesignRender,
+  DesignRequest,
   DocumentChange,
   DocumentConflict,
   DocumentError,
@@ -218,6 +223,26 @@ export interface SectionsApi {
   ) => Effect.Effect<SectionResult, DocumentUnavailable>;
 }
 
+/** The Effect form of {@link AsyncDesignsApi}. Cancelling a refinement interrupts it. */
+export interface DesignsApi {
+  readonly list: (request: DesignRequest) => Effect.Effect<DesignList, DocumentUnavailable>;
+  readonly refine?:
+    | {
+        readonly actor: string;
+        readonly usage?: string | undefined;
+        readonly run: (
+          request: Parameters<NonNullable<AsyncDesignsApi["refine"]>["run"]>[0],
+        ) => Effect.Effect<DesignList, DocumentUnavailable>;
+      }
+    | undefined;
+  readonly render: (
+    request: DesignRequest & { readonly choice: DesignChoiceRef },
+  ) => Effect.Effect<DesignRender, DocumentUnavailable>;
+  readonly apply: (
+    request: DesignRequest & { readonly choice: DesignChoiceRef },
+  ) => Effect.Effect<ProjectEditResult, DocumentUnavailable>;
+}
+
 /**
  * The Effect-native host contract. `document` is required; every other slice is
  * an optional {@link Capability}. Hosts fully provide their own dependencies
@@ -237,6 +262,7 @@ interface EditorHostCapabilities {
   readonly theme?: Capability<ThemeApi> | undefined;
   readonly project?: Capability<ProjectApi> | undefined;
   readonly sections?: Capability<SectionsApi> | undefined;
+  readonly designs?: Capability<DesignsApi> | undefined;
   readonly telemetry?: ((event: EditorEvent) => Effect.Effect<void>) | undefined;
   /** Render the open document for one target; see the async contract's `render`. */
   readonly render?:
@@ -397,6 +423,22 @@ export function toAsyncHost(host: EditorHost): AsyncEditorHost {
         list: () => Effect.runPromise(api.list),
         plan: (placement) => Effect.runPromise(api.plan(placement)),
         insert: (placement) => Effect.runPromise(api.insert(placement)),
+      })),
+    designs:
+      host.designs &&
+      mapCapability<DesignsApi, AsyncDesignsApi>(host.designs, ({ refine, ...api }) => ({
+        ...(refine === undefined
+          ? {}
+          : {
+              refine: {
+                actor: refine.actor,
+                usage: refine.usage,
+                run: (request, { signal }) => Effect.runPromise(refine.run(request), { signal }),
+              },
+            }),
+        list: (request) => Effect.runPromise(api.list(request)),
+        render: (request) => Effect.runPromise(api.render(request)),
+        apply: (request) => Effect.runPromise(api.apply(request)),
       })),
     lifecycle:
       host.lifecycle &&

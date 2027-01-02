@@ -1,12 +1,26 @@
-import type { SourceRange } from "@samva/markup/edit";
 import { useState, type ReactNode } from "react";
 
 import { useEditorStore } from "../state/context";
 import { Button } from "../ui/button";
-import { Bookmark, ChevronDown, ChevronUp, Duplicate, Trash } from "./editor-icons";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Duplicate,
+  Frame,
+  GridLayoutRows,
+  TextColumns,
+  Trash,
+} from "./editor-icons";
 import { SaveSectionDialog } from "./saved-sections";
 import { Tip } from "./ui";
-import { neighbour, type SectionEdits } from "./use-section-edits";
+import { neighbour, siblingsOf, type OwnBlock, type SectionEdits } from "./use-section-edits";
 
 function Action({
   label,
@@ -40,15 +54,15 @@ function Action({
   );
 }
 
-/** What can be done with the selected section as a whole. Each is one step to undo. */
+/** What can be done with the selected block as a whole. Each is one step to undo. */
 export function PartActions({
   edits,
-  section,
+  block,
   name,
 }: {
   readonly edits: SectionEdits;
-  readonly section: SourceRange;
-  /** What the section says, as the name it is saved under to begin with. */
+  readonly block: OwnBlock;
+  /** What the block says, as the name it is saved under to begin with. */
   readonly name: string;
 }) {
   const [saving, setSaving] = useState(false);
@@ -58,17 +72,19 @@ export function PartActions({
       state.sectionsCapability.api.save !== undefined,
   );
   const blocked = edits.blocked !== null || edits.busy;
+  /** It holds other blocks side by side or in a box. */
+  const holds = block.role === "columns" || block.role === "group";
   const [above, below] = [
-    neighbour(edits.sections, section, "up"),
-    neighbour(edits.sections, section, "down"),
+    neighbour(edits.blocks, block, "up"),
+    neighbour(edits.blocks, block, "down"),
   ];
   return (
-    <div role="group" aria-label="This section" className="-mr-1.5 flex shrink-0">
+    <div role="group" aria-label="This block" className="-mr-1.5 flex shrink-0">
       <Action
         label="Move up"
         testId="part.move-up"
         disabled={blocked || above === undefined}
-        onClick={() => above && void edits.move(section, above, "before")}
+        onClick={() => above && void edits.move(block, above, "before")}
       >
         <ChevronUp />
       </Action>
@@ -76,7 +92,7 @@ export function PartActions({
         label="Move down"
         testId="part.move-down"
         disabled={blocked || below === undefined}
-        onClick={() => below && void edits.move(section, below, "after")}
+        onClick={() => below && void edits.move(block, below, "after")}
       >
         <ChevronDown />
       </Action>
@@ -84,13 +100,13 @@ export function PartActions({
         label="Duplicate"
         testId="part.duplicate"
         disabled={blocked}
-        onClick={() => edits.duplicate(section)}
+        onClick={() => edits.duplicate(block)}
       >
         <Duplicate />
       </Action>
       {saves && (
         <Action
-          label="Save section"
+          label="Save block"
           testId="part.save"
           disabled={blocked}
           onClick={() => setSaving(true)}
@@ -98,16 +114,90 @@ export function PartActions({
           <Bookmark />
         </Action>
       )}
+      <DropdownMenu>
+        <Tip label="Arrange">
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Arrange"
+                data-testid="part.arrange"
+                data-editor-control=""
+                disabled={blocked}
+                focusableWhenDisabled
+                className="text-muted-foreground data-disabled:opacity-40"
+              />
+            }
+          >
+            <TextColumns />
+          </DropdownMenuTrigger>
+        </Tip>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuItem
+            data-testid="part.beside"
+            data-editor-control=""
+            disabled={below === undefined || holds || below.section.columns !== undefined}
+            onClick={() =>
+              below &&
+              void edits.run(
+                [{ op: "columns", targets: [block.section.target, below.section.target] }],
+                { reveal: true },
+              )
+            }
+          >
+            <TextColumns />
+            Put beside the block below
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-testid="part.box"
+            data-editor-control=""
+            disabled={holds}
+            onClick={() =>
+              void edits.run(
+                [
+                  {
+                    op: "group",
+                    targets: [block.section.target],
+                    set: { padding: 16, inset: 16, surface: "tint", radius: 8 },
+                  },
+                ],
+                { reveal: true },
+              )
+            }
+          >
+            <Frame />
+            Put in a box
+          </DropdownMenuItem>
+          {holds && (
+            <DropdownMenuItem
+              data-testid="part.ungroup"
+              data-editor-control=""
+              onClick={() =>
+                void edits.run([{ op: "ungroup", target: block.section.target }], { reveal: true })
+              }
+            >
+              <GridLayoutRows />
+              Take apart
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Action
         label="Remove"
         testId="part.remove"
-        disabled={blocked || edits.sections.length < 2}
-        onClick={() => edits.remove(section)}
+        disabled={blocked || siblingsOf(edits.blocks, block).length < 2}
+        onClick={() => edits.remove(block)}
       >
         <Trash />
       </Action>
       {saves && (
-        <SaveSectionDialog section={section} name={name} open={saving} onOpenChange={setSaving} />
+        <SaveSectionDialog
+          section={block.section.target}
+          name={name}
+          open={saving}
+          onOpenChange={setSaving}
+        />
       )}
     </div>
   );

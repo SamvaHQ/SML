@@ -1,4 +1,4 @@
-import type { WorkspaceView } from "./workspace-ui";
+import type { WorkspaceView } from "../state/store";
 
 /** The DOM id of the Visual or Source tab, under the editor's own id prefix. */
 export const workspaceTabId = (idBase: string, view: WorkspaceView): string =>

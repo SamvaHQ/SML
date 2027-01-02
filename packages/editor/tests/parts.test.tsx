@@ -49,7 +49,7 @@ describe("chrome parts", () => {
     stubFrame(1440);
     const view = render(
       <EditorProvider host={(await mockEditor()).host}>
-        <EditorRoot className={(state) => (state.layout === "wide" ? "wide-root h-10" : "narrow")}>
+        <EditorRoot className={(state) => (state.layout === "wide" ? "wide-root h-10" : "phone")}>
           <EditorTopBar className="h-16 bg-red-500" />
           <EditorWorkspace />
           <EditorStatusBar className={(state) => `save-${state.save}`} />

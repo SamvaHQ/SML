@@ -103,7 +103,7 @@ test("the layout attribute follows the frame: wide, standard, narrow", async ({ 
   for (const [size, layout] of [
     [WIDE, "wide"],
     [STANDARD, "standard"],
-    [PHONE, "narrow"],
+    [PHONE, "phone"],
   ] as const) {
     await open(page, size);
     await expect(slot(page, "editor"), `${size.width}px`).toHaveAttribute("data-layout", layout);

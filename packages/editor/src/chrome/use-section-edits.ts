@@ -1,146 +1,164 @@
-import type { AddedFile, MessageSource, ProjectEditResult } from "@samva/editor/host";
+import type { MessageSource, ProjectEditResult } from "@samva/editor/host";
 import {
   blockMarkup,
   imageMarkup,
-  insertBeside,
-  moveBeside,
-  structuralReplacements,
   type BlockKind,
-  type SourceRange,
-  type SourceReplacement,
+  type DesignOperation,
+  type DesignTarget,
 } from "@samva/markup/edit";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useEditorStore } from "../state/context";
+import type { DesignChange } from "../state/project";
 import { imageFile, pathFrom } from "./image-files";
-import { elementAt, sectionOf, sectionsOf, type MessageSection } from "./message-parts";
+import { blocksOf, type MessageBlock, type MessageBlocks } from "./message-blocks";
 import { useEditBlock } from "./use-check";
 
-// Changes to the parts a message is made of. Each is an exact change to the message's own file and
-// one step of the project's history, and the part it touched is selected once the message shows it.
+// Changes to the blocks a message is made of. Each is a typed operation on the block the author
+// pointed at, planned against the file on screen, and one step of the project's history.
 
-/** The parts that need nothing but their markup. */
+/** The blocks that need nothing but their markup. */
 export type PlainBlock = Exclude<BlockKind, "image">;
+
+export type Side = "before" | "after";
+
+/** A block the message writes itself, which is one that can change. */
+export type OwnBlock = MessageBlock & { readonly section: NonNullable<MessageBlock["section"]> };
+
+export const isOwn = (block: MessageBlock): block is OwnBlock => block.section !== undefined;
 
 export interface SectionEdits {
   readonly message: MessageSource;
-  /** What the message writes itself, in reading order. */
-  readonly sections: ReadonlyArray<MessageSection>;
+  readonly blocks: MessageBlocks;
   /** Why nothing can be changed right now. */
   readonly blocked: string | null;
   /** Another change is on its way, so the next one waits for it. */
   readonly busy: boolean;
   /** New files may come with an edit, so an image can be added. */
   readonly takesFiles: boolean;
-  readonly move: (
-    section: SourceRange,
-    beside: SourceRange,
-    side: "before" | "after",
+  /** Make any change of the blocks; null when there is nothing to change. */
+  readonly run: (
+    operations: ReadonlyArray<DesignOperation>,
+    how?: Omit<DesignChange, "operations">,
   ) => Promise<ProjectEditResult | null>;
-  readonly duplicate: (section: SourceRange) => void;
-  readonly remove: (section: SourceRange) => void;
-  readonly add: (kind: PlainBlock, after: SourceRange) => void;
-  readonly addImage: (chosen: File, after: SourceRange) => Promise<ProjectEditResult | null>;
+  readonly move: (
+    block: OwnBlock,
+    beside: OwnBlock,
+    side: Side,
+  ) => Promise<ProjectEditResult | null>;
+  readonly duplicate: (block: OwnBlock) => void;
+  readonly remove: (block: OwnBlock) => void;
+  /** Start a block after another one, or at the end of a message that has none yet. */
+  readonly add: (kind: PlainBlock, after: OwnBlock | undefined) => void;
+  /** Null when the file chosen is no image. */
+  readonly addImage: (
+    chosen: File,
+    after: OwnBlock | undefined,
+  ) => Promise<ProjectEditResult | null>;
 }
 
-/** The section before another in reading order, or the one after it. */
-export const neighbour = (
-  sections: ReadonlyArray<MessageSection>,
-  section: SourceRange,
-  direction: "up" | "down",
-): MessageSection | undefined =>
-  direction === "up"
-    ? sections.findLast(({ end }) => end <= section.start)
-    : sections.find(({ start }) => start >= section.end);
+/** The blocks a block stands among: those of the message, or of the box or columns around it. */
+export const siblingsOf = (blocks: MessageBlocks, block: MessageBlock): ReadonlyArray<OwnBlock> => {
+  const find = (among: ReadonlyArray<MessageBlock>): ReadonlyArray<MessageBlock> | undefined =>
+    among.some(({ instancePath }) => instancePath === block.instancePath)
+      ? among
+      : among.reduce<ReadonlyArray<MessageBlock> | undefined>(
+          (found, { children }) => found ?? find(children),
+          undefined,
+        );
+  return (find(blocks.roots) ?? []).filter(isOwn);
+};
 
-/** Null for a message that cannot be edited part by part. */
+/** The block before another where it stands, or the one after it. */
+export const neighbour = (
+  blocks: MessageBlocks,
+  block: MessageBlock,
+  direction: "up" | "down",
+): OwnBlock | undefined => {
+  const among = siblingsOf(blocks, block);
+  const at = among.findIndex(({ instancePath }) => instancePath === block.instancePath);
+  return at === -1 ? undefined : among[direction === "up" ? at - 1 : at + 1];
+};
+
+/** What a change names: the block as it is written in the file on screen. */
+const targetOf = ({ section }: OwnBlock): DesignTarget => section.target;
+
+/** Null for a message that cannot be edited block by block. */
 export const useSectionEdits = (): SectionEdits | null => {
-  const { message, outline, takesFiles } = useEditorStore(
+  const { message, blocks, takesFiles } = useEditorStore(
     useShallow((state) => ({
       message:
         state.projectHistory !== null && state.doc?.channel === "email"
           ? state.doc.message
           : undefined,
-      outline: state.messageOutline,
+      blocks: state.messageBlocks,
       takesFiles: state.projectAddsFiles,
     })),
   );
-  const { applyProjectEdit } = useEditorStore((state) => state.actions);
+  const { design } = useEditorStore((state) => state.actions);
   const busy = useEditorStore((state) => state.projectBusy);
-  const block = useEditBlock();
+  const blocked = useEditBlock();
   return useMemo(() => {
-    const source = message?.files[message.trace.entry];
-    if (message === undefined || outline === null || source === undefined) return null;
-    const { template, trace } = message;
-    const file = trace.entry;
-    const make = (
-      replacements: ReadonlyArray<SourceReplacement> | null,
-      from: number,
-      adds?: ReadonlyArray<AddedFile>,
-    ): Promise<ProjectEditResult | null> =>
-      replacements === null || replacements.length === 0
-        ? Promise.resolve(null)
-        : applyProjectEdit(
-            {
-              template,
-              revision: trace.revision,
-              file,
-              replacements,
-              ...(adds === undefined ? {} : { adds }),
-            },
-            undefined,
-            { file, from },
-          );
-    const restructure = (section: SourceRange, kind: "duplicate" | "delete") => {
-      const target = elementAt(source, file, section.start);
-      void make(
-        target === null ? null : structuralReplacements(source, target, { kind }),
-        kind === "duplicate" ? section.end : section.start,
-      );
-    };
+    if (message === undefined || blocks === null) return null;
+    const file = message.trace.entry;
+    const run: SectionEdits["run"] = (operations, how) => design({ operations, ...how });
+    const insert = (markup: string, after: OwnBlock | undefined): DesignOperation => ({
+      op: "insert",
+      file,
+      markup,
+      at: after === undefined ? "message" : { beside: targetOf(after), side: "after" },
+    });
     return {
       message,
-      sections: sectionsOf(message, outline),
-      blocked: block,
+      blocks,
+      blocked,
       busy,
       takesFiles,
-      move: (section, beside, side) => {
-        const edits = moveBeside(source, section, beside, side);
-        const taken = (edits ?? []).find(({ after }) => after === "");
-        const to = side === "after" ? beside.end : beside.start;
-        const shift = taken !== undefined && taken.end <= to ? taken.end - taken.start : 0;
-        return make(edits, to - shift);
-      },
-      duplicate: (section) => restructure(section, "duplicate"),
-      remove: (section) => restructure(section, "delete"),
-      add: (kind, after) =>
-        void make(insertBeside(source, after, "after", blockMarkup(kind)), after.end),
+      run,
+      move: (block, beside, side) =>
+        run([{ op: "move", target: targetOf(block), beside: targetOf(beside), side }], {
+          reveal: true,
+        }),
+      duplicate: (block) =>
+        void run([{ op: "duplicate", target: targetOf(block) }], { reveal: true }),
+      remove: (block) => void run([{ op: "remove", target: targetOf(block) }], { reveal: true }),
+      add: (kind, after) => void run([insert(blockMarkup(kind), after)], { reveal: true }),
       addImage: async (chosen, after) => {
         const image = await imageFile(chosen);
         if (image === null) return null;
-        const markup = imageMarkup({
-          src: pathFrom(file, image.file),
-          alt: image.alt,
-          ...image.size,
+        const src = pathFrom(file, image.file);
+        const markup = imageMarkup({ src, alt: image.alt, ...image.size });
+        return run([insert(markup, after)], {
+          reveal: true,
+          adds: [{ file: image.file, content: image.content }],
         });
-        return make(insertBeside(source, after, "after", markup), after.end, [
-          { file: image.file, content: image.content },
-        ]);
       },
     };
-  }, [message, outline, takesFiles, block, busy, applyProjectEdit]);
+  }, [message, blocks, takesFiles, blocked, busy, design]);
 };
 
-/** Where a new part goes: after the selected one, or at the end of the message. */
-export const usePlaceForPart = (edits: SectionEdits): SourceRange | undefined => {
-  const selected = useEditorStore((state) =>
-    state.selection.kind === "element"
-      ? state.outline?.index.get(state.selection.instancePath)
-      : undefined,
+/** The blocks the selected element stands in, innermost first. */
+export const useSelectedBlocks = (): ReadonlyArray<MessageBlock> => {
+  const { message, blocks, selected } = useEditorStore(
+    useShallow((state) => ({
+      message: state.doc?.channel === "email" ? state.doc.message : undefined,
+      blocks: state.messageBlocks,
+      selected:
+        state.selection.kind === "element"
+          ? state.outline?.index.get(state.selection.instancePath)
+          : undefined,
+    })),
   );
-  return (
-    (selected === undefined ? undefined : sectionOf(edits.message, selected)) ??
-    edits.sections.at(-1)
+  return useMemo(
+    () =>
+      message === undefined || blocks === null || selected === undefined
+        ? []
+        : blocksOf(message, blocks, selected),
+    [message, blocks, selected],
   );
 };
+
+/** Where a new block goes: after the selected one, or at the end of the message. */
+export const usePlaceForPart = (edits: SectionEdits): OwnBlock | undefined =>
+  useSelectedBlocks().find(isOwn) ?? edits.blocks.roots.filter(isOwn).at(-1);

@@ -58,6 +58,11 @@ export interface EditorAssistantControls {
   readonly applyEdit?: ((edit: ProjectEdit) => Promise<ProjectEditResult>) | undefined;
   /** Take back the project's last edit. */
   readonly undoEdit?: (() => Promise<ProjectEditResult>) | undefined;
+  /**
+   * Something a control asked to have put to the assistant, through `useEditorShell().openAssistant`.
+   * Put it in the composer once for each `id`; sending stays the author's. Null when there is none.
+   */
+  readonly prompt: { readonly id: number; readonly text: string } | null;
   /** Bring this assistant into view, wherever it is placed. */
   readonly openAssistant: () => void;
   /** Remove every pin, such as once the message they were attached to is sent. */
@@ -218,6 +223,7 @@ export function useAssistant(): {
   );
   const status = useEditorStore(useShallow(saveStatus));
   const editsProject = useEditorStore((state) => state.projectHistory !== null);
+  const prompt = useEditorStore((state) => state.assistantPrompt);
   const selected = useSelectedContent();
   if (assistant === undefined || shell === null) return null;
 
@@ -256,6 +262,7 @@ export function useAssistant(): {
     canExport: shell.canExport,
     openReview: review === undefined ? undefined : () => store.getState().actions.openReview(),
     removePin: (id) => store.getState().actions.removePin(id),
+    prompt,
     clearPins: () => store.getState().actions.clearPins(),
     openAssistant: () => store.getState().actions.openAssistant(),
     ...(editsProject

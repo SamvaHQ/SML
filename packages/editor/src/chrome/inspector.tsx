@@ -373,7 +373,13 @@ const useTracedMessage = () =>
 export function Inspector({
   closes = false,
   checks = true,
+  bare = false,
+  whole = false,
 }: {
+  /** Its panel names what it shows, so it has no header of its own. */
+  readonly bare?: boolean | undefined;
+  /** Show the message as a whole, whatever is selected. */
+  readonly whole?: boolean | undefined;
   /** Its panel has no tabs of its own, so the button that hides the panel is here. */
   readonly closes?: boolean | undefined;
   /** Show the checks in document scope. Off where the layout gives checks a tab of their own. */
@@ -387,12 +393,19 @@ export function Inspector({
   const content = useRef<HTMLDivElement>(null);
   const keptFocus = useKeptFocus(content);
 
+  const [styling, setStyling] = useState(false);
   const selected =
-    selection.kind === "element" ? (outline?.index.get(selection.instancePath) ?? null) : null;
+    !whole && selection.kind === "element"
+      ? (outline?.index.get(selection.instancePath) ?? null)
+      : null;
   // Document scope covers both an empty selection and one that no longer
   // resolves, so the panel falls back to Document rather than rendering blank.
   const scope =
-    selection.kind === "envelope" ? "envelope" : selected === null ? "document" : "element";
+    !whole && selection.kind === "envelope"
+      ? "envelope"
+      : selected === null
+        ? "document"
+        : "element";
   const authoredSource = useEditorStore((state) => state.doc?.origin.authoredSource ?? "");
   const authoredFile = useEditorStore((state) => state.doc?.origin.file ?? "");
   // The nearest two blocks the author wrote, by what they are, so the trail stays one short line.
@@ -417,80 +430,82 @@ export function Inspector({
       className="bg-background flex h-full w-full shrink-0 flex-col overflow-hidden"
     >
       <div className="flex h-full min-w-0 flex-col">
-        <div className="border-border bg-background/95 sticky top-0 z-10 border-b backdrop-blur-md">
-          <div className="flex h-11 items-center gap-2 px-3">
-            <div className="text-muted-foreground flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-xs">
-              {scope === "document" ? (
-                <span className="text-foreground truncate px-1 font-semibold">Email</span>
-              ) : scope === "envelope" ? (
-                <span className="text-foreground truncate px-1 font-semibold">
-                  {message === undefined ? "Envelope" : "Subject and preview text"}
-                </span>
-              ) : (
-                <>
+        {!bare && (
+          <div className="border-border bg-background/95 sticky top-0 z-10 border-b backdrop-blur-md">
+            <div className="flex h-11 items-center gap-2 px-3">
+              <div className="text-muted-foreground flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-xs">
+                {scope === "document" ? (
+                  <span className="text-foreground truncate px-1 font-semibold">Email</span>
+                ) : scope === "envelope" ? (
+                  <span className="text-foreground truncate px-1 font-semibold">
+                    {message === undefined ? "Envelope" : "Subject and preview text"}
+                  </span>
+                ) : (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={selectDocument}
+                      data-testid="inspector.document"
+                      className="text-muted-foreground shrink-0 px-1 font-normal"
+                    >
+                      Email
+                    </Button>
+                    {message === undefined &&
+                      crumbs.map((crumb) => (
+                        <span key={crumb.instancePath} className="contents">
+                          <ChevronRight className="text-placeholder size-3 shrink-0" />
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => select(crumb.instancePath)}
+                            className="text-muted-foreground max-w-[88px] truncate px-1 font-normal"
+                          >
+                            {crumb.label}
+                          </Button>
+                        </span>
+                      ))}
+                    <ChevronRight className="text-placeholder size-3 shrink-0" />
+                    <span
+                      data-testid="inspector.element-name"
+                      className="text-foreground truncate px-1 font-semibold"
+                    >
+                      {selected === null
+                        ? ""
+                        : message === undefined
+                          ? friendlyName(selected, authoredSource)
+                          : selectedPart}
+                    </span>
+                  </>
+                )}
+              </div>
+              {message === undefined &&
+                selected !== null &&
+                (repeat !== undefined || !selected.authored) && (
+                  <span
+                    data-testid="inspector.selection-badge"
+                    className="bg-muted text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums"
+                  >
+                    {selected.authored ? repeat : "Generated"}
+                  </span>
+                )}
+              {closes && (
+                <Tip label="Collapse inspector" side="bottom">
                   <Button
                     variant="ghost"
-                    size="xs"
-                    onClick={selectDocument}
-                    data-testid="inspector.document"
-                    className="text-muted-foreground shrink-0 px-1 font-normal"
+                    size="icon-sm"
+                    aria-label="Collapse inspector"
+                    data-testid="inspector.collapse"
+                    onClick={toggleRight}
+                    className="text-muted-foreground ml-auto"
                   >
-                    Email
+                    <SidebarRightHide />
                   </Button>
-                  {message === undefined &&
-                    crumbs.map((crumb) => (
-                      <span key={crumb.instancePath} className="contents">
-                        <ChevronRight className="text-placeholder size-3 shrink-0" />
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => select(crumb.instancePath)}
-                          className="text-muted-foreground max-w-[88px] truncate px-1 font-normal"
-                        >
-                          {crumb.label}
-                        </Button>
-                      </span>
-                    ))}
-                  <ChevronRight className="text-placeholder size-3 shrink-0" />
-                  <span
-                    data-testid="inspector.element-name"
-                    className="text-foreground truncate px-1 font-semibold"
-                  >
-                    {selected === null
-                      ? ""
-                      : message === undefined
-                        ? friendlyName(selected, authoredSource)
-                        : selectedPart}
-                  </span>
-                </>
+                </Tip>
               )}
             </div>
-            {message === undefined &&
-              selected !== null &&
-              (repeat !== undefined || !selected.authored) && (
-                <span
-                  data-testid="inspector.selection-badge"
-                  className="bg-muted text-muted-foreground shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums"
-                >
-                  {selected.authored ? repeat : "Generated"}
-                </span>
-              )}
-            {closes && (
-              <Tip label="Collapse inspector" side="bottom">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Collapse inspector"
-                  data-testid="inspector.collapse"
-                  onClick={toggleRight}
-                  className="text-muted-foreground ml-auto"
-                >
-                  <SidebarRightHide />
-                </Button>
-              </Tip>
-            )}
           </div>
-        </div>
+        )}
 
         <ScrollArea.Root data-samva-scroll-area="inspector" className="relative min-h-0 flex-1">
           <ScrollArea.Viewport className="size-full">
@@ -501,7 +516,12 @@ export function Inspector({
                 (message === undefined ? (
                   <ElementInspector selection={selected} />
                 ) : (
-                  <MessageElementInspector message={message} selection={selected} />
+                  <MessageElementInspector
+                    message={message}
+                    selection={selected}
+                    styling={styling}
+                    onStyling={setStyling}
+                  />
                 ))}
             </div>
           </ScrollArea.Viewport>

@@ -20,6 +20,16 @@ export interface CheckItem {
   readonly detail: string;
   /** Distinct limitations with merged fixture and occurrence evidence. */
   readonly diagnostics?: ReadonlyArray<TemplateDiagnostic>;
+  /** Where in the preview it is. Choosing one selects that element. */
+  readonly places?: ReadonlyArray<CheckPlace>;
+}
+
+export interface CheckPlace {
+  readonly instancePath: string;
+  /** What the element says. */
+  readonly label: string;
+  /** What is wrong there, such as the address a link opens. */
+  readonly value: string;
 }
 
 /**
