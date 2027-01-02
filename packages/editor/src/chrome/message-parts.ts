@@ -13,8 +13,6 @@ import {
 } from "@samva/markup/edit";
 import { Predicate } from "effect";
 
-import type { MessageNode, MessageOutline } from "./message-outline";
-
 // Which authored element a rendered one is, and which section of the message it belongs to. Every
 // control that changes a part asks here, so they agree on what "this part" is.
 
@@ -92,25 +90,6 @@ export const sectionOf = (
     if (section !== undefined) return section;
   }
   return undefined;
-};
-
-/** One section of the message and the first part a reader meets in it. */
-export interface MessageSection extends SourceRange {
-  readonly part: MessageNode;
-}
-
-/** The sections the message writes itself, in reading order. */
-export const sectionsOf = (
-  message: Pick<MessageSource, "files" | "trace">,
-  outline: MessageOutline,
-): ReadonlyArray<MessageSection> => {
-  const found = new Map<number, MessageSection>();
-  for (const { node } of outline.index.values()) {
-    const section = sectionOf(message, node.selection);
-    if (section !== undefined && !found.has(section.start))
-      found.set(section.start, { ...section, part: node });
-  }
-  return [...found.values()];
 };
 
 /** The single values an example holds, by path. A list has no single value to show. */

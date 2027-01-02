@@ -15,9 +15,11 @@ import {
   Image,
   Paragraph,
   Plus,
+  TextColumns,
 } from "./editor-icons";
 import { IMAGE_TYPES } from "./image-files";
-import { usePlaceForPart, type PlainBlock, type SectionEdits } from "./use-section-edits";
+import { cn } from "./ui-classes";
+import { isOwn, usePlaceForPart, type PlainBlock, type SectionEdits } from "./use-section-edits";
 
 const PARTS: ReadonlyArray<{
   readonly kind: PlainBlock | "image";
@@ -29,42 +31,50 @@ const PARTS: ReadonlyArray<{
   { kind: "image", label: "Image…", Icon: Image },
   { kind: "button", label: "Button", Icon: ButtonCursor },
   { kind: "note", label: "Note", Icon: ChatBubble },
+  { kind: "columns", label: "Two columns", Icon: TextColumns },
   { kind: "divider", label: "Divider", Icon: DividerY },
 ];
 
-/** Start a new part of the message after the selected one. */
+/** Start a new block after the selected one, or the first block of a message that has none. */
 export function AddPart({
   edits,
-  label = "Add section",
+  label = "Add block",
   testId = "add-part",
+  look = "wide",
+  atEnd = false,
 }: {
   readonly edits: SectionEdits;
   readonly label?: string | undefined;
   readonly testId?: string | undefined;
+  /** As wide as what it stands under, a button under a text or in a bar, or only its sign. */
+  readonly look?: "wide" | "end" | "bar" | "icon" | undefined;
+  /** Add under the last block, whichever is selected. */
+  readonly atEnd?: boolean | undefined;
 }) {
-  const after = usePlaceForPart(edits);
+  const selected = usePlaceForPart(edits);
+  const after = atEnd ? edits.blocks.roots.filter(isOwn).at(-1) : selected;
   const input = useRef<HTMLInputElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { blocked, busy, takesFiles } = edits;
-  if (after === undefined) return null;
   return (
-    <div className="mt-2 grid gap-1.5">
+    <div className={look === "wide" ? "grid gap-1.5" : "relative inline-flex shrink-0"}>
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
             <Button
-              variant="outline"
-              size="sm"
+              variant={look === "wide" || look === "end" ? "outline" : "ghost"}
+              size={look === "icon" ? "icon-sm" : "sm"}
+              aria-label={look === "icon" ? label : undefined}
               disabled={blocked !== null || busy}
               focusableWhenDisabled
               data-testid={testId}
               data-editor-control=""
-              className="w-full data-disabled:opacity-50"
+              className={cn("data-disabled:opacity-50", look === "wide" && "w-full")}
             />
           }
         >
           <Plus />
-          {label}
+          {look !== "icon" && label}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-44">
           {PARTS.filter(({ kind }) => kind !== "image" || takesFiles).map(
@@ -105,7 +115,14 @@ export function AddPart({
         }}
       />
       {problem !== null && (
-        <p role="alert" className="text-status-error text-xs">
+        <p
+          role="alert"
+          className={cn(
+            "text-status-error text-xs",
+            look !== "wide" &&
+              "border-border bg-popover absolute top-full left-0 z-30 mt-1 w-56 rounded-lg border p-2 shadow-md",
+          )}
+        >
           {problem}
         </p>
       )}

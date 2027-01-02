@@ -4,24 +4,40 @@ import type { EmailDiagnostic } from "@samva/markup/diagnostics";
 import { smsSegmentInfo } from "@samva/markup/render";
 import type { ReactNode } from "react";
 
-import { Code, Eye } from "../chrome/editor-icons";
+import { useAssistantPlacement } from "../chrome/contributions";
+import { Code, Eye, Frame, Pen } from "../chrome/editor-icons";
 import { usePart, type PartProps } from "../chrome/part";
 import { useShellChrome } from "../chrome/shell-context";
 import { cn, segmentedGroupClass, segmentedItemClass } from "../chrome/ui-classes";
 import { useEditorStore } from "../state/context";
+import { isDesignable, type WorkspaceView } from "../state/store";
 import { workspacePanelId, workspaceTabId } from "./workspace-tabs";
 
-export type WorkspaceView = "visual" | "source";
+const TAB_CLASS = cn(segmentedItemClass, "px-3 text-[13px]");
 
-const TAB_CLASS = cn(segmentedItemClass, "px-3 text-[13px] capitalize");
+const VISUAL = { view: "visual", label: "Visual", Icon: Eye } as const;
+const DESIGN = { view: "visual", label: "Design", Icon: Frame } as const;
+const WRITE = { view: "write", label: "Write", Icon: Pen } as const;
+const SOURCE = { view: "source", label: "Source", Icon: Code } as const;
 
-const VIEWS = [
-  { view: "visual", Icon: Eye },
-  { view: "source", Icon: Code },
-] as const;
+/** What there is to switch between. Source is opened from More where a message is designed. */
+const useViews = () => {
+  const docked = useAssistantPlacement() === "dock";
+  return useEditorStore((state) =>
+    docked || !isDesignable(state)
+      ? FORM_VIEWS
+      : state.workspaceView === "source"
+        ? OPEN_SOURCE_VIEWS
+        : DESIGN_VIEWS,
+  );
+};
+const FORM_VIEWS = [VISUAL, SOURCE];
+const DESIGN_VIEWS = [DESIGN, WRITE];
+const OPEN_SOURCE_VIEWS = [DESIGN, WRITE, SOURCE];
 
 /**
- * The Visual and Source switch, in the top bar. Rendered as the tabs pattern: a `tablist` of `tab`s
+ * The switch between designing and writing an email, or between any other message and its source, in
+ * the top bar. Rendered as the tabs pattern: a `tablist` of `tab`s
  * announcing `aria-selected`, each controlling the {@link WorkspacePanel} below. Their IDs share
  * the editor's own `idBase`, so two embedded editors on one page never cross-reference. A host that
  * lays out its own top bar places this part in it.
@@ -29,7 +45,8 @@ const VIEWS = [
 export function EditorViewSwitch(props: PartProps<"div", ViewSwitchState>) {
   const { idBase } = useShellChrome();
   const value = useEditorStore((state) => state.workspaceView);
-  const narrow = useEditorStore((state) => state.layoutMode === "narrow");
+  const phone = useEditorStore((state) => state.layoutMode === "phone");
+  const views = useViews();
   const { setWorkspaceView } = useEditorStore((state) => state.actions);
   return usePart<ViewSwitchState>(
     "editor-workspace-view",
@@ -44,12 +61,12 @@ export function EditorViewSwitch(props: PartProps<"div", ViewSwitchState>) {
             aria-label="Workspace view"
             value={[value]}
             onValueChange={(values) => {
-              const next = values[0];
-              if (next === "visual" || next === "source") setWorkspaceView(next);
+              const next = views.find(({ view }) => view === values[0]);
+              if (next !== undefined) setWorkspaceView(next.view);
             }}
             className={cn(segmentedGroupClass, "flex h-8 items-center")}
           >
-            {VIEWS.map(({ view, Icon }) => (
+            {views.map(({ view, label, Icon }) => (
               <Toggle
                 key={view}
                 id={workspaceTabId(idBase, view)}
@@ -58,17 +75,17 @@ export function EditorViewSwitch(props: PartProps<"div", ViewSwitchState>) {
                 aria-selected={value === view}
                 aria-controls={workspacePanelId(idBase)}
                 aria-pressed={undefined}
-                aria-label={narrow ? view : undefined}
+                aria-label={phone ? label : undefined}
                 value={view}
                 data-testid={`workspace.tab.${view}`}
                 data-editor-control=""
                 className={cn(
                   TAB_CLASS,
-                  narrow && "px-2 [&_svg]:size-4",
+                  phone && "px-2 [&_svg]:size-4",
                   "aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm dark:aria-selected:border-input dark:aria-selected:bg-input/30",
                 )}
               >
-                {narrow ? <Icon /> : view}
+                {phone ? <Icon /> : label}
               </Toggle>
             ))}
           </ToggleGroup>
@@ -87,11 +104,21 @@ export interface ViewSwitchState extends Record<string, unknown> {
 export function WorkspacePanel({ children }: { readonly children: ReactNode }) {
   const { idBase } = useShellChrome();
   const view = useEditorStore((state) => state.workspaceView);
+  const docked = useAssistantPlacement() === "dock";
+  // A phone moves between designing and writing from the foot of the message, not by tabs.
+  const tabbed = useEditorStore(
+    (state) =>
+      docked ||
+      state.layoutMode !== "phone" ||
+      !isDesignable(state) ||
+      state.workspaceView === "source",
+  );
   return (
     <div
-      role="tabpanel"
       id={workspacePanelId(idBase)}
-      aria-labelledby={workspaceTabId(idBase, view)}
+      {...(tabbed
+        ? { role: "tabpanel", "aria-labelledby": workspaceTabId(idBase, view) }
+        : { role: "region", "aria-label": view === "write" ? "Write" : "Design" })}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       {children}

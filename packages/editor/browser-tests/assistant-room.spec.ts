@@ -1,10 +1,18 @@
 /* oxlint-disable samva/no-copy-string-selector -- The words are the message the project holds and the tests edit, not UI copy. */
 import { expect, test, type Page } from "@playwright/test";
 
+import {
+  closePanel,
+  HEADING,
+  message,
+  openAssistant as showAssistant,
+  selectPart,
+  visit,
+} from "./message-page";
+
 // The assistant's sheet on a phone: it leaves the selected part in view, takes the whole height
 // when asked or while a keyboard is up, and gives everything back as it was.
 
-const HEADING = "Your parcel is ready";
 const PHONES = { phone: { width: 390, height: 844 }, small: { width: 320, height: 640 } } as const;
 const KEYBOARD = 300;
 
@@ -48,27 +56,16 @@ const parts = (page: Page) => ({
   apply: page.getByTestId("message-demo.apply"),
   answers: page.getByTestId("message-demo.answers"),
   canvas: page.locator("[data-samva-canvas-viewport]"),
-  heading: page.locator("iframe").contentFrame().locator("h1"),
+  heading: message(page).locator("h1"),
   topBar: page.locator("[data-slot=editor-top-bar]"),
 });
 
 const openAssistant = async (page: Page, size: keyof typeof PHONES, more = "&chat") => {
-  await page.setViewportSize(PHONES[size]);
-  await page.goto(`/?demo=message${more}`);
+  await visit(page, PHONES[size], `/?demo=message${more}`);
   const { heading, words } = parts(page);
   await expect(heading).toHaveText(HEADING);
-  const frame = (await page.locator("iframe").boundingBox())!;
-  const scale = frame.width / (await page.locator("iframe").evaluate((one) => one.clientWidth));
-  const box = await heading.evaluate((one) => {
-    const { x, y, height } = one.getBoundingClientRect();
-    return { x, y, height };
-  });
-  await page.mouse.click(
-    frame.x + (box.x + 16) * scale,
-    frame.y + (box.y + box.height / 2) * scale,
-  );
-  await page.getByTestId("shell.show-right").click();
-  await page.getByTestId("side-panel.tab.assistant").click();
+  await selectPart(page, heading);
+  await showAssistant(page);
   await expect(words).toBeVisible();
   await expect(page.getByTestId("message-demo.selected")).toContainText(HEADING);
 };
@@ -88,9 +85,9 @@ for (const size of ["phone", "small"] as const) {
     await openAssistant(page, size);
     const { sheet, expand, words, canvas, answers, heading, topBar } = parts(page);
     await words.fill("Come in");
-    const message = await scrollTo(page, "canvas", 40);
+    const above = await scrollTo(page, "canvas", 40);
     const place = await scrollTo(page, "answers", 60);
-    expect([message, place]).toEqual([40, 60]);
+    expect([above, place]).toEqual([40, 60]);
     const split = (await sheet.boundingBox())!;
     const shown = (await canvas.boundingBox())!;
     const talk = (await answers.boundingBox())!;
@@ -113,7 +110,7 @@ for (const size of ["phone", "small"] as const) {
     await expect(expand).toBeFocused();
     expect(await sheet.boundingBox()).toEqual(split);
     expect(await canvas.boundingBox()).toEqual(shown);
-    expect(await top(page, "canvas")).toBe(message);
+    expect(await top(page, "canvas")).toBe(above);
     expect(await top(page, "answers")).toBe(place);
     await expect(words).toHaveValue("Come in");
     await expect(page.getByTestId("message-demo.selected")).toContainText(HEADING);
@@ -127,7 +124,7 @@ for (const size of ["phone", "small"] as const) {
     await openAssistant(page, size);
     const { sheet, words, apply, answers, canvas, topBar } = parts(page);
     const split = (await sheet.boundingBox())!;
-    const message = await scrollTo(page, "canvas", 40);
+    const above = await scrollTo(page, "canvas", 40);
     const end = await scrollTo(page, "answers", 10_000);
     await words.fill("Come in");
     await raise(page, KEYBOARD);
@@ -156,7 +153,7 @@ for (const size of ["phone", "small"] as const) {
     await raise(page, 0);
     await expect(topBar).toBeVisible();
     expect(await sheet.boundingBox()).toEqual(split);
-    expect(await top(page, "canvas")).toBe(message);
+    expect(await top(page, "canvas")).toBe(above);
     expect(await top(page, "answers")).toBe(end);
     await expect(words).toHaveValue("Come in");
     await expect(canvas).toBeVisible();
@@ -212,39 +209,44 @@ test("a keyboard for another field, or a zoom, leaves the message in view", asyn
   await expect(expand).toHaveAccessibleName("Expand the assistant");
 });
 
-test("tabs, Escape and closing each keep or return the room", async ({ page }) => {
+test("the part's controls, Escape and closing each keep or return the room", async ({ page }) => {
   await openAssistant(page, "phone");
-  const { sheet, expand, words, canvas } = parts(page);
+  const { sheet, expand, words, canvas, heading } = parts(page);
+  const controls = page.getByTestId("side-panel.edit");
   const split = (await sheet.boundingBox())!;
   await words.fill("Come in");
   const place = await scrollTo(page, "answers", 60);
   await expand.click();
   const full = (await sheet.boundingBox())!;
-  // The other tabs are about the part, so they show it.
-  await page.getByTestId("side-panel.tab.edit").click();
+  expect(full.height).toBeGreaterThan(split.height);
+  await closePanel(page);
+  // The controls are about the part, so they show it.
+  await selectPart(page, heading);
+  await expect(controls).toBeVisible();
   expect(await sheet.boundingBox()).toEqual(split);
   await expect(expand).toBeHidden();
   expect(await canvas.evaluate((element) => element.closest("[inert]") === null)).toBe(true);
-  await page.getByTestId("side-panel.tab.assistant").click();
-  expect(await sheet.boundingBox()).toEqual(full);
+  await showAssistant(page);
+  expect(await sheet.boundingBox()).toEqual(split);
   await expect(words).toHaveValue("Come in");
+  expect(await top(page, "answers")).toBe(place);
 
+  await expand.click();
+  expect(await sheet.boundingBox()).toEqual(full);
   await words.focus();
   await page.keyboard.press("Escape");
   expect(await sheet.boundingBox()).toEqual(split);
-  expect(await top(page, "answers")).toBe(place);
   await expect(words).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
-  await expect(page.getByTestId("shell.show-right")).toBeFocused();
+  await expect(page.getByTestId("dock.assistant")).toBeFocused();
 
   // It opens with the message in view again.
-  await page.getByTestId("shell.show-right").click();
-  await page.getByTestId("side-panel.tab.assistant").click();
+  await page.keyboard.press("Enter");
   expect(await sheet.boundingBox()).toEqual(split);
   await expand.click();
-  await page.getByTestId("side-panel.close").click();
-  await expect(page.getByTestId("shell.show-right")).toBeFocused();
+  await closePanel(page);
+  await expect(page.getByTestId("dock.assistant")).toBeFocused();
 });
 
 for (const size of ["phone", "small"] as const)
@@ -259,8 +261,9 @@ for (const size of ["phone", "small"] as const)
     await expect(notice).toBeVisible();
     const said = (await notice.boundingBox())!;
     const talk = (await answers.boundingBox())!;
-    const tabs = (await page.getByTestId("side-panel.tab.edit").boundingBox())!;
-    expect(said.y).toBeGreaterThanOrEqual(tabs.y + tabs.height);
+    const close = page.getByTestId("side-panel.close").filter({ visible: true });
+    const header = (await close.boundingBox())!;
+    expect(said.y).toBeGreaterThanOrEqual(header.y + header.height);
     expect(said.y + said.height).toBeLessThanOrEqual(talk.y);
     // Back on the message, it stands over the message and not over the prompt.
     await expand.click();

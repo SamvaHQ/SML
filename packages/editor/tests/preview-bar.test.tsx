@@ -207,6 +207,8 @@ describe("preview bar", () => {
 describe("zoom", () => {
   it("steps in and out between stops and returns to actual size", async () => {
     const view = await mount();
+    expect(zoomOf(view)).toBe("fit");
+    act(() => storeOf().getState().actions.setCanvasZoom(100));
     expect(zoomOf(view)).toBe("100");
 
     fireEvent.click(view.getByTestId("canvas.zoom-in"));
@@ -226,6 +228,8 @@ describe("zoom", () => {
   it("fits the email to the pane", async () => {
     const view = await mount();
     const fit = view.getByTestId("canvas.zoom");
+    expect(fit.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(view.getByTestId("canvas.zoom-in"));
     expect(fit.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(fit);
     await waitFor(() => expect(storeOf().getState().canvasZoom).toBe("fit"));
@@ -264,11 +268,12 @@ describe("zoom", () => {
       viewport.dispatchEvent(scroll);
     });
     expect(scroll.defaultPrevented).toBe(false);
-    expect(storeOf().getState().canvasZoom).toBe(100);
+    expect(storeOf().getState().canvasZoom).toBe("fit");
   });
 
   it("zooms with Ctrl+= typed inside the editor and ignores one typed outside it", async () => {
     const view = await mount();
+    act(() => storeOf().getState().actions.setCanvasZoom(100));
     const frame = view.getByTestId("frame");
     frame.focus();
     const inside = new KeyboardEvent("keydown", {

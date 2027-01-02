@@ -1,9 +1,50 @@
 import type { ReactNode } from "react";
 
-import type { CheckItem } from "../state/types";
+import { useEditorStore } from "../state/context";
+import type { CheckItem, CheckPlace } from "../state/types";
+import { Button } from "../ui/button";
 import { assessmentLabels } from "./assessment-labels";
+import { ChevronRight } from "./editor-icons";
 import { formatOrigin } from "./email-outline";
 import { FindingText, ShowSource } from "./finding-text";
+
+/** The elements a check is about, each a way to the one it names. */
+function CheckPlaces({
+  places,
+  onShown,
+}: {
+  readonly places: ReadonlyArray<CheckPlace>;
+  readonly onShown?: (() => void) | undefined;
+}) {
+  const { select, showPanel } = useEditorStore((state) => state.actions);
+  return (
+    <ul className="m-0 mt-1.5 grid list-none gap-1 p-0">
+      {places.map(({ instancePath, label, value }) => (
+        <li key={instancePath}>
+          <Button
+            variant="outline"
+            data-testid="check.place"
+            data-editor-control=""
+            onClick={() => {
+              select(instancePath);
+              showPanel("edit");
+              onShown?.();
+            }}
+            className="h-auto w-full justify-between gap-2 px-2.5 py-1.5 text-left"
+          >
+            <span className="grid min-w-0">
+              <span className="truncate text-[12.5px]">{label}</span>
+              <span className="text-muted-foreground font-mono text-[11px] font-normal break-all whitespace-normal">
+                {value === "" ? "No address" : value}
+              </span>
+            </span>
+            <ChevronRight className="text-muted-foreground shrink-0" />
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** The same expandable evidence in the inspector, status popover and preview. */
 export function CheckDetails({
@@ -21,6 +62,7 @@ export function CheckDetails({
       <div>
         <p className="text-foreground text-[12.5px]">{check.label}</p>
         <p className="text-muted-foreground text-[11.5px]">{check.detail}</p>
+        {check.places !== undefined && <CheckPlaces places={check.places} onShown={onShown} />}
       </div>
     );
   return (

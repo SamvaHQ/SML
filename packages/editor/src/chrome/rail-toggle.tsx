@@ -5,30 +5,39 @@ import { SidebarLeft, SidebarRight } from "./editor-icons";
 import { focusRail, frameOf, type RailSide } from "./rail-focus";
 import { Tip } from "./ui";
 
-/** The preview bar's button for a closed rail. With a part selected it says what the rail does. */
+/** The bar's button for a closed rail. With a part selected it says what the rail does. */
 export function RailToggle({ side }: { readonly side: RailSide }) {
-  const { closed, selected, traced, narrow } = useRailState(side);
-  const docked = useAssistantPlacement() === "dock";
+  const { closed, selected, traced, phone } = useRailState(side);
+  const placement = useAssistantPlacement();
   const { toggleLeft, toggleRight, showPanel } = useEditorStore((state) => state.actions);
-  if (!closed || docked) return null;
+  if (!closed || placement === "dock") return null;
   const Icon = side === "left" ? SidebarLeft : SidebarRight;
-  const label = side === "left" ? (traced ? "Show the outline" : "Show layers") : "Show inspector";
   const edits = side === "right" && selected;
+  const label =
+    side === "left"
+      ? "Show layers"
+      : edits
+        ? "Edit the selected part"
+        : placement === "panel"
+          ? "Show the assistant"
+          : traced
+            ? "Show message details"
+            : "Show inspector";
   return (
-    <Tip label={edits ? "Edit the selected part" : label}>
+    <Tip label={label}>
       <Button
         variant={edits ? "default" : "ghost"}
         size={edits ? "sm" : "icon-sm"}
-        aria-label={edits ? "Edit the selected part" : label}
+        aria-label={label}
         data-testid={`shell.show-${side}`}
         data-rail-toggle={side}
         data-editor-control=""
         onClick={(event) => {
           const frame = frameOf(event.currentTarget);
-          if (narrow) showPanel(side === "left" ? "sections" : "edit");
+          if (phone) showPanel(side === "left" ? "sections" : "edit");
           else if (side === "left") toggleLeft();
           else toggleRight();
-          focusRail(frame, narrow ? "right" : side, true);
+          focusRail(frame, phone ? "right" : side, true);
         }}
         className={edits ? "shrink-0" : "text-muted-foreground shrink-0"}
       >
@@ -39,12 +48,12 @@ export function RailToggle({ side }: { readonly side: RailSide }) {
 }
 
 const useRailState = (side: RailSide) => {
-  const narrow = useEditorStore((state) => state.layoutMode === "narrow");
+  const phone = useEditorStore((state) => state.layoutMode === "phone");
   // A phone has one sheet, which holds the outline as well.
   const closed = useEditorStore((state) =>
-    side === "left" && !narrow ? state.leftCollapsed : state.rightCollapsed,
+    side === "left" && !phone ? state.leftCollapsed : state.rightCollapsed,
   );
   const selected = useEditorStore((state) => state.selection.kind !== "document");
   const traced = useEditorStore((state) => state.messageOutline !== null);
-  return { closed, selected, traced, narrow };
+  return { closed, selected, traced, phone };
 };

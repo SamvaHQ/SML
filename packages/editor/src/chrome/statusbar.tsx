@@ -4,7 +4,13 @@ import { useShallow } from "zustand/react/shallow";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
 import { describeChecks, relativeAgo } from "../state/derive";
-import { reasonOf, saveStatus, type EditorLayoutMode, type SaveStatus } from "../state/store";
+import {
+  isDesignable,
+  reasonOf,
+  saveStatus,
+  type EditorLayoutMode,
+  type SaveStatus,
+} from "../state/store";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -80,14 +86,14 @@ export function StatusBar({
     (state) =>
       state.projectHistory !== null &&
       state.versionsCapability?.status !== "ready" &&
-      state.layoutMode !== "narrow",
+      state.layoutMode !== "phone",
   );
   const writing = useEditorStore((state) => state.pendingAuthoredSource !== null);
   const [open, setOpen] = useState(false);
 
   const checksStatus = describeChecks(checks);
   const summary = checksStatus.text;
-  const narrow = layoutMode === "narrow";
+  const phone = layoutMode === "phone";
   const split = docked && layoutMode === "wide" && !chatCollapsed;
   // Only the email workspace has a work pane, and so a Checks tab, beside a docked assistant.
   const checksTab = docked && (doc === null || doc.channel === "email");
@@ -118,7 +124,7 @@ export function StatusBar({
               : "bg-muted-foreground",
         )}
       />
-      {guestHeadline === undefined && !narrow ? (
+      {guestHeadline === undefined && !phone ? (
         <span data-testid="statusbar.checks-summary">
           {checksStatus.parts.length === 0
             ? checksStatus.text
@@ -136,6 +142,12 @@ export function StatusBar({
   );
 
   const aside = useBarsAside();
+  // A phone's foot belongs to the ways into the message; what this bar says is under More there.
+  const docks = useEditorStore(
+    (state) =>
+      state.layoutMode === "phone" && isDesignable(state) && state.workspaceView !== "source",
+  );
+  const replaced = docks && !docked && guestHeadline === undefined;
   return usePart<StatusBarState>(
     "editor-status-bar",
     { ...part },
@@ -144,10 +156,13 @@ export function StatusBar({
       tag: "footer",
       className: cn(
         "border-border bg-background text-muted-foreground z-30 flex h-8 shrink-0 items-stretch border-t text-xs whitespace-nowrap",
+        replaced && "h-0 border-0",
         aside && "hidden",
       ),
       props: {
-        children: (
+        children: replaced ? (
+          <SenderAnnouncement />
+        ) : (
           <>
             <div
               data-slot="editor-status-bar-start"
@@ -161,7 +176,7 @@ export function StatusBar({
                   size="xs"
                   data-testid="statusbar.checks-trigger"
                   data-editor-control=""
-                  aria-label={narrow ? summary : undefined}
+                  aria-label={phone ? summary : undefined}
                   onClick={() => {
                     openWorkTab("checks");
                     setFocusedPane("preview");
@@ -179,7 +194,7 @@ export function StatusBar({
                         size="xs"
                         data-testid="statusbar.checks-trigger"
                         data-editor-control=""
-                        aria-label={narrow ? summary : undefined}
+                        aria-label={phone ? summary : undefined}
                         onClick={() => selectDocument()}
                         className="text-muted-foreground font-normal"
                       />
@@ -219,7 +234,7 @@ export function StatusBar({
                   status={status}
                   versioned={versioned}
                   state={saveState}
-                  compact={narrow}
+                  compact={phone}
                 />
               ) : (
                 <span
@@ -236,7 +251,7 @@ export function StatusBar({
               {saveVersionOffered && <SaveStatusActions status={status} versioned={versioned} />}
               <span className="flex-1" />
               {/* An email's width and size sit in its preview bar; other channels report theirs here. */}
-              {!narrow && doc !== null && doc.channel !== "email" && (
+              {!phone && doc !== null && doc.channel !== "email" && (
                 <span className="px-1">
                   {sizeKb} KB · {doc.channel.toUpperCase()}
                 </span>
@@ -301,8 +316,9 @@ const statusText = (
 ): string | undefined => {
   switch (status.kind) {
     case "loading":
-    case "checking":
       return undefined;
+    case "checking":
+      return versioned ? "Checking…" : undefined;
     case "unsaved":
       return changeCount(status.changes, compact);
     case "saving":

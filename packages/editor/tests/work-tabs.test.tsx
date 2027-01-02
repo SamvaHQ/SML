@@ -246,15 +246,16 @@ describe("canvas zoom", () => {
     expect(state().canvasZoom).toBe("fit");
   });
 
-  it("fits outside the wide layout and resets to actual size in it", async () => {
+  it("fits the space again in each layout", async () => {
     await mount();
     expect(state().layoutMode).toBe("wide");
     actions().setLayoutMode("standard");
     expect(state().canvasZoom).toBe("fit");
     actions().setCanvasZoom(150);
     actions().setLayoutMode("wide");
-    expect(state().canvasZoom).toBe(100);
-    actions().setLayoutMode("compact");
+    expect(state().canvasZoom).toBe("fit");
+    actions().setCanvasZoom(150);
+    actions().setLayoutMode("narrow");
     expect(state().canvasZoom).toBe("fit");
   });
 });

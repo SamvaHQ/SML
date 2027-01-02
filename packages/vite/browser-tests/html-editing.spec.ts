@@ -7,6 +7,7 @@ import { loadProject } from "@samva/vite/project";
 
 import { fieldworkEditor, type FieldworkEditor } from "./fieldwork-editor";
 import { keepLocal } from "./local-network";
+import { closeSource, openSource, view } from "./rendered";
 
 const EMAIL = "templates/shipped/email.html";
 const BUTTON = "components/primary-button.html";
@@ -195,64 +196,20 @@ test("a look its messages cannot carry is written nowhere, and words are, in the
   }
 });
 
-test("content goes only into a component that shows it, and the source view takes any draft", async ({
-  page,
-}) => {
-  await writeFile(
-    join(root, "components/plain-heading.html"),
-    '<h2 class="plain-heading">{{ props.copy }}</h2>\n',
-  );
-  const call = '<plain-heading copy="Packed with care"></plain-heading>';
-  const start = (await read(EMAIL)).replace("<primary-button", `${call}\n  <primary-button`);
-  await writeFile(join(root, EMAIL), start);
+test("the source view takes any draft, and the message follows once it can", async ({ page }) => {
   const frame = await openMessage(page, EMAIL);
-  const message = frame.locator(".sheet");
-  const heading = frame.getByRole("heading", { name: "Packed with care" });
-  await heading.click();
-  await showInspector(page);
-  const shown = await message.innerText();
-  const reviewInsert = async (html: string) => {
-    await showMarkup(page);
-    await editItsCall(page);
-    await page.getByTestId("source.structure-toggle").click();
-    await page.getByTestId("source.insert").fill(html);
-    await page.getByTestId("source.review-insert").click();
-  };
-  await reviewInsert("<p>Lost</p>");
-  await expect(page.getByTestId("source.structure-refusal")).toContainText("plain-heading");
-  await expect(page.getByTestId("source.apply-structure")).toBeDisabled();
-
-  // A move has nowhere to go inside the component either: this message does not write its content.
-  await frame.getByText("Your gear is on its way").click();
-  await showMarkup(page);
-  await page.getByTestId("source.structure-toggle").click();
-  const target = await heading.getAttribute("data-samva-instance");
-  await page.getByTestId("source.destination").selectOption(target);
-  await page.getByTestId("source.review-move").click();
-  await expect(page.getByRole("alert")).toContainText("components/plain-heading.html");
-  await expect(page.getByTestId("source.apply-structure")).toHaveCount(0);
-  expect(await read(EMAIL)).toBe(start);
-  expect(await message.innerText()).toBe(shown);
-
-  // The button's component has a slot, so its call takes more content.
-  await frame.getByText("Track order").click();
-  await reviewInsert("<b> today</b>");
-  await expect(page.getByTestId("source.structure-refusal")).toHaveCount(0);
-  await page.getByTestId("source.apply-structure").click();
-  await expect(frame.getByRole("link", { name: "Track order today" })).toBeVisible();
-  const slotted = start.replace("Track order</", "Track order<b> today</b></");
-  await expect.poll(() => read(EMAIL)).toBe(slotted);
-
-  // Source is where a draft may be wrong for a while.
-  await page.getByTestId("workspace.tab.source").click();
+  const start = await read(EMAIL);
+  await openSource(page);
   const source = page.getByTestId("source-workspace.authored-html");
-  const draft = slotted.replace(call, call.replace("></", "><p>Draft</p></"));
+  // Source is where a draft may be wrong for a while.
+  const draft = start.replace("Track order</", "Track order<b> today</");
   await source.fill(draft);
   await expect.poll(() => read(EMAIL)).toBe(draft);
-  await source.fill(slotted);
-  await expect.poll(() => read(EMAIL)).toBe(slotted);
-  await page.getByTestId("workspace.tab.visual").click();
-  await expect(heading).toBeVisible();
+  const mended = draft.replace(" today</", " today</b></");
+  await source.fill(mended);
+  await expect.poll(() => read(EMAIL)).toBe(mended);
+  await closeSource(page);
+  await expect(frame.getByRole("link", { name: "Track order today" })).toBeVisible();
 });
 
 test("the editor and a check name the same revision, before and after an outside edit", async ({
@@ -341,10 +298,10 @@ test("a shared image is replaced after another change to its file, for every mes
   // Dark appearance shows the other mark, so the selected one has nothing to outline.
   const chip = frame.locator("[data-samva-chip]");
   await expect(chip).toHaveCount(1);
-  await page.getByTestId("preview-bar.dark").click();
+  await view(page, "preview-bar.dark");
   await expect(frame.locator("img.mark-dark")).toBeVisible();
   await expect(chip).toHaveCount(0);
-  await page.getByTestId("preview-bar.dark").click();
+  await view(page, "preview-bar.light");
   await expect(chip).toHaveCount(1);
 
   await expect(page.getByTestId("topbar.undo")).toHaveAccessibleName(new RegExp(MARK));
@@ -456,20 +413,16 @@ test("on a phone the message comes first and is edited, compared and undone by k
   const source = await read(EMAIL);
   const frame = await openMessage(page, EMAIL);
   await expect(frame.getByRole("link", { name: "Track order" })).toBeVisible();
-  await expect(page.getByTestId("shell.show-right")).toBeVisible();
 
-  const outline = page.getByTestId("shell.show-left");
-  await outline.focus();
+  const blocks = page.getByTestId("dock.blocks");
+  await blocks.focus();
   await page.keyboard.press("Enter");
-  const part = page.locator("[data-slot=editor-outline-part] button", { hasText: "Track order" });
-  await part.focus();
+  const block = page.locator("[data-slot=editor-block] button", { hasText: "Track order" }).first();
+  await block.focus();
   await page.keyboard.press("Enter");
-  // Picking a part turns the sheet to its controls, so closing it goes back to their button.
-  await page.keyboard.press("Escape");
-  const edit = page.getByTestId("shell.show-right");
-  await expect(edit).toBeFocused();
-  await edit.focus();
-  await page.keyboard.press("Enter");
+  // Picking a block turns the sheet to its controls, and closing it goes back to the bar it covered.
+  const sheet = page.getByTestId("side-panel.edit");
+  await expect(sheet).toBeVisible();
   const words = page.getByTestId("message-value.input").first();
   await words.focus();
   await page.keyboard.press("ControlOrMeta+a");
@@ -481,15 +434,14 @@ test("on a phone the message comes first and is edited, compared and undone by k
   // Until the editor hears the save landed, Escape takes the words back instead of closing.
   await expect(page.getByTestId("message-value.save")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(edit).toBeFocused();
+  await expect(sheet).toBeHidden();
+  await expect(blocks).toBeFocused();
 
-  await page.getByTestId("preview-bar.compare").click();
-  await page.getByTestId("preview-bar.compare.0").click();
+  await view(page, "preview-bar.compare", "preview-bar.compare.0");
   await expect(page.getByTestId("compare.changes")).toContainText("Track order");
   await expect(page.getByTestId("compare.changes")).toContainText("Follow shipment");
   await page.getByTestId("compare.close").click();
 
-  await page.getByTestId("topbar.more").click();
   await page.getByTestId("topbar.undo").click();
   await expect.poll(() => read(EMAIL)).toBe(source);
   const overflow = await page.evaluate(

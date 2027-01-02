@@ -9,19 +9,19 @@ import { useAssistantPlacement } from "./contributions";
 
 /** The assistant's sheet covers the message: somebody asked for it, or a keyboard is up. */
 export const sheetIsFull = (state: EditorState): boolean =>
-  state.layoutMode === "narrow" &&
+  state.layoutMode === "phone" &&
   state.panelTab === "assistant" &&
   !state.rightCollapsed &&
-  state.workspaceView === "visual" &&
+  state.workspaceView !== "source" &&
   state.doc?.channel === "email" &&
   (state.sheetRoom === "full" || (state.sheetRoom === "auto" && state.keyboardRoom !== null));
 
 /** The assistant has the workspace to itself. For SMS and WhatsApp its tab is the whole of it. */
 const assistantAlone = (state: EditorState): boolean =>
   sheetIsFull(state) ||
-  (state.layoutMode === "narrow" &&
+  (state.layoutMode === "phone" &&
     state.panelTab === "assistant" &&
-    state.workspaceView === "visual" &&
+    state.workspaceView !== "source" &&
     state.keyboardRoom !== null &&
     state.doc !== null &&
     state.doc.channel !== "email");
@@ -154,20 +154,26 @@ const returnToPlaces = (places: Places): void => {
   }
 };
 
+const selectedIn = ({ selection }: EditorState): string | null =>
+  selection.kind === "element" ? selection.instancePath : null;
+
 /**
  * Keep the reader's place in the message and the conversation while the sheet changes size. A taller
- * conversation can have less to scroll, which would lose the place for when it is short again.
+ * conversation can have less to scroll, which would lose the place for when it is short again. Once
+ * another part is picked, the message goes to that part instead.
  */
 export const useKeptPlaces = (within: RefObject<HTMLElement | null>): void => {
   const store = useEditorStoreApi();
   const room = useEditorStore(roomOf);
+  const selected = useEditorStore(selectedIn);
   const placesRef = useRef(new Map<Element, number>());
+  const selectedRef = useRef(selected);
   // The store tells its listeners before React draws the change, so this reads the old layout.
   useEffect(
     () =>
       store.subscribe((state, before) => {
-        if (within.current !== null && roomOf(state) !== roomOf(before))
-          notePlaces(within.current, placesRef.current);
+        if (within.current === null || roomOf(state) === roomOf(before)) return;
+        notePlaces(within.current, placesRef.current);
       }),
     [store, within],
   );
@@ -175,6 +181,12 @@ export const useKeptPlaces = (within: RefObject<HTMLElement | null>): void => {
   useLayoutEffect(() => {
     if (drawnRef.current === room) return;
     drawnRef.current = room;
+    const picked = selected !== null && selectedRef.current !== selected;
+    const message = within.current?.querySelector("[data-samva-canvas-viewport]");
+    if (picked && message != null) placesRef.current.delete(message);
     returnToPlaces(placesRef.current);
-  }, [room]);
+  }, [room, selected, within]);
+  useLayoutEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
 };

@@ -2,7 +2,7 @@ import { ScrollArea } from "@base-ui/react/scroll-area";
 
 import { useEditorStore } from "../state/context";
 import { Inspector } from "./inspector";
-import { LayersPane } from "./left-rail";
+import { LayersPane } from "./layers-pane";
 import { ReadonlyInspector } from "./readonly-inspector";
 
 /**

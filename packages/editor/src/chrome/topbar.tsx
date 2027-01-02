@@ -4,7 +4,13 @@ import { useShallow } from "zustand/react/shallow";
 import { EditorViewSwitch } from "../channels/workspace-ui";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
-import { barFolded, saveStatus, type EditorLayoutMode } from "../state/store";
+import {
+  barFolded,
+  isDesignable,
+  saveNote,
+  type EditorLayoutMode,
+  type SaveNote as Note,
+} from "../state/store";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -19,16 +25,18 @@ import {
 import { Separator } from "../ui/separator";
 import { useBarsAside } from "./assistant-room";
 import { BrandChip, type EditorBrandSource } from "./brand-chip";
-import { useAssistantPlacement } from "./contributions";
-import { ChevronLeft, Download, Eye, MoreHorizontal, Redo, Undo } from "./editor-icons";
+import { useAssistantPlacement, useContributions } from "./contributions";
+import { Check, ChevronLeft, Download, Eye, MoreHorizontal, Redo, Undo } from "./editor-icons";
 import { downloadEmailHtml } from "./export-html";
 import { EditorPaneSwitch } from "./pane-switch";
 import { usePart, type PartProps } from "./part";
 import { FixtureSelect } from "./preview-bar";
 import type { EditorBrand } from "./theme-brand";
+import { DesignMoreItems, MoreHostItems, NameMenu } from "./top-bar-menus";
 import { Tip } from "./ui";
 import { chipClass } from "./ui-classes";
 import { useBarFit } from "./use-bar-fit";
+import { useCompareFocus } from "./use-compare-focus";
 
 /** The state an `EditorTopBar` exposes. */
 export interface TopBarState extends Record<string, unknown> {
@@ -87,7 +95,10 @@ function HistoryButton({
         data-testid={testId}
         data-editor-control=""
         onClick={onStep}
+        // The last step taken leaves the keyboard where it is.
         disabled={!enabled}
+        focusableWhenDisabled
+        className="data-disabled:opacity-50"
       >
         {children}
       </Button>
@@ -95,27 +106,56 @@ function HistoryButton({
   );
 }
 
-/** Whether the project on disk holds what the editor shows. */
+/** Whether what the editor shows is kept: as a draft, as a version, or not at all yet. */
 function SaveNote() {
-  const text = useEditorStore((state) => {
-    if (state.projectBusy) return "Saving…";
-    const status = saveStatus(state);
-    if (status.kind === "failed") return "Not saved";
-    return state.pendingAuthoredSource !== null ? "Saving…" : "Saved";
-  });
+  const note = useEditorStore(useShallow(saveNote));
+  const { phone, short, below } = useEditorStore(
+    useShallow((state) => ({
+      phone: state.layoutMode === "phone",
+      short: state.barCrowded,
+      // The status bar reads the version out, so this does not say it a second time.
+      below: state.versionsCapability?.status === "ready" && state.layoutMode !== "phone",
+    })),
+  );
+  const text = note === null ? "" : noteText(note);
+  const failed = note?.kind === "failed";
   return (
     <span
-      aria-live="polite"
+      aria-live={below ? undefined : "polite"}
       data-testid="topbar.save-note"
+      data-save-note={note?.kind}
+      title={failed ? note.reason : undefined}
       className={cn(
-        "text-muted-foreground px-1.5 text-xs",
-        text === "Not saved" && "text-status-error",
+        "text-muted-foreground flex shrink-0 items-center gap-1 px-1 text-xs whitespace-nowrap",
+        failed && "text-status-error",
+        // A phone's bar has room for it only when there is something to do about it.
+        phone && !failed && "sr-only",
       )}
     >
-      {text}
+      {(note?.kind === "version" || (note?.kind === "draft" && !note.versioned)) && (
+        <Check className="size-3.5" />
+      )}
+      <span className={cn(short && !failed && "sr-only")}>{text}</span>
+      {failed && <span className="sr-only">: {note.reason}</span>}
     </span>
   );
 }
+
+/** A draft is called that only where there are versions to tell it from. */
+const noteText = (note: Note): string => {
+  switch (note.kind) {
+    case "saving":
+      return note.version ? "Saving version…" : "Saving…";
+    case "held":
+      return "Unsaved edit";
+    case "draft":
+      return note.versioned ? "Draft saved" : "Saved";
+    case "version":
+      return note.number === undefined ? "Version saved" : `Version ${note.number} saved`;
+    case "failed":
+      return note.version ? "Version not saved" : "Not saved";
+  }
+};
 
 export function TopBar({
   leading,
@@ -151,6 +191,8 @@ export function TopBar({
     metadataError,
     layoutMode,
     savesToProject,
+    designable,
+    view,
   } = useEditorStore(
     useShallow((state) => ({
       doc: state.doc,
@@ -163,6 +205,8 @@ export function TopBar({
       metadataError: state.metadataError,
       layoutMode: state.layoutMode,
       savesToProject: state.projectHistory !== null,
+      designable: isDesignable(state),
+      view: state.workspaceView,
     })),
   );
   const { rename, setRenameActive, leave } = useEditorStore((state) => state.actions);
@@ -190,7 +234,7 @@ export function TopBar({
     doc.generated === undefined &&
     render !== null &&
     pendingAuthoredSource === null;
-  const compact = layoutMode === "compact" || layoutMode === "narrow";
+  const compact = layoutMode === "narrow" || layoutMode === "phone";
   const iconOnly = useEditorStore(barFolded);
   const crowded = useEditorStore((state) => state.barCrowded);
   const fitTitle = useBarFit();
@@ -206,16 +250,20 @@ export function TopBar({
   };
 
   const docked = useAssistantPlacement() === "dock";
-  const narrow = layoutMode === "narrow";
+  const phone = layoutMode === "phone";
+  /** An email that is designed and written here keeps what is not about either in its menus. */
+  const designs = designable && !docked;
   // Export folds into a menu once the bar cannot hold it as a button; on a phone the rest joins it.
   const folded = compact;
-  const menuHolds = narrow || (folded && exportEnabled === true);
-  // Beside a docked chat an email's source is a tab of the work pane.
-  const viewSwitch = !docked || messageChannel;
+  const hostItems = useContributions("menu.more").length > 0;
+  const menuHolds = phone || designs || hostItems || (folded && exportEnabled === true);
+  // Beside a docked chat an email's source is a tab of the work pane, and a phone moves between
+  // designing and writing from the foot of the message.
+  const viewSwitch = (!docked || messageChannel) && !(designs && phone && view !== "source");
   const canPublish =
     lifecycleCapability?.status === "ready" && lifecycleCapability.api.publish !== undefined;
   const lifecycle =
-    editable && lifecycleCapability !== undefined ? (
+    editable && lifecycleCapability !== undefined && (canPublish || !designs) ? (
       <Tip
         label={
           lifecycleCapability.status === "locked"
@@ -239,7 +287,81 @@ export function TopBar({
 
   // Publish is the bar's primary action and ends it. Without it the versions are only a look back,
   // so they stand before the host's actions, whose primary one ends the bar instead.
-  const actionsEnd = narrow || (lifecycle !== null && !canPublish);
+  const actionsEnd = phone || (lifecycle !== null && !canPublish);
+
+  // A phone's View is in here.
+  const moreTrigger = useCompareFocus(phone);
+  const more = menuHolds ? (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            ref={moreTrigger}
+            size="icon-sm"
+            aria-label="More actions"
+            data-testid="topbar.more"
+            data-editor-control=""
+          />
+        }
+      >
+        <MoreHorizontal />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-64">
+        {phone && (
+          <DropdownMenuGroup>
+            <DropdownMenuLabel
+              data-testid="topbar.full-name"
+              className="text-foreground text-sm break-words"
+            >
+              {name}
+            </DropdownMenuLabel>
+          </DropdownMenuGroup>
+        )}
+        {phone && !designs && onUndo !== undefined && (
+          <DropdownMenuItem
+            data-testid="topbar.undo"
+            data-editor-control=""
+            disabled={!canUndo}
+            onClick={onUndo}
+          >
+            <Undo />
+            {stepLabel("Undo", undoFile)}
+          </DropdownMenuItem>
+        )}
+        {phone && onRedo !== undefined && (
+          <DropdownMenuItem
+            data-testid="topbar.redo"
+            data-editor-control=""
+            disabled={!canRedo}
+            onClick={onRedo}
+          >
+            <Redo />
+            {stepLabel("Redo", redoFile)}
+          </DropdownMenuItem>
+        )}
+        {phone && <DropdownMenuSeparator />}
+        {phone && !designs && (
+          <DropdownMenuItem data-testid="topbar.preview" onClick={onPreview}>
+            <Eye />
+            Preview template
+          </DropdownMenuItem>
+        )}
+        {exportEnabled === true && (
+          <DropdownMenuItem
+            data-testid="topbar.export"
+            data-editor-control=""
+            disabled={!canExport}
+            onClick={handleExport}
+          >
+            <Download />
+            Export HTML
+          </DropdownMenuItem>
+        )}
+        {designs ? <DesignMoreItems /> : <MoreHostItems />}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : null;
 
   const aside = useBarsAside();
   return usePart<TopBarState>(
@@ -249,7 +371,7 @@ export function TopBar({
       state: { layout: layoutMode },
       tag: "header",
       className: cn(
-        "border-border bg-background z-30 flex h-12 min-w-0 shrink-0 items-center gap-2 border-b px-3",
+        "border-border bg-background @container/top-bar z-30 flex h-12 min-w-0 shrink-0 items-center gap-2 border-b px-3",
         aside && "hidden",
       ),
       props: {
@@ -266,7 +388,7 @@ export function TopBar({
                   <Tip label="Back to templates">
                     <Button
                       variant="ghost"
-                      size={narrow || crowded ? "icon-sm" : "sm"}
+                      size={phone || crowded ? "icon-sm" : "sm"}
                       onClick={() => leave(onBack)}
                       aria-label="Back to templates"
                       data-testid="topbar.back"
@@ -274,10 +396,10 @@ export function TopBar({
                       className="text-muted-foreground"
                     >
                       <ChevronLeft />
-                      {narrow || crowded ? null : "Templates"}
+                      {phone || crowded ? null : "Templates"}
                     </Button>
                   </Tip>
-                  {!narrow && <Separator orientation="vertical" className="mx-0.5 h-4!" />}
+                  {!phone && <Separator orientation="vertical" className="mx-0.5 h-4!" />}
                 </>
               )}
               <span
@@ -295,7 +417,7 @@ export function TopBar({
                 }`}
                 className={cn(
                   "min-w-0 truncate rounded-md px-1.5 py-1 text-sm font-medium whitespace-nowrap outline-none",
-                  narrow ? "max-w-full" : "max-w-72 min-w-24",
+                  phone ? "max-w-full" : "max-w-72 min-w-24",
                   "hover:bg-muted focus-visible:ring-ring/50 focus-visible:bg-background focus-visible:ring-3",
                 )}
                 onFocus={() => {
@@ -319,13 +441,25 @@ export function TopBar({
               >
                 {name}
               </span>
+              {designs && (
+                <NameMenu
+                  name={nameRef}
+                  onRename={editable && renameEnabled ? () => setRenameActive(true) : undefined}
+                  onVersions={
+                    editable && lifecycleCapability !== undefined && !canPublish
+                      ? onLifecycle
+                      : undefined
+                  }
+                />
+              )}
+              {savesToProject && <SaveNote />}
               {metadataError !== null && (
                 <span role="alert" className="text-destructive truncate text-xs">
                   {metadataError}
                 </span>
               )}
               {channelSwitcher === undefined ? (
-                narrow ? null : (
+                phone || designs ? null : (
                   <span data-slot="editor-top-bar-channel" className={cn(chipClass, "capitalize")}>
                     {doc?.channel ?? "email"}
                   </span>
@@ -349,25 +483,21 @@ export function TopBar({
                   Read-only
                 </Badge>
               )}
-              {brand !== undefined && emailChrome && !narrow && (
+              {brand !== undefined && emailChrome && !phone && (
                 <BrandChip source={brand} onUseBrand={onUseBrand} />
               )}
             </div>
 
             {viewSwitch && <EditorViewSwitch />}
             {docked && layoutMode !== "wide" && emailChrome && (
-              <EditorPaneSwitch
-                compact={narrow}
-                className={narrow ? "shrink-0" : "w-56 shrink-0"}
-              />
+              <EditorPaneSwitch compact={phone} className={phone ? "shrink-0" : "w-56 shrink-0"} />
             )}
 
             <div
               data-slot="editor-top-bar-actions"
               className={cn("flex shrink-0 items-center justify-end gap-1", !folded && "flex-1")}
             >
-              {savesToProject && !narrow && <SaveNote />}
-              {!narrow && onUndo !== undefined && (
+              {(!phone || designs) && onUndo !== undefined && (
                 <HistoryButton
                   label={stepLabel("Undo", undoFile)}
                   testId="topbar.undo"
@@ -377,7 +507,7 @@ export function TopBar({
                   <Undo />
                 </HistoryButton>
               )}
-              {!narrow && onRedo !== undefined && (
+              {!phone && onRedo !== undefined && (
                 <HistoryButton
                   label={stepLabel("Redo", redoFile)}
                   testId="topbar.redo"
@@ -392,7 +522,7 @@ export function TopBar({
                 <FixtureSelect testId="topbar.fixture" className="min-w-26" />
               )}
               {!folded && <Separator orientation="vertical" className="mx-1 h-4!" />}
-              {!narrow && (
+              {(!phone || designs) && (
                 <Tip label="Preview template">
                   <Button
                     variant="ghost"
@@ -407,7 +537,7 @@ export function TopBar({
                   </Button>
                 </Tip>
               )}
-              {!folded && exportEnabled === true && (
+              {!folded && !designs && exportEnabled === true && (
                 <Tip
                   label={
                     canExport
@@ -433,80 +563,14 @@ export function TopBar({
               )}
               {!actionsEnd && extraActions}
               {folded && messageChannel && (
-                <FixtureSelect testId="topbar.fixture" iconOnly className="shrink-0" />
+                <FixtureSelect testId="topbar.fixture" iconOnly="narrow" className="shrink-0" />
               )}
-              {menuHolds && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="More actions"
-                        data-testid="topbar.more"
-                        data-editor-control=""
-                      />
-                    }
-                  >
-                    <MoreHorizontal />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-60">
-                    {narrow && (
-                      <DropdownMenuGroup>
-                        <DropdownMenuLabel
-                          data-testid="topbar.full-name"
-                          className="text-foreground text-sm break-words"
-                        >
-                          {name}
-                        </DropdownMenuLabel>
-                      </DropdownMenuGroup>
-                    )}
-                    {narrow && onUndo !== undefined && (
-                      <DropdownMenuItem
-                        data-testid="topbar.undo"
-                        data-editor-control=""
-                        disabled={!canUndo}
-                        onClick={onUndo}
-                      >
-                        <Undo />
-                        {stepLabel("Undo", undoFile)}
-                      </DropdownMenuItem>
-                    )}
-                    {narrow && onRedo !== undefined && (
-                      <DropdownMenuItem
-                        data-testid="topbar.redo"
-                        data-editor-control=""
-                        disabled={!canRedo}
-                        onClick={onRedo}
-                      >
-                        <Redo />
-                        {stepLabel("Redo", redoFile)}
-                      </DropdownMenuItem>
-                    )}
-                    {narrow && <DropdownMenuSeparator />}
-                    {narrow && (
-                      <DropdownMenuItem data-testid="topbar.preview" onClick={onPreview}>
-                        <Eye />
-                        Preview template
-                      </DropdownMenuItem>
-                    )}
-                    {exportEnabled === true && (
-                      <DropdownMenuItem
-                        data-testid="topbar.export"
-                        data-editor-control=""
-                        disabled={!canExport}
-                        onClick={handleExport}
-                      >
-                        <Download />
-                        Export HTML
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
+              {!designs && more}
               {!canPublish && lifecycle}
               {actionsEnd && extraActions}
               {canPublish && lifecycle}
+              {/* Beside what ends the bar, where the host's own primary action stands. */}
+              {designs && more}
             </div>
           </>
         ),

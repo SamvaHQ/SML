@@ -626,24 +626,30 @@ describe("container-responsive rail policy", () => {
     act(() => notify(1400));
     expect(view.getByTestId("shell.show-left")).toBeTruthy();
 
-    // Crossing into the standard zone re-applies that mode's dock defaults.
-    act(() => notify(1000));
+    // Each zone has a default of its own, and keeps what was chosen in it.
+    act(() => notify(1100));
+    expect(view.getByTestId("shell.show-left")).toBeTruthy();
+    act(() => notify(1400));
+    expect(view.getByTestId("shell.show-left")).toBeTruthy();
+    fireEvent.click(view.getByTestId("shell.show-left"));
+    act(() => notify(1100));
+    act(() => notify(1400));
     await waitFor(() => expect(view.queryByTestId("shell.show-left")).toBeNull());
   });
 
-  it("keeps layers docked and collapses the inspector in standard mode", async () => {
+  it("keeps the inspector docked and collapses the layers in standard mode", async () => {
     const { getByTestId } = render(
       <EditorProvider host={await host()}>
         <CollapseProbe mode="standard" />
       </EditorProvider>,
     );
-    await waitFor(() => expect(getByTestId("state").textContent).toBe("-R"));
+    await waitFor(() => expect(getByTestId("state").textContent).toBe("L-"));
   });
 
   it("collapses both rails in compact mode and preserves a manual overlay reopen", async () => {
     const { getByTestId, rerender } = render(
       <EditorProvider host={await host()}>
-        <CollapseProbe mode="compact" />
+        <CollapseProbe mode="narrow" />
       </EditorProvider>,
     );
     await waitFor(() => expect(getByTestId("state").textContent).toBe("LR"));

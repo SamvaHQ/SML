@@ -5,6 +5,16 @@ import { useEditorStore } from "../state/context";
 import type { PreviewScheme } from "../state/store";
 import { forceScheme } from "./force-scheme";
 
+export interface RenderedBox {
+  readonly padding: number;
+  readonly inset: number;
+  readonly above: number;
+  readonly below: number;
+  readonly radius: number;
+  readonly border: number;
+  readonly lineHeight: number;
+}
+
 /** What a selected element renders at in the canvas, read from the browser's computed style. */
 export interface RenderedStyle {
   /** The text color as the browser serializes it (`rgb(23, 24, 28)`). */
@@ -19,6 +29,8 @@ export interface RenderedStyle {
   readonly prefersDark: boolean;
   /** The element's text as rendered, whitespace collapsed. */
   readonly text: string;
+  /** The room around and inside it, in pixels; the line height is a percentage of the type size. */
+  readonly box: RenderedBox;
 }
 
 /** The editing canvas frames: the preview the author clicks in. */
@@ -46,6 +58,7 @@ export const renderedStyleOf = (element: Element): RenderedStyle | null => {
   if (view === null) return null;
   const style = view.getComputedStyle(element);
   const size = Number.parseFloat(style.fontSize);
+  const px = (value: string): number => Math.round(Number.parseFloat(value)) || 0;
   const weight = Number.parseInt(style.fontWeight, 10);
   return {
     color: style.color,
@@ -55,6 +68,16 @@ export const renderedStyleOf = (element: Element): RenderedStyle | null => {
     fontFamily: style.fontFamily,
     prefersDark: view.matchMedia("(prefers-color-scheme: dark)").matches,
     text: (element.textContent ?? "").replace(/\s+/g, " ").trim(),
+    box: {
+      padding: px(style.paddingTop),
+      inset: px(style.paddingLeft),
+      above: px(style.marginTop),
+      below: px(style.marginBottom),
+      radius: px(style.borderTopLeftRadius),
+      border: px(style.borderTopWidth),
+      // `normal` is about this much for the faces an email can count on.
+      lineHeight: Math.round((Number.parseFloat(style.lineHeight) / (size || 16)) * 100) || 120,
+    },
   };
 };
 
@@ -78,6 +101,19 @@ const readStyle = (anchor: Element, instancePath: string): RenderedStyle | null 
   const element = canvasElement(anchor, instancePath);
   return element === null ? null : renderedStyleOf(element);
 };
+
+/** The CSS a project writes itself: its stylesheets and the style elements of its markup. */
+export const stylesheetsOf = (files: Readonly<Record<string, string>>): ReadonlyArray<string> =>
+  Object.entries(files).flatMap(([file, text]) =>
+    file.endsWith(".css")
+      ? [text]
+      : file.endsWith(".html")
+        ? [...text.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)].map(([, open, css]) => {
+            const media = /\smedia=(["'])(.*?)\1/i.exec(open ?? "")?.[2];
+            return media === undefined ? (css ?? "") : `@media ${media} { ${css} }`;
+          })
+        : [],
+  );
 
 /** The rules that count where a document is shown, with those inside a query or another rule. */
 const activeRules = (

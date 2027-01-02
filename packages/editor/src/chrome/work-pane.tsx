@@ -136,12 +136,12 @@ export function EditorWorkPane({
   /** The pane is on screen; a Chat | Preview switch showing the chat hides it. */
   readonly visible?: boolean | undefined;
 }) {
-  const { workTabs, activeWorkTab, chatCollapsed, narrow } = useEditorStore(
+  const { workTabs, activeWorkTab, chatCollapsed, phone } = useEditorStore(
     useShallow((state) => ({
       workTabs: state.workTabs,
       activeWorkTab: state.activeWorkTab,
       chatCollapsed: state.chatCollapsed,
-      narrow: state.layoutMode === "narrow",
+      phone: state.layoutMode === "phone",
     })),
   );
   const { openWorkTab, closeWorkTab, setChatCollapsed } = useEditorStore((state) => state.actions);
@@ -152,7 +152,7 @@ export function EditorWorkPane({
   const active: WorkTab =
     activeWorkTab !== "preview" && !tabs.includes(activeWorkTab) ? "preview" : activeWorkTab;
   const chatLabel = chatCollapsed ? "Show chat" : "Collapse chat";
-  const rowHidden = narrow && tabs.length === 0;
+  const rowHidden = phone && tabs.length === 0;
 
   return usePart<WorkPaneState>(
     "editor-work-pane",
@@ -199,7 +199,7 @@ export function EditorWorkPane({
                     // The list fills the header's height so the phone's 44px hit areas stay
                     // inside it instead of making the row scroll.
                     "samva-editor-scroll-hidden flex h-full min-w-0 items-center gap-1 overflow-x-auto",
-                    narrow && "px-2",
+                    phone && "px-2",
                   )}
                 >
                   <Tabs.Tab
@@ -207,11 +207,11 @@ export function EditorWorkPane({
                     data-slot="editor-work-pane-tab"
                     data-testid="work-pane.tab.preview"
                     data-editor-control=""
-                    aria-label={narrow ? "Preview" : undefined}
-                    className={cn(TAB_CLASS, narrow && "px-2")}
+                    aria-label={phone ? "Preview" : undefined}
+                    className={cn(TAB_CLASS, phone && "px-2")}
                   >
                     <Eye />
-                    {narrow ? null : "Preview"}
+                    {phone ? null : "Preview"}
                   </Tabs.Tab>
                   {tabs.map((tab) => {
                     const { label, Icon } = TAB_META[tab];
@@ -226,11 +226,11 @@ export function EditorWorkPane({
                           data-slot="editor-work-pane-tab"
                           data-testid={`work-pane.tab.${tab}`}
                           data-editor-control=""
-                          aria-label={narrow ? label : undefined}
-                          className={cn(TAB_CLASS, narrow ? "px-2" : "pr-7")}
+                          aria-label={phone ? label : undefined}
+                          className={cn(TAB_CLASS, phone ? "px-2" : "pr-7")}
                         >
                           <Icon />
-                          {narrow ? null : label}
+                          {phone ? null : label}
                           {tab === "review" && review?.badge}
                           {tab === "checks" && <ChecksBadge />}
                         </Tabs.Tab>
@@ -244,7 +244,7 @@ export function EditorWorkPane({
                           onClick={() => closeWorkTab(tab)}
                           className={cn(
                             "text-muted-foreground size-5 rounded-sm",
-                            narrow ? "relative" : "absolute right-1",
+                            phone ? "relative" : "absolute right-1",
                             revealOnRowHover,
                             // The shown tab keeps its × in view, so its pill never looks lopsided.
                             "group-has-[[data-active]]/row:opacity-100",

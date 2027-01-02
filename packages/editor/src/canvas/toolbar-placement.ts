@@ -128,3 +128,33 @@ export const placeToolbar = (input: ToolbarPlacementInput): ToolbarPlacement => 
     left: rowLeft,
   };
 };
+
+/**
+ * Where a picked block's tools go: on its top edge at its right, clear of the name at its left. A
+ * block at the top of the email takes them just inside, and one that runs past the top of the
+ * canvas keeps them on screen for as long as any of it is.
+ */
+export const placeBlockTools = ({
+  element,
+  column,
+  viewport,
+  tools,
+}: Pick<ToolbarPlacementInput, "element" | "column" | "viewport"> & { readonly tools: Size }): {
+  readonly top: number;
+  readonly left: number;
+} => {
+  const above = element.top - TOOLBAR_GAP - tools.height;
+  const floor = Math.max(column.top, viewport.top) + EDGE;
+  const right = element.left + element.width - tools.width;
+  return {
+    top:
+      above >= floor
+        ? above
+        : Math.min(Math.max(element.top + EDGE, floor), element.top + element.height),
+    left: clamp(
+      Math.max(right, column.left + EDGE),
+      viewport.left + EDGE,
+      Math.max(viewport.left + EDGE, viewport.left + viewport.width - tools.width - EDGE),
+    ),
+  };
+};

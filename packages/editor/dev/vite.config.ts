@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
+import { globSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 // Standalone dev app for the editor shell — NOT a workspace member. @samva/editor/*
 // is aliased to source so shell/canvas edits hot-reload; @samva/markup/* resolves to
@@ -28,6 +30,26 @@ const caniemailBrowserShims = {
   },
 };
 
+/** The pictures of the example projects, under the digests a compiled message names them by. */
+const examplePictures: Plugin = {
+  name: "example-pictures",
+  configureServer(server) {
+    const examples = fileURLToPath(new URL("../../../examples/", import.meta.url));
+    const pictures = new Map(
+      globSync("*/assets/*.png", { cwd: examples }).map((file) => {
+        const bytes = readFileSync(`${examples}${file}`);
+        return [`/${createHash("sha256").update(bytes).digest("hex")}.png`, bytes];
+      }),
+    );
+    server.middlewares.use("/example-picture-files", (request, response, next) => {
+      const bytes = pictures.get(request.url ?? "");
+      if (bytes === undefined) return next();
+      response.setHeader("content-type", "image/png");
+      response.end(bytes);
+    });
+  },
+};
+
 export default defineConfig({
   // `@samva/markup/compiler` loads caniemail, whose glob dependency reads Node's `process` when it
   // loads and whose data module calls Node's `createRequire`. The compiled host
@@ -38,7 +60,7 @@ export default defineConfig({
     "process.version": JSON.stringify("v22.0.0"),
   },
   root: fileURLToPath(new URL(".", import.meta.url)),
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), examplePictures],
   resolve: {
     alias: [
       { find: "@samva/editor/shell", replacement: src("shell.ts") },

@@ -290,7 +290,13 @@ const openingScope = (selection: EmailElementSelection, origin: EditorDocument["
   );
 
 /** Properties operate on an explicit authoring origin, never an inferred rendered value. */
-function SourceControlsSession({ selection }: { readonly selection: EmailElementSelection }) {
+function SourceControlsSession({
+  selection,
+  styledApart,
+}: {
+  readonly selection: EmailElementSelection;
+  readonly styledApart: boolean;
+}) {
   const {
     doc,
     pending,
@@ -522,6 +528,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
           commit={commit}
           onRefused={setLocalError}
           traced={message !== undefined}
+          styledApart={styledApart}
           box={box ?? undefined}
         />
       )}
@@ -531,7 +538,7 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
           className="text-muted-foreground hover:text-foreground group/advanced flex w-full items-center gap-1.5 py-3 font-mono text-[10.5px] font-medium tracking-[0.08em] uppercase outline-none"
         >
           <ChevronRight className="size-3 transition-transform group-data-[panel-open]/advanced:rotate-90" />
-          Advanced
+          {message === undefined ? "Advanced" : "Attributes and classes"}
         </CollapsibleTrigger>
         <CollapsibleContent keepMounted className="pb-3 data-[closed]:hidden">
           <p className="text-muted-foreground mb-2 text-xs">
@@ -616,195 +623,200 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
                   </button>
                 </div>
               )}
-              <details className="mt-3">
-                <summary data-testid="source.structure-toggle" className="cursor-pointer text-xs">
-                  Structure · authored block
-                </summary>
-                {/* A block change moves what sits around it, so it waits for the preview. */}
-                <fieldset disabled={!current} className="contents">
-                  <p className="text-muted-foreground my-2 text-xs">
-                    This changes the whole source block at the scope above. A rendered loop instance
-                    has no independent source block. Change fixture items separately; edit loop or
-                    conditional logic in Source.
-                  </p>
-                  <textarea
-                    aria-label="Insert HTML"
-                    data-testid="source.insert"
-                    value={insert}
-                    className={inputClass}
-                    onChange={(event) => setInsert(event.target.value)}
-                  />
-                  <button
-                    data-testid={"source.review-insert"}
-                    type="button"
-                    className={buttonClass}
-                    disabled={target.contentEnd === null}
-                    onClick={() => {
-                      const edits = structuralReplacements(source, target, {
-                        kind: "insert",
-                        markup: insert,
-                      });
-                      setStructuralProposal(edits === null ? null : check(edits, "Insert content"));
-                    }}
-                  >
-                    Review insert
-                  </button>{" "}
-                  <button
-                    data-testid={"source.review-delete"}
-                    type="button"
-                    className={buttonClass}
-                    disabled={!target.structural}
-                    onClick={() => {
-                      const edits = structuralReplacements(source, target, { kind: "delete" });
-                      setStructuralProposal(
-                        edits === null ? null : check(edits, "Delete block", false),
-                      );
-                    }}
-                  >
-                    Review delete
-                  </button>{" "}
-                  <button
-                    data-testid={"source.review-duplicate"}
-                    type="button"
-                    className={buttonClass}
-                    disabled={!target.structural}
-                    onClick={() => {
-                      const edits = structuralReplacements(source, target, { kind: "duplicate" });
-                      setStructuralProposal(
-                        edits === null ? null : check(edits, "Duplicate block"),
-                      );
-                    }}
-                  >
-                    Review duplicate
-                  </button>{" "}
-                  <button
-                    data-testid={"source.review-move-up"}
-                    type="button"
-                    className={buttonClass}
-                    disabled={target.previous === null}
-                    onClick={() => {
-                      const edits = structuralReplacements(source, target, {
-                        kind: "reorder",
-                        direction: "before",
-                      });
-                      setStructuralProposal(
-                        edits === null ? null : check(edits, "Move block earlier", false),
-                      );
-                    }}
-                  >
-                    Move earlier
-                  </button>{" "}
-                  <button
-                    data-testid={"source.review-move-down"}
-                    type="button"
-                    className={buttonClass}
-                    disabled={target.next === null}
-                    onClick={() => {
-                      const edits = structuralReplacements(source, target, {
-                        kind: "reorder",
-                        direction: "after",
-                      });
-                      setStructuralProposal(
-                        edits === null ? null : check(edits, "Move block later", false),
-                      );
-                    }}
-                  >
-                    Move later
-                  </button>
-                  {!foreign && (
-                    <>
-                      <label className="mt-2 block text-xs">
-                        Move into shared source container
-                        <select
-                          aria-label="Move destination"
-                          data-testid="source.destination"
-                          value={destination}
-                          className={inputClass}
-                          onChange={(event) => setDestination(event.target.value)}
-                        >
-                          <option value="">Choose destination</option>
-                          {doc.channel === "email" &&
-                            doc.render?.selections
-                              .filter((entry) => entry.authored && entry.tag !== "html")
-                              .map((entry) => (
-                                <option key={entry.instancePath} value={entry.instancePath}>
-                                  {friendlyName(entry, entrySource)}
-                                  {entry.origins[0] === undefined
-                                    ? ""
-                                    : ` · line ${entry.origins[0].lineNumber}`}
-                                </option>
-                              ))}
-                        </select>
-                      </label>
-                      <button
-                        data-testid={"source.review-move"}
-                        type="button"
-                        className={buttonClass}
-                        disabled={!target.structural || destination === ""}
-                        onClick={() => {
-                          const entry =
-                            doc.channel === "email"
-                              ? doc.render?.selections.find(
-                                  (candidate) => candidate.instancePath === destination,
-                                )
-                              : undefined;
-                          const location = entry?.origins[0];
-                          const container =
-                            location === undefined
-                              ? null
-                              : inspectSourceElement(source, entryFile, location);
-                          const edits =
-                            container === null
-                              ? null
-                              : structuralReplacements(source, target, {
-                                  kind: "move",
-                                  destination: container,
-                                });
-                          setStructuralProposal(
-                            edits === null ? null : check(edits, "Move block", false),
-                          );
-                          setStructureError(
-                            edits !== null
-                              ? null
-                              : location !== undefined && location.fileName !== entryFile
-                                ? `This destination is written in ${location.fileName}, not in this message. Choose a container the message writes itself, or use Source.`
-                                : "This destination cannot accept the selected block. Choose another source container or use Source.",
-                          );
-                        }}
-                      >
-                        Review move
-                      </button>
-                    </>
-                  )}
-                  {structureError !== null && (
-                    <p role="alert" className="text-status-error text-xs">
-                      {structureError}
+              {/* A message made of blocks moves, adds and removes them as blocks. */}
+              {message === undefined && (
+                <details className="mt-3">
+                  <summary data-testid="source.structure-toggle" className="cursor-pointer text-xs">
+                    Structure · authored block
+                  </summary>
+                  {/* A block change moves what sits around it, so it waits for the preview. */}
+                  <fieldset disabled={!current} className="contents">
+                    <p className="text-muted-foreground my-2 text-xs">
+                      This changes the whole source block at the scope above. A rendered loop
+                      instance has no independent source block. Change fixture items separately;
+                      edit loop or conditional logic in Source.
                     </p>
-                  )}
-                  {structuralProposal !== null && (
-                    <ReviewedChange
-                      reviewed={structuralProposal}
-                      label="Structural source diff"
-                      testIds={{
-                        refusal: "source.structure-refusal",
-                        use: "source.apply-structure",
-                      }}
-                      busy={projectBusy}
-                      onUse={() =>
-                        commit(structuralProposal.edits, structuralProposal.label, undefined, {
-                          inPlace: structuralProposal.inPlace,
-                          wanted: structuralProposal.project,
-                          made: () => {
-                            setStructuralProposal(null);
-                            setInsert(NEW_CONTENT);
-                          },
-                        })
-                      }
-                      onCancel={() => setStructuralProposal(null)}
+                    <textarea
+                      aria-label="Insert HTML"
+                      data-testid="source.insert"
+                      value={insert}
+                      className={inputClass}
+                      onChange={(event) => setInsert(event.target.value)}
                     />
-                  )}
-                </fieldset>
-              </details>
+                    <button
+                      data-testid={"source.review-insert"}
+                      type="button"
+                      className={buttonClass}
+                      disabled={target.contentEnd === null}
+                      onClick={() => {
+                        const edits = structuralReplacements(source, target, {
+                          kind: "insert",
+                          markup: insert,
+                        });
+                        setStructuralProposal(
+                          edits === null ? null : check(edits, "Insert content"),
+                        );
+                      }}
+                    >
+                      Review insert
+                    </button>{" "}
+                    <button
+                      data-testid={"source.review-delete"}
+                      type="button"
+                      className={buttonClass}
+                      disabled={!target.structural}
+                      onClick={() => {
+                        const edits = structuralReplacements(source, target, { kind: "delete" });
+                        setStructuralProposal(
+                          edits === null ? null : check(edits, "Delete block", false),
+                        );
+                      }}
+                    >
+                      Review delete
+                    </button>{" "}
+                    <button
+                      data-testid={"source.review-duplicate"}
+                      type="button"
+                      className={buttonClass}
+                      disabled={!target.structural}
+                      onClick={() => {
+                        const edits = structuralReplacements(source, target, { kind: "duplicate" });
+                        setStructuralProposal(
+                          edits === null ? null : check(edits, "Duplicate block"),
+                        );
+                      }}
+                    >
+                      Review duplicate
+                    </button>{" "}
+                    <button
+                      data-testid={"source.review-move-up"}
+                      type="button"
+                      className={buttonClass}
+                      disabled={target.previous === null}
+                      onClick={() => {
+                        const edits = structuralReplacements(source, target, {
+                          kind: "reorder",
+                          direction: "before",
+                        });
+                        setStructuralProposal(
+                          edits === null ? null : check(edits, "Move block earlier", false),
+                        );
+                      }}
+                    >
+                      Move earlier
+                    </button>{" "}
+                    <button
+                      data-testid={"source.review-move-down"}
+                      type="button"
+                      className={buttonClass}
+                      disabled={target.next === null}
+                      onClick={() => {
+                        const edits = structuralReplacements(source, target, {
+                          kind: "reorder",
+                          direction: "after",
+                        });
+                        setStructuralProposal(
+                          edits === null ? null : check(edits, "Move block later", false),
+                        );
+                      }}
+                    >
+                      Move later
+                    </button>
+                    {!foreign && (
+                      <>
+                        <label className="mt-2 block text-xs">
+                          Move into shared source container
+                          <select
+                            aria-label="Move destination"
+                            data-testid="source.destination"
+                            value={destination}
+                            className={inputClass}
+                            onChange={(event) => setDestination(event.target.value)}
+                          >
+                            <option value="">Choose destination</option>
+                            {doc.channel === "email" &&
+                              doc.render?.selections
+                                .filter((entry) => entry.authored && entry.tag !== "html")
+                                .map((entry) => (
+                                  <option key={entry.instancePath} value={entry.instancePath}>
+                                    {friendlyName(entry, entrySource)}
+                                    {entry.origins[0] === undefined
+                                      ? ""
+                                      : ` · line ${entry.origins[0].lineNumber}`}
+                                  </option>
+                                ))}
+                          </select>
+                        </label>
+                        <button
+                          data-testid={"source.review-move"}
+                          type="button"
+                          className={buttonClass}
+                          disabled={!target.structural || destination === ""}
+                          onClick={() => {
+                            const entry =
+                              doc.channel === "email"
+                                ? doc.render?.selections.find(
+                                    (candidate) => candidate.instancePath === destination,
+                                  )
+                                : undefined;
+                            const location = entry?.origins[0];
+                            const container =
+                              location === undefined
+                                ? null
+                                : inspectSourceElement(source, entryFile, location);
+                            const edits =
+                              container === null
+                                ? null
+                                : structuralReplacements(source, target, {
+                                    kind: "move",
+                                    destination: container,
+                                  });
+                            setStructuralProposal(
+                              edits === null ? null : check(edits, "Move block", false),
+                            );
+                            setStructureError(
+                              edits !== null
+                                ? null
+                                : location !== undefined && location.fileName !== entryFile
+                                  ? `This destination is written in ${location.fileName}, not in this message. Choose a container the message writes itself, or use Source.`
+                                  : "This destination cannot accept the selected block. Choose another source container or use Source.",
+                            );
+                          }}
+                        >
+                          Review move
+                        </button>
+                      </>
+                    )}
+                    {structureError !== null && (
+                      <p role="alert" className="text-status-error text-xs">
+                        {structureError}
+                      </p>
+                    )}
+                    {structuralProposal !== null && (
+                      <ReviewedChange
+                        reviewed={structuralProposal}
+                        label="Structural source diff"
+                        testIds={{
+                          refusal: "source.structure-refusal",
+                          use: "source.apply-structure",
+                        }}
+                        busy={projectBusy}
+                        onUse={() =>
+                          commit(structuralProposal.edits, structuralProposal.label, undefined, {
+                            inPlace: structuralProposal.inPlace,
+                            wanted: structuralProposal.project,
+                            made: () => {
+                              setStructuralProposal(null);
+                              setInsert(NEW_CONTENT);
+                            },
+                          })
+                        }
+                        onCancel={() => setStructuralProposal(null)}
+                      />
+                    )}
+                  </fieldset>
+                </details>
+              )}
               {proposal !== null && (
                 <ReviewedChange
                   reviewed={proposal}
@@ -866,7 +878,14 @@ function SourceControlsSession({ selection }: { readonly selection: EmailElement
   );
 }
 
-export function SourceControls({ selection }: { readonly selection: EmailElementSelection }) {
+export function SourceControls({
+  selection,
+  styledApart = false,
+}: {
+  readonly selection: EmailElementSelection;
+  /** The selection is a block of the message, whose place, room and surface have their own controls. */
+  readonly styledApart?: boolean | undefined;
+}) {
   // A review or a draft value taken from one source must not apply to the next; a revision that
   // moves without the source changing keeps them.
   const identity = useEditorStore(
@@ -893,5 +912,5 @@ export function SourceControls({ selection }: { readonly selection: EmailElement
   if (first?.endsWith(".md") === true) {
     return <MarkdownControls key={selection.instancePath} selection={selection} />;
   }
-  return <SourceControlsSession key={identity} selection={selection} />;
+  return <SourceControlsSession key={identity} selection={selection} styledApart={styledApart} />;
 }

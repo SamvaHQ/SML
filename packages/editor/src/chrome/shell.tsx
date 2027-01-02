@@ -17,7 +17,7 @@ import { SmsWorkspace } from "../channels/sms-workspace";
 import { WhatsAppWorkspace } from "../channels/whatsapp-workspace";
 import { useEditorStore, useEditorStoreApi } from "../state/context";
 import { redoAvailable, stepFile, undoAvailable } from "../state/project";
-import type { EditorLayoutMode } from "../state/store";
+import { opensOver, type EditorLayoutMode } from "../state/store";
 import { sheetIsFull, useKeyboardRoom, useRoomAboveKeyboard, useSheetFull } from "./assistant-room";
 import type { EditorBrandSource } from "./brand-chip";
 import {
@@ -27,7 +27,9 @@ import {
   type EditorContribution,
 } from "./contributions";
 import { EmailWorkspace } from "./email-workspace";
+import { ExploreDesigns } from "./explore-designs";
 import { downloadEmailHtml } from "./export-html";
+import { HostPanelOver } from "./host-panel-over";
 import { LeaveDialog } from "./leave-dialog";
 import { LifecycleSheet } from "./lifecycle-sheet";
 import { usePart, type PartProps } from "./part";
@@ -100,9 +102,9 @@ const NO_CONTRIBUTIONS: ReadonlyArray<EditorContribution> = [];
 /** Layout mode for a shell width, widest breakpoint first. */
 const layoutModeForWidth = (width: number): EditorLayoutMode => {
   if (width >= 1280) return "wide";
-  if (width >= 980) return "standard";
-  if (width >= 720) return "compact";
-  return "narrow";
+  if (width >= 1090) return "standard";
+  if (width >= 761) return "narrow";
+  return "phone";
 };
 
 /** Direct channel dispatch keeps channel-specific editing rules explicit and exhaustive. */
@@ -156,9 +158,10 @@ export function EditorRoot({
     endLifecycle,
     adoptLifecycleSnapshot,
     toggleLeft,
-    toggleRight,
+    closePanel,
     setLayoutMode,
     setFrameShort,
+    setFrameWidth,
     setSheetFull,
     undo,
     redo,
@@ -179,7 +182,7 @@ export function EditorRoot({
   const idBase = useId();
   const frameRef = useRef<HTMLDivElement>(null);
   useRailFocus(useCallback(() => frameRef.current, []));
-  useKeyboardRoom(frameRef, assistant?.placement === "panel" && layoutMode === "narrow");
+  useKeyboardRoom(frameRef, assistant?.placement === "panel" && layoutMode === "phone");
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
 
   const canExport =
@@ -301,6 +304,7 @@ export function EditorRoot({
     let appliedMode: EditorLayoutMode | undefined;
     const updateMode = (size: { readonly width: number; readonly height: number }) => {
       setFrameShort(size.height < SHORT_FRAME);
+      setFrameWidth(Math.round(size.width));
       const mode = layoutModeForWidth(size.width);
       if (mode === appliedMode) return;
       appliedMode = mode;
@@ -312,19 +316,24 @@ export function EditorRoot({
     });
     observer.observe(frame);
     return () => observer.disconnect();
-  }, [setFrameShort, setLayoutMode]);
+  }, [setFrameShort, setFrameWidth, setLayoutMode]);
 
   // The outline and the panel are an email's. The panel edits what the message shows, so it covers
   // none of it: the message stands above it on a phone and beside it on a tablet. Only the outline
   // opens over both there.
-  const narrowed = layoutMode === "compact" || layoutMode === "narrow";
+  const narrowed = layoutMode === "narrow" || layoutMode === "phone";
   const railed =
     narrowed &&
     !assistantDocked &&
-    workspaceView === "visual" &&
+    workspaceView !== "source" &&
     (doc === null || doc.channel === "email");
+  // What was opened over the message's own tools closes the same way wherever it stands.
+  const opened = useEditorStore((state) => !state.rightCollapsed && opensOver(state.panelTab));
+  const exploring = useEditorStore((state) => state.exploring);
+  const designs = useEditorStore((state) => state.designsCapability !== undefined);
   const railOpen = railed && (!leftCollapsed || !rightCollapsed);
-  const outlineOver = railed && layoutMode === "compact" && !leftCollapsed;
+  const outlineOver =
+    railed && layoutMode === "narrow" && !leftCollapsed && workspaceView === "visual";
 
   useHotkeys(
     "escape",
@@ -332,10 +341,14 @@ export function EditorRoot({
       const state = store.getState();
       // Out of the whole height first, back to the message; then closed.
       if (state.sheetRoom === "full" && sheetIsFull(state)) return setSheetFull(false);
-      if (!leftCollapsed) toggleLeft();
-      if (!rightCollapsed) toggleRight();
+      if (railOpen && !leftCollapsed) toggleLeft();
+      if (!rightCollapsed) closePanel();
     },
-    { enabled: railOpen, enableOnFormTags: true, enableOnContentEditable: true },
+    {
+      enabled: (railOpen || opened) && !exploring,
+      enableOnFormTags: true,
+      enableOnContentEditable: true,
+    },
   );
 
   const topBar: TopBarActions = {
@@ -372,12 +385,22 @@ export function EditorRoot({
       state: { layout: layoutMode, docked: assistantDocked, busy: lifecycleBusy },
       // Clipped, not hidden: a phone's touch areas reach past the edge, and focusing a field would
       // scroll a hidden overflow by that much.
-      className: "samva-editor-shell flex min-w-0 flex-1 flex-col overflow-clip",
+      className: "samva-editor-shell relative flex min-w-0 flex-1 flex-col overflow-clip",
       props: {
         "data-samva-editor-theme": "host",
         inert: lifecycleBusy,
         "aria-busy": lifecycleBusy,
-        children,
+        children: designs ? (
+          <>
+            {/* Under other designs the editor stays as it was left, out of reach. */}
+            <div className="contents" inert={exploring}>
+              {children}
+            </div>
+            {exploring && <ExploreDesigns />}
+          </>
+        ) : (
+          children
+        ),
       },
     },
   );
@@ -478,6 +501,7 @@ export function EditorWorkspace(props: PartProps<"div", { readonly layout: Edito
               />
             )}
             <ChannelWorkspace />
+            <HostPanelOver />
             {/* Over the message; the sheet that covers the message shows them itself. */}
             {!sheetFull && <WorkspaceNotices docked={assistantDocked} />}
           </>

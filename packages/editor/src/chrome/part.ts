@@ -18,7 +18,7 @@ export type PartProps<Tag extends ElementType, State extends Record<string, unkn
 };
 
 /**
- * Render one chrome part: its `data-slot`, its state as data attributes (`data-layout="narrow"`,
+ * Render one chrome part: its `data-slot`, its state as data attributes (`data-layout="phone"`,
  * a bare `data-busy` for true), the default classes merged with the caller's through
  * tailwind-merge so a host utility wins, and the caller's `render` element when given.
  */

@@ -1,11 +1,11 @@
 import { inspectSourceElement, structuralReplacements } from "@samva/markup/edit";
 import type { EmailElementSelection } from "@samva/markup/edit";
-import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import type { Box } from "../canvas/instance-dom";
 import type { SelectedGeometry } from "../canvas/selection-overlay";
 import { placeToolbar, type Size, type ToolbarPlacement } from "../canvas/toolbar-placement";
+import { useCanvasPlace } from "../canvas/use-canvas-place";
 import { cn } from "../lib/utils";
 import { useEditorStore } from "../state/context";
 import { Button } from "../ui/button";
@@ -183,23 +183,17 @@ export function DesignToolbar({
   );
 }
 
-const sameSpot = (a: ToolbarPlacement | null, b: ToolbarPlacement): boolean =>
-  a !== null &&
-  a.orientation === b.orientation &&
-  a.side === b.side &&
-  Math.abs(a.top - b.top) < 0.5 &&
-  Math.abs(a.left - b.left) < 0.5;
+const sameLook = (one: ToolbarPlacement, other: ToolbarPlacement): boolean =>
+  one.orientation === other.orientation && one.side === other.side;
 
 /**
  * The Design toolbar in the canvas viewport, outside the email's frame, so it can sit in the
- * gutter beside the email and keeps the editor's own styling. It is positioned in the viewport's
- * scrolled content, so it scrolls with the email, and is placed again when the selection's
- * geometry, the zoom, the scroll or the viewport's size changes (`placeToolbar` owns the rule).
+ * gutter beside the email and keeps the editor's own styling (`placeToolbar` owns where).
  */
 export function FloatingDesignToolbar({
   selection,
   geometry,
-  viewport: viewportRef,
+  viewport,
   zoom,
 }: {
   readonly selection: EmailElementSelection;
@@ -211,70 +205,28 @@ export function FloatingDesignToolbar({
   readonly zoom: number;
 }): ReactNode {
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const [placement, setPlacement] = useState<ToolbarPlacement | null>(null);
-  const orientation = placement?.orientation ?? "horizontal";
   // Each orientation's size as last drawn. The thickness is one button in both, so the gutter
   // test is right before the stacked toolbar has ever been drawn.
   const sizes = useRef<Partial<Record<ToolbarPlacement["orientation"], Size>>>({});
-
-  useLayoutEffect(() => {
-    const viewport = viewportRef.current;
-    const toolbar = toolbarRef.current;
-    if (viewport === null || toolbar === null || geometry === null) return;
-    const { frame } = geometry;
-    const place = () => {
-      if (!frame.isConnected) return;
+  const placement = useCanvasPlace<ToolbarPlacement>({
+    geometry,
+    viewport,
+    zoom,
+    controls: toolbarRef,
+    same: sameLook,
+    place: (boxes, toolbar) => {
       const drawn = { width: toolbar.offsetWidth, height: toolbar.offsetHeight };
-      sizes.current[orientation] = drawn;
-      const thickness = orientation === "vertical" ? drawn.width : drawn.height;
-      const frameRect = frame.getBoundingClientRect();
-      const scale = frame.clientWidth === 0 ? 1 : frameRect.width / frame.clientWidth;
-      const onPage = (box: Box): Box => ({
-        top: frameRect.top + box.top * scale,
-        left: frameRect.left + box.left * scale,
-        width: box.width * scale,
-        height: box.height * scale,
-      });
-      const viewportRect = viewport.getBoundingClientRect();
-      const visible = {
-        top: viewportRect.top + viewport.clientTop,
-        left: viewportRect.left + viewport.clientLeft,
-        width: viewport.clientWidth,
-        height: viewport.clientHeight,
-      };
-      const next = placeToolbar({
-        element: onPage(geometry.element),
-        column: {
-          top: frameRect.top,
-          left: frameRect.left,
-          width: frameRect.width,
-          height: frameRect.height,
-        },
-        viewport: visible,
+      const stacked = toolbar.querySelector('[data-orientation="vertical"]') !== null;
+      sizes.current[stacked ? "vertical" : "horizontal"] = drawn;
+      const thickness = stacked ? drawn.width : drawn.height;
+      return placeToolbar({
+        ...boxes,
         vertical: sizes.current.vertical ?? { width: thickness, height: thickness * 5 },
         horizontal: sizes.current.horizontal ?? { width: drawn.width, height: thickness },
-        neighbours: geometry.neighbours.map(onPage),
       });
-      // From the page into the viewport's scrolled content, where the toolbar is positioned.
-      const inContent = {
-        ...next,
-        top: next.top - visible.top + viewport.scrollTop,
-        left: next.left - visible.left + viewport.scrollLeft,
-      };
-      setPlacement((current) => (sameSpot(current, inContent) ? current : inContent));
-    };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(viewport);
-    observer.observe(toolbar);
-    viewport.addEventListener("scroll", place, { passive: true });
-    return () => {
-      observer.disconnect();
-      viewport.removeEventListener("scroll", place);
-    };
-    // A new zoom moves the frame on screen without new geometry inside it.
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- zoom is the identity of the frame's on-screen scale, which is read from the frame rather than the prop.
-  }, [geometry, orientation, viewportRef, zoom]);
+    },
+  });
+  const orientation = placement?.orientation ?? "horizontal";
 
   return (
     <div
@@ -285,7 +237,7 @@ export function FloatingDesignToolbar({
       style={{
         top: placement?.top ?? 0,
         left: placement?.left ?? 0,
-        visibility: placement === null || geometry === null ? "hidden" : undefined,
+        visibility: placement === null ? "hidden" : undefined,
       }}
       // The viewport drops to document scope on a click; a click here is on the toolbar.
       onClick={(event) => event.stopPropagation()}

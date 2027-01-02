@@ -3,13 +3,14 @@ import { elementStarting } from "./authored-text";
 import { attributeOf, encodeAttribute, isContent, lineIndent, newlineOf } from "./edit";
 import { BRAND_TAGS } from "./lower";
 import { elementsOf, parseHtml, type HtmlElement, type HtmlNode } from "./parse";
+import { columnsIn } from "./part-style";
 
 // The parts a person adds to a message and moves around in it. A section is a whole authored
 // element that stands on its own among others, so taking it out or putting it elsewhere leaves
 // valid markup behind.
 
 /** The parts the editor can start for someone. */
-export type BlockKind = "heading" | "text" | "image" | "button" | "note" | "divider";
+export type BlockKind = "heading" | "text" | "image" | "button" | "note" | "columns" | "divider";
 
 const BLOCKS: Readonly<Record<Exclude<BlockKind, "image">, string>> = {
   heading:
@@ -24,6 +25,14 @@ const BLOCKS: Readonly<Record<Exclude<BlockKind, "image">, string>> = {
 </p>`,
   note: `<div class="my-6 rounded bg-muted p-4">
   <p class="m-0 text-sm text-muted-foreground">Add a short note.</p>
+</div>`,
+  columns: `<div class="my-6 flex gap-4 max-[600px]:flex-col">
+  <div class="w-[50%] min-w-0 max-[600px]:w-full">
+    <p class="m-0 text-base text-foreground">Write the first column here.</p>
+  </div>
+  <div class="w-[50%] min-w-0 max-[600px]:w-full">
+    <p class="m-0 text-base text-foreground">Write the second column here.</p>
+  </div>
 </div>`,
   divider: '<hr class="my-8 border-0 border-t border-solid border-border" />',
 };
@@ -133,7 +142,15 @@ export const sectionAround = (
   if (way === undefined) return undefined;
   let at = way.length - 1;
   const parent = (): HtmlElement | undefined => way[at - 1];
-  while (INLINE.has(way[at]!.tag) && parent() !== undefined && holdsOneLine(parent()!)) at -= 1;
+  /** A column holds parts. It is none itself, even around a single one. */
+  const inColumn = (): boolean => at > 1 && columnsIn(way[at - 2]!) !== undefined;
+  while (
+    !inColumn() &&
+    INLINE.has(way[at]!.tag) &&
+    parent() !== undefined &&
+    holdsOneLine(parent()!)
+  )
+    at -= 1;
   if (PARTS_OF["list"]!.has(way[at]!.tag)) while (at > 0 && !LISTS.has(way[at]!.tag)) at -= 1;
   const cell = way.slice(0, at + 1).findLastIndex(({ tag }) => PARTS_OF["table"]!.has(tag));
   // The words of a cell belong to its table; a paragraph inside one stands on its own.
@@ -144,6 +161,7 @@ export const sectionAround = (
   // A box around one part, among others, goes with that part: without it, it would stand empty.
   while (
     at > 0 &&
+    !inColumn() &&
     BOXES.has(way[at - 1]!.tag) &&
     attributeOf(way[at - 1]!, "data-each") === undefined &&
     partsIn(way[at - 1]!.children) === 1 &&
@@ -182,7 +200,7 @@ export const boxHolding = (
 };
 
 /** Move markup from one indentation to another. Preformatted text keeps every character. */
-const reindented = (markup: string, from: string, to: string, newline: string): string => {
+export const reindented = (markup: string, from: string, to: string, newline: string): string => {
   const [first, ...rest] = markup.split(/\r\n?|\n/);
   if (/<pre[\s>]/i.test(markup)) return markup;
   return [
@@ -221,7 +239,7 @@ export const insertBeside = (
 ): readonly SourceReplacement[] => [placed(source, beside, side, markup, "")];
 
 /** An element with the lines it alone takes up. */
-const wholeLines = (source: string, element: SourceRange): SourceRange => {
+export const wholeLines = (source: string, element: SourceRange): SourceRange => {
   const indent = lineIndent(source, element.start);
   const start = element.start - indent.length;
   const alone = start === 0 || /[\r\n]/.test(source[start - 1]!);

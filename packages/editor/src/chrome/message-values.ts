@@ -326,8 +326,9 @@ const wholeText = (
       kind !== "rule" &&
       image === undefined &&
       place.file === element.file &&
-      place.start >= field.start &&
-      place.end <= field.end,
+      // A piece at either end keeps the line break and the indent around the text.
+      place.start < field.end &&
+      place.end > field.start,
   );
   return pieces.length === 0 || pieces.some(({ kind }) => kind === "translated")
     ? undefined

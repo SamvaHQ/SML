@@ -121,14 +121,16 @@ describe("source history persistence boundary", () => {
     );
     await waitFor(() => expect(view.getByTestId("source").textContent).toContain("<h1>"));
     const original = view.getByTestId("source").textContent!;
-    expect(view.getByTestId("topbar.undo")).toHaveProperty("disabled", true);
+    expect(view.getByTestId("topbar.undo").getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(view.getByTestId("probe.design-edit"));
     fireEvent.click(view.getByTestId("probe.flush"));
-    await waitFor(() => expect(view.getByTestId("topbar.undo")).toHaveProperty("disabled", false));
+    await waitFor(() =>
+      expect(view.getByTestId("topbar.undo").getAttribute("aria-disabled")).not.toBe("true"),
+    );
     fireEvent.click(view.getByTestId("topbar.undo"));
     fireEvent.click(view.getByTestId("probe.flush"));
     await waitFor(() => expect(view.getByTestId("source").textContent).toBe(original));
-    expect(view.getByTestId("topbar.redo")).toHaveProperty("disabled", false);
+    expect(view.getByTestId("topbar.redo").getAttribute("aria-disabled")).not.toBe("true");
   });
   it("rejects stale revisions and preserves foreign edits when undo conflicts", async () => {
     const editor = await mockEditor();

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { ROASTED_TO_ORDER } from "./fixture-copy";
+import { press } from "./message-page";
 
 // The gate for source-aware visual editing, taken in a real browser: a click on
 // one of several rendered elements that share one authored element has to
@@ -31,7 +32,7 @@ test("a repeated cell resolves to one instance of one authored element", async (
   const selected = page.locator("[data-editor-selected-instance-path]");
   await expect(selected).toHaveText("");
 
-  await page.locator("iframe").contentFrame().getByText(ROASTED_TO_ORDER).click();
+  await press(page, page.locator("iframe").contentFrame().getByText(ROASTED_TO_ORDER));
   await showInspector(page);
 
   // The authoring is the shared cell, written once, and this element is the one
@@ -65,7 +66,7 @@ test("a repeated cell resolves to one instance of one authored element", async (
 
 test("switching fixture re-renders and keeps the selection honest", async ({ page }) => {
   await open(page);
-  await page.locator("iframe").contentFrame().getByText(ROASTED_TO_ORDER).click();
+  await press(page, page.locator("iframe").contentFrame().getByText(ROASTED_TO_ORDER));
   await showInspector(page);
   const selected = page.locator("[data-editor-selected-instance-path]");
   const before = await selected.textContent();

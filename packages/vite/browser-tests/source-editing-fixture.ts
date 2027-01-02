@@ -25,5 +25,5 @@ export const COPY = {
   grace: "Grace",
   movable: "Movable block",
   destination: "Destination",
-  added: "Added text",
+  added: "Write your message here.",
 } as const;

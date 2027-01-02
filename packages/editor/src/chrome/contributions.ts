@@ -3,6 +3,15 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { EditorLifecycleControls } from "./shell";
 import type { EditorAssistantControls } from "./use-assistant";
 
+/** A row a host adds to one of the top bar's menus. With `href` it is a link. */
+export interface EditorMenuItem {
+  readonly id: string;
+  readonly label: string;
+  readonly onSelect?: (() => void) | undefined;
+  readonly href?: string | undefined;
+  readonly disabled?: boolean | undefined;
+}
+
 /**
  * What a host adds to the editor's chrome, named by the region it lands in. The editor owns the
  * layout of every region; a contribution supplies content and, where the region hands it one, the
@@ -14,6 +23,10 @@ import type { EditorAssistantControls } from "./use-assistant";
  * - `document.switcher`: controls beside the document name, such as a channel or entry picker.
  * - `rail.assistant`: an assistant. Docked, it puts the chat beside a tabbed work pane. With
  *   `placement: "panel"` it shares the panel beside the message with the controls that edit it.
+ * - `rail.footer`: what belongs to the project rather than the message, at the foot of Blocks.
+ * - `panel`: a surface of the host's own, opened by `useEditorShell().openPanel(id)`: at the right on
+ *   a wide frame and a sheet on a phone. `dock` gives it a button in the phone's bar and in Write's.
+ * - `menu.name`, `menu.more`: rows in the document name's menu and in More.
  * - `rail.review`: a review surface the work pane offers as its Review tab.
  * - `canvas.overlay`: a notice pinned over the canvas without taking its clicks.
  * - `statusbar.headline`: one sentence that replaces the draft revision in the status bar.
@@ -46,14 +59,30 @@ export type EditorContribution =
       readonly id: string;
       readonly render: (controls: EditorAssistantControls) => ReactNode;
       /**
-       * `panel` puts the assistant behind an Edit | Assistant switch beside the message, and into
-       * the bottom sheet on a phone. It stays mounted while the other tab shows. Left out, the
-       * assistant docks at the left with its own work pane.
+       * `panel` gives the assistant the panel beside the message while nothing is selected, and a
+       * sheet of its own on a phone. It stays mounted while a part's controls stand in its place.
+       * Left out, the assistant docks at the left with its own work pane.
        */
       readonly placement?: "panel" | undefined;
       /** A standing fact beside the Assistant title, such as an allowance or a connection state. */
       readonly header?: ReactNode | undefined;
     }
+  | {
+      readonly slot: "rail.footer";
+      readonly id: string;
+      readonly render: () => ReactNode;
+    }
+  | {
+      readonly slot: "panel";
+      readonly id: string;
+      readonly label: string;
+      readonly icon: ReactNode;
+      readonly dock?: true | undefined;
+      /** It stays mounted while something else shows, so what was typed in it is kept. */
+      readonly render: (controls: { readonly close: () => void }) => ReactNode;
+    }
+  | ({ readonly slot: "menu.name" } & EditorMenuItem)
+  | ({ readonly slot: "menu.more" } & EditorMenuItem)
   | {
       readonly slot: "rail.review";
       readonly id: string;

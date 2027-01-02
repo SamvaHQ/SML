@@ -20,8 +20,8 @@ boundaries—not compiler transforms—provide render isolation.
   Map selections to the compiler's HTML or Markdown source ranges. A Markdown prose edit
   replaces a guarded span in the issue. Re-resolve a stale selection or drop it. Repeated
   rows use `data-key`. Ask for confirmation before reusing an unkeyed draft after a change.
-- `EditorProvider`'s `onSelectElement` reports only the user's own selection (a canvas click or
-  outline row), never the editor rebinding a selection to a newer render. A host that forwards a
+- `EditorProvider`'s `onSelectElement` reports only the user's own selection (a canvas click or a
+  row of Blocks), never the editor rebinding a selection to a newer render. A host that forwards a
   selection elsewhere treats it as a gesture and treats any other selection change as following
   the document.
 - One source span can appear in many places. Show how many copies a change affects.
@@ -53,9 +53,14 @@ boundaries—not compiler transforms—provide render isolation.
   saved, dropped or the document closes (`state/picked-images.ts`). Undo names the step the author was shown. A control that closes the
   document goes through the `leave` action, and one that holds typed text itself reports it with
   `useHeldText`, so leaving asks about it.
-- A section is a whole element the message's own entry writes (`chrome/message-parts.ts`). Every
-  control that moves, copies, adds or keeps one goes through `chrome/use-section-edits.ts`, and names
-  the part to select once the message holds the edit. A part of a component or a layout is no section.
+- A block is a section of the message's own entry, as `readStructure` reads it
+  (`chrome/message-blocks.ts`). Blocks, Write, the canvas and the panel all read that one list. Every
+  control that moves, styles, copies, adds or keeps a block sends typed operations through
+  `chrome/use-section-edits.ts`, so `planDesign` decides what is safe and one press is one step of
+  history. Rapid presses of a style are one step too. What a shared card holds is the message's own; a
+  part of any other component or a layout is no section.
+- Explore (`chrome/use-explore.ts`) belongs to one message at one revision and example. An answer about
+  another is dropped, a render must carry the digest it was asked for, and looking never writes.
 - A capability the host leaves out leaves its controls out: `projectAddsFiles` for anything that needs
   a new file, `sectionsCapability` for saved sections. Extend the test of the host with neither.
 - The panel's style controls work on the selected element itself, warning first when it is shared.
@@ -67,7 +72,9 @@ boundaries—not compiler transforms—provide render isolation.
   and the request copied for an agent read the same answers. Say who owns a value and who else reads
   its file there, not in a component.
 - The store owns saving a version (`saveVersion`) and the save status (`saveStatus`), which the
-  status bar, ⌘/Ctrl+S and the assistant's `saveVersion` and `workspace.version` all read. A
+  status bar, ⌘/Ctrl+S and the assistant's `saveVersion` and `workspace.version` all read. The top bar
+  reads `saveNote`, which is the same status with the draft's own half: a draft is kept once its write
+  is done, a version once the host names it. One of the two bars is a live region at a time. A
   revision the host mints for the source already on screen (a saved version, an ack after its
   render) moves the render with it, so a just-edited element never reads as behind.
 - Subscribe to the narrowest state slices. Use `useShallow` for object or array selectors, and read
@@ -84,10 +91,15 @@ boundaries—not compiler transforms—provide render isolation.
 
 ## Layout
 
-- `useAssistantPlacement` says where the host's assistant stands. With `placement: "panel"` it is a
-  tab of `chrome/side-panel.tsx`, beside the outline and the message; on a phone that panel is one
-  sheet in the layout under the canvas, so the selected part stays in view and nothing covers it.
-  Every tab stays mounted. Move between them with the store's `showPanel` and `openAssistant`.
+- There are four layouts, by the width of the editor's own box (`layoutMode`): `wide` from 1280px,
+  `standard` from 1090px, `narrow` from 761px and `phone`. `state.railChoices` keeps what was open in
+  each.
+- `useAssistantPlacement` says where the host's assistant stands. With `placement: "panel"` it has
+  `chrome/side-panel.tsx` until a part is picked, and the part's controls have it then; on a phone that
+  panel is one sheet in the layout under the canvas, so the selected part stays in view and nothing
+  covers it. Blocks are one more such sheet there. Everything in it stays mounted. Move between them
+  with the store's `showPanel` and `openAssistant`, and open a host's own `panel` through
+  `useEditorShell`.
 - On a phone the assistant can have the whole height (`chrome/assistant-room.ts`): when asked, or
   while a keyboard is up for it. The message stays laid out under the sheet, inert, so its place is
   there on the way back; do not unmount or resize it. Some browsers shorten the page for a keyboard
@@ -99,9 +111,11 @@ boundaries—not compiler transforms—provide render isolation.
   Every view beyond Preview (Source, Design, Review, Checks) is a work-pane tab, so each is
   reachable at every frame width. Open a view through the store's `openWorkTab`, and reveal the
   host's review through `openReview`, never by writing layout state from a component.
-- Without an assistant the top bar owns the Visual | Source switch, the save state and the one undo
-  pair; the preview bar owns target, width, appearance, example and compare, and folds the rest into
-  its More menu for an HTML message. Do not add a second bar.
+- An HTML message has one bar over it (`chrome/canvas-bar.tsx`): Blocks, Add block while Blocks are
+  shut, Explore, the example, and everything about how it is seen under View. The top bar owns Design |
+  Write, where the edit is kept and the one undo pair, with Source under More. Every other message has
+  Visual | Source and the preview bar. There is one way to add a block in view at a time. Do not add a
+  second bar.
 - A rail that closes gives focus back to its toggle (`chrome/rail-focus.ts`), and a control that
   leaves with its action hands focus on before it goes. The inspector is drawn again for each
   selection, and `useKeptFocus` gives the keyboard the same control there.
@@ -117,6 +131,9 @@ boundaries—not compiler transforms—provide render isolation.
 - A chrome part renders through `usePart`: one `data-slot`, its state as data attributes,
   `className` (string or function of state) merged with tailwind-merge, and Base UI's `render`.
   A new part or state attribute is documented in the README's parts table.
+- Email styles for a phone apply below 480px and columns stack below 600px, whatever the editor's own
+  width is. The editor's layout never decides what the message compiles to, and changing the width a
+  recipient is shown at never moves a panel.
 - A host's `toolbar.actions` button is an `EditorToolbarButton`, not the host's own button, so it
   keeps the top bar's size and folds its label when the bar does. Both read `barFolded`: every
   layout below `wide`, and a wide bar whose labels do not fit, which `use-bar-fit.ts` measures.

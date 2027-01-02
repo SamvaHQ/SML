@@ -13,6 +13,7 @@ import type {
   AsyncAssetApi,
   AsyncSectionsApi,
   AsyncEditorHost,
+  AsyncDesignsApi,
   AsyncFixtureApi,
   AsyncLifecycleApi,
   AsyncProjectApi,
@@ -45,6 +46,7 @@ import {
   type EmailOutline,
 } from "../chrome/email-outline";
 import { friendlyName, occurrenceNote } from "../chrome/friendly";
+import type { MessageBlocks } from "../chrome/message-blocks";
 import type { MessageOutline } from "../chrome/message-outline";
 import type { SelectedMessagePart } from "../chrome/selected-content";
 import {
@@ -76,9 +78,12 @@ import {
   type EditorPin,
   type EditorSelection,
 } from "./types";
-import type { ValueDraft, ValueDrafts } from "./value-drafts";
+import { unsavedDrafts, type ValueDraft, type ValueDrafts } from "./value-drafts";
 
-export type EditorLayoutMode = "wide" | "standard" | "compact" | "narrow";
+/** The editor's own box: `wide` from 1280px, `standard` from 1090px, `narrow` from 761px, then `phone`. */
+export type EditorLayoutMode = "wide" | "standard" | "narrow" | "phone";
+/** What the workspace is for: laying the message out, writing its words, or its source. */
+export type WorkspaceView = "visual" | "write" | "source";
 /**
  * The tabs of the work pane beside a docked assistant. Preview is always open; the rest are
  * added from its "+" menu and closed again. "review" is the host's own review surface, offered
@@ -96,8 +101,27 @@ export const ADDED_WORK_TABS: ReadonlyArray<AddedWorkTab> = [
 ];
 /** The pane a docked workspace shows when its frame is too narrow for both. */
 export type FocusedPane = "assistant" | "preview";
-/** What the panel beside the message shows. A phone adds `sections` for an email, and `preview` for a form. */
-export type PanelTab = "edit" | "assistant" | "sections" | "preview";
+/** A surface the host adds, by the id of its `panel` contribution. */
+export type HostPanel = `host:${string}`;
+export const hostPanel = (id: string): HostPanel => `host:${id}`;
+/** A surface that comes over the message's own tools and gives them back when it closes. */
+export const opensOver = (tab: PanelTab): boolean => tab === "details" || tab.startsWith("host:");
+/**
+ * What the surface beside the message shows. `edit` is the selected part, and gives way to the
+ * assistant while nothing is selected; `details` is the message as a whole. A phone adds
+ * `sections`, its blocks, and a form adds `preview`.
+ */
+export type PanelTab = "edit" | "details" | "assistant" | "sections" | "preview" | HostPanel;
+/**
+ * An email whose blocks and words can be changed here, rather than only looked at or its source. An
+ * issue written in Markdown is prose in a layout of its own, which has no blocks to design.
+ */
+export const isDesignable = (state: Pick<EditorState, "doc" | "projectHistory">): boolean =>
+  state.projectHistory !== null &&
+  (state.doc === null ||
+    (state.doc.channel === "email" &&
+      state.doc.message !== undefined &&
+      state.doc.origin.kind !== "markdown"));
 /** Canvas zoom: fit to the pane, or a percentage between {@link ZOOM_MIN} and {@link ZOOM_MAX}. */
 export type CanvasZoom = "fit" | number;
 export const ZOOM_MIN = 50;
@@ -116,7 +140,7 @@ const WORK_TABS_KEY = "samva.editor.workTabs";
 const WORK_TAB_KEY = "samva.editor.workTab";
 const LEFT_DEFAULT = 260;
 const ASSISTANT_DEFAULT = 420;
-const RIGHT_DEFAULT = 320;
+const RIGHT_DEFAULT = 340;
 const LEFT_MIN = 200;
 const LEFT_MAX = 420;
 export const ASSISTANT_MIN = 280;
@@ -124,7 +148,7 @@ export const ASSISTANT_MAX = 640;
 /** Dragging the chat divider narrower than this collapses the chat instead of clamping it. */
 export const CHAT_COLLAPSE_BELOW = 140;
 const RIGHT_MIN = 260;
-const RIGHT_MAX = 440;
+const RIGHT_MAX = 480;
 
 /** The device appearance a preview is drawn for. */
 export type PreviewScheme = "light" | "dark";
@@ -308,6 +332,40 @@ export const saveStatus = (
   return { kind: "unsaved", changes };
 };
 
+/** What the top bar says beside the message's name: whether what is on screen is kept, and how. */
+export type SaveNote =
+  /** On its way to the draft, or to a version. */
+  | { readonly kind: "saving"; readonly version: boolean }
+  /** Typed or picked, and still waiting for its own Save. */
+  | { readonly kind: "held" }
+  /** Kept in the draft. `versioned` when the host also keeps versions, and this is not one yet. */
+  | { readonly kind: "draft"; readonly versioned: boolean }
+  | { readonly kind: "version"; readonly number: number | undefined }
+  | { readonly kind: "failed"; readonly version: boolean; readonly reason: string };
+
+/**
+ * The draft's own half of {@link saveStatus}. It calls nothing saved before the host has answered:
+ * a draft counts once its write is done, and a version once the host names it.
+ */
+export const saveNote = (
+  state: Parameters<typeof saveStatus>[0] &
+    Pick<EditorState, "projectBusy" | "valueDrafts" | "pickedImages">,
+): SaveNote | null => {
+  const status = saveStatus(state);
+  if (status.kind === "loading") return null;
+  if (status.kind === "failed")
+    return { kind: "failed", version: status.retry === "version", reason: status.reason };
+  const versioned = state.versionsCapability?.status === "ready";
+  if (versioned && status.kind === "saving") return { kind: "saving", version: true };
+  if (state.projectBusy || state.pendingAuthoredSource !== null)
+    return { kind: "saving", version: false };
+  if (state.pickedImages.size > 0 || unsavedDrafts(state.valueDrafts).length > 0)
+    return { kind: "held" };
+  return versioned && status.kind === "saved"
+    ? { kind: "version", number: status.number }
+    : { kind: "draft", versioned };
+};
+
 /** The top bar draws its actions as icons: below the wide layout, or when labels do not fit. */
 export const barFolded = (state: Pick<EditorState, "layoutMode" | "barCrowded">): boolean =>
   state.layoutMode !== "wide" || state.barCrowded;
@@ -421,6 +479,12 @@ export interface EditorActions {
     /** The part to select once the message holds the edit. */
     reveal?: EditedPart,
   ) => Promise<ProjectEditResult>;
+  /**
+   * Change how the message is laid out: move, add, group and style its blocks, as one step of its
+   * history. Null when there is nothing to change. A refusal is said as any other.
+   */
+  readonly design: ProjectEdits["design"];
+  readonly applyDesign: ProjectEdits["applyDesign"];
   /** Say what a saved section would change here, or which fields it needs first. */
   readonly planSection: (placement: SectionPlacement) => Promise<SectionResult>;
   /** Put a saved section into the message, as one step of its history. */
@@ -525,16 +589,23 @@ export interface EditorActions {
   readonly selectEnvelope: () => void;
   readonly toggleLeft: () => void;
   readonly toggleRight: () => void;
+  /** Open or close Explore, which compares other layouts of the message over the workspace. */
+  readonly setExploring: (exploring: boolean) => void;
   /** Show one tab of the panel beside the message, opening the panel when it is closed. */
   readonly showPanel: (tab: PanelTab) => void;
+  /**
+   * Close what was opened in the panel. A surface that took the place of another beside the message
+   * gives it back; any other closes the panel.
+   */
+  readonly closePanel: () => void;
   /** Give the assistant's sheet on a phone the message's room too, or give it back. */
   readonly setSheetFull: (full: boolean) => void;
   /** Say what an on-screen keyboard leaves of the frame; null when there is none. */
   readonly setKeyboardRoom: (room: EditorState["keyboardRoom"]) => void;
   /** Say that the frame is too short for its bars beside a conversation. */
   readonly setFrameShort: (short: boolean) => void;
-  /** Bring the assistant into view, in every layout. */
-  readonly openAssistant: () => void;
+  /** Bring the assistant into view, in every layout, with something to ask it when there is. */
+  readonly openAssistant: (prompt?: string) => void;
   /** Say which part of a WhatsApp message somebody is on; null for the message as a whole. */
   readonly selectMessagePart: (part: SelectedMessagePart | null) => void;
   /** Show a work-pane tab, adding it to the tab bar when it is not open yet. */
@@ -556,7 +627,7 @@ export interface EditorActions {
    * still on its way to the host, so a refresh never drops it.
    */
   readonly refreshPreview: () => void;
-  readonly setWorkspaceView: (view: "visual" | "source") => void;
+  readonly setWorkspaceView: (view: WorkspaceView) => void;
   readonly setLeftWidth: (width: number) => void;
   readonly setAssistantWidth: (width: number) => void;
   readonly setRightWidth: (width: number) => void;
@@ -564,6 +635,8 @@ export interface EditorActions {
   /** Fit, or a percentage clamped to {@link ZOOM_MIN}–{@link ZOOM_MAX}. */
   readonly setCanvasZoom: (zoom: CanvasZoom) => void;
   readonly setLayoutMode: (mode: EditorLayoutMode) => void;
+  /** Said by the shell, which measures the frame. */
+  readonly setFrameWidth: (width: number) => void;
   /** Said by the top bar, which measures itself. */
   readonly setBarCrowded: (barCrowded: boolean) => void;
   readonly setRenameActive: (on: boolean) => void;
@@ -637,7 +710,9 @@ export interface EditorState {
   readonly earlierMessages: ReadonlyArray<EarlierMessage>;
   /** The earlier state the canvas shows beside the message; null when it compares nothing. */
   readonly comparison: ProjectComparison | null;
-  readonly workspaceView: "visual" | "source";
+  readonly workspaceView: WorkspaceView;
+  /** Explore is open over the workspace. */
+  readonly exploring: boolean;
   /** The file and position the source was last asked to show. */
   readonly sourcePlace: SourcePlace | null;
   /** The file of the message the source shows; null for the message's own. */
@@ -662,6 +737,8 @@ export interface EditorState {
   readonly outline: EmailOutline | null;
   /** The parts a reader meets, for an email of an HTML project; null for any other. */
   readonly messageOutline: MessageOutline | null;
+  /** The blocks of that email, which Blocks lists and a change names. */
+  readonly messageBlocks: MessageBlocks | null;
   readonly sizeKb: number;
   /** Whether {@link sizeKb} measures the email as sent or the preview HTML. */
   readonly sizeSource: SizeSource;
@@ -677,6 +754,8 @@ export interface EditorState {
   readonly projectAddsFiles: boolean;
   /** Sections kept for other messages. Undefined for a host without them, or without a project. */
   readonly sectionsCapability: Capability<AsyncSectionsApi> | undefined;
+  /** Other layouts of the message to compare. Undefined for a host without them, or without a project. */
+  readonly designsCapability: Capability<AsyncDesignsApi> | undefined;
   /** The sections kept for other messages, once asked for. */
   readonly savedSections: ReadonlyArray<SavedSection> | "failed" | null;
   readonly fixtureCapability: Capability<AsyncFixtureApi> | undefined;
@@ -704,6 +783,8 @@ export interface EditorState {
     readonly revision: string;
     readonly check: CheckItem;
   } | null;
+  /** What a control asked to have put to the assistant; a new id is a new question. */
+  readonly assistantPrompt: { readonly id: number; readonly text: string } | null;
   // ── selection
   readonly selection: EditorSelection;
   readonly renameActive: boolean;
@@ -712,8 +793,16 @@ export interface EditorState {
   // ── layout
   readonly leftCollapsed: boolean;
   readonly rightCollapsed: boolean;
+  /** What the author chose for the rails in each layout that has room for them, for this mount. */
+  readonly railChoices: Partial<
+    Record<EditorLayoutMode, { readonly left?: boolean; readonly right?: boolean }>
+  >;
+  /** The width of the editor's own frame. */
+  readonly frameWidth: number;
   /** The tab of the panel beside the message. */
   readonly panelTab: PanelTab;
+  /** The tab a surface took the place of, to go back to when it closes. */
+  readonly panelBefore: PanelTab | null;
   /**
    * What somebody asked of the assistant's sheet on a phone. `auto` leaves the message in view
    * until a keyboard needs the room.
@@ -1340,8 +1429,37 @@ export const createEditorBundle = (
     /** The chat a request is addressed to comes into view, in every layout. */
     const revealedChat = (): Partial<EditorState> => {
       writeStored(CHAT_COLLAPSED_KEY, "false");
-      return { chatCollapsed: false, focusedPane: "assistant", panelTab: "assistant" };
+      return {
+        chatCollapsed: false,
+        focusedPane: "assistant",
+        panelTab: "assistant",
+        panelBefore: null,
+      };
     };
+    /**
+     * What a pick by the author brings up: the part's own controls. Where the message has the whole
+     * frame they open over it, and the outline that was over it gives way. Writing keeps its place.
+     */
+    const pickedPanel = (current: EditorState): Partial<EditorState> => {
+      if (current.workspaceView === "write") return {};
+      const over = current.layoutMode === "narrow" || current.layoutMode === "phone";
+      return {
+        panelTab: "edit",
+        panelBefore: null,
+        ...(over && current.workspaceView === "visual" && current.canvasMode === "point"
+          ? { rightCollapsed: false, leftCollapsed: true }
+          : {}),
+      };
+    };
+    /** Remember a rail the author opened or closed, where the frame has room to keep it open. */
+    const withChoice = (
+      { railChoices, layoutMode, workspaceView }: EditorState,
+      choice: { readonly left?: boolean; readonly right?: boolean },
+    ): EditorState["railChoices"] =>
+      // What is open beside writing says nothing about what belongs beside the design.
+      workspaceView !== "write" && (layoutMode === "wide" || layoutMode === "standard")
+        ? { ...railChoices, [layoutMode]: { ...railChoices[layoutMode], ...choice } }
+        : railChoices;
     const initialWorkTabs = readStoredWorkTabs();
     const moveSelection = (instancePath: string | null): void => {
       set((current) => {
@@ -1485,6 +1603,14 @@ export const createEditorBundle = (
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
           : projectEdits.apply(edit, draft, reveal),
+      design: (change) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.design(change),
+      applyDesign: (request) =>
+        projectEdits === undefined
+          ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
+          : projectEdits.applyDesign(request),
       planSection: (placement) =>
         projectEdits === undefined
           ? Promise.reject(new DocumentUnavailable({ reason: "This host edits no project." }))
@@ -1945,6 +2071,7 @@ export const createEditorBundle = (
         moveSelection(instancePath);
         const { selection } = get();
         if (selection.kind === "element") {
+          set(pickedPanel);
           userSelectListener?.({
             instancePath: selection.instancePath,
             revision: selection.revision,
@@ -1958,17 +2085,38 @@ export const createEditorBundle = (
         set((current) => ({
           selection: DOCUMENT_SELECTION,
           ...(current.canvasMode === "point" ? { assistantTarget: null } : {}),
+          // Controls over the message leave with the part they were for.
+          ...(current.panelTab === "edit" &&
+          (current.layoutMode === "phone" || current.layoutMode === "narrow") &&
+          current.selection.kind !== "document"
+            ? { rightCollapsed: true }
+            : {}),
         })),
       selectEnvelope: () =>
         set((current) => ({
           selection: ENVELOPE_SELECTION,
           ...(current.canvasMode === "point" ? { assistantTarget: null } : {}),
+          ...pickedPanel(current),
         })),
 
-      toggleLeft: () => set((current) => ({ leftCollapsed: !current.leftCollapsed })),
+      toggleLeft: () =>
+        set((current) => {
+          const leftCollapsed = !current.leftCollapsed;
+          return { leftCollapsed, railChoices: withChoice(current, { left: !leftCollapsed }) };
+        }),
       // Every opening of a phone's sheet starts with the message in view.
       toggleRight: () =>
-        set((current) => ({ rightCollapsed: !current.rightCollapsed, sheetRoom: "auto" })),
+        set((current) => {
+          const rightCollapsed = !current.rightCollapsed;
+          return {
+            rightCollapsed,
+            railChoices: withChoice(current, { right: !rightCollapsed }),
+            sheetRoom: "auto",
+          };
+        }),
+      setExploring: (exploring) => {
+        if (get().exploring !== exploring) set({ exploring });
+      },
       setSheetFull: (full) =>
         set((current) => ({
           sheetRoom: full ? "full" : current.keyboardRoom === null ? "auto" : "split",
@@ -1985,8 +2133,35 @@ export const createEditorBundle = (
       setFrameShort: (frameShort) => {
         if (get().frameShort !== frameShort) set({ frameShort });
       },
-      showPanel: (panelTab) => set({ panelTab, rightCollapsed: false }),
-      openAssistant: () => set({ rightCollapsed: false, ...revealedChat() }),
+      showPanel: (panelTab) =>
+        set((current) => ({
+          panelTab,
+          rightCollapsed: false,
+          panelBefore: !opensOver(panelTab)
+            ? null
+            : current.rightCollapsed
+              ? null
+              : opensOver(current.panelTab)
+                ? current.panelBefore
+                : current.panelTab,
+        })),
+      closePanel: () => {
+        const { panelBefore, panelTab, rightCollapsed } = get();
+        if (rightCollapsed) return;
+        if (panelBefore !== null && opensOver(panelTab))
+          set({ panelTab: panelBefore, panelBefore: null });
+        else get().actions.toggleRight();
+      },
+      openAssistant: (prompt) =>
+        set((current) => ({
+          rightCollapsed: false,
+          ...revealedChat(),
+          ...(prompt === undefined
+            ? {}
+            : {
+                assistantPrompt: { id: (current.assistantPrompt?.id ?? 0) + 1, text: prompt },
+              }),
+        })),
       selectMessagePart: (messagePart) => {
         if (get().messagePart !== messagePart) set({ messagePart });
       },
@@ -2045,7 +2220,22 @@ export const createEditorBundle = (
         set({ previewEpoch: state.previewEpoch + 1, previewRefreshing: true });
         spine.reload();
       },
-      setWorkspaceView: (view) => set({ workspaceView: view }),
+      setWorkspaceView: (view) => {
+        const { workspaceView, layoutMode, railChoices } = get();
+        if (workspaceView === view) return;
+        const inline = layoutMode === "wide" || layoutMode === "standard";
+        set({
+          workspaceView: view,
+          // Writing has the page to itself until something is asked for, and designing comes back to
+          // what was beside it.
+          ...(view === "write" || !inline
+            ? { rightCollapsed: true, panelBefore: null }
+            : workspaceView === "write"
+              ? { rightCollapsed: !(railChoices[layoutMode]?.right ?? true), panelBefore: null }
+              : {}),
+          ...(view === "write" ? { canvasMode: "point" as const } : {}),
+        });
+      },
       setLeftWidth: (width) => {
         const clamped = Math.min(LEFT_MAX, Math.max(LEFT_MIN, Math.round(width)));
         writeStoredWidth(LEFT_KEY, clamped);
@@ -2071,46 +2261,41 @@ export const createEditorBundle = (
         if (get().canvasZoom !== next) set({ canvasZoom: next });
       },
 
-      // Apply a mode crossing and its dock defaults as one transition so the UI
-      // never renders an intermediate mode with the previous mode's panels or
-      // zoom. Same-mode calls are no-ops, so in-zone container resizes can never
-      // stomp a manual rail toggle.
+      setFrameWidth: (frameWidth) => {
+        if (get().frameWidth !== frameWidth) set({ frameWidth });
+      },
+
+      // Apply a mode crossing and its dock defaults as one transition so the UI never renders an
+      // intermediate mode with the previous mode's panels. Same-mode calls are no-ops, so an
+      // in-zone resize can never stomp a manual toggle, and a layout with room for the rails comes
+      // back as the author left it.
       setLayoutMode: (mode) => {
-        if (get().layoutMode === mode) return;
+        const current = get();
+        if (current.layoutMode === mode) return;
         // A phone shows the email as a phone would, at a size that can be read. The width comes back
         // with the room, unless the author has chosen one since.
-        if (mode === "narrow") deviceBeforeNarrow = get().previewDevice;
+        if (mode === "phone") deviceBeforeNarrow = current.previewDevice;
         const previewDevice =
-          mode === "narrow" ? "mobile" : (deviceBeforeNarrow ?? get().previewDevice);
-        if (mode !== "narrow") deviceBeforeNarrow = null;
-        if (mode === "wide") {
-          set({
-            previewDevice,
-            layoutMode: mode,
-            leftCollapsed: false,
-            rightCollapsed: false,
-            canvasZoom: 100,
-            previewUnseen: false,
-          });
-          return;
-        }
-        if (mode === "standard") {
-          set({
-            previewDevice,
-            layoutMode: mode,
-            leftCollapsed: false,
-            rightCollapsed: true,
-            canvasZoom: "fit",
-          });
-          return;
-        }
+          mode === "phone" ? "mobile" : (deviceBeforeNarrow ?? current.previewDevice);
+        if (mode !== "phone") deviceBeforeNarrow = null;
+        const inline = mode === "wide" || mode === "standard";
+        const choice = current.railChoices[mode];
+        const wasInline = current.layoutMode === "wide" || current.layoutMode === "standard";
         set({
           layoutMode: mode,
-          leftCollapsed: true,
-          rightCollapsed: true,
+          previewDevice,
+          leftCollapsed: !(inline && (choice?.left ?? mode === "wide")),
+          // Turning a tablet or a phone keeps what was open; coming from a wider frame, the message
+          // has what room is left.
+          rightCollapsed:
+            current.workspaceView === "write"
+              ? current.rightCollapsed
+              : inline
+                ? !(choice?.right ?? true)
+                : wasInline || current.rightCollapsed,
           sheetRoom: "auto",
           canvasZoom: "fit",
-          previewDevice,
+          ...(mode === "wide" ? { previewUnseen: false } : {}),
         });
       },
 
@@ -2312,6 +2497,7 @@ export const createEditorBundle = (
       sourcePlace: null,
       sourceFile: null,
       workspaceView: "visual",
+      exploring: false,
       doc: null,
       pendingAuthoredSource: null,
       editable: host.access === "editable",
@@ -2321,6 +2507,7 @@ export const createEditorBundle = (
       render: null,
       outline: null,
       messageOutline: null,
+      messageBlocks: null,
       sizeKb: 0,
       sizeSource: "preview",
       checks: options.hostChecks,
@@ -2332,6 +2519,8 @@ export const createEditorBundle = (
       projectAddsFiles: host.project?.status === "ready" && host.project.api.addsFiles === true,
       savedSections: null,
       sectionsCapability: host.project?.status === "ready" ? host.sections : undefined,
+      designsCapability: host.project?.status === "ready" ? host.designs : undefined,
+      assistantPrompt: null,
       fixtureCapability: host.fixtures,
       pageAvailable: host.render !== undefined,
       previewTarget: "email",
@@ -2348,7 +2537,10 @@ export const createEditorBundle = (
       collapsedLayers: new Set<string>(),
       leftCollapsed: false,
       rightCollapsed: false,
+      railChoices: {},
+      frameWidth: 0,
       panelTab: "edit",
+      panelBefore: null,
       sheetRoom: "auto",
       keyboardRoom: null,
       frameShort: false,
@@ -2364,7 +2556,7 @@ export const createEditorBundle = (
       assistantWidth: clampAssistantWidth(readStoredWidth(ASSISTANT_KEY, ASSISTANT_DEFAULT)),
       rightWidth: readStoredWidth(RIGHT_KEY, RIGHT_DEFAULT),
       previewDevice: "desktop",
-      canvasZoom: 100,
+      canvasZoom: "fit",
       layoutMode: "wide",
       barCrowded: false,
       metadataSaving: false,
@@ -2522,7 +2714,13 @@ export const createEditorBundle = (
 
   if (host.project?.status === "ready") {
     const sections = host.sections?.status === "ready" ? host.sections.api : undefined;
-    const edits = createProjectEdits(host.project.api, store, spine, sections);
+    const edits = createProjectEdits(
+      host.project.api,
+      store,
+      spine,
+      sections,
+      host.designs?.status === "ready" ? host.designs.api : undefined,
+    );
     projectEdits = edits;
     // Every edit of a file the message reads moves its revision, whoever made it.
     store.subscribe(edits.follow);

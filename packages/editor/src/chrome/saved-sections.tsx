@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useEditorStore } from "../state/context";
 import { refusalText } from "../state/project";
 import { Button, buttonVariants } from "../ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -16,7 +17,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { NativeSelect, NativeSelectOption } from "../ui/native-select";
-import { Plus, Trash } from "./editor-icons";
+import { Bookmark, ChevronRight, Plus, Trash } from "./editor-icons";
 import { humanizeName } from "./element-role";
 import { fieldPaths, listPaths } from "./message-parts";
 import { Tip } from "./ui";
@@ -80,7 +81,7 @@ function SaveSectionForm({
   return (
     <form onSubmit={submit} className="grid gap-4">
       <DialogHeader>
-        <DialogTitle>Save this section</DialogTitle>
+        <DialogTitle>Save this block</DialogTitle>
         <DialogDescription>
           Add a copy of it to any message. Each copy is edited on its own, and plain text can take
           on that message’s styling.
@@ -114,7 +115,7 @@ function SaveSectionForm({
           disabled={saving || name.trim() === ""}
           data-testid="save-section.save"
         >
-          {saving ? "Saving…" : "Save section"}
+          {saving ? "Saving…" : "Save block"}
         </Button>
       </DialogFooter>
     </form>
@@ -256,7 +257,7 @@ function MapFields({
           disabled={!answered || edits.blocked !== null || edits.busy}
           data-testid="map-field.add"
         >
-          Add section
+          Add block
         </Button>
       </DialogFooter>
     </form>
@@ -275,7 +276,7 @@ function SavedList({
   /** A row is about to go, with the button that held the keyboard. */
   readonly onRemove: (id: string, at: number) => void;
 }) {
-  const place = usePlaceForPart(edits);
+  const place = usePlaceForPart(edits)?.section.target;
   const { planSection, insertSection, removeSection } = useEditorStore((state) => state.actions);
   const [asking, setAsking] = useState<{
     readonly section: SavedSection;
@@ -318,7 +319,7 @@ function SavedList({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`Remove ${section.name} from saved sections`}
+                  aria-label={`Remove ${section.name} from saved blocks`}
                   data-testid={`saved-sections.remove.${section.id}`}
                   data-editor-control=""
                   data-remove-section=""
@@ -368,7 +369,8 @@ export function SavedSections({ edits }: { readonly edits: SectionEdits }) {
   );
   const { listSections } = useEditorStore((state) => state.actions);
   const ready = capability?.status === "ready";
-  const region = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
+  const region = useRef<HTMLDivElement>(null);
   const removed = useRef<{ readonly id: string; readonly at: number } | null>(null);
   useEffect(() => {
     if (removed.current === null || saved === null || saved === "failed") return;
@@ -378,64 +380,84 @@ export function SavedSections({ edits }: { readonly edits: SectionEdits }) {
     if (document.activeElement !== document.body) return;
     // The button went with its row, so the keyboard goes to the row that took its place.
     const rows = region.current?.querySelectorAll<HTMLElement>("[data-remove-section]") ?? [];
-    (rows[at] ?? rows[rows.length - 1] ?? region.current?.querySelector("h3"))?.focus();
+    (rows[at] ?? rows[rows.length - 1] ?? region.current?.querySelector("button"))?.focus();
   }, [saved]);
   useEffect(() => {
-    if (ready) listSections();
-  }, [ready, listSections]);
+    if (ready && open) listSections();
+  }, [ready, open, listSections]);
   if (capability === undefined) return null;
   return (
-    <section
+    <Collapsible
       ref={region}
-      aria-label="Saved sections"
+      open={open}
+      onOpenChange={setOpen}
+      role="group"
+      aria-label="Saved blocks"
       data-slot="editor-saved-sections"
       data-testid="saved-sections"
-      className="border-border-subtle mt-4 border-t pt-3"
+      className="border-border-subtle mt-3 border-t pt-2"
     >
-      <h3 tabIndex={-1} className="text-foreground px-2 text-[12.5px] font-medium outline-none">
-        Saved sections
-      </h3>
-      {capability.status === "locked" ? (
-        <div className="grid gap-2 px-2 pt-1">
-          <p className="text-muted-foreground text-xs">{capability.upsell.reason}</p>
-          <a
-            href={capability.upsell.cta.href}
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "justify-self-start")}
-          >
-            {capability.upsell.cta.label}
-          </a>
-        </div>
-      ) : saved === "failed" ? (
-        <div className="grid gap-2 px-2 pt-1">
-          <p role="alert" className="text-muted-foreground text-xs">
-            Your saved sections could not be loaded.
-          </p>
+      <CollapsibleTrigger
+        render={
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            data-testid="saved-sections.toggle"
             data-editor-control=""
-            onClick={listSections}
-            className="justify-self-start"
-          >
-            Try again
-          </Button>
-        </div>
-      ) : saved === null ? (
-        <p className="text-muted-foreground px-2 pt-1 text-xs">Loading…</p>
-      ) : saved.length === 0 ? (
-        <p className="text-muted-foreground px-2 pt-1 text-xs">
-          Save a section to reuse a copy in another message.
-        </p>
-      ) : (
-        <SavedList
-          saved={saved}
-          edits={edits}
-          removes={capability.api.remove !== undefined}
-          onRemove={(id, at) => {
-            removed.current = { id, at };
-          }}
-        />
-      )}
-    </section>
+            className="group/saved h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 text-[13px] font-normal"
+          />
+        }
+      >
+        <Bookmark className="text-muted-foreground size-4" />
+        <span className="flex-1 text-left">Saved blocks</span>
+        <ChevronRight className="text-muted-foreground transition-transform group-aria-expanded/saved:rotate-90 motion-reduce:transition-none" />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        {capability.status === "locked" ? (
+          <div className="grid gap-2 px-2 pt-1">
+            <p className="text-muted-foreground text-xs">{capability.upsell.reason}</p>
+            <a
+              href={capability.upsell.cta.href}
+              className={cn(
+                buttonVariants({ variant: "outline", size: "sm" }),
+                "justify-self-start",
+              )}
+            >
+              {capability.upsell.cta.label}
+            </a>
+          </div>
+        ) : saved === "failed" ? (
+          <div className="grid gap-2 px-2 pt-1">
+            <p role="alert" className="text-muted-foreground text-xs">
+              Your saved blocks could not be loaded.
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              data-editor-control=""
+              onClick={listSections}
+              className="justify-self-start"
+            >
+              Try again
+            </Button>
+          </div>
+        ) : saved === null ? (
+          <p className="text-muted-foreground px-2 pt-1 text-xs">Loading…</p>
+        ) : saved.length === 0 ? (
+          <p className="text-muted-foreground px-2 pt-1 text-xs">
+            Save a block to reuse a copy in another message.
+          </p>
+        ) : (
+          <SavedList
+            saved={saved}
+            edits={edits}
+            removes={capability.api.remove !== undefined}
+            onRemove={(id, at) => {
+              removed.current = { id, at };
+            }}
+          />
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

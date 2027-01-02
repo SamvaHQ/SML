@@ -70,3 +70,49 @@ export {
   type PreviewOptions,
   type RowIdentity,
 } from "./preview";
+export {
+  planDesign,
+  type DesignEdit,
+  type DesignOperation,
+  type DesignPlan,
+  type DesignRefusal,
+  type DesignRequest,
+  type DesignTouched,
+} from "./html/design";
+export { designDigest } from "./html/design-digest";
+export {
+  contentChanges,
+  locateTarget,
+  readContent,
+  readPartStyle,
+  readStructure,
+  targetAt,
+  type ContentChange,
+  type ContentPart,
+  type DesignSection,
+  type DesignTarget,
+  type MessageStructure,
+  type SectionRole,
+} from "./html/structure";
+export {
+  COLUMN_LIMITS,
+  COLUMN_RATIOS,
+  COLUMNS_STACK_BELOW,
+  PHONE_STYLES_BELOW,
+  STYLE_LIMITS,
+  type ColumnLayout,
+  type DesignScope,
+  type PartAlign,
+  type PartStyle,
+  type PartSurface,
+  type PhoneLayout,
+  type ShownOn,
+  type StyleChange,
+  type StyleField,
+} from "./html/part-style";
+export {
+  planReversal,
+  type Reversal,
+  type SkippedReversal,
+  type WrittenEdit,
+} from "./html/reversal";

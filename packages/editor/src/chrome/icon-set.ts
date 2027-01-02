@@ -20,6 +20,7 @@ import CursorPointer02Icon from "@hugeicons/core-free-icons/CursorPointer02Icon"
 import Delete02Icon from "@hugeicons/core-free-icons/Delete02Icon";
 import Download04Icon from "@hugeicons/core-free-icons/Download04Icon";
 import DragDropVerticalIcon from "@hugeicons/core-free-icons/DragDropVerticalIcon";
+import Edit02Icon from "@hugeicons/core-free-icons/Edit02Icon";
 import Files01Icon from "@hugeicons/core-free-icons/Files01Icon";
 import FrameIcon from "@hugeicons/core-free-icons/FrameIcon";
 import GitCompareIcon from "@hugeicons/core-free-icons/GitCompareIcon";
@@ -126,6 +127,7 @@ export const DEFAULT_EDITOR_ICONS = {
   paintBrush: hugeicon(PaintBrush04Icon),
   palette: hugeicon(PaintBoardIcon),
   paragraph: hugeicon(ParagraphIcon),
+  pen: hugeicon(Edit02Icon),
   pin: hugeicon(Pin02Icon),
   plus: hugeicon(Add01Icon),
   redo: hugeicon(Redo02Icon),

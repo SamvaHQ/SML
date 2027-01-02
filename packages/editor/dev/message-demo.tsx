@@ -3,6 +3,8 @@ import {
   EditorToolbarButton,
   type EditorAssistantControls,
   type EditorContribution,
+  EditorGlyph,
+  useEditorShell,
 } from "@samva/editor/shell";
 import { escapeText } from "@samva/markup/render";
 import { useState } from "react";
@@ -124,7 +126,50 @@ const HOST_ACTIONS: ReadonlyArray<EditorContribution> = [
   ),
 }));
 
+/** What a host keeps about the project, opened from a row at the foot of Blocks. */
+function BrandRow() {
+  const shell = useEditorShell();
+  return (
+    <button
+      type="button"
+      data-testid="message-demo.brand"
+      onClick={() => shell.openPanel("brief")}
+      className="hover:bg-accent flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-[13px]"
+    >
+      <span aria-hidden="true" className="size-4 rounded bg-[#193833]" />
+      Fieldwork
+    </button>
+  );
+}
+
+/** `&weekend` also has a panel, menu rows and a footer of the host's own. */
+const HOST_SURFACES: ReadonlyArray<EditorContribution> = [
+  { slot: "rail.footer", id: "brand", render: () => <BrandRow /> },
+  {
+    slot: "panel",
+    id: "brief",
+    label: "Brief",
+    icon: <EditorGlyph name="files" />,
+    dock: true,
+    render: () => (
+      <div className="flex flex-col gap-3 p-4 text-[13px]">
+        <label className="flex flex-col gap-1.5">
+          What this message is for
+          <textarea
+            data-testid="message-demo.brief"
+            defaultValue="Fill the May weekend. One action: choose a weekend."
+            className="border-input h-28 resize-none rounded-lg border bg-transparent p-2.5 text-base md:text-[13px]"
+          />
+        </label>
+      </div>
+    ),
+  },
+  { slot: "menu.name", id: "duplicate", label: "Duplicate" },
+  { slot: "menu.more", id: "guide", label: "Guide", href: "https://example.com/guide" },
+];
+
 export const MESSAGE_CONTRIBUTIONS: ReadonlyArray<EditorContribution> = [
+  ...(new URLSearchParams(window.location.search).has("weekend") ? HOST_SURFACES : []),
   ...(new URLSearchParams(window.location.search).has("host") ? HOST_ACTIONS : []),
   {
     slot: "rail.assistant",

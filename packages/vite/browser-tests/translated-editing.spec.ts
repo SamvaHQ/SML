@@ -6,6 +6,7 @@ import { expect, test } from "@playwright/test";
 
 import { fieldworkEditor, type FieldworkEditor } from "./fieldwork-editor";
 import { keepLocal } from "./local-network";
+import { view } from "./rendered";
 
 // A message of `examples/fieldwork-full` in Hindi, whose words are in `locales/hi.json`.
 
@@ -58,8 +59,7 @@ test("words are edited in the message's own language, and compared once the sour
     "locales/hi.json": before["locales/hi.json"]!.replace(TITLE, 'पासवर्ड \\"अभी\\" बदलें'),
   });
 
-  await page.getByTestId("preview-bar.compare").click();
-  await page.getByTestId("preview-bar.compare.0").click();
+  await view(page, "preview-bar.compare", "preview-bar.compare.0");
   const comparison = page.getByTestId("compare");
   await expect(page.getByTestId("compare.changes")).toContainText(TITLE);
   await writeFile(join(editor.root, EMAIL), before[EMAIL]!.replace("</h1>", "</h2>"));

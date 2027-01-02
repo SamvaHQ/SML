@@ -1,5 +1,7 @@
 import type {
+  AddedFile,
   AsyncProjectApi,
+  AsyncDesignsApi,
   AsyncSectionsApi,
   EarlierMessage,
   ProjectEdit,
@@ -10,12 +12,14 @@ import type {
   RevisionToken,
   SectionPlacement,
   SectionResult,
+  DesignChoiceRef,
+  DesignRequest,
 } from "@samva/editor/host";
 import { DocumentConflict, DocumentUnavailable } from "@samva/editor/host";
-import type { SourceRange } from "@samva/markup/edit";
+import { planDesign, type DesignOperation, type SourceRange } from "@samva/markup/edit";
 import { Predicate } from "effect";
 
-import { sectionsOf } from "../chrome/message-parts";
+import { blocksInOrder } from "../chrome/message-blocks";
 import { withoutApplied, type ShownMessage } from "../chrome/message-values";
 import { createPickedImages, type PickedImageActions } from "./picked-images";
 import type { EditorSpine, SourceSave } from "./spine";
@@ -134,13 +138,22 @@ const unavailable = (cause: unknown): Refused =>
   );
 
 /**
- * Where an edit puts a part, once it is made: the first section of the file at or after a place, or
+ * Where an edit puts a part, once it is made: the first block of the file at or after a place, or
  * how many come before it when only the host knows what else the edit writes above it.
  */
 export type EditedPart = { readonly file: string } & (
   | { readonly from: number }
   | { readonly following: number }
 );
+
+/** A change to the blocks of the open message. */
+export interface DesignChange {
+  readonly operations: ReadonlyArray<DesignOperation>;
+  /** Files the change brings, such as a picked image. */
+  readonly adds?: ReadonlyArray<AddedFile> | undefined;
+  /** Select the block it made or moved, once the message shows it. */
+  readonly reveal?: boolean | undefined;
+}
 
 /** The host did not take the fields that were given for a saved section. */
 const sectionResult = (result: SectionResult): ProjectEditResult =>
@@ -159,6 +172,8 @@ export interface ProjectEdits {
     /** The part to select once the message on screen holds the edit. */
     reveal?: EditedPart,
   ) => Promise<ProjectEditResult>;
+  /** Change how the open message is laid out, as one step of its history. */
+  readonly design: (change: DesignChange) => Promise<ProjectEditResult | null>;
   /**
    * Store the open file as somebody types in it. A refusal leaves the text unsaved, as a store that
    * is full does, and the next text is tried again.
@@ -170,6 +185,10 @@ export interface ProjectEdits {
   readonly planSection: (placement: SectionPlacement) => Promise<SectionResult>;
   /** Put a saved section in as one step of the project's history. */
   readonly insertSection: (placement: SectionPlacement) => Promise<ProjectEditResult>;
+  /** Lay the message out as one of the host's alternatives, as one step of its history. */
+  readonly applyDesign: (
+    request: DesignRequest & { readonly choice: DesignChoiceRef },
+  ) => Promise<ProjectEditResult>;
   readonly images: PickedImageActions;
   /** Read the sections that were kept, once somebody looks for them. */
   readonly listSections: () => void;
@@ -190,6 +209,7 @@ export const createProjectEdits = (
   store: EditorStore,
   spine: Pick<EditorSpine, "flushSaves" | "adoptRev">,
   sections?: AsyncSectionsApi | undefined,
+  designs?: AsyncDesignsApi | undefined,
 ): ProjectEdits => {
   let noticeId = 0;
   let historyRequest = 0;
@@ -238,22 +258,20 @@ export const createProjectEdits = (
   };
 
   const reveal = (): void => {
-    const { doc, messageOutline, render, actions } = store.getState();
+    const { doc, messageBlocks, render, actions } = store.getState();
     if (revealing === undefined || doc?.rev !== revealing.rev || render?.revision !== doc.rev)
       return;
     const edited = revealing;
     revealing = undefined;
     const { message } = doc;
-    if (message === undefined || messageOutline === null || edited.file !== message.trace.entry)
+    if (message === undefined || messageBlocks === null || edited.file !== message.trace.entry)
       return;
-    const inOrder = sectionsOf(message, messageOutline).toSorted(
-      (left, right) => left.start - right.start,
-    );
+    const inOrder = blocksInOrder(messageBlocks);
     const part =
       "from" in edited
         ? inOrder.find(({ start }) => start >= edited.from)
         : inOrder[edited.following];
-    if (part !== undefined) actions.followTo(part.part.instancePath);
+    if (part !== undefined) actions.followTo(part.block.picks);
   };
 
   /** Select what an edit put in, now or when the message that holds it arrives. */
@@ -339,18 +357,16 @@ export const createProjectEdits = (
         : sections.plan(placement).catch(unavailable),
     insertSection: async (placement) => {
       if (sections === undefined) return refused("This project keeps no sections.");
-      const { doc, messageOutline } = store.getState();
+      const { messageBlocks } = store.getState();
       const { file, beside, side } = placement;
       const place = side === "after" ? beside.end : beside.start;
       // The section's own styles may go in above it, so its place is told by what it follows.
       const part =
-        doc?.message === undefined || messageOutline === null
+        messageBlocks === null
           ? undefined
           : {
               file,
-              following: sectionsOf(doc.message, messageOutline).filter(
-                ({ start }) => start < place,
-              ).length,
+              following: blocksInOrder(messageBlocks).filter(({ start }) => start < place).length,
             };
       return revealed(
         await run("apply", () => sections.insert(placement).then(sectionResult)),
@@ -368,6 +384,37 @@ export const createProjectEdits = (
       store.setState({ valueDrafts: next });
       return result;
     },
+    design: async ({ operations, adds, reveal: reveals }) => {
+      const message = store.getState().doc?.message;
+      if (message === undefined) return null;
+      const { template, files, trace } = message;
+      const plan = planDesign({ files, entry: trace.entry, operations });
+      if (!plan.ok) {
+        const answer = refused(plan.reason);
+        notice("refused", refusalText(answer));
+        return answer;
+      }
+      // A change of how the message is laid out is one file's; nothing at all is no step to undo.
+      const [edit, ...others] = plan.edits;
+      if (edit === undefined || others.length > 0) return null;
+      const made = plan.touched.at(-1);
+      return revealed(
+        await run("apply", () =>
+          api.apply({
+            template,
+            revision: trace.revision,
+            file: edit.file,
+            replacements: edit.replacements,
+            ...(adds === undefined ? {} : { adds }),
+          }),
+        ),
+        reveals === true && made !== undefined ? { file: made.file, from: made.start } : undefined,
+      );
+    },
+    applyDesign: (request) =>
+      designs === undefined
+        ? Promise.resolve(refused("This project has no other designs."))
+        : run("apply", () => designs.apply(request)),
     example: async (name, how) => {
       const make = (): Promise<ProjectEditResult> => {
         const { doc } = store.getState();
@@ -424,7 +471,7 @@ export const createProjectEdits = (
       return save({ template, revision: trace.revision, file: trace.entry, range, name }).then(
         () => {
           listSections();
-          notice("done", `Saved “${name}”. Add it to any message from Saved sections.`);
+          notice("done", `Saved “${name}”. Add it to any message from Saved blocks.`);
           return { ok: true } as const;
         },
         (cause: unknown) => ({ ok: false, reason: refusalText(unavailable(cause)) }) as const,

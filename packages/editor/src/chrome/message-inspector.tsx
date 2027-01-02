@@ -1,6 +1,6 @@
 import type { MessageSource, ProjectEdit } from "@samva/editor/host";
 import { fallbacksOf, type EmailElementSelection, type SourceRange } from "@samva/markup/edit";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 
@@ -9,14 +9,14 @@ import { countOf } from "../state/project";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { AddPart } from "./add-part";
+import { BlockStyle } from "./block-style";
 import { CheckLine } from "./check-line";
 import { useContribution } from "./contributions";
-import { ChevronRight, Duplicate, Sparkle } from "./editor-icons";
+import { ChevronRight, Duplicate, Sliders, Sparkle } from "./editor-icons";
 import { InsertField, ShowWhen, WhenMissing } from "./field-controls";
 import { ImageCrop } from "./image-crop";
 import { partName, placeInMessage, shortPlace } from "./message-outline";
-import { pictureAt, authoredElement, sectionOf, type AuthoredElement } from "./message-parts";
+import { pictureAt, authoredElement, type AuthoredElement } from "./message-parts";
 import {
   agentRequest,
   envelopeValues,
@@ -30,8 +30,9 @@ import { SourceControls } from "./source-controls";
 import { Tip } from "./ui";
 import { cn, fieldClass } from "./ui-classes";
 import { useCheck, useEditBlock } from "./use-check";
-import { useSectionEdits } from "./use-section-edits";
-import { rowChanged, useValueDraft } from "./use-value-draft";
+import { isOwn, useSectionEdits, useSelectedBlocks } from "./use-section-edits";
+import { rowChanged } from "./use-value-draft";
+import { DraftControls, useValueEdit } from "./value-edit";
 
 // What a selected part of an HTML message shows, one value at a time: where each comes from, who
 // else would see a change, and the change itself. Nothing is written until the author saves it,
@@ -57,14 +58,6 @@ function PlaceLink({ value }: { readonly value: MessageValue }) {
   );
 }
 
-/** Why typed text cannot be saved; null when it says what is there already. */
-const refusalOf = (value: MessageValue, edit: EditableValue, text: string): string | null => {
-  if (edit.refusal !== undefined) return edit.refusal(text) ?? null;
-  return value.kind === "sent"
-    ? "Your app sends a number or yes/no here. Write the same kind of value."
-    : "That cannot be written here.";
-};
-
 function EditableText({
   message,
   value,
@@ -82,52 +75,10 @@ function EditableText({
   const id = useId();
   const assisted = useContribution("rail.assistant") !== undefined;
   const { requestSourceAssistance } = useEditorStore((state) => state.actions);
-  const { applyProjectEdit } = useEditorStore((state) => state.actions);
-  const busy = useEditorStore((state) => state.projectBusy);
-  const { text, waiting, dirty, moved, unsure, write, keep, discard } = useValueDraft(
-    value.id,
-    edit.text,
-    value.rowSource,
-  );
-  const replacement = dirty ? edit.replace(text) : null;
-  const invalid = dirty && replacement === null ? refusalOf(value, edit, text) : null;
-  const project: ProjectEdit | null =
-    replacement === null || moved || block !== null
-      ? null
-      : {
-          template: message.template,
-          revision: message.trace.revision,
-          file: edit.file,
-          replacements: [replacement],
-        };
-  const check = useCheck(
-    project,
-    `${message.trace.revision}:${edit.file}:${replacement?.start}:${replacement?.after}`,
-  );
-  const scope = scopeOf(message, edit.file, value.kind);
-  const ready = project !== null && check.status === "answered" && check.result.ok && !busy;
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
-  const save = () => {
-    if (!ready) return;
-    field.current?.focus();
-    void applyProjectEdit(project, value.id);
-  };
-  // These buttons leave with the draft, so the keyboard goes to the text they were about.
-  const settle = (how: () => void) => () => {
-    field.current?.focus();
-    how();
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      save();
-    }
-    if (event.key === "Escape" && dirty) {
-      event.preventDefault();
-      event.stopPropagation();
-      discard();
-    }
-  };
+  const draft = useValueEdit({ message, value, edit, blocked: block !== null, field });
+  const { text, waiting, dirty, invalid, check, busy, write } = draft;
+  const scope = scopeOf(message, edit.file, value.kind);
   const control = {
     ref: field,
     id,
@@ -138,7 +89,7 @@ function EditableText({
     "aria-invalid": invalid !== null || (check.status === "answered" && !check.result.ok),
     "data-testid": "message-value.input",
     spellCheck: value.label !== "Link",
-    onKeyDown,
+    onKeyDown: draft.onKeyDown,
   };
 
   return (
@@ -191,58 +142,7 @@ function EditableText({
       >
         {scope}
       </p>
-      {moved ? (
-        <div role="alert" data-testid="message-value.moved" className="grid gap-1.5 text-xs">
-          <p>
-            {value.rowSource !== undefined
-              ? `The example changed. This row now shows “${edit.text}”. Check that your text belongs to this row before keeping it.`
-              : unsure
-                ? `The file changed while you were writing, and “${edit.text}” is in more places now. Check that your text belongs here.`
-                : `This was changed to “${edit.text}” while you were writing. Your text is still here.`}
-          </p>
-          <div className="flex gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              data-testid="message-value.keep"
-              data-editor-control=""
-              onClick={settle(keep)}
-            >
-              Keep mine
-            </Button>
-            <Button size="sm" variant="ghost" data-editor-control="" onClick={settle(discard)}>
-              {unsure ? "Discard mine" : "Use the new text"}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        dirty && (
-          <>
-            <CheckLine check={check} invalid={invalid} />
-            <div className="flex gap-1.5">
-              <Button
-                size="sm"
-                data-testid="message-value.save"
-                data-editor-control=""
-                disabled={!ready}
-                onClick={save}
-              >
-                {busy ? "Saving…" : "Save"}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                data-testid="message-value.cancel"
-                data-editor-control=""
-                disabled={busy}
-                onClick={settle(discard)}
-              >
-                Cancel
-              </Button>
-            </div>
-          </>
-        )
-      )}
+      <DraftControls draft={draft} value={value} edit={edit} />
       {edit.whole !== undefined && (
         <WhenMissing
           message={message}
@@ -670,9 +570,14 @@ const saidElsewhere = (
 export function MessageElementInspector({
   message,
   selection,
+  styling,
+  onStyling,
 }: {
   readonly message: MessageSource;
   readonly selection: EmailElementSelection;
+  /** Advanced styling shows, which it goes on doing as another block is selected. */
+  readonly styling: boolean;
+  readonly onStyling: (styling: boolean) => void;
 }) {
   const { outline, parts, html, example } = useEditorStore(
     useShallow((state) => ({
@@ -699,7 +604,9 @@ export function MessageElementInspector({
       ),
     [message, selection, example, part],
   );
-  const section = useMemo(() => sectionOf(message, selection), [message, selection]);
+  const around = useSelectedBlocks();
+  const block = around.find(isOwn);
+  const section = block?.section.target;
   const element = useMemo(() => authoredElement(message, selection), [message, selection]);
   const edits = useSectionEdits();
   const shownValues = useMemo(
@@ -711,20 +618,39 @@ export function MessageElementInspector({
     selection.tag === "img"
       ? /\ssrc="([^"]*)"/.exec(html.slice(selection.start, selection.end))?.[1]
       : undefined;
-  const label = at?.label ?? partName("layout");
+  /** The selection is the block itself, rather than one of several things in it. */
+  const whole =
+    block !== undefined &&
+    (block.instancePath === selection.instancePath || block.children.length === 0);
+  const kind = whole ? block.kind : partName(part);
+  const label = whole ? block.label : (at?.label ?? partName("layout"));
+  const holders = (whole ? around.slice(1) : around).filter(
+    ({ instancePath }) => at?.around.every((one) => one.instancePath !== instancePath) ?? true,
+  );
   const crowded = shownValues.length > MOST_VALUES;
 
+  if (styling && edits !== null && block !== undefined)
+    return (
+      <div data-slot="editor-element-inspector" data-instance-path={selection.instancePath}>
+        <BlockStyle
+          key={block.section.target.start}
+          edits={edits}
+          block={block}
+          onBack={() => onStyling(false)}
+        />
+      </div>
+    );
   return (
     <div data-slot="editor-element-inspector" data-instance-path={selection.instancePath}>
       <div className="border-border-subtle border-b py-3">
         <div className="flex min-h-7 items-center gap-1.5">
-          <span className="text-muted-foreground min-w-0 truncate text-xs">{partName(part)}</span>
+          <span className="text-muted-foreground min-w-0 truncate text-xs">{kind}</span>
           {node?.owner !== undefined && (
             <Badge variant="secondary">{OWNER_NAMES[node.owner]}</Badge>
           )}
-          {edits !== null && section !== undefined && (
+          {edits !== null && block !== undefined && (
             <div className="ml-auto">
-              <PartActions edits={edits} section={section} name={label} />
+              <PartActions edits={edits} block={block} name={label} />
             </div>
           )}
         </div>
@@ -732,21 +658,24 @@ export function MessageElementInspector({
           data-testid="message-inspector.name"
           className="text-foreground mt-0.5 line-clamp-3 text-sm font-semibold text-balance"
         >
-          {part === "layout" && node === undefined ? "Part of the layout" : label}
+          {part === "layout" && node === undefined && !whole ? "Part of the layout" : label}
         </h2>
-        {at !== null && at.around.length > 0 && (
+        {at !== null && at.around.length + holders.length > 0 && (
           <p className="text-muted-foreground mt-1 flex flex-wrap items-center gap-x-1 text-xs">
             In
-            {at.around.map((around) => (
+            {[
+              ...holders.toReversed().map((one) => ({ ...one, label: one.kind })),
+              ...at.around,
+            ].map((one) => (
               <Button
-                key={around.instancePath}
+                key={one.instancePath}
                 variant="link"
                 size="xs"
                 data-editor-control=""
-                onClick={() => select(around.instancePath)}
+                onClick={() => select(one.instancePath)}
                 className="text-muted-foreground hover:text-foreground h-auto max-w-full shrink justify-start px-0 text-left font-normal whitespace-normal underline"
               >
-                {around.label}
+                {one.label}
               </Button>
             ))}
           </p>
@@ -772,9 +701,25 @@ export function MessageElementInspector({
           inRow={selection.row !== undefined}
         />
       )}
+      {edits !== null && block !== undefined && (
+        <div className="border-border-subtle border-b py-3">
+          <Button
+            variant="outline"
+            data-testid="message-inspector.advanced"
+            data-editor-control=""
+            onClick={() => onStyling(true)}
+            className="w-full"
+          >
+            <Sliders />
+            Advanced styling
+          </Button>
+        </div>
+      )}
       <SourceControls
         key={`${selection.instancePath}:${selection.start}:${selection.end}`}
         selection={selection}
+        // Advanced styling has the block's own element; one inside it keeps its own controls.
+        styledApart={block?.instancePath === selection.instancePath}
       />
       {edits !== null && section !== undefined && (
         <>
@@ -783,18 +728,11 @@ export function MessageElementInspector({
             section={section}
             blocked={edits.blocked !== null || edits.busy}
           />
-          <div className="border-border/70 border-b pb-3.5">
-            <AddPart
-              edits={edits}
-              label={`Insert after this ${partName(part).toLowerCase()}`}
-              testId="insert-part"
-            />
-          </div>
         </>
       )}
       <CopyForAgent
         message={message}
-        element={`${partName(part)}: ${label}`}
+        element={`${kind}: ${label}`}
         values={crowded ? [] : values}
       />
     </div>

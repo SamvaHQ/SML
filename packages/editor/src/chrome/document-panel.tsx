@@ -9,9 +9,10 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../ui/collapsible";
 import { ChevronRight } from "./editor-icons";
 import { MessageFiles } from "./message-files";
-import { FixtureSelect, useGeneratedCases } from "./preview-bar";
+import { FixtureSelect } from "./preview-bar";
 import { fontFamilyName, useThemePalette } from "./theme-tokens";
 import { GroupLabel, Value } from "./ui";
+import { useGeneratedCases } from "./use-preview-facts";
 
 // What the inspector shows when nothing is selected: the email as a reader sees it (its fonts), the
 // sample data it previews with, and, one step away, where it is written.

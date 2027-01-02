@@ -8,7 +8,12 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { canvasElement, propertiesSetBy, useRenderedStyle } from "../canvas/rendered-style";
+import {
+  canvasElement,
+  propertiesSetBy,
+  stylesheetsOf,
+  useRenderedStyle,
+} from "../canvas/rendered-style";
 import { useEditorStore, useEditorStoreApi } from "../state/context";
 import { useHeldText } from "../state/use-leaving";
 import { Badge } from "../ui/badge";
@@ -112,19 +117,6 @@ const bare = (token: string): string => token.replace(/!$/, "");
 /** Class tokens without a variant prefix (`dark:`, `sm:`): the ones these controls own. */
 const plain = (tokens: ReadonlyArray<string>) =>
   tokens.filter((token) => !token.includes(":")).map(bare);
-
-/** The CSS a project writes itself: its stylesheets and the style elements of its markup. */
-const stylesheetsOf = (files: Readonly<Record<string, string>>): ReadonlyArray<string> =>
-  Object.entries(files).flatMap(([file, text]) =>
-    file.endsWith(".css")
-      ? [text]
-      : file.endsWith(".html")
-        ? [...text.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)].map(([, open, css]) => {
-            const media = /\smedia=(["'])(.*?)\1/i.exec(open ?? "")?.[2];
-            return media === undefined ? (css ?? "") : `@media ${media} { ${css} }`;
-          })
-        : [],
-  );
 
 function Field({
   label,
@@ -320,6 +312,8 @@ export interface DesignPropertiesProps {
    * fields then, and these controls are about how it looks.
    */
   readonly traced?: boolean | undefined;
+  /** Advanced styling has this element's room and corners, so they are not here too. */
+  readonly styledApart?: boolean | undefined;
   /** The block that holds only this element, where a button or an image is placed on the line. */
   readonly box?: SourceElement | undefined;
 }
@@ -344,6 +338,7 @@ export function DesignProperties({
   commit,
   onRefused,
   traced = false,
+  styledApart = false,
   box,
 }: DesignPropertiesProps) {
   const palette = useThemePalette(entrySource);
@@ -943,98 +938,102 @@ export function DesignProperties({
               </div>
             </Group>
           )}
-          <Group title="Layout">
-            {alignable && (
-              <Field label="Alignment" pending={pending("align")}>
-                <Segmented
-                  ariaLabel="Alignment"
-                  testId="design-properties.align"
-                  size="sm"
-                  value={(align ?? "left") as "left" | "center" | "right"}
-                  onChange={(value) => available && setAlign(value)}
-                  options={[
-                    {
-                      value: "left",
-                      title: "Align left",
-                      label: <AlignLeft className="size-3.5" />,
-                      testId: "design-properties.align.left",
-                    },
-                    {
-                      value: "center",
-                      title: "Align center",
-                      label: <AlignCenter className="size-3.5" />,
-                      testId: "design-properties.align.center",
-                    },
-                    {
-                      value: "right",
-                      title: "Align right",
-                      label: <AlignRight className="size-3.5" />,
-                      testId: "design-properties.align.right",
-                    },
-                  ]}
-                />
-              </Field>
-            )}
-            {traced && (block || button || isImage) && (
-              <Field label="Corners" pending={pending("corners")}>
-                <Segmented
-                  ariaLabel="Corners"
-                  testId="design-properties.corners"
-                  size="sm"
-                  className="w-full [&>*]:flex-1"
-                  value={cornerChoice}
-                  onChange={(value) =>
-                    available &&
-                    swap(
-                      (token) => ROUNDED.test(token),
-                      [value],
-                      "border-radius",
-                      "Change corners",
-                      "corners",
-                    )
-                  }
-                  options={CORNERS.map((option) => ({
-                    ...option,
-                    testId: `design-properties.corners.${option.value}`,
-                  }))}
-                />
-              </Field>
-            )}
-            {traced && (
-              <Field label="Spacing" pending={pending("spacing")}>
-                <Segmented
-                  ariaLabel="Spacing"
-                  testId="design-properties.spacing"
-                  size="sm"
-                  className="w-full [&>*]:flex-1"
-                  value={spacing}
-                  onChange={(value) => available && setSpacing(value)}
-                  options={[
-                    { value: "tight", label: "Tight", testId: "design-properties.spacing.tight" },
-                    {
-                      value: "normal",
-                      label: "Normal",
-                      testId: "design-properties.spacing.normal",
-                    },
-                    { value: "airy", label: "Airy", testId: "design-properties.spacing.airy" },
-                  ]}
-                />
-              </Field>
-            )}
-            <div className="grid grid-cols-2 gap-2">
-              {pads ? (
-                <>
-                  {stepSelect("p", "x", "Padding sides", "padding-x")}
-                  {stepSelect("p", "y", "Padding top and bottom", "padding-y")}
-                </>
-              ) : (
-                <>
-                  {stepSelect("m", "t", "Space above", "margin-top")}
-                  {stepSelect("m", "b", "Space below", "margin-bottom")}
-                </>
+          {(alignable || !styledApart) && (
+            <Group title="Layout">
+              {alignable && (
+                <Field label="Alignment" pending={pending("align")}>
+                  <Segmented
+                    ariaLabel="Alignment"
+                    testId="design-properties.align"
+                    size="sm"
+                    value={(align ?? "left") as "left" | "center" | "right"}
+                    onChange={(value) => available && setAlign(value)}
+                    options={[
+                      {
+                        value: "left",
+                        title: "Align left",
+                        label: <AlignLeft className="size-3.5" />,
+                        testId: "design-properties.align.left",
+                      },
+                      {
+                        value: "center",
+                        title: "Align center",
+                        label: <AlignCenter className="size-3.5" />,
+                        testId: "design-properties.align.center",
+                      },
+                      {
+                        value: "right",
+                        title: "Align right",
+                        label: <AlignRight className="size-3.5" />,
+                        testId: "design-properties.align.right",
+                      },
+                    ]}
+                  />
+                </Field>
               )}
-            </div>
-          </Group>
+              {traced && !styledApart && (block || button || isImage) && (
+                <Field label="Corners" pending={pending("corners")}>
+                  <Segmented
+                    ariaLabel="Corners"
+                    testId="design-properties.corners"
+                    size="sm"
+                    className="w-full [&>*]:flex-1"
+                    value={cornerChoice}
+                    onChange={(value) =>
+                      available &&
+                      swap(
+                        (token) => ROUNDED.test(token),
+                        [value],
+                        "border-radius",
+                        "Change corners",
+                        "corners",
+                      )
+                    }
+                    options={CORNERS.map((option) => ({
+                      ...option,
+                      testId: `design-properties.corners.${option.value}`,
+                    }))}
+                  />
+                </Field>
+              )}
+              {traced && !styledApart && (
+                <Field label="Spacing" pending={pending("spacing")}>
+                  <Segmented
+                    ariaLabel="Spacing"
+                    testId="design-properties.spacing"
+                    size="sm"
+                    className="w-full [&>*]:flex-1"
+                    value={spacing}
+                    onChange={(value) => available && setSpacing(value)}
+                    options={[
+                      { value: "tight", label: "Tight", testId: "design-properties.spacing.tight" },
+                      {
+                        value: "normal",
+                        label: "Normal",
+                        testId: "design-properties.spacing.normal",
+                      },
+                      { value: "airy", label: "Airy", testId: "design-properties.spacing.airy" },
+                    ]}
+                  />
+                </Field>
+              )}
+              {!styledApart && (
+                <div className="grid grid-cols-2 gap-2">
+                  {pads ? (
+                    <>
+                      {stepSelect("p", "x", "Padding sides", "padding-x")}
+                      {stepSelect("p", "y", "Padding top and bottom", "padding-y")}
+                    </>
+                  ) : (
+                    <>
+                      {stepSelect("m", "t", "Space above", "margin-top")}
+                      {stepSelect("m", "b", "Space below", "margin-bottom")}
+                    </>
+                  )}
+                </div>
+              )}
+            </Group>
+          )}
         </>
       )}
     </div>

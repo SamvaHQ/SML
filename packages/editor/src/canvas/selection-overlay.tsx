@@ -2,7 +2,7 @@ import type { EmailElementSelection } from "@samva/markup/edit";
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { selectionLabel } from "../chrome/email-outline";
-import { firstVisibleRect, neighbourBoxes, type Box } from "./instance-dom";
+import { firstVisibleRect, hiddenPlace, neighbourBoxes, type Box } from "./instance-dom";
 
 const outlineStyle = (box: Box, color: string, weight: number): CSSProperties => ({
   position: "fixed",
@@ -23,6 +23,13 @@ export interface OverlayPin {
   readonly instancePath: string;
 }
 
+/** A block the email leaves out at this width, which is marked where it would stand. */
+export interface HiddenBlock {
+  readonly instancePath: string;
+  /** Where it does show, and what it is. */
+  readonly note: string;
+}
+
 export interface SelectionOverlayProps {
   /** Identity of the render being outlined; a new one re-measures even at stable paths. */
   readonly renderRevision: string;
@@ -39,6 +46,8 @@ export interface SelectionOverlayProps {
    */
   readonly onSelectedGeometry?: ((geometry: SelectedGeometry | null) => void) | undefined;
   readonly pins?: ReadonlyArray<OverlayPin> | undefined;
+  readonly hidden?: ReadonlyArray<HiddenBlock> | undefined;
+  readonly onSelectHidden?: ((instancePath: string) => void) | undefined;
 }
 
 /** The selected element's layout, read in the email's frame. */
@@ -50,6 +59,9 @@ export interface SelectedGeometry {
 }
 
 const NO_PINS: ReadonlyArray<OverlayPin> = [];
+const NO_HIDDEN: ReadonlyArray<HiddenBlock> = [];
+/** Room a hidden block's mark takes, half on each side of the line it stands on. */
+const MARK_HEIGHT = 20;
 
 /**
  * Chrome that sits over the rendered document, never inside it: fixed coordinates
@@ -68,6 +80,8 @@ export const SelectionOverlay = ({
   label,
   onSelectedGeometry,
   pins = NO_PINS,
+  hidden = NO_HIDDEN,
+  onSelectHidden,
 }: SelectionOverlayProps): ReactNode => {
   const anchor = useRef<HTMLDivElement>(null);
   const [selectedBox, setSelectedBox] = useState<Box | null>(null);
@@ -75,6 +89,7 @@ export const SelectionOverlay = ({
   const [pinBoxes, setPinBoxes] = useState<
     ReadonlyArray<{ readonly number: number; readonly box: Box }>
   >([]);
+  const [marks, setMarks] = useState<ReadonlyArray<HiddenBlock & { readonly box: Box }>>([]);
   const selectedPath = selected?.instancePath ?? null;
   const hoveredPath = hovered?.instancePath ?? null;
   // Read when measuring, so a new callback identity never re-measures.
@@ -105,8 +120,11 @@ export const SelectionOverlay = ({
   useLayoutEffect(() => {
     const root = anchor.current?.ownerDocument;
     if (root === undefined) return;
-    const element = selectedPath === null ? null : firstVisibleRect(root, selectedPath);
-    setSelectedBox(element);
+    const shown = selectedPath === null ? null : firstVisibleRect(root, selectedPath);
+    setSelectedBox(shown);
+    const place = selectedPath === null || shown !== null ? null : hiddenPlace(root, selectedPath);
+    const element =
+      place === null ? shown : { ...place, top: place.top - MARK_HEIGHT / 2, height: MARK_HEIGHT };
     const frame = root.defaultView?.frameElement;
     report.current?.(
       selectedPath === null || element === null || !(frame instanceof HTMLIFrameElement)
@@ -131,9 +149,15 @@ export const SelectionOverlay = ({
         return box === null ? [] : [{ number: pin.number, box }];
       }),
     );
+    setMarks(
+      hidden.flatMap((one) => {
+        const box = hiddenPlace(root, one.instancePath);
+        return box === null ? [] : [{ ...one, box }];
+      }),
+    );
     // A replaced render moves geometry without changing the selected paths.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- renderRevision and layout are the identity of the geometry being measured, not values read in the effect body.
-  }, [renderRevision, selectedPath, hoveredPath, pins, layout]);
+  }, [renderRevision, selectedPath, hoveredPath, pins, hidden, layout]);
 
   // A frame that goes away takes its geometry with it.
   useLayoutEffect(() => () => report.current?.(null), []);
@@ -184,6 +208,19 @@ export const SelectionOverlay = ({
           )}
         </>
       ) : null}
+      {marks.map(({ instancePath, note, box }) => (
+        <button
+          key={instancePath}
+          type="button"
+          className="samva-hidden-block"
+          data-samva-hidden={instancePath}
+          aria-pressed={instancePath === selectedPath}
+          style={{ top: box.top - MARK_HEIGHT / 2, left: box.left, width: box.width }}
+          onClick={() => onSelectHidden?.(instancePath)}
+        >
+          <span>{note}</span>
+        </button>
+      ))}
       {pinBoxes.map(({ number, box }) => (
         <span
           key={number}

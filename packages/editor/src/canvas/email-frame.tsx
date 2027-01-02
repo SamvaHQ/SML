@@ -32,7 +32,12 @@ const FRAME_RESET_CSS = "html,body{margin:0;padding:0;overflow:hidden}";
  * here under the overlay's attribute and resets what an email might set on its elements.
  */
 const OVERLAY_CSS =
-  "[data-samva-overlay] .samva-pin{position:fixed;z-index:2147483647;box-sizing:border-box;width:20px;height:20px;border-radius:999px;background:var(--editor-canvas-selected);color:var(--editor-canvas-selected-fg);font:700 10px/20px ui-sans-serif,system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #fff,0 2px 6px rgba(0,0,0,.3);pointer-events:none}";
+  "[data-samva-overlay] .samva-pin{position:fixed;z-index:2147483647;box-sizing:border-box;width:20px;height:20px;border-radius:999px;background:var(--editor-canvas-selected);color:var(--editor-canvas-selected-fg);font:700 10px/20px ui-sans-serif,system-ui,sans-serif;text-align:center;box-shadow:0 0 0 2px #fff,0 2px 6px rgba(0,0,0,.3);pointer-events:none}" +
+  // Where a block stands that this width leaves out: a dashed line with its name on it.
+  "[data-samva-overlay] .samva-hidden-block{position:fixed;z-index:2147483645;box-sizing:border-box;height:20px;margin:0;padding:0;border:0;background:linear-gradient(90deg,var(--editor-canvas-selected) 50%,transparent 0) 0 50%/8px 1px repeat-x;color:var(--editor-canvas-selected);font:500 11px/18px ui-sans-serif,system-ui,sans-serif;text-align:center;cursor:pointer;pointer-events:auto}" +
+  "[data-samva-overlay] .samva-hidden-block span{display:inline-block;max-width:80%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px;border:1px solid currentColor;border-radius:999px;background:#fff;vertical-align:top;box-sizing:border-box}" +
+  "[data-samva-overlay] .samva-hidden-block[aria-pressed=true] span{background:var(--editor-canvas-selected);color:var(--editor-canvas-selected-fg);border-color:var(--editor-canvas-selected)}" +
+  "[data-samva-overlay] .samva-hidden-block:focus-visible{outline:2px solid var(--editor-canvas-selected);outline-offset:2px}";
 
 /** True for an event on the editor's own chrome in the frame, which is not the email. */
 const onOverlay = (target: EventTarget | null): boolean =>

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { CLAIM_BAG_TEXT, ROASTED_TO_ORDER } from "./fixture-copy";
+import { press } from "./message-page";
 
 test("boots the standalone editor on the mock host's rendered fixture", async ({ page }) => {
   await page.goto("/");
@@ -21,7 +22,7 @@ test("a click in the rendered document resolves to one rendered instance", async
   await expect(selected).toHaveText("");
 
   const document = page.locator("iframe").contentFrame();
-  await document.getByText(CLAIM_BAG_TEXT).click();
+  await press(page, document.getByText(CLAIM_BAG_TEXT));
 
   // The anchor is a link: the canvas selects it instead of following its href.
   await expect(selected).not.toHaveText("");

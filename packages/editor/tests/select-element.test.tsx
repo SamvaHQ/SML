@@ -7,7 +7,7 @@ import { MOCK_FIXTURE_NAMES, NIMBUS_WELCOME_HTML } from "@samva/editor/mock";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createRef, useLayoutEffect, type RefObject } from "react";
 
-import { LayersPane } from "../src/chrome/left-rail";
+import { LayersPane } from "../src/chrome/layers-pane";
 import { useEditorStore, useEditorStoreApi } from "../src/state/context";
 import { EditorProvider, type EditorProviderProps } from "../src/state/provider";
 import type { EditorStore } from "../src/state/store";

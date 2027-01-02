@@ -27,7 +27,7 @@ export function ChannelPanes({
   const panelTab = useEditorStore((state) => state.panelTab);
   const { showPanel } = useEditorStore((state) => state.actions);
   const assisted = useAssistantPlacement() !== null;
-  const tabbed = layoutMode === "narrow" || (layoutMode === "compact" && assisted);
+  const tabbed = layoutMode === "phone" || (layoutMode === "narrow" && assisted);
   const panes: ReadonlyArray<Pane> = assisted
     ? ["edit", "preview", "assistant"]
     : ["edit", "preview"];

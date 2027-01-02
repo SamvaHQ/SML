@@ -143,7 +143,7 @@ describe("editing an HTML message where it is written", () => {
     await waitFor(() => expect(has(state(), "Write to us.")).toBe(true));
     const undo = view.getByTestId("topbar.undo");
     await waitFor(() => expect(undo.getAttribute("aria-label")).toContain(FRAME));
-    await waitFor(() => expect((undo as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() => expect(has(state(), "Reply to this email.")).toBe(true));
     expect(editor.files[FRAME]).toBe(before);
@@ -248,7 +248,7 @@ describe("editing an HTML message where it is written", () => {
     const newer = editor.files[PARCEL]!.replace("Your parcel is ready", "It is here");
     await act(() => editor.change(PARCEL, newer));
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() =>
       expect(view.getByTestId("editor.notice").textContent).toContain("Your newer change is kept."),
@@ -264,7 +264,7 @@ describe("editing an HTML message where it is written", () => {
     await save();
     await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
     expect(input().value).toBe("Open parcel");
@@ -321,7 +321,7 @@ describe("editing an HTML message where it is written", () => {
       await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
       expect(editor.files[PARCEL]).toBe(next.replace("Open parcel", "See parcel"));
       const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-      await waitFor(() => expect(undo.disabled).toBe(false));
+      await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
       fireEvent.click(undo);
       await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
       expect(editor.files[PARCEL]).toBe(next);
@@ -759,7 +759,7 @@ describe("editing an HTML message where it is written", () => {
     expect(editor.files[PARCEL]).toContain("See parcel");
     // The next step is in a message this one does not read, so there is none to offer here.
     await waitFor(() =>
-      expect((view.getByTestId("topbar.undo") as HTMLButtonElement).disabled).toBe(true),
+      expect(view.getByTestId("topbar.undo").getAttribute("aria-disabled")).toBe("true"),
     );
   });
 
@@ -774,13 +774,13 @@ describe("editing an HTML message where it is written", () => {
     act(() => state().actions.replaceAuthoredSource(next));
     await waitFor(() => expect(state().storageError).toBe("The server is down."));
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    expect(undo.disabled).toBe(true);
+    expect(undo.getAttribute("aria-disabled")).toBe("true");
     act(() => state().actions.undo());
     expect(state().projectBusy).toBe(false);
     editor.storage.available = true;
     fireEvent.click(view.getByTestId("storage.retry"));
     await waitFor(() => expect(editor.files[PARCEL]).toContain("The parcel"));
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
   });
 
   it("goes to a place in the source once", async () => {
@@ -826,7 +826,7 @@ describe("editing an HTML message where it is written", () => {
     close.focus();
     fireEvent.click(close);
     expect(state().comparison).toBeNull();
-    expect(document.activeElement).toBe(view.getByTestId("preview-bar.compare"));
+    expect(document.activeElement).toBe(view.getByTestId("canvas-bar.view"));
   });
 
   it("names the message it was opened with as that one after an undo and another edit", async () => {
@@ -837,7 +837,7 @@ describe("editing an HTML message where it is written", () => {
     await waitFor(() => expect(has(state(), "See parcel")).toBe(true));
     const opened = state().earlierMessages;
     const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-    await waitFor(() => expect(undo.disabled).toBe(false));
+    await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
     fireEvent.click(undo);
     await waitFor(() => expect(has(state(), "Open parcel")).toBe(true));
     type("Track parcel");
@@ -1091,12 +1091,7 @@ describe("editing an HTML message where it is written", () => {
         await waitFor(() => expect(field.disabled).toBe(false));
         fireEvent.change(field, { target: { value: size } });
       };
-      const review = (html: string) => {
-        fireEvent.change(view.getByTestId("source.insert"), { target: { value: html } });
-        fireEvent.click(view.getByTestId("source.review-insert"));
-      };
-      const use = () => view.getByTestId("source.apply-structure") as HTMLButtonElement;
-      return { ...mount, writer, style, review, use };
+      return { ...mount, writer, style };
     };
 
     it("changes its own file by the project's edit, at the revision on screen", async () => {
@@ -1135,7 +1130,7 @@ describe("editing an HTML message where it is written", () => {
         ),
       );
       const undo = view.getByTestId("topbar.undo") as HTMLButtonElement;
-      await waitFor(() => expect(undo.disabled).toBe(false));
+      await waitFor(() => expect(undo.getAttribute("aria-disabled")).not.toBe("true"));
       fireEvent.click(undo);
       await waitFor(() => expect(editor.files).toEqual(before));
       expect(writer).not.toHaveBeenCalled();
@@ -1165,35 +1160,12 @@ describe("editing an HTML message where it is written", () => {
       },
     );
 
-    it("asks the project about a block before it offers to use it", async () => {
-      const { editor, view, state, review, use } = await opened(REPLY);
-      editor.rules.refuses = (text) => (text.includes("pale") ? "Too pale to read." : undefined);
-      review("<b> pale</b>");
-      expect(use().disabled).toBe(true);
-      await waitFor(() =>
-        expect(view.getByTestId("message-value.refusal").textContent).toBe("Too pale to read."),
-      );
-      expect(use().disabled).toBe(true);
-      review("<b> Cheers</b>");
-      await waitFor(() =>
-        expect(view.getByTestId("message-value.reach").textContent).toBe(
-          "Changes 2 messages: Parcel email, Notice email.",
-        ),
-      );
-      expect(editor.applied).toEqual([]);
-      fireEvent.click(use());
-      await waitFor(() => expect(has(state(), "Cheers")).toBe(true));
-      expect(editor.files[FRAME]).toContain(`${REPLY}<b> Cheers</b>`);
-    });
-
-    it("refuses a reviewed change once a file it was read with moved on", async () => {
-      const { editor, view, review, use } = await opened(REPLY);
-      review("<b> Cheers</b>");
-      await waitFor(() => expect(use().disabled).toBe(false));
+    it("refuses a change once a file it was read with moved on", async () => {
+      const { editor, view, style } = await opened(REPLY);
       // Nothing has told the editor yet.
       editor.files[USUAL] = editor.files[USUAL]!.replace('"Mina"', '"Mina Rao"');
       const before = { ...editor.files };
-      fireEvent.click(use());
+      await style("text-xs");
       await waitFor(() =>
         expect(view.getByTestId("source.edit-error").textContent).toContain("files changed"),
       );
@@ -1331,17 +1303,19 @@ describe("a closed rail", () => {
   it("opens with the keyboard inside it and gives focus back when it closes", async () => {
     stubFrame(390);
     const { view, state } = await mounted();
-    await waitFor(() => expect(state().layoutMode).toBe("narrow"));
-    const open = view.getByTestId("shell.show-left");
+    await waitFor(() => expect(state().layoutMode).toBe("phone"));
+    const open = view.getByTestId("dock.blocks");
     open.focus();
     fireEvent.click(open);
-    // A phone has one sheet, which opens on the outline.
+    // A phone has one sheet, which opens on the blocks.
     await waitFor(() =>
-      expect(document.activeElement?.getAttribute("data-testid")).toBe("side-panel.tab.sections"),
+      expect(view.getByTestId("side-panel").contains(document.activeElement)).toBe(true),
     );
-    fireEvent.click(view.getByTestId("side-panel.close"));
+    fireEvent.click(
+      within(view.getByTestId("side-panel.sections")).getByTestId("side-panel.close"),
+    );
     await waitFor(() =>
-      expect(document.activeElement?.getAttribute("data-testid")).toBe("shell.show-left"),
+      expect(document.activeElement?.getAttribute("data-testid")).toBe("dock.blocks"),
     );
   });
 });

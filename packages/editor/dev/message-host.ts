@@ -3,12 +3,15 @@ import type { AsyncEditorHost, SavedVersion } from "@samva/editor/host";
 import { FRAME, htmlProjectEditor } from "../tests/html-host";
 import { markupEditor } from "../tests/markup-host";
 import { dashboard } from "./message-demo";
+import { weekend } from "./weekend";
 
 // `?demo=message` runs on the project the component tests edit, with the real compiler behind it.
 // It takes new files and keeps sections, so every control a full host offers is on show.
 // `&slow` gives each change the wait of a slow render. `&channel=sms` and `&channel=whatsapp` open
 // a message of that channel, and `&long` a WhatsApp message of some length. `&versions` numbers
-// saved versions, and `&title=` names the message.
+// saved versions, `&versions=slow` takes its time over one and `&versions=fails` fails the first.
+// `&title=` names the message. `&weekend` opens a richer message with other designs of it, and
+// `&card` puts that one in a shared card.
 
 const THEME = `@theme {
   --color-background: #f7f2e4;
@@ -92,7 +95,9 @@ export const createMessageHost = async (): Promise<AsyncEditorHost> => {
         }
       : markupEditor(channel, undefined, REVIEWED).host;
   const title = query.get("title");
+  const richer = query.has("weekend") ? await weekend(query.has("card")) : undefined;
   const { host } = await htmlProjectEditor({
+    ...richer,
     adds: true,
     sections: true,
     ...(query.has("slow") ? { slow: 1500 } : {}),
@@ -100,19 +105,31 @@ export const createMessageHost = async (): Promise<AsyncEditorHost> => {
     files: {
       "theme.css": THEME,
       [FRAME]: `${HEADER}\n<div class="px-8"><slot></slot></div>\n${FOOTER}\n`,
+      ...richer?.files,
     },
   });
   if (host.project?.status === "ready") dashboard.project = host.project.api;
-  return query.has("versions") ? { ...host, versions: numberedVersions() } : host;
+  return query.has("versions")
+    ? { ...host, versions: numberedVersions(query.get("versions")) }
+    : host;
 };
 
 /** Versions a dashboard numbers, kept for as long as the page is. */
-const numberedVersions = (): NonNullable<AsyncEditorHost["versions"]> => {
+const numberedVersions = (how: string | null): NonNullable<AsyncEditorHost["versions"]> => {
   let saved: SavedVersion | null = null;
+  let failed = false;
   return {
     status: "ready",
     api: {
-      save: async (revision) => (saved = { revision, number: (saved?.number ?? 0) + 1 }),
+      save: async (revision) => {
+        if (how !== "") await new Promise((resolve) => setTimeout(resolve, 1200));
+        if (how === "fails" && !failed) {
+          failed = true;
+          // oxlint-disable-next-line samva/no-error-constructor -- the harness stands in for a host whose save rejects with an Error
+          return Promise.reject(new Error("The workspace is out of space."));
+        }
+        return (saved = { revision, number: (saved?.number ?? 0) + 1 });
+      },
       savedRevision: async () => saved,
     },
   };

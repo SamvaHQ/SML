@@ -9,7 +9,7 @@ export type { EditorProviderProps } from "./state/provider";
 export type { PreparedPreviewDocument } from "./canvas/preview-document";
 export { useEditorLeave, type EditorLeave } from "./state/use-leaving";
 export type { FocusedPane, UserSelection } from "./state/store";
-export type { CheckItem, CheckSeverity, EditorPin } from "./state/types";
+export type { CheckItem, CheckPlace, CheckSeverity, EditorPin } from "./state/types";
 export {
   EditorRoot,
   EditorShell,
@@ -23,6 +23,7 @@ export type { EditorRootProps, EditorRootState } from "./chrome/shell";
 // `EditorRoot` to lay the editor out differently from `EditorShell`.
 export { EditorAssistantDock, type AssistantDockState } from "./chrome/assistant-rail";
 export { EditorCanvas, type CanvasState } from "./chrome/canvas-pane";
+export { EditorCanvasBar, type CanvasBarState } from "./chrome/canvas-bar";
 export { EditorDivider, type DividerState } from "./chrome/resize";
 export {
   EditorMessageSwitch,
@@ -48,7 +49,7 @@ export {
   type PinTrayState,
 } from "./chrome/design-controls";
 export type { PartProps } from "./chrome/part";
-export type { EditorContribution, EditorSlot } from "./chrome/contributions";
+export type { EditorContribution, EditorMenuItem, EditorSlot } from "./chrome/contributions";
 export type { EditorIcon, EditorIconName, EditorIcons } from "./chrome/icon-set";
 export { EditorGlyph } from "./chrome/editor-glyph";
 export { LockedAction } from "./chrome/locked-action";
@@ -56,6 +57,7 @@ export { EditorToolbarButton } from "./chrome/toolbar-button";
 export type { EditorToolbarButtonProps } from "./chrome/toolbar-button";
 export type { LockedActionProps } from "./chrome/locked-action";
 export type { EditorHostChrome, EditorLifecycleControls, EditorShellProps } from "./chrome/shell";
+export { useEditorShell, type EditorShellControls } from "./chrome/use-editor-shell";
 export type { EditorAssistantControls, EditorAssistantWorkspace } from "./chrome/use-assistant";
 export { useEditorPortalContainer } from "./chrome/use-editor-portal";
 export type { TopBarActions } from "./chrome/topbar";
